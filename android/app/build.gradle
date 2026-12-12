@@ -1,0 +1,179 @@
+plugins {
+    id 'com.android.application'
+}
+
+// repo root = ../.. ; deps from tools/fetch-deps.sh android ; generated C from `make` (build/gen)
+def repo = rootProject.projectDir.parentFile
+def deps = new File(repo, 'build/deps-android')
+def gen = new File(repo, 'build/gen')
+// CI (validate.yml android job, M 12-12): -PffdPrebuiltLibs=DIR packages the native libraries tools/android/build-module.sh built
+// (DIR/arm64-v8a/*.so; a relative DIR is from the repo root) instead of running CMake, so Gradle never sees the generated C; without it nothing changes
+def prebuiltLibs = project.findProperty('ffdPrebuiltLibs') ? repo.toPath().resolve(project.findProperty('ffdPrebuiltLibs').toString()).normalize().toFile() : null
+if (prebuiltLibs != null && !new File(prebuiltLibs, 'arm64-v8a/libmain.so').exists())
+    throw new GradleException("ffdPrebuiltLibs: no arm64-v8a/libmain.so in ${prebuiltLibs}")
+
+android {
+    namespace = "org.libsdl.app"
+    compileSdk 35
+    ndkVersion = "27.2.12479018"
+    defaultConfig {
+        applicationId "com.ffdimensions.recomp"
+        minSdk 29          // Dawn's Vulkan backend needs Vulkan 1.1 (Android 10+)
+        targetSdk 35
+        versionCode 100
+        versionName "0.1.0"
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_PLATFORM=android-29", "-DANDROID_STL=c++_static",
+                          "-DFFD_DEPS_DIR=${deps}", "-DFFD_GEN_DIR=${gen}"
+                abiFilters 'arm64-v8a'
+            }
+        }
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    if (prebuiltLibs == null) externalNativeBuild {
+        cmake {
+            path = file("${repo}/CMakeLists.txt")
+            version = "3.31.5"
+        }
+    }
+    // recomp = the game (generated C). ref = the same app running the ORIGINAL libjniproxy.so natively, for tools/refdiff
+    // (docs/REFERENCE.md); own application id so both can be installed. Neither APK contains game files.
+    flavorDimensions "mode"
+    productFlavors {
+        recomp {
+            dimension "mode"
+        }
+        ref {
+            dimension "mode"
+            applicationIdSuffix ".ref"
+            versionNameSuffix "-ref"
+            externalNativeBuild {
+                cmake {
+                    arguments "-DFFD_REF=ON"
+                }
+            }
+        }
+        // cov = the recomp flavour built from the coverage generator output (build/gen-cov, `make cov` creates it): counters per
+        // function and block, dumped to files/ffd-cov.txt at the end of a scripted run (docs/COVERAGE.md; tools/coverage/)
+        cov {
+            dimension "mode"
+            applicationIdSuffix ".cov"
+            versionNameSuffix "-cov"
+            externalNativeBuild {
+                cmake {
+                    arguments "-DFFD_COVERAGE=ON", "-DFFD_GEN_DIR=${new File(repo, 'build/gen-cov')}"
+                }
+            }
+        }
+        // perf = the recomp flavour (same generated C, no counters) under its own test id, for speed / hitch runs on a device
+        // (tools/refdiff/hitch120.py --app perf) without the cov counters and without touching the owner's recomp install
+        perf {
+            dimension "mode"
+            applicationIdSuffix ".perf"
+            versionNameSuffix "-perf"
+        }
+    }
+    // debug-only 1.1.3 JIT spike (docs/LAUNCHER.md section 6): libffd113spike.so goes into the cov APK only when build/v113-spike-libs exists
+    // (a local test build, never in git); without the folder the cov APK is unchanged
+    sourceSets.cov {
+        def spike = new File(repo, 'build/v113-spike-libs')
+        if (spike.exists()) jniLibs.srcDir spike
+    }
+    sourceSets.main {
+        if (prebuiltLibs != null) jniLibs.srcDir prebuiltLibs
+        // SDLActivity & co. come straight from the SDL source tree fetched by tools/fetch-deps.sh (not copied into git)
+        java.srcDir new File(deps, 'sdl-src/android-project/app/src/main/java')
+        // fonts: assets/fonts/*.ttf|otf
+        assets.srcDir new File(deps, 'assets')
+        // licence notices: assets/THIRD-PARTY.txt (tools/android/notice + the 1.1.3 engine's when it is built: task mergeNotice)
+        assets.srcDir new File(buildDir, 'generated/notice')
+    }
+    // release signing (docs/PLATFORM-ANDROID.md "Release signing"): only when the four key variables exist, from the environment or
+    // ~/.gradle/gradle.properties (never the repo). Without them assembleRecompRelease builds an unsigned APK.
+    def keyVar = { String n -> System.getenv(n) ?: (project.hasProperty(n) ? project.property(n) : null) }
+    def haveKey = ['FFD_KEYSTORE', 'FFD_KEYSTORE_PASSWORD', 'FFD_KEY_ALIAS', 'FFD_KEY_PASSWORD'].every { keyVar(it) }
+    signingConfigs {
+        if (haveKey) {
+            release {
+                storeFile file(keyVar('FFD_KEYSTORE'))
+                storePassword keyVar('FFD_KEYSTORE_PASSWORD')
+                keyAlias keyVar('FFD_KEY_ALIAS')
+                keyPassword keyVar('FFD_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            vcsInfo { include = false }  // no META-INF/version-control-info.textproto (a repo URL / commit) in a release APK (M 12-12)
+            if (haveKey) signingConfig signingConfigs.release
+            externalNativeBuild { cmake { arguments "-DFFD_TEST_HOOKS=OFF" } }  // no test-only env hooks in release (Fable 6.3, testhooks.h)
+        }
+    }
+    lint {
+        abortOnError = false
+    }
+}
+
+// release guard (owner 12-11, docs/PLATFORM-ANDROID.md "Release signing"): a release task never runs when testOnly is requested (an IDE run
+// passes -Pandroid.injected.testOnly=true, which beats gradle.properties) or the release type is debuggable; check-release-apk.sh checks the APK
+gradle.taskGraph.whenReady { graph ->
+    def release = graph.allTasks.any { it.project == project && it.name.toLowerCase().contains('release') }
+    if (!release) return
+    if (project.findProperty('android.injected.testOnly')?.toString() == 'true')
+        throw new GradleException("release build refused: android.injected.testOnly=true (an IDE run?); build from the command line")
+    if (android.buildTypes.release.debuggable)
+        throw new GradleException("release build refused: buildTypes.release.debuggable is true")
+}
+
+// THIRD-PARTY.txt for the APK: tools/android/notice/THIRD-PARTY.txt, plus tools/v113/THIRD-PARTY-v113.txt when the 1.1.3 engine is built (the
+// root CMakeLists builds libffd113.so when dynarmic is fetched and FFD_NO_V113 is not set; docs/LAUNCHER.md section 8)
+tasks.register('mergeNotice') {
+    def repoDir = new File(rootDir, '..')
+    def out = new File(buildDir, 'generated/notice/THIRD-PARTY.txt')
+    def ofl = ['OFL.txt', 'OFL-CJK.txt']   // the Noto fonts' licences ship next to them: assets/fonts/OFL*.txt (tools/fonts)
+    inputs.files new File(repoDir, 'tools/android/notice/THIRD-PARTY.txt'), new File(repoDir, 'tools/v113/THIRD-PARTY-v113.txt')
+    inputs.files ofl.collect { new File(repoDir, 'tools/fonts/' + it) }
+    outputs.file out
+    outputs.files ofl.collect { new File(buildDir, 'generated/notice/fonts/' + it) }
+    doLast {
+        out.parentFile.mkdirs()
+        def text = new File(repoDir, 'tools/android/notice/THIRD-PARTY.txt').text
+        if (prebuiltLibs != null ? new File(prebuiltLibs, 'arm64-v8a/libffd113.so').exists()
+                                 : new File(repoDir, 'build/third_party/dynarmic/CMakeLists.txt').exists())
+            text += '\n' + new File(repoDir, 'tools/v113/THIRD-PARTY-v113.txt').text
+        out.text = text
+        new File(buildDir, 'generated/notice/fonts').mkdirs()
+        ofl.each { new File(buildDir, 'generated/notice/fonts/' + it).bytes = new File(repoDir, 'tools/fonts/' + it).bytes }
+    }
+}
+preBuild.dependsOn mergeNotice
+
+// No build-machine paths in release native libs (RC1 12-10, as tools/package-macos.sh): every printable run in each stripped .so (what the
+// APK carries; the unstripped RelWithDebInfo libs keep full paths in their debug info, by design) that
+// holds /Users/ or /home/ fails the release build, except Dawn's prebuilt CI paths (/Users/runner/, /home/runner/). Counts are printed
+// per lib. The CMake builds pass -fmacro-prefix-map (root CMakeLists), which SDL3 (add_subdirectory) inherits.
+def checkNativePaths = { String variant ->
+    def dir = new File(buildDir, "intermediates/stripped_native_libs/${variant}/strip${variant.capitalize()}DebugSymbols/out/lib")
+    def bad = []
+    def libs = fileTree(dir).matching { include '**/*.so' }.files
+    // Fable 4.3: an empty or moved folder (an AGP change of the intermediates path) used to pass with nothing checked
+    if (libs.isEmpty()) throw new GradleException("checkNativePaths ${variant}: no .so in ${dir} (AGP moved the stripped libs?): nothing was checked")
+    libs.each { so ->
+        def runs = []; def sb = new StringBuilder()
+        so.bytes.each { b -> int c = b & 0xff; if (c >= 0x20 && c < 0x7f) sb.append((char) c) else { if (sb.length() >= 6) runs << sb.toString(); sb.setLength(0) } }
+        def hits = runs.findAll { (it.contains('/Users/') || it.contains('/home/')) }
+        def own = hits.findAll { !(it.replace('/Users/runner/', '').replace('/home/runner/', '') =~ /\/(Users|home)\//).find() }
+        def leak = hits - own
+        println "native paths ${variant} ${so.name}: ${hits.size()} total, ${leak.size()} build-machine"
+        if (leak) bad << "${so.name}: ${leak.size()} (e.g. ${leak[0].take(160)})"
+    }
+    if (bad) throw new GradleException("build-machine paths in native libs: " + bad.join('; '))
+}
+afterEvaluate {
+    ['recompRelease', 'perfRelease'].each { v ->
+        def strip = tasks.findByName("strip${v.capitalize()}DebugSymbols")
+        if (strip) strip.doLast { checkNativePaths(v) }
+    }
+}

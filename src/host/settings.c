@@ -1,0 +1,319 @@
+/* Host settings file, see settings.h. Plain "key=value" lines; '#' comments; unknown keys are ignored. */
+#include "settings.h"
+#include "remap.h"
+#include "../runtime/runtime.h"
+#include "../gfx/gl1.h"
+#include "../runtime/interp_core.h"
+#include "../runtime/rewards.h"
+#include "../runtime/battle_speed.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <io.h>  /* _commit */
+#include "../runtime/win32.h"  /* win32_replace */
+#else
+#include <unistd.h>  /* fsync */
+#endif
+#ifdef _WIN32
+#include <direct.h>
+#endif
+
+/* designated: a field added to settings_t in the middle can no longer shift the later defaults (12-11: the scaling field did) */
+settings_t g_settings = {.language = -1, .window_mode = WM_WINDOWED, .width = 1280, .height = 720, .vsync = 1, .volume = 100,
+                         .pause_unfocused = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
+                         .ff_speed = 2, .controller_ui = 0, .button_glyphs = BG_AUTO, .upscale = UP_OFF,
+                         .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .always_run = 0, .field_zoom = FZ_OFF, .low_latency = LOW_LATENCY_DEFAULT};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
+
+const int k_lang_codes[LANG_COUNT] = {0, 1, 2, 6, 7, 8};
+
+/* reward rates (owner 12-11): "0.5x" / "1.5" / "2x" -> percent, snapped to 50..400 in steps of 50; anything else = 100 */
+static int parse_rate(const char *v) {
+    double x = atof(v);
+    int pct = (int)(x * 100.0 + 0.5);
+    if (x <= 0.0) return 100;
+    pct = (pct + 25) / 50 * 50;
+    return pct < 50 ? 50 : pct > 400 ? 400 : pct;
+}
+static int parse_rate_any(const char *v) {  /* encounter_rate: 0.25x / 0.5x / 1x */
+    int pct = (int)(atof(v) * 100.0 + 0.5);
+    return pct == 25 || pct == 50 ? pct : 100;
+}
+void settings_rate_text(int pct, char *out, int n) {
+    if (pct == 0) { snprintf(out, (size_t)n, "Off"); return; }
+    if (pct == 25) { snprintf(out, (size_t)n, "0.25x"); return; }
+    if (pct % 100) snprintf(out, (size_t)n, "%d.%dx", pct / 100, pct % 100 / 10);
+    else snprintf(out, (size_t)n, "%dx", pct / 100);
+}
+const char *const k_lang_names[LANG_COUNT] = {"\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e", "English", "Fran\xc3\xa7" "ais",
+                                              "\xe7\xae\x80\xe4\xbd\x93\xe4\xb8\xad\xe6\x96\x87",
+                                              "\xe7\xb9\x81\xe9\xab\x94\xe4\xb8\xad\xe6\x96\x87",
+                                              "\xed\x95\x9c\xea\xb5\xad\xec\x96\xb4"};
+const char *const k_lang_tags[LANG_COUNT] = {"ja", "en", "fr", "zh-Hans", "zh-Hant", "ko"};
+static const char *const k_mode_tags[WM_COUNT] = {"windowed", "borderless", "exclusive"};
+const char *const k_filter_tags[3] = {"original", "sharp", "nearest"};
+const char *const k_post_tags[3] = {"off", "crt", "sharp"};
+const char *const k_ws_tags[WS_COUNT] = {"off", "16:9", "21:9", "fit"};
+const char *const k_scaling_tags[SC_COUNT] = {"fit", "pixel"};
+const char *const k_fzoom_tags[FZ_COUNT] = {"off", "1.25", "1.5"};
+const float k_fzoom_factor[FZ_COUNT] = {1.0f, 1.25f, 1.5f};
+const char *const k_upscale_tags[UP_COUNT] = {"off", "scale2x", "scale3x", "xbr4x", "xbrz3x", "xbrz4x"};
+const char *const k_cui_tags[3] = {"off", "auto", "on"};
+const char *const k_onoff_tags[2] = {"off", "on"};
+const char *const k_difficulty_tags[3] = {"easy", "normal", "hard"};
+const char *const k_glyph_tags[BG_COUNT] = {"auto", "xbox", "playstation", "nintendo", "keyboard"};
+
+/* case-insensitive ASCII compare (no SDL here: the headless host links this file too) */
+static int ci_cmp(const char *a, const char *b) {
+    for (;; a++, b++) {
+        int x = *a >= 'A' && *a <= 'Z' ? *a + 32 : *a, y = *b >= 'A' && *b <= 'Z' ? *b + 32 : *b;
+        if (x != y || !x) return x - y;
+    }
+}
+
+static int tag_index(const char *v, const char *const *tags, int n, int def) {
+    for (int i = 0; i < n; i++)
+        if (!ci_cmp(v, tags[i])) return i;
+    rt_log("settings: unknown value \"%s\" (allowed: %s ...), default \"%s\" used\n", v, tags[0], tags[def]);  /* e.g. widescreen=32:9: use fit */
+    return def;
+}
+
+static char g_path[1200];
+int g_settings_migrated;  /* settings_load moved an old file's widescreen=off to fit (the window hosts write the file once) */
+#define SETTINGS_VERSION 2   /* 2 (12-10): widescreen default fit; files without it (or below) that say off are moved to fit once */
+
+
+
+int settings_lang_index(int code) {
+    for (int i = 0; i < LANG_COUNT; i++)
+        if (k_lang_codes[i] == code) return i;
+    return -1;
+}
+
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+static int s_ws_off(void) { return g_settings.widescreen == WS_OFF; }
+
+/* tests: FFD_WIDESCREEN=off|16:9|21:9|fit wins over the file and the default (refdiff, dev.py and scene.sh pin "off": the gates compare
+ * with the original picture, 12-10 default = fit) */
+static void settings_env_overrides(void) {
+    const char *e = getenv("FFD_WIDESCREEN");
+    if (e && *e) { g_settings.widescreen = tag_index(e, k_ws_tags, WS_COUNT, WS_FIT); rt_log("settings: FFD_WIDESCREEN=%s\n", e); }
+    /* FFD_CONTROLLER_UI=off|auto|on (12-11, after item B's auto default): refdiff pins "off", since its key routes would flip the recomp app to the
+     * controller look while the ref app (original game) keeps the touch look */
+    e = getenv("FFD_SCALING");  /* fit | pixel */
+    if (e && *e) { g_settings.scaling = tag_index(e, k_scaling_tags, SC_COUNT, SC_FIT); rt_log("settings: FFD_SCALING=%s\n", e); }
+    e = getenv("FFD_FIELD_ZOOM");  /* off | 1.25 | 1.5 */
+    if (e && *e) { g_settings.field_zoom = tag_index(e, k_fzoom_tags, FZ_COUNT, FZ_OFF); rt_log("settings: FFD_FIELD_ZOOM=%s\n", e); }
+    e = getenv("FFD_CONTROLLER_UI");
+    if (e && *e) { g_settings.controller_ui = tag_index(e, k_cui_tags, 3, 0); rt_log("settings: FFD_CONTROLLER_UI=%s\n", e); }
+}
+
+void settings_load(const char *path) {
+    snprintf(g_path, sizeof g_path, "%s", path);
+    /* owner 12-11 (item B): controller_ui defaults to auto (touch look until a pad / key press) for a fresh install or a file without the key;
+     * a saved value stays (every older build wrote the key, so existing files keep their off). The struct default stays off: headless runs
+     * without FFD_SETTINGS (the test tools) never get here and keep the original look. */
+    g_settings.controller_ui = CTRLUI_AUTO;
+    /* owner 12-11: motion_smoothing defaults to on the same way (fresh install or a file without the key; a saved off stays). The struct
+     * default stays off for the headless test tools; the tools that pass a settings file pin FFD_MOTION_SMOOTH=0 (or write the key). */
+    g_settings.motion_smoothing = 1;
+    remap_defaults();
+    remap_deadzone_pct = 25;
+    FILE *f = fopen(path, "r");
+    if (!f) { rt_log("settings: %s not found, defaults\n", path); settings_env_overrides(); return; }
+    char line[256];
+    int ver = 0;
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n#;")] = 0;
+        char *eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = 0;
+        char *k = line, *v = eq + 1;
+        while (*k == ' ' || *k == '\t') k++;
+        for (char *e = k + strlen(k); e > k && (e[-1] == ' ' || e[-1] == '\t');) *--e = 0;
+        while (*v == ' ' || *v == '\t') v++;
+        for (char *e = v + strlen(v); e > v && (e[-1] == ' ' || e[-1] == '\t');) *--e = 0;
+        settings_t *s = &g_settings;
+        if (!strcmp(k, "settings_version")) ver = atoi(v);
+        else if (remap_parse(k, v)) {}  /* pad_* / key_* / stick_deadzone (remap.c, owner 12-12) */
+        else if (!strcmp(k, "language")) {
+            s->language = -1;
+            for (int i = 0; i < LANG_COUNT; i++)
+                if (!ci_cmp(v, k_lang_tags[i])) s->language = k_lang_codes[i];
+        } else if (!strcmp(k, "window_mode")) {
+            for (int i = 0; i < WM_COUNT; i++)
+                if (!ci_cmp(v, k_mode_tags[i])) s->window_mode = i;
+#ifdef __APPLE__
+            if (s->window_mode == WM_EXCLUSIVE) s->window_mode = WM_BORDERLESS;  /* no exclusive mode on macOS, settings_ui.c */
+#endif
+        } else if (!strcmp(k, "window_width")) s->width = clampi(atoi(v), 320, 16384);
+        else if (!strcmp(k, "window_height")) s->height = clampi(atoi(v), 180, 16384);
+        else if (!strcmp(k, "vsync")) s->vsync = atoi(v) != 0;
+        else if (!strcmp(k, "volume")) s->volume = clampi(atoi(v), 0, 100);
+        else if (!strcmp(k, "pause_unfocused")) s->pause_unfocused = atoi(v) != 0;
+        else if (!strcmp(k, "filter")) s->filter = tag_index(v, k_filter_tags, 3, 0);
+        else if (!strcmp(k, "supersample")) s->supersample = atoi(v) >= 2 || !ci_cmp(v, "2x") ? 2 : 1;
+        else if (!strcmp(k, "post")) s->post = tag_index(v, k_post_tags, 3, 0);
+        else if (!strcmp(k, "widescreen")) s->widescreen = tag_index(v, k_ws_tags, WS_COUNT, WS_FIT);
+        else if (!strcmp(k, "scaling")) s->scaling = tag_index(v, k_scaling_tags, SC_COUNT, SC_FIT);
+        else if (!strcmp(k, "fast_forward_speed")) s->ff_speed = clampi(atoi(v), 2, 4);
+        else if (!strcmp(k, "motion_smoothing")) s->motion_smoothing = tag_index(v, k_onoff_tags, 2, 0);
+        else if (!strcmp(k, "controller_ui")) s->controller_ui = tag_index(v, k_cui_tags, 3, 0);
+        else if (!strcmp(k, "button_glyphs")) s->button_glyphs = tag_index(v, k_glyph_tags, BG_COUNT, BG_AUTO);
+        else if (!strcmp(k, "upscale")) s->upscale = tag_index(v, k_upscale_tags, UP_COUNT, UP_OFF);
+        else if (!strcmp(k, "exp_rate")) s->exp_rate = parse_rate(v);
+        else if (!strcmp(k, "gil_rate")) s->gil_rate = parse_rate(v);
+        else if (!strcmp(k, "jp_rate")) s->jp_rate = parse_rate(v);
+        else if (!strcmp(k, "battle_speed")) { int p = parse_rate(v); s->battle_speed = p == 150 || p == 200 || p == 300 || p == 400 ? p : 100; }
+        else if (!strcmp(k, "invincible")) s->invincible = tag_index(v, k_onoff_tags, 2, 0);
+        else if (!strcmp(k, "encounter_rate")) s->encounter_rate = !ci_cmp(v, "off") ? 0 : parse_rate_any(v);
+        else if (!strcmp(k, "difficulty")) s->difficulty = tag_index(v, k_difficulty_tags, 3, 1);
+        else if (!strcmp(k, "always_run")) s->always_run = tag_index(v, k_onoff_tags, 2, 0);
+        else if (!strcmp(k, "field_zoom")) s->field_zoom = tag_index(v, k_fzoom_tags, FZ_COUNT, FZ_OFF);
+        else if (!strcmp(k, "low_latency")) s->low_latency = tag_index(v, k_onoff_tags, 2, LOW_LATENCY_DEFAULT);
+    }
+    fclose(f);
+    if (ver < SETTINGS_VERSION && s_ws_off()) {  /* owner 12-10: older builds wrote off as their default; an Off chosen later is kept */
+        g_settings.widescreen = WS_FIT;
+        g_settings_migrated = 1;
+        rt_log("settings: %s: settings_version %d < %d, widescreen off -> fit (once)\n", path, ver, SETTINGS_VERSION);
+    }
+    settings_env_overrides();
+    rt_log("settings: %s: language %d, window %s %dx%d, vsync %d, volume %d, pause_unfocused %d, filter %s, supersample %d, "
+           "post %s, widescreen %s, scaling %s, fast_forward_speed %d, motion_smoothing %s, controller_ui %s, button_glyphs %s, upscale %s, "
+           "rates exp %d%% gil %d%% jp %d%%, encounter %d%%, battle_speed %d%%, invincible %s\n", path,
+           g_settings.language, k_mode_tags[g_settings.window_mode], g_settings.width, g_settings.height, g_settings.vsync,
+           g_settings.volume, g_settings.pause_unfocused, k_filter_tags[g_settings.filter], g_settings.supersample,
+           k_post_tags[g_settings.post], k_ws_tags[g_settings.widescreen], k_scaling_tags[g_settings.scaling], g_settings.ff_speed,
+           k_onoff_tags[g_settings.motion_smoothing], k_cui_tags[g_settings.controller_ui], k_glyph_tags[g_settings.button_glyphs], k_upscale_tags[g_settings.upscale],
+           g_settings.exp_rate, g_settings.gil_rate, g_settings.jp_rate, g_settings.encounter_rate, g_settings.battle_speed,
+           k_onoff_tags[g_settings.invincible]);  /* Fable 2.5 */
+    rt_log("settings: difficulty %s, always_run %s, field_zoom %s, low_latency %s\n", k_difficulty_tags[g_settings.difficulty],
+           k_onoff_tags[g_settings.always_run], k_fzoom_tags[g_settings.field_zoom], k_onoff_tags[g_settings.low_latency]);  /* owner 12-12 */
+}
+
+void settings_set_path(const char *path) { snprintf(g_path, sizeof g_path, "%s", path); }  /* the data folder moved (12-11) */
+
+int settings_save(void) {
+    if (!g_path[0]) return -1;
+    char dir[1200];
+    snprintf(dir, sizeof dir, "%s", g_path);
+    char *slash = strrchr(dir, '/');
+    if (slash) {
+        *slash = 0;
+#ifdef _WIN32
+        _mkdir(dir);
+#else
+        mkdir(dir, 0755);
+#endif
+    }
+    char tmp[1300];
+    snprintf(tmp, sizeof tmp, "%s.tmp", g_path);
+    FILE *f = fopen(tmp, "w");
+    if (!f) { rt_log("settings: cannot write %s\n", tmp); return -1; }
+    const settings_t *s = &g_settings;
+    int li = settings_lang_index(s->language);
+    char rt_exp[8], rt_gil[8], rt_jp[8];
+    settings_rate_text(s->exp_rate, rt_exp, 8); settings_rate_text(s->gil_rate, rt_gil, 8); settings_rate_text(s->jp_rate, rt_jp, 8);
+    char rt_enc[8];
+    settings_rate_text(s->encounter_rate, rt_enc, 8);
+    char rt_bs[8];
+    settings_rate_text(s->battle_speed, rt_bs, 8);
+    fprintf(f, "# Final Fantasy Dimensions (recomp) settings. F1 or the gamepad's Back button opens them in the game.\n"
+               "settings_version=%d\n"
+               "# language: auto (the system's), ja, en, fr, zh-Hans, zh-Hant, ko. Read at start-up only.\n"
+               "language=%s\n"
+               "# window_mode: windowed, borderless (fullscreen window), exclusive (fullscreen display mode)\n"
+               "window_mode=%s\n"
+               "window_width=%d\n"
+               "window_height=%d\n"
+               "vsync=%d\n"
+               "# master volume 0..100 (music and sound effect levels are in the game's own Config menu)\n"
+               "volume=%d\n"
+               "pause_unfocused=%d\n"
+               "# filter: original (the game's own smoothing), sharp (sharp-bilinear: crisp pixels, even sizes), nearest\n"
+               "filter=%s\n"
+               "# supersample: 1 (off) or 2 (draw at twice the size and average down: smoother edges)\n"
+               "supersample=%d\n"
+               "# post: off, crt (CRT-lite scanlines), sharp (the game at its own 640x384, scaled up sharp-bilinear)\n"
+               "post=%s\n"
+               "# widescreen (field, world map, menus, battles): fit (the window's shape, default), 16:9, 21:9, off (the original 5:3 picture, black bars)\n"
+               "widescreen=%s\n"
+               "# scaling: fit (any scale, default), pixel (whole-number scale; the game shows more around the edges; needs a window of at least 1280x768, else fit)\n"
+               "scaling=%s\n"
+               "# fast-forward while Tab or the right trigger is held: 2, 3 or 4 times the speed\n"
+               "fast_forward_speed=%d\n"
+               "# motion_smoothing: on (default: smooth 60 fps walking and scrolling on the field; the game itself steps at 30), off\n"
+               "motion_smoothing=%s\n"
+               "# controller_ui: off, auto (controller look after a pad or key press, touch look after a touch or click), on\n"
+               "controller_ui=%s\n"
+               "# button_glyphs: auto (the last used device), xbox, playstation, nintendo, keyboard\n"
+               "button_glyphs=%s\n"
+               "# upscale: off, scale2x, scale3x, xbr4x (pixel-art smoothing of the sprites, icons, map tiles and the title art; not text, panels or painted backgrounds)\n"
+               "upscale=%s\n"
+               "# battle rewards (EXP, Gil, JP per battle): 0.5x, 1x (default, the original), 1.5x, 2x, 2.5x, 3x, 3.5x, 4x\n"
+               "exp_rate=%s\n"
+               "gil_rate=%s\n"
+               "jp_rate=%s\n"
+               "# encounter_rate (random battles; scripted battles and bosses stay): 1x (default, the original), 0.5x, 0.25x, off\n"
+               "encounter_rate=%s\n"
+               "# battle_speed (battles only): 1x (default), 1.5x, 2x, 3x, 4x\n"
+               "battle_speed=%s\n"
+               "# invincible: off (default), on (party members take no HP damage; not in battles that are meant to be lost)\n"
+               "invincible=%s\n",
+            SETTINGS_VERSION, li < 0 ? "auto" : k_lang_tags[li], k_mode_tags[s->window_mode], s->width, s->height, s->vsync, s->volume,
+            s->pause_unfocused, k_filter_tags[s->filter], s->supersample, k_post_tags[s->post], k_ws_tags[s->widescreen],
+            k_scaling_tags[s->scaling], s->ff_speed, k_onoff_tags[s->motion_smoothing], k_cui_tags[s->controller_ui], k_glyph_tags[s->button_glyphs], k_upscale_tags[s->upscale],
+            rt_exp, rt_gil, rt_jp, rt_enc, rt_bs, k_onoff_tags[s->invincible]);
+    fprintf(f, "# difficulty: easy (enemy HP x0.75, damage to the party x0.5), normal (default, the original), hard (x1.5 / x1.5);\n"
+               "# not in battles that are meant to be lost\n"
+               "difficulty=%s\n"
+               "# always_run: off (default: hold the left trigger or Shift to run on the field and the world map), on (always run)\n"
+               "always_run=%s\n"
+               "# field_zoom: off (default), 1.25, 1.5 (towns, dungeons and the world map show more around the player; menus, battles and the\n"
+               "# on-screen buttons keep their size)\n"
+               "field_zoom=%s\n"
+               "# low_latency: on, off (with vsync, each picture is shown sooner where the display offers it; default on, Android off)\n"
+               "low_latency=%s\n", k_difficulty_tags[s->difficulty], k_onoff_tags[s->always_run], k_fzoom_tags[s->field_zoom],
+            k_onoff_tags[s->low_latency]);
+    remap_write(f);
+    if (fflush(f) != 0) { fclose(f); remove(tmp); return -1; }
+#ifdef _WIN32
+    _commit(_fileno(f));
+#else
+    fsync(fileno(f));
+#endif
+    if (fclose(f) != 0) { remove(tmp); return -1; }
+    /* Fable 1.6: replace in one step (no remove() first: a crash between the two left no settings.ini) */
+#ifdef _WIN32
+    if (win32_replace(tmp, g_path) != 0) { rt_log("settings: cannot replace %s\n", g_path); remove(tmp); return -1; }
+#else
+    if (rename(tmp, g_path) != 0) { rt_log("settings: cannot rename %s\n", tmp); remove(tmp); return -1; }
+#endif
+    return 0;
+}
+
+
+void settings_apply_enhancements(void) {
+    const settings_t *s = &g_settings;
+    gl1_set_image_options(s->filter, s->supersample, s->post);
+    gl1_set_upscale(s->upscale);
+    static const float aspect[WS_COUNT] = {0, 16.0f / 9, 21.0f / 9, -1};  /* -1 = the window's */
+    gl1_set_field_zoom(k_fzoom_factor[s->field_zoom]);
+    gl1_set_low_latency(s->low_latency);  /* before the aspect too: the zoom needs the hooks with widescreen off */
+    gl1_set_pixel(s->scaling == SC_PIXEL);  /* before the aspect: rt_widescreen_set turns the hooks on for pixel too */
+    rt_widescreen_set(aspect[s->widescreen]);
+    rt_ff_set_speed(s->ff_speed);
+    interp_core_set(s->motion_smoothing);
+    rewards_set(s->exp_rate, s->gil_rate, s->jp_rate);
+    encounter_set(s->encounter_rate);
+    invincible_set(s->invincible);
+    difficulty_set(s->difficulty);
+    run_always_set(s->always_run);
+    keys_set_deadzone(remap_deadzone_pct / 100.0f);
+    rt_battle_speed_set(s->battle_speed);
+    ctrlui_configure(s->controller_ui, s->button_glyphs);
+}

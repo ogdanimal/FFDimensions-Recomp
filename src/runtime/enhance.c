@@ -1,0 +1,1064 @@
+/* Enhancements that need the game's state (gen 13; docs/NOTES.md "Fast-forward", "Widescreen").
+ *
+ * Fast-forward: the game paces its 30 Hz logic on clock_gettime (docs/decomp/TIMING.md), so imp_clock_gettime adds an
+ * offset that grows (k - 1) times as fast as real time while fast-forward is held. Untouched until the first use, so a
+ * run that never fast-forwards reads the clocks exactly as before. Play time (saved) is scaled back to real time.
+ *
+ * Widescreen: a host-wide logical width W (640 = the original) from the setting and the window. A screen opts in per
+ * frame (today: the field, FieldClass::SceneDraw); in such a frame
+ *   - its own pass is drawn through a viewport widened to W (gl1_set_wide), with the pass told W
+ *     (the field: FieldClass+0xc, its view width, which the original code already derives everything from);
+ *   - full-screen FillRect(0, 0, 640, 384) fades / flashes / wipes are widened the same way;
+ *   - the pillar art MainScene::Paint draws beside the 640x384 box is dropped (always, widescreen off too: SetFixViewPort hook);
+ *   - touches the pass converts to its own coordinates learn W (the field's character taps, SetTriggerKeyPush).
+ * Everything else (menus, windows, battle, touch rects, the slide pad) stays in the centred 640x384 box.
+ * The generator emits `if (g_enh_on && rt_enhance(c, off)) return;` at the entry of the ENHANCE_HOOKS functions;
+ * g_enh_on is 0 while widescreen is off, so the game then runs exactly as before, except that the border art is not drawn. */
+#include "win32.h"  /* clock_gettime on Windows; before runtime.h */
+#include "runtime.h"
+#include "font.h"
+#include "ff.h"
+#include "../gfx/gl1.h"
+#include "wsaxis.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+int g_enh_on;
+static int g_enh_log;  /* FFD_ENH_LOG=1: log what the widescreen hooks see (tests) */
+
+static uint64_t rd64(uint64_t a) { uint64_t v; memcpy(&v, (void *)(uintptr_t)a, 8); return v; }
+static int32_t rd32(uint64_t a) { int32_t v; memcpy(&v, (void *)(uintptr_t)a, 4); return v; }
+static int rd8(uint64_t a) { return *(const uint8_t *)(uintptr_t)a; }
+static float rdf(uint64_t a) { float v; memcpy(&v, (void *)(uintptr_t)a, 4); return v; }
+static void wr64(uint64_t a, uint64_t v) { memcpy((void *)(uintptr_t)a, &v, 8); }
+static void wr32(uint64_t a, int32_t v) { memcpy((void *)(uintptr_t)a, &v, 4); }
+static void wrf(uint64_t a, float v) { memcpy((void *)(uintptr_t)a, &v, 4); }
+
+static uint64_t game_class(void) {
+    uint64_t app = rd64(IMG(0x465268));  /* g_myApplet */
+    return app ? rd64(app) : 0;
+}
+
+/* ------------------------------------------------------------------ fast-forward (logic: ff.c; this is the 1.2.0 engine side) */
+extern uint64_t rt_fixed_clock_ns(void);
+
+int64_t ff_eng_ref_ns(void) {
+    if (g_fixed_clock) return (int64_t)rt_fixed_clock_ns();
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec;
+}
+int ff_eng_playtime(int64_t *ms) {  /* GameClass+0x1a130 (int32 ms, saved) */
+    uint64_t gc = game_class();
+    if (!gc) return 0;
+    *ms = rd32(gc + 0x1a130);
+    return 1;
+}
+void ff_eng_set_playtime(int64_t ms) {
+    uint64_t gc = game_class();
+    if (gc) wr32(gc + 0x1a130, (int32_t)ms);
+}
+
+/* ------------------------------------------------------------------ widescreen */
+static float g_ws_aspect;  /* 0 off, -1 = the window's shape, else width / height */
+static int g_ws_frame;     /* this frame's logical width when a screen opted in, else 0 */
+static float g_wide_now;   /* the factor last given to gl1_set_wide */
+static int g_ws_frame_h;   /* order B: this frame's field view height when narrower than 5:3, else 0 */
+static float g_wide_now_y; /* the factor last given to gl1_set_wide_y */
+#define FIELD_PRIM_CAP 0x3330  /* tile batch capacity in vertices while wide (the game's 0xccc = 546 tiles; 4x) */
+
+void rt_widescreen_set(float aspect) {
+    g_ws_aspect = aspect;
+    g_enh_on = aspect != 0 || gl1_pixel_on() || gl1_field_zoom() > 1.0f;  /* pixel scaling and the field zoom need the hooks with widescreen off too */
+    g_enh_log = getenv("FFD_ENH_LOG") != NULL;
+    rt_log("widescreen: %s\n", aspect == 0 ? "off" : aspect < 0 ? "fit window" : "on");
+}
+
+static float g_ws_fx;  /* this frame's exact logical width (384 x aspect, not rounded), 0 = 4:3 */
+static float g_ws_fy;  /* order B: this frame's exact logical height (640 / aspect) when the window is narrower than 5:3, else 0 */
+
+/* W for a surface of dw x dh pixels (the game's own 640x384 letterbox is the narrowest) */
+static int ws_width(int dw, int dh) {
+    ws_axes_t r = ws_axes(g_ws_aspect, dw, dh);
+    return r.w ? r.w : 640;
+}
+
+/* gen 14 B30: the flags 0 cells (main-menu command grid 0x33..0x3c, Job tabs 0x45 / 0x46, Item Use 0x93) are drawn by DrawMainMenu /
+ * DrawJob / DrawItem from their layout.dat records (label, frame, cursor) and hit through AddWidget, which reads the same record x. The
+ * one place is that x: a BE s16 at *(GameClass+0x4de60) + 14 * id + 5. It is patched from a pristine copy every time dx changes (never
+ * accumulated) and restored when the wide frame ends; nothing is written while widescreen never ran. */
+static int ws_dx(void);
+#define LAYOUT_TAB 0x4de60
+/* side: +1 / -1 = the record moves for the whole frame; scoped = only while DrawMainMenu / InitMenuItemCtrl run (ids 0x24..0x31 are also
+ * DrawSaveSlotInfo's 0x2a, so they are patched on entry to those two and restored on exit). 0x43 is DrawJob only (global). */
+#include "cmdlay.h"
+#include "testhooks.h"  /* test_getenv: compiled out of release builds (Fable 6.3) */
+/* Items anchored by the AddItem hook (field menu buttons, slide pad, world-map panel, battle pane) are positioned once, when they are
+ * built; a window resize / Picture size change while they live changes dx / dy, so they move by the CHANGE since they were placed (adx /
+ * ady: the offset this hook gave them). The game itself moves some after AddItem (the battle command window grows open, the drawer slides,
+ * the name pill takes its text width), so an entry is matched by scene, vtable and id (the slide pad also by the width it was given), not
+ * by its last x / y / w (Fable 2.4, as 1.1.3 enhance113.c). The command window in the controller look is docked into the band
+ * (ctrlui_hooks.c 0x394034: geometry from the canvas): those entries (cmd) are not moved but rebuilt (ctrlui_battle_relayout). */
+typedef struct { uint64_t it, vt; int id, kind, ydy, scene, cmd; float bx, by, bw, bh, lx, lw, ly; int adx, ady; } anchored_t;  /* scene: GameClass+0x175f8 when built (Fable 3.4) */  /* ydy: a battle UI item, y follows dy (order B) */
+#define ANCH_N 256
+static anchored_t g_anch[ANCH_N];
+static int g_anch_n, g_anch_next;
+
+static uint64_t game_class(void);
+static int g_bcmd_add;  /* SetBtlPlayerCommand builds the command window (case 0x393e9c) */
+/* the scene an anchored item / the enemy shift belongs to: GameClass+0x175f8 (0 boot, 1 title, 3 field, 4 battle, 6 error: the scene
+ * switch in GameClass's main loop). BattleSceneInit (which runs InitBtl: the pane, the drawer, the enemy rows) runs while +0x175f8 still
+ * holds the OLD scene (the requested one is +0x17600), so inside it the scene is the battle (4); before, every item it built was tagged
+ * with the field (3) and dropped by the Fable 3.4 check at the first in-battle resync (the touch-look drawer stayed at its old x) */
+static int g_bsinit;
+static int anch_scene(void) { if (g_bsinit) return 4; uint64_t gc = game_class(); return gc ? rd32(gc + 0x175f8) : -1; }
+static void anchor_forget(uint64_t it) { for (int i = 0; i < g_anch_n; i++) if (g_anch[i].it == it) g_anch[i].it = 0; }  /* Fable R.3 */
+static void anchor_item(uint64_t it, int kind, int ydy, float bx, float by, float bw, float bh, float lx, float lw) {
+    int k = -1;
+    for (int i = 0; i < g_anch_n; i++) if (g_anch[i].it == it) k = i;
+    if (k < 0) { k = g_anch_n < ANCH_N ? g_anch_n++ : g_anch_next++ % ANCH_N; }
+    float ly = rdf(it + 0x2c);
+    int adx = kind == 0 ? (int)lroundf(lx - bx) : kind == 2 ? (int)lroundf(bx - lx) : 0, ady = ydy ? (int)lroundf((ly - by) / (float)ydy) : 0;
+    g_anch[k] = (anchored_t){it, (uint64_t)rd64(it), rd32(it + 8), kind, ydy, anch_scene(), g_bcmd_add, bx, by, bw, bh, lx, lw, ly, adx, ady};
+}
+
+static int ws_dx(void);
+static void anchor_resync(int dx, int dy) {
+    int scene = anch_scene(), fdx = ws_dx();
+    for (int i = 0; i < g_anch_n; i++) {
+        anchored_t *a = &g_anch[i];
+        if (a->it == 0) continue;
+        if (a->scene != scene) { if (g_enh_log) rt_log("enh: resync drop id %d: scene %d, now %d\n", a->id, a->scene, scene); a->it = 0; continue; }  /* Fable 3.4: its scene (battle, field, menu) ended: the item may be freed, never read it */
+        if (rd64(a->it) != a->vt || rd32(a->it + 8) != a->id || (a->kind == 1 && rdf(a->it + 0x30) != a->lw)) { a->it = 0; continue; }
+        if (a->cmd && ctrlui_active()) { a->adx = dx; a->ady = dy; continue; }  /* docked: rebuilt, not moved */
+        float x = rdf(a->it + 0x28), y = rdf(a->it + 0x2c);
+        if (a->kind == 1) { x = (float)-fdx; a->lw = 640.0f + 2 * fdx; wrf(a->it + 0x30, a->lw); }  /* the slide pad: the whole screen */
+        else if (a->kind == 2) x -= (float)(dx - a->adx);
+        else if (a->kind == 0) x += (float)(dx - a->adx);
+        y += (float)(a->ydy * (dy - a->ady));  /* ydy 1: bottom (battle UI, +dy), -1: top edge (field HUD, -dy), 0: stays; kind 3: y only */
+        wrf(a->it + 0x28, x);
+        wrf(a->it + 0x2c, y);
+        a->adx = dx; a->ady = dy;
+    }
+}
+
+/* MenuClass widget table x (AddWidget): same idea, keyed by the entry's address (inside the MenuClass object, so never freed) */
+typedef struct { uint64_t addr; int32_t base, side, last, axis; } wtab_t;  /* axis 0 = x (dx), 1 = y (dy) */
+static wtab_t g_wtab[64];
+static int g_wtab_n;
+
+static void widget_note(uint64_t addr, int32_t base, int side, int32_t last, int axis) {
+    int k = -1;
+    for (int i = 0; i < g_wtab_n; i++) if (g_wtab[i].addr == addr) k = i;
+    if (k < 0) k = g_wtab_n < 64 ? g_wtab_n++ : 0;
+    g_wtab[k] = (wtab_t){addr, base, side, last, axis};
+}
+
+static void widget_resync(int dx, int dy) {
+    for (int i = 0; i < g_wtab_n; i++) {
+        wtab_t *t = &g_wtab[i];
+        if (!t->addr || rd32(t->addr) != t->last) { t->addr = 0; continue; }  /* the game rewrote the entry (page change) */
+        t->last = t->base + t->side * (t->axis ? dy : dx);
+        memcpy((void *)(uintptr_t)t->addr, &t->last, 4);
+    }
+}
+
+static int ws_dy(void);
+static int ws_ui_dx(void);
+static void en_resync(void);
+static int g_drawer_clip;  /* the battle drawer's draw is clipped to the 16:9 box (0x385418 .. 0x385424) */
+static void layout_sync(int dx) {
+    static int last_dy;
+    int dy = ws_dy();
+    cmdlay_save(rt_save_compact());  /* step 6c: latched with the save scene's row widgets (ctrlui_hooks.c) */
+    cmdlay_cfgbody();
+    cmdlay_name();
+    /* a resize / Picture size change (ui dx, dy or the full margin): items, widget table, enemy rows; the docked battle lists are rebuilt
+     * (Fable 2.4: before, only an exact-match item resync ran, on a ui dx or a dy-only change) */
+    static int last_dx = -1, last_fdx;
+    int fdx = ws_dx();
+    if (last_dx >= 0 && (dx != last_dx || dy != last_dy || fdx != last_fdx)) {
+        anchor_resync(dx, dy); widget_resync(dx, dy); en_resync(); ctrlui_battle_relayout();
+    }
+    last_dx = dx; last_dy = dy; last_fdx = fdx;
+    cmdlay_sync(dx, ctrlui_active());
+}
+static void member_scope(int on) { cmdlay_member_scope(on); }
+static void layout_scope(int on) { cmdlay_scope(on, ws_ui_dx()); }
+
+/* Every frame is a wide frame (menus, title, dialogs, battle: B26's canvas, applied in gl1 instead of by overriding
+ * MainScene::SetViewPort / Set2DModeMatrix: same picture, the game's stored viewport and touch numbers stay the old
+ * 4:3 box). Virtual x 0..640 is where it was; the clip rectangle of the game's draws reaches the side margins
+ * (gl1_set_canvas), the full-screen fills reach them (FillRect hook), the pillar art is dropped (SetFixViewPort). */
+void rt_enhance_frame_begin(void) {
+    g_ws_frame = 0; g_wide_now = 0; g_ws_fx = 0; g_ws_fy = 0; g_ws_frame_h = 0; g_wide_now_y = 0;
+    if (!g_enh_on) { layout_sync(0); return; }
+    int dw, dh;
+    gl1_window_size(&dw, &dh);
+    ws_axes_t r = ws_axes(g_ws_aspect, dw, dh);
+    if (r.fy > 0) {  /* order B: narrower than 5:3, the clip rectangle reaches the top / bottom margins */
+        g_ws_fy = r.fy;
+        gl1_set_canvas_y(g_ws_fy / 384.0f);
+    }
+    if (r.w <= 640) { layout_sync(0); return; }
+    g_ws_frame = r.w;
+    g_ws_fx = r.fx;
+    gl1_set_canvas(g_ws_fx / 640.0f);
+    layout_sync(ws_ui_dx());
+}
+
+int rt_ws_width(void) { return g_ws_frame ? g_ws_frame : 640; }
+int rt_ws_dx(void) { return ws_ui_dx(); }  /* the UI margin each side of the 640 box (0 = 4:3; capped at 16:9), for the controller-UI hooks */
+static int ws_dy(void) { return ws_margin(g_ws_fy, 384.0f); }
+int rt_ws_dy(void) { return ws_dy(); }
+/* owner 12-11 (16:9 cap): UI anchoring (panes, command lists, pills, HUD, world-map panes) uses at most the margin of a centred 16:9 box of the
+ * current canvas height; pictures, backgrounds and fills keep ws_dx() and fill the screen. Equal to ws_dx() at 16:9 and narrower. */
+static int ws_ui_dx(void) {
+    int dx = ws_dx(), cap = ws_margin((384.0f + 2.0f * (float)ws_dy()) * 16.0f / 9.0f, 640.0f);
+    return dx < cap ? dx : cap;
+}
+int rt_ws_ui_dx(void) { return ws_ui_dx(); }
+int rt_ws_capped(void) { return ws_dx() > ws_ui_dx(); }  /* order B: the margin above and below the 384 box (0 = 5:3 and wider, or off) */
+
+static void set_wide(float f) {
+    g_wide_now = f;
+    gl1_set_wide(f);
+}
+static void set_wide_y(float f) {
+    g_wide_now_y = f;
+    gl1_set_wide_y(f);
+}
+
+/* a nested guest call from inside a hook: the hooked function's arguments must survive it */
+static void call_saved(ctx_t *c, uint64_t fn, int n, const uint64_t *args) {
+    uint64_t x[32], sp = c->sp;
+    vreg_t v[32];
+    memcpy(x, c->x, sizeof x);
+    memcpy(v, c->v, sizeof v);
+    guest_call(c, fn, n, args);
+    memcpy(c->x, x, sizeof x);
+    memcpy(c->v, v, sizeof v);
+    c->sp = sp;
+}
+
+/* run the hooked function's own body (the entry hook sees `inside` and lets it through) */
+static void call_body(ctx_t *c, uint64_t off, int *inside) {
+    *inside = 1;
+    uint64_t lr = c->x[30];
+    call_indirect(c, IMG(off));
+    c->x[30] = lr;
+    *inside = 0;
+}
+
+
+/* the margin on each side of the 640 box in this frame (0 = not wide); the same rounding as the FillRect hook */
+static int ws_dx(void) { return g_ws_frame && g_ws_fx > 640.0f ? (int)ceilf((g_ws_fx - 640.0f) * 0.5f) : 0; }
+
+/* gen 14 step 3 (battle): set while BattleSceneDraw runs / while the pane widgets are being built */
+static int g_ui_dy_add;  /* order B: inside StartBattleMenuSkill / StartBattleMenuEquipChange (their lists move down by dy, x stays) */
+static int g_ui_pushed;  /* order B: BattleDraw's window block runs through a translate by dy (the dy pushed; 0 = none) */
+static int g_in_battle, g_pane_add, g_tgt_add;  /* g_tgt_add: inside InitTargetCursor (touch mode only): right items +dx, left items -dx */
+int g_band_nobleed;  /* controller-UI battle band (ctrlui_hooks.c): the DrawWindow being drawn is a band slot, no bleed to the edges */
+/* gen 14 step 4: groups anchored to the right edge by AddItem (world-map right panel, field menu buttons) */
+static int g_grp_add, g_field_add, g_in_money;  /* g_in_money: DrawMoneyWindow runs (its window is moved by hand: no edge bleed) */
+static int g_raw_fill;  /* a FillRect of our own: no edge rule */
+
+/* FillRect(gfx, x, y, w, h, c0..c3) (0x372d44) in one flat colour (ToRGBA order, i.e. 0xRRGGBBAA), registers saved around it */
+static void fill4(ctx_t *c, uint64_t gfx, int x, int y, int w, int h, uint32_t c0, uint32_t c1, uint32_t c2, uint32_t c3);
+static void fill_flat(ctx_t *c, uint64_t gfx, int x, int y, int w, int h, uint32_t col) { fill4(c, gfx, x, y, w, h, col, col, col, col); }
+/* FillRect(gfx, x, y, w, h, c0, c1, c2, c3): corner colours (0xRRGGBBAA as ToRGBA) */
+static void fill4(ctx_t *c, uint64_t gfx, int x, int y, int w, int h, uint32_t c0, uint32_t c1, uint32_t c2, uint32_t c3) {
+    uint64_t sx[32], sp = c->sp;
+    vreg_t v[32];
+    memcpy(sx, c->x, sizeof sx);
+    memcpy(v, c->v, sizeof v);
+    c->sp = sp - 32;
+    wr64(c->sp, c3);  /* the 9th argument (colour 3) */
+    uint64_t a[8] = {gfx, (uint32_t)x, (uint32_t)y, (uint32_t)w, (uint32_t)h, c0, c1, c2};
+    g_raw_fill = 1;
+    guest_call(c, IMG(0x372d44), 8, a);
+    g_raw_fill = 0;
+    memcpy(c->x, sx, sizeof sx);
+    memcpy(c->v, v, sizeof v);
+    c->sp = sp;
+}
+
+/* DrawImageEx(gfx, tex, x, y, w, h, u, v, uw, vh, flag, colour, mode) with the registers saved around it */
+static void draw_image_ex(ctx_t *c, uint64_t gfx, uint64_t tex, const float f[8], int flag, uint32_t col, int mode) {
+    uint64_t x[32], sp = c->sp;
+    vreg_t v[32];
+    memcpy(x, c->x, sizeof x);
+    memcpy(v, c->v, sizeof v);
+    c->x[0] = gfx; c->x[1] = tex; c->x[2] = (uint32_t)flag; c->x[3] = col; c->x[4] = (uint32_t)mode;
+    for (int i = 0; i < 8; i++) { c->v[i].d[0] = 0; c->v[i].d[1] = 0; c->v[i].f[0] = f[i]; }
+    call_indirect(c, IMG(0x373aa4));
+    memcpy(c->x, x, sizeof x);
+    memcpy(c->v, v, sizeof v);
+    c->sp = sp;
+}
+
+/* MtxGraphics3D::PushMatrix 0x37162c / Translate 0x371740 (gfx, x, y, z) / PopMatrix 0x371688 with the registers saved around them */
+static void gfx_matrix_gy(ctx_t *c, uint64_t gfx, int op, float tx, float ty) {
+    uint64_t x[32], sp = c->sp;
+    vreg_t v[32];
+    memcpy(x, c->x, sizeof x);
+    memcpy(v, c->v, sizeof v);
+    c->x[0] = gfx;
+    for (int i = 0; i < 3; i++) { c->v[i].d[0] = 0; c->v[i].d[1] = 0; }
+    c->v[0].f[0] = tx;
+    c->v[1].f[0] = ty;
+    call_indirect(c, IMG(op == 0 ? 0x37162c : op == 1 ? 0x371740 : 0x371688));
+    memcpy(c->x, x, sizeof x);
+    memcpy(c->v, v, sizeof v);
+    c->sp = sp;
+}
+static void gfx_matrix_g(ctx_t *c, uint64_t gfx, int op, float tx) { gfx_matrix_gy(c, gfx, op, tx, 0); }
+static void gfx_matrix(ctx_t *c, int op, float tx) { gfx_matrix_g(c, c->x[19], op, tx); }
+void rt_gfx_matrix(ctx_t *c, uint64_t gfx, int op, float tx) { gfx_matrix_g(c, gfx, op, tx); }  /* controller-UI battle band (ctrlui_hooks.c) */
+void rt_gfx_translate(ctx_t *c, uint64_t gfx, float tx, float ty) { gfx_matrix_gy(c, gfx, 1, tx, ty); }
+
+/* MtxGraphics3D::Scale 0x3717c4 (gfx, sx, sy, sz, w) with the registers saved around it */
+#define EN_EXTRA 40  /* owner 12-08: 16:9 moved too little with s = dx; k = dx + 40, still clamped by the formation's left edge */
+/* Widescreen battle: the enemies move left by s (B37). s for a full margin dx0 from the formation rows (this+0x6cec / 0x6cf0): the leftmost
+ * row (a visible one first) to dx0 - 8 from the left edge, at most dx0 + EN_EXTRA, never right; a back attack (+0x7de8 bit 2) keeps them */
+static int en_s;
+static int en_shift_for(uint64_t b, int dx0) {
+    int s = 0;
+    if (dx0 > 0 && !(rd32(b + 0x7de8) & 4)) {
+        int n = rd32(b + 0x6cec), lf = 1 << 30, lv = 1 << 30;
+        for (int i = 0; i < n && i < 8; i++) {
+            uint64_t r = b + 0x6cf0 + (uint64_t)i * 16;
+            int id = rd32(r), x = rd32(r + 4), fl = rd32(r + 12);
+            if (!id) continue;
+            if (id == 48 || id == 94 || (id >= 294 && id <= 298) || id == 401 || id == 426 || id == 434 || id == 464 || id == 558 || id == 559 || id == 579 || id == 627) x -= 8;
+            if (x < lf) lf = x;
+            if (!(fl & 1) && x < lv) lv = x;
+        }
+        int L = lv < (1 << 30) ? lv : lf;
+        if (L < (1 << 30)) { s = L + dx0 - 8; if (s > dx0 + EN_EXTRA) s = dx0 + EN_EXTRA; if (s < 0) s = 0; }
+    }
+    return s;
+}
+/* Fable 2.4: the battle whose enemy slots got the shift (slots BattleClass +0x1a8 + i * 0x840, enemy flag +0x14, base x +0x63c), the shift
+ * applied and each slot's x as written; a resize moves the live enemy slots by the difference (a slot whose x is no longer the one written
+ * is left alone: battle over or reused), and the action scripts take the new shift (en_s) */
+static uint64_t g_en_b;
+#define EN_SLOTS 13  /* BattleClass::InitBtlAct: 13 BTLACT slots (5 party + 8 enemies); the formation rows follow at +0x6cec (Fable R.4) */
+static int g_en_applied, g_en_x[EN_SLOTS], g_en_scene;
+static void en_resync(void) {
+    if (!g_en_b) return;
+    if (anch_scene() != g_en_scene) { g_en_b = 0; return; }  /* Fable R.3: only in the battle that shifted them (slots stay set after it) */
+    int s = en_shift_for(g_en_b, ws_dx()), d = s - g_en_applied, n = 0;
+    if (!d) return;
+    for (int i = 0; i < EN_SLOTS; i++) {
+        uint64_t b = g_en_b + 0x1a8 + (uint64_t)i * 0x840;
+        if (rd32(b + 0x14) != 1 || rd32(b + 0x63c) != g_en_x[i]) continue;
+        g_en_x[i] -= d;
+        wr32(b + 0x63c, g_en_x[i]);
+        /* the drawn position: the slot's work object (+0x648) keeps (x, y) float pairs at +0x1c, +0x28 and +0xb8 (found by probe: all equal
+         * to the base x / y while the enemy is idle; 1.1.3's twin is +0x5f8 with +0x10 / +0x1c / +0x98); they move by the same amount */
+        uint64_t w = rd64(b + 0x648);
+        if (w) { static const uint32_t xo[3] = {0x1c, 0x28, 0xb8}; for (int k = 0; k < 3; k++) wrf(w + xo[k], rdf(w + xo[k]) - (float)d); }
+        n++;
+    }
+    if (!n) { g_en_b = 0; return; }
+    g_en_applied = en_s = s;
+    if (g_enh_log) rt_log("enh: enemy resync s %d (%+d), %d slots\n", s, -d, n);
+}
+
+static void gfx_scale(ctx_t *c, uint64_t gfx, float sx, float sy) {
+    uint64_t x[32], sp = c->sp;
+    vreg_t v[32];
+    memcpy(x, c->x, sizeof x);
+    memcpy(v, c->v, sizeof v);
+    c->x[0] = gfx;
+    for (int i = 0; i < 4; i++) { c->v[i].d[0] = 0; c->v[i].d[1] = 0; }
+    c->v[0].f[0] = sx; c->v[1].f[0] = sy; c->v[2].f[0] = 1.0f; c->v[3].f[0] = 1.0f;
+    call_indirect(c, IMG(0x3717c4));
+    memcpy(c->x, x, sizeof x);
+    memcpy(c->v, v, sizeof v);
+    c->sp = sp;
+}
+
+/* the string's width with the game's own MtxGraphics3D width function (0 when unknown) */
+int rt_str_width(ctx_t *c, uint64_t str) {
+    uint64_t gc = game_class();
+    uint64_t gfx = gc ? rd64(gc + 0x172f8) : 0;
+    if (!gfx || !str) return 0;
+    uint64_t a[2] = {gfx, str}, sx[32], sp = c->sp;
+    vreg_t v[32];
+    memcpy(sx, c->x, sizeof sx); memcpy(v, c->v, sizeof v);
+    int w = (int)(int32_t)guest_call(c, IMG(0x3749c8), 2, a);
+    memcpy(c->x, sx, sizeof sx); memcpy(c->v, v, sizeof v); c->sp = sp;
+    return w > 0 && w < 400 ? w : 0;
+}
+
+/* instruction-level hooks (generator ENHANCE_PRE): registers may be edited before the instruction runs */
+void rt_enhance_pre(ctx_t *c, uint64_t addr) {
+    if (addr == 0x419368) {  /* JobsMenuSlidePad::Update: the centre clamp literal 658 = item width 640 + 18 (the pad item may be wider) */
+        float w = rdf(c->x[19] + 0x30) + 18.0f;
+        if (w != 658.0f) { uint32_t b; memcpy(&b, &w, 4); c->x[8] = b; }
+        return;
+    }
+    /* FieldClass::SetTriggerKeyPush, card hit test (B28.3): cardX = trunc(trunc(W/2 + x) / W * 640) squeezes the card pitch to a 640 scale
+     * while the 28 px radius stays. The touch is in the 640 box's coordinates (x = 0 at the box's left edge), the view is centred on it, so
+     * the card is at trunc(W/2 + x) - (W - 640) / 2: s1 (= W, 0x3c2974) becomes 1 for the fdiv, and at the fmul (s1 = 640) the shift is
+     * subtracted and s1 is 1 again. */
+    static float card_dx;
+    if (addr == 0x3c2974) {
+        float w = c->v[1].f[0];
+        card_dx = w > 640.5f ? (w - 640.0f) * 0.5f : 0;
+        if (card_dx > 0) c->v[1].f[0] = 1.0f;
+        return;
+    }
+    if (addr == 0x3c297c) {
+        if (card_dx > 0) { c->v[0].f[0] -= card_dx; c->v[1].f[0] = 1.0f; }
+        if (g_enh_log) rt_log("enh: card x touch %g card %g\n", c->v[8].f[0], c->v[0].f[0] * c->v[1].f[0]);
+        return;
+    }
+    if (addr == 0x3e8334) {  /* DrawLayoutData builds the record x from two ldrb (unsigned): a record patched below 0 (Use at the left edge) needs the sign */
+        if ((c->x[15] & 0xffff) >= 0x8000) c->x[15] = (uint64_t)(uint32_t)(int32_t)(int16_t)c->x[15];
+        return;
+    }
+    if (addr == 0x39b4b8) {  /* d0 = {x, y} centre of the sprite box: x - s (x20 = BattleClass) */
+        int dx0 = ws_dx(), s = en_shift_for(c->x[20], dx0);
+        en_s = s;  /* nothing moves here: the shift is applied once after InitBtlStatus (0x383fe8), which decides the back attack (B38) */
+        if (g_enh_log) rt_log("enh: enemy base x %d s %d dx %d\n", (int)c->v[0].s[0], s, dx0);
+        return;
+    }
+    if (addr == 0x383fe8) {
+        /* InitBtl: right after bl InitBtlStatus (the back attack roll and the party passives that clear it are final): shift the enemy bases (x19 = BattleClass) */
+        if (en_s && !(rd32(c->x[19] + 0x7de8) & 4)) {
+            for (int i = 0; i < EN_SLOTS; i++) {  /* was 16: slots 13-15 ran into the formation rows (+0x6cec) */
+                uint64_t b = c->x[19] + 0x1a8 + (uint64_t)i * 0x840;
+                if (rd32(b + 0x14) == 1) wr32(b + 0x63c, rd32(b + 0x63c) - en_s);
+                g_en_x[i] = rd32(b + 0x63c);
+            }
+        } else {
+            en_s = 0;
+            for (int i = 0; i < EN_SLOTS; i++) g_en_x[i] = rd32(c->x[19] + 0x1a8 + (uint64_t)i * 0x840 + 0x63c);
+        }
+        g_en_b = c->x[19];
+        g_en_applied = en_s;
+        g_en_scene = anch_scene();
+        if (g_enh_log) rt_log("enh: after InitBtlStatus back %d s %d\n", (rd32(c->x[19] + 0x7de8) >> 2) & 1, en_s);
+        return;
+    }
+    if (addr == 0x38e518 || addr == 0x38c790) {  /* opcode 0x50 mode 3 (w23, BTLACT x22) / opcode 0x53 mode 2 (w22, BTLACT x24) of an enemy */
+        if (en_s && rd32((addr == 0x38e518 ? c->x[22] : c->x[24]) + 0x14) == 1) {
+            int r = addr == 0x38e518 ? 23 : 22;
+            if (g_enh_log) rt_log("enh: script move x %d -> %d\n", (int)c->x[r], (int)c->x[r] - en_s);
+            c->x[r] = (uint32_t)((int32_t)c->x[r] - en_s);
+        }
+        return;
+    }
+    if (addr == 0x397934) { if (en_s) c->x[0] = (uint32_t)(6 - en_s); return; }
+    int dx = ws_ui_dx();  /* UI anchoring below (16:9 cap); the two full-screen uses take ws_dx() */
+    if (addr == 0x4135a8) {  /* MenuWidget::Update: IsPointIn(touch, x s0, y s1, w s2, h s3) = (0, 0, 640, 384): a press may start anywhere
+                              * on the canvas, the side margins (order A) or the top / bottom margins (order B) */
+        int dy = ws_dy();
+        int fdx = ws_dx();  /* the whole screen, not the 16:9 UI box */
+        if (fdx) { c->v[0].f[0] = (float)-fdx; c->v[2].f[0] = 640.0f + 2 * fdx; }
+        if (dy) { c->v[1].f[0] = (float)-dy; c->v[3].f[0] = 384.0f + 2 * dy; }
+        return;
+    }
+    if (addr == 0x384018) {  /* InitBtl's inlined battle bg load: snprintf(buf, 64, "btlbg%d_%d"-style, id w3, variant w4) for GetTexture slot 0xc.
+                              * FFD_TEST_BTLBG=id:variant picks the picture (test shots only) */
+        const char *e = test_getenv("FFD_TEST_BTLBG");
+        int id, var;
+        if (e && sscanf(e, "%d:%d", &id, &var) == 2) { c->x[3] = (uint32_t)id; c->x[4] = (uint32_t)var; }
+        if (g_enh_log) rt_log("enh: battle bg id %d variant %d\n", (int)c->x[3], (int)c->x[4]);
+        return;
+    }
+    if (addr == 0x37fb84 || addr == 0x37fc94) {  /* MtxTouchPanel::GetHit[Start]TouchRectID, the hit exit (x10 = rect index, s0 / s1 = touch): test log only */
+        if (g_enh_log) {
+            uint64_t r = c->x[0] + c->x[10] * 24;
+            rt_log("enh: touch hit%s %g %g rect %g %g %g %g id %d\n", addr == 0x37fc94 ? " start" : "", c->v[0].f[0], c->v[1].f[0], rdf(r + 0x74), rdf(r + 0x78),
+                   rdf(r + 0x7c), rdf(r + 0x80), (int)rd32(r + 0x6c));
+        }
+        return;
+    }
+    if (addr == 0x3c29bc) {  /* FieldClass::SetTriggerKeyPush card hit test, y (reached only when the x test passed): the card's view y v
+                              * (0..H, H = +0x10 = s12) goes to touch space as trunc(v / H * 384 + s11) (s0 = v / H, s1 = 384, s11 = -26).
+                              * The taller field pass (order B) centres the view on the box, so touch y = v - (H - 384) / 2: s0 is
+                              * rewritten so the fmadd gives that (the y twin of card_dx above). */
+        float H = c->v[12].f[0];
+        if (H > 384.5f) c->v[0].f[0] = (c->v[0].f[0] * H - (H - 384.0f) * 0.5f) / 384.0f;
+        if (g_enh_log) {
+            int cy = (int)(c->v[0].f[0] * c->v[1].f[0] + c->v[11].f[0]), d = (int)(c->v[9].f[0] - (float)cy);
+            rt_log("enh: card y H %g touch %g card %d -> %s\n", H, c->v[9].f[0], cy, (d < 0 ? -d : d) <= 35 ? "HIT" : "miss");
+        }
+        return;
+    }
+    if (addr == 0x406624) {  /* MenuClass::AddWidget(id, flags) stores the layout.dat x (w22) into the widget table: draw, label and hit rect read it.
+                              * Only DrawWidget-drawn entries (flags & 3) move, and by the edge-only rule (B30): a record touching the left edge
+                              * (x <= 8) goes -dx, one touching the right edge (x + w >= 624) +dx, the rest stay. Yes/No (dialog buttons) and 0x192
+                              * (a pane) are excluded; ids whose layout record is patched (layout_ids) already moved with it. The entry is
+                              * remembered (also at dx 0) so a window resize while the page is open re-anchors it (widget_resync). */
+        int32_t fl = (int32_t)c->x[19], x = (int32_t)c->x[22], w = (int32_t)c->x[24], id = (int32_t)c->x[20];
+        if (!g_enh_on || !(fl & 3) || id == 0x142 || id == 0x143 || id == 0x192 || cmdlay_id_patched(id)) return;
+        int side = x <= 8 ? -1 : (x + w >= 624 ? 1 : 0);
+        if (g_enh_log && dx) rt_log("enh: AddWidget id %#x x %d w %d flags %d dx %d\n", id, x, w, fl, dx);
+        if (side) {
+            c->x[22] = (uint32_t)(x + side * dx);
+            widget_note(c->x[8] + 0x8a8, x, side, x + side * dx, 0);
+        }
+        /* order B (owner 12-10): a record in the bottom strip touching the bottom edge (y >= 300, y + h >= 376: the Back / Change pills) goes +dy;
+         * the menu box stays. y = w23 (stored at +0x8ac), h = w0 */
+        int32_t y = (int32_t)c->x[23], h = (int32_t)c->x[0], dy = ws_dy();
+        if (y >= 300 && y + h >= 376) {
+            c->x[23] = (uint32_t)(y + dy);
+            widget_note(c->x[8] + 0x8ac, y, 1, y + dy, 1);
+        } else if (y <= 8 && y + h <= 64) {  /* the twin (12-11): a record in the top strip touching the top edge goes -dy */
+            c->x[23] = (uint32_t)(y - dy);
+            widget_note(c->x[8] + 0x8ac, y, -1, y - dy, 1);
+        }
+        return;
+    }
+    if (addr == 0x38540c || addr == 0x385548) {  /* BattleDraw: BottomMsgDraw / the window block (party, enemy, target mode, skill info, BattleMenuDraw):
+                                                  * order B (owner 12-11), the battle UI flush with the bottom edge: drawn dy lower (x19 = gfx) */
+        int dy = ws_dy();
+        if (dy && !g_ui_pushed) { g_ui_pushed = dy; gfx_matrix_gy(c, c->x[19], 0, 0, 0); gfx_matrix_gy(c, c->x[19], 1, 0, (float)dy); }
+        return;
+    }
+    if (addr == 0x385418) {  /* both paths join before MenuWidget::Draw (its items are moved at AddItem): pop */
+        if (g_ui_pushed) { g_ui_pushed = 0; gfx_matrix_gy(c, c->x[19], 2, 0, 0); }
+        /* owner 12-11 (16:9 cap): the drawer (BattleClass+0x6e38: handle + AUTO / PAUSE / ESCAPE) slides out past the 16:9 box's right edge
+         * when closed; its draw is clipped to the box so the hidden part stays hidden on wider screens (0x385424 restores) */
+        if (ws_dx() > ws_ui_dx()) { g_drawer_clip = 1; gl1_set_canvas((640.0f + 2.0f * (float)ws_ui_dx()) / 640.0f); }
+        return;
+    }
+    if (addr == 0x385424) {
+        if (g_drawer_clip) { g_drawer_clip = 0; gl1_set_canvas(g_ws_fx / 640.0f); }
+        return;
+    }
+    if (addr == 0x40fc64) {  /* DrawWorldMap (order B, 12-11): narrower than 5:3, the black margins above / below the box get the flat menu edge
+                              * colour, as the side gap does at wide aspects (owner 12-08); the 384 x 384 map square and the panel stay in the box */
+        int dy = ws_dy();
+        int fdx = ws_dx();  /* a fill: the whole width */
+        if (dy) { fill_flat(c, c->x[19], -fdx, -dy, 640 + 2 * fdx, dy, 0x182038ffu); fill_flat(c, c->x[19], -fdx, 384, 640 + 2 * fdx, dy, 0x182038ffu); }
+    }
+    if (!dx) return;
+    switch (addr) {
+    case 0x3ca79c: {  /* FieldClass::DrawTimer: w21 = the window x (558 = right edge 640 - 82; it slides in from the centre 279): at the right edge +dx,
+                       * on the slide a share of dx, not on the centred pop-up (counter 0..4 with the timer on: x = 287..320) */
+        uint64_t t = c->x[20];
+        uint8_t fl = (uint8_t)rd32(t) & 0xff;
+        int cnt = rd32(t + 8), x = (int32_t)c->x[21];
+        if ((fl & 8) && cnt <= 9) break;
+        if (x > 279) c->x[21] = (uint32_t)(x + (int)((int64_t)dx * (x >= 558 ? 279 : x - 279) / 279));
+        break;
+    }
+    case 0x3ca9f8:  /* DrawMoneyWindow: DrawWindow(gfx, x = 0x28, y, w, h): left item, -dx (w2 = x) */
+        c->x[2] = (uint32_t)((int32_t)c->x[2] - dx);
+        break;
+    case 0x3caa40:  /* ... and its text (DrawString x = w3) */
+        c->x[3] = (uint32_t)((int32_t)c->x[3] - dx);
+        break;
+    case 0x384304:  /* BattleMain: the bottom-right panel's absolute x (586.0 closed / 480.0 open) is anchored to the right edge */
+    case 0x384840:
+        c->v[0].f[0] += (float)dx;
+        break;
+    case 0x40f6f0:  /* DrawWorldMap: SetScissor(gfx, 0, 0, 384, 384) = the left pane (owner decision: it sits at the left screen edge, x - dx) */
+        if ((int32_t)c->x[1] == 0) c->x[1] = (uint32_t)-dx;
+        break;
+    case 0x40f6f8:  /* ... and everything the pane draws (map image, markers, selection) up to the scissor reset goes through one translate (x19 = gfx) */
+        gfx_matrix(c, 0, 0);
+        gfx_matrix(c, 1, (float)-dx);
+        break;
+    case 0x40fc54:
+        gfx_matrix(c, 2, 0);
+        break;
+    case 0x402314:  /* ExecWorldMap: the three GetPosition results (touch, s0 = x) are in the pane's coordinates: the pane moved by -dx, so x + dx */
+    case 0x402554:
+    case 0x402564:
+    case 0x4021bc:  /* the same for the touch-move / touch-start reads (GetMovePosition 0x37fcac, GetStartPosition 0x37fccc) */
+    case 0x402340:
+    case 0x402518:
+    case 0x402528:
+        if (g_enh_log) rt_log("enh: world map touch x %g y %g dx %d at %#llx\n", c->v[0].f[0], c->v[1].f[0], dx, (unsigned long long)addr);
+        c->v[0].f[0] += (float)dx;
+        break;
+    case 0x40fc64:  /* DrawWorldMap: DrawWindow(388, 44, 252, 292) = the right panel's frame (w2 = x); its widgets move with AddItem */
+        /* owner decision 12-08: the gap between the moved panes (384 - dx .. 388 + dx) gets the flat menu edge colour, the colour
+         * DrawMenuBG has at its edges (0xff382018 as color4b = ToRGBA 0x182038ff) and the other menus show in their margins */
+        fill_flat(c, c->x[19], 384 - dx, 0, 4 + 2 * dx, 384, 0x182038ffu);
+        c->x[2] = (uint32_t)((int32_t)c->x[2] + dx);
+        break;
+    case 0x40fda8:  /* DrawPlayerIconList: the strip starts at 640 - 44 n (w26, +44 per icon): right-anchored */
+        c->x[26] = (uint32_t)((int32_t)c->x[26] + dx);
+        break;
+    case 0x403408:  /* CalcPlayerIconTapIndex: SetTouchRect(x = 640 - 44 n + 44 i, ..): s0 = x, follows the drawn strip */
+        c->v[0].f[0] += (float)dx;
+        break;
+    case 0x3dbe7c:  /* TitleSceneDraw: DrawImage(572, 4, 64, 64) = the title icon (s0 = x), right edge 636 */
+        c->v[0].f[0] += (float)dx;
+        break;
+    case 0x3daf30:  /* GameClass::TitleScene: icon tap test 572 < x < 640 (s2 = bound) */
+    case 0x3daf40:
+        c->v[2].f[0] += (float)dx;
+        break;
+    }
+}
+
+/* Field zoom-out: event effects placed in SCREEN coordinates (FieldClass::AddEffect flag 0x1000 = end 0, 0x2000 = end 1: no ToScreen, e.g.
+ * the "Prologue" chapter card) are drawn at unit scale; effects on characters or map tiles shrink with the map. The 13 effect slots
+ * (FieldClass+0x64, 0x30 each): +0 state, +8 flags (0x4 | 0x10 << end = on a character), +0x14 / +0x18 the ends' BTLACT index; an end's
+ * MtxObjCtrl = GameClass+0x45570 + 0x840 * index (BTLACT +0x648, as FieldClass::MoveEffect 0x3c7a30), the slot's MtxEfcCtrl =
+ * FieldClass+0x2d8 + 8 * slot (SetEffect 0x3c8690). A slot counts when an end is in screen coordinates and no end is on a character.
+ * MtxEfcCtrl::Draw (DrawMapAll; the card's visual) and MtxObjCtrl::Draw (DrawEffect) run under the field's modelview (scales only, origin =
+ * the view centre), so a scale of (zoomed / unzoomed view) around them undoes the zoom for these effects alone. */
+static uint64_t g_scr_obj[39];
+static int g_scr_n;
+static float g_scr_sx, g_scr_sy;
+static float g_far_sx, g_far_sy;  /* field zoom: DrawFar's backdrop (the sky in the 3D view) at unit scale, anchored at the view's top-left; 0 = off */
+static void scr_effects_note(uint64_t field, float sx, float sy) {
+    static int off = -1;  /* TEST FFD_NO_SCRFX: the zoom applies to them too (before / after shots) */
+    if (off < 0) off = test_getenv("FFD_NO_SCRFX") != NULL;
+    uint64_t gc = game_class();
+    g_scr_n = 0;
+    if (!gc || off) return;
+    for (int i = 0; i < 13; i++) {
+        uint64_t s = field + 0x64 + (uint64_t)i * 0x30;
+        if (!rd32(s)) continue;
+        uint32_t fl = rd32(s + 8);
+        if (g_enh_log) { static uint32_t seen[13]; if (seen[i] != fl) rt_log("field zoom: f%d effect slot %d flags %#x\n", g_hook_frame, i, fl); seen[i] = fl; }
+        if (!(fl & 0x3000) || ((fl & 4) && (fl & 0x10)) || ((fl & 8) && (fl & 0x20))) continue;  /* screen end, no character end */
+        for (int e = 0; e < 2; e++) {
+            uint32_t idx = rd32(s + 0x14 + 4 * (uint64_t)e);
+            uint64_t o = idx < 13 ? rd64(gc + 0x45570 + (uint64_t)idx * 0x840) : 0;
+            if (o) g_scr_obj[g_scr_n++] = o;
+        }
+        uint64_t efc = rd64(field + 0x2d8 + (uint64_t)i * 8);
+        if (efc) g_scr_obj[g_scr_n++] = efc;
+    }
+    g_scr_sx = sx; g_scr_sy = sy;
+    if (g_scr_n && g_enh_log) { static int last; if (last != g_scr_n) rt_log("field zoom: %d screen-coordinate effect object(s) at unit scale\n", g_scr_n); last = g_scr_n; }
+}
+
+int rt_enhance(ctx_t *c, uint64_t off) {
+    static int in_mapfield, in_fill, in_fill8, in_bsd, in_binit, in_bcmd, in_btlbg, in_btgt, in_world, in_wplace, in_finit, in_dmm, in_imic, in_dmi;
+    switch (off) {
+    case 0x3b0328: {  /* FieldClass::SceneDraw(field, gfx): the field opts in to the wide frame */
+        if (g_enh_log) {  /* B28 item 1: FieldClass+0xaf0 (view mode, 1 = 3D) per map */
+            static int last_map = -1, last_vm = -1;
+            int map = rd32(c->x[0] + 0xdc10), vm = rd32(c->x[0] + 0xaf0);
+            if (map != last_map || vm != last_vm) {
+                uint64_t gc = game_class();
+                rt_log("enh: field map %d scenario %d view mode (+0xaf0) %d requested (+0xaf4) %d\n", map, gc ? rd32(gc + 0x19fe0) : -1, vm, rd32(c->x[0] + 0xaf4));
+                last_map = map; last_vm = vm;
+            }
+        }
+        uint64_t dst = rd64(c->x[1] + 8);
+        int w = dst ? ws_width(rd32(dst), rd32(dst + 4)) : 640;
+        g_ws_frame = w > 640 ? w : 0;
+        g_ws_frame_h = dst ? ws_view_h(ws_axes(g_ws_aspect, rd32(dst), rd32(dst + 4)).fy) : 0;  /* order B: field rows */
+        return 0;
+    }
+    case 0x3beb1c: {  /* FieldClass::DrawMapField(field, gfx, zoom): the field pass, at W */
+        /* field zoom-out (docs/FIELD-ZOOM.md, setting field_zoom): the view size is z x the canvas, the viewport stays the canvas, so the
+         * pass covers z times more map; the HUD and the windows are drawn outside this pass and keep their size. The card game (scenario
+         * GameClass+0x19fe0 = 7, map FieldClass+0xdc10 = 350) stays at 1x: its touch test (SetTriggerKeyPush) assumes unit scale. */
+        float zoom = gl1_field_zoom();
+        if (zoom != 1.0f) { uint64_t gc = game_class(); if (gc && rd32(gc + 0x19fe0) == 7 && rd32(c->x[0] + 0xdc10) == 350) zoom = 1.0f; }
+        if (in_mapfield || (!g_ws_frame && !g_ws_frame_h && zoom == 1.0f)) return 0;
+        uint64_t field = c->x[0];
+        int vw = g_ws_frame ? g_ws_frame : 640, vh = g_ws_frame_h ? g_ws_frame_h : 384;
+        /* zoomed: the cap follows the zoomed view (ws_field_prim_cap); zoom off: the widescreen cap as before */
+        const float zw = zoom != 1.0f ? ws_zoom_view(vw, zoom) : (float)vw, zh = zoom != 1.0f ? ws_zoom_view(vh, zoom) : (float)vh;
+        int cap = zoom != 1.0f ? ws_field_prim_cap(zw, zh, FIELD_PRIM_CAP) : FIELD_PRIM_CAP;
+        uint64_t prims = rd64(field + 0xdbb0);  /* 8 tile batches (MtxPrimitive, 0x60 each), FieldSceneInit */
+        for (int i = 0; prims && i < 8; i++)
+            if ((int)rd32(prims + (uint64_t)i * 0x60 + 0x48) < cap) {  /* +0x48 = capacity; Vertex3f drops past it */
+                uint64_t a[4] = {prims + (uint64_t)i * 0x60, 4, 1, (uint64_t)cap};
+                call_saved(c, IMG(0x377714), 4, a);  /* MtxPrimitive::Init(4, 1, cap), as FieldSceneInit with 0xccc */
+                if (i == 7) rt_log("widescreen: field tile batches raised to %d vertices\n", cap);
+            }
+        float prev = g_wide_now, prev_y = g_wide_now_y;
+        if (zoom != 1.0f && rd32(field + 0xaf0) != 1) scr_effects_note(field, zw / (float)vw, zh / (float)vh);  /* not in the 3D view */
+        if (zoom != 1.0f) g_far_sx = zw / (float)vw, g_far_sy = zh / (float)vh;
+        if (g_ws_frame || zoom != 1.0f) {
+            wrf(field + 0xc, zw);  /* view width; SceneDraw wrote 640 at its start, logic reads it until then */
+            set_wide(vw / 640.0f);
+        }
+        if (g_ws_frame_h || zoom != 1.0f) {  /* order B: view height (+0x10, the pair's second float), the pass grows vertically */
+            wrf(field + 0x10, zh);
+            set_wide_y(vh / 384.0f);
+        }
+        call_body(c, off, &in_mapfield);
+        g_scr_n = 0;
+        g_far_sx = g_far_sy = 0;
+        if (zoom != 1.0f && prims) {  /* the batch fill (+0x14 = vertices this frame): a new peak per cap is logged; FULL = tiles dropped */
+            static int peak, peak_cap;
+            int fill = 0;
+            for (int i = 0; i < 8; i++) { int n = (int)rd32(prims + (uint64_t)i * 0x60 + 0x14); if (n > fill) fill = n; }
+            if (peak_cap != cap) peak = 0, peak_cap = cap;
+            if (fill > peak && (fill >= cap || fill >= peak + cap / 16)) {
+                rt_log("field zoom %.2f: tile batch fill %d / %d vertices (view %.0f x %.0f)%s\n", zoom, fill, cap, zw, zh, fill >= cap ? " FULL" : "");
+                peak = fill;
+            }
+        }
+        if (g_ws_frame || zoom != 1.0f) set_wide(prev);
+        if (g_ws_frame_h || zoom != 1.0f) set_wide_y(prev_y);
+        return 1;
+    }
+    case 0x376a58:    /* MtxObjCtrl::Draw(obj, gfx) */
+    case 0x36cd44: {  /* MtxEfcCtrl::Draw(efc, gfx, matrix): a screen-coordinate effect while the field is zoomed (scr_effects_note) */
+        static int in_objdraw, in_efcdraw;
+        int *in = off == 0x376a58 ? &in_objdraw : &in_efcdraw;
+        if (*in || !g_scr_n) return 0;
+        uint64_t obj = c->x[0], gfx = c->x[1];
+        int hit = 0;
+        for (int i = 0; i < g_scr_n; i++) hit |= g_scr_obj[i] == obj;
+        if (!hit) return 0;
+        gfx_matrix_g(c, gfx, 0, 0);  /* PushMatrix */
+        gfx_scale(c, gfx, g_scr_sx, g_scr_sy);
+        call_body(c, off, in);
+        gfx_matrix_g(c, gfx, 2, 0);  /* PopMatrix */
+        return 1;
+    }
+    case 0x372c4c:    /* MtxGraphics3D::FillRect(gfx, x, y, w, h) */
+    case 0x372d44: {  /* MtxGraphics3D::FillRect(gfx, x, y, w, h, c0, c1, c2, c3): corners TL, TR, BL, BR */
+        /* B26's edge rule on the wide canvas (the clip rectangle already reaches the margins): a rect touching the left
+         * edge (x <= 0) reaches -dx, one touching the right edge (x + w >= 640) reaches 640 + dx. A plain fill grows;
+         * a 4-colour fill (the menu gradient, DrawMenuBG and its two copies) keeps its rect and gets flat strips of its
+         * edge colours beside it instead of a stretched gradient. Inside the field pass (its own wide viewport and
+         * centred ortho) nothing changes. */
+        /* Order B: the same rule on y for windows narrower than 5:3 (y <= 0 reaches -dy, y + h >= 384 reaches 384 + dy);
+         * the shared grid (wsaxis.h) makes the strips. The bleed guards stop both axes. */
+        int *inside = off == 0x372c4c ? &in_fill : &in_fill8;
+        if (*inside || g_in_money || g_band_nobleed || g_raw_fill || g_wide_now > 1.0f || g_wide_now_y > 1.0f) return 0;
+        int32_t dx = g_ws_frame && g_ws_fx > 640.0f ? (int32_t)ceilf((g_ws_fx - 640.0f) * 0.5f) : 0, dy = ws_dy();
+        if (!dx && !dy) return 0;
+        int32_t x = (int32_t)c->x[1], y = (int32_t)c->x[2], w = (int32_t)c->x[3], h = (int32_t)c->x[4];
+        if (off == 0x372c4c && !(ws_touch_l(x) && ws_touch_r(x, w)) && dx > ws_ui_dx()) dx = ws_ui_dx();  /* owner 12-11: a plain fill on one edge is part of a window
+                                                                                         * (16:9 box); a full-width one is a background */
+        if (!ws_fill_hit(x, y, w, h, dx, dy)) return 0;
+        if (off == 0x372c4c) {
+            int gx = x, gy = y, gw = w, gh = h;
+            ws_fill_grow(&gx, &gy, &gw, &gh, dx, dy);
+            c->x[1] = (uint32_t)gx; c->x[2] = (uint32_t)gy; c->x[3] = (uint32_t)gw; c->x[4] = (uint32_t)gh;
+            call_body(c, off, inside);
+            return 1;
+        }
+        uint64_t sv[8], sp = c->sp, p8 = rd64(sp);  /* arguments: x0..x7 and the 8th (colour 3) on the stack */
+        memcpy(sv, c->x, sizeof sv);
+        uint32_t col[4] = {(uint32_t)sv[5], (uint32_t)sv[6], (uint32_t)sv[7], (uint32_t)p8};
+        ws_cell_t cell[8];
+        int n = ws_fill_cells(x, y, w, h, dx, dy, col, cell);
+        for (int i = 0; i < n; i++) {
+            memcpy(c->x, sv, sizeof sv);
+            c->x[1] = (uint32_t)cell[i].x; c->x[2] = (uint32_t)cell[i].y; c->x[3] = (uint32_t)cell[i].w; c->x[4] = (uint32_t)cell[i].h;
+            c->x[5] = cell[i].c[0]; c->x[6] = cell[i].c[1]; c->x[7] = cell[i].c[2]; wr64(sp, cell[i].c[3]);
+            call_body(c, off, inside);
+            wr64(sp, p8);
+        }
+        memcpy(c->x, sv, sizeof sv);
+        return 0;  /* then the original rect */
+    }
+    case 0x403140: {  /* MenuClass::MoveSlide(menu): state 3 slides the page offset (+0xbd4, the dx of DrawLayoutData) by 160 a
+                       * step until |off| >= 640, then sets off = dir * 640 (page width). On the wide canvas the old page must
+                       * leave the whole picture: N = 160 * ceil((640 + dx) / 160), a multiple of 160 so state 5 still reaches 0. */
+        uint64_t m = c->x[0];
+        if (!g_ws_frame || g_ws_fx <= 640.0f || rd32(m + 0xbd0) != 3) return 0;
+        int32_t dx = (int32_t)ceilf((g_ws_fx - 640.0f) * 0.5f), n = 160 * ((640 + dx + 159) / 160);
+        int32_t off = rd32(m + 0xbd4), dir = rd32(m + 0xbd8);
+        if (abs(off) < n) wr32(m + 0xbd4, off + dir * 0xa0);
+        else { wr32(m + 0xbd4, dir * n); wr32(m + 0xbd0, 4); }
+        return 1;
+    }
+    case 0x386d64: {  /* BattleClass::DrawBtlBg(battle, gfx): the picture (btlbg, one image ~654 wide, drawn centred and scaled by the
+                       * zoom intro 1.0..1.25) gets a mirrored copy beside each edge, so the margins show the picture's own edges
+                       * continuing. The copies use the original's position / scale / tint / shake arithmetic. */
+        int dx = ws_dx(), dy = ws_dy();
+        if (in_btlbg || (!dx && (!dy || ws_btlbg_mode() == WS_BTLBG_OFF))) return 0;
+        uint64_t bc = c->x[0], gfx = c->x[1];
+        uint64_t a1[1] = {0xc}, x[32], sp = c->sp;
+        vreg_t v[32];
+        memcpy(x, c->x, sizeof x);
+        memcpy(v, c->v, sizeof v);
+        uint64_t tex = guest_call(c, IMG(0x3d6674), 1, a1);  /* GetTexture(0xc) */
+        memcpy(c->x, x, sizeof x);
+        memcpy(c->v, v, sizeof v);
+        c->sp = sp;
+        int ok = tex && rd32(tex + 4);
+        float x0 = 0, y0 = 0, W = 0, H = 0, iw = 0, ih = 0;
+        uint32_t col = 0xffffffffu;
+        if (ok) {
+            int32_t cnt = rd32(bc + 0x6df0);
+            float sc = 1.0f, shx = 0, shy = 0;
+            if (rd32(bc + 0xe4) & 1) { shx = (float)rd32(bc + 0xe8); shy = (float)rd32(bc + 0xec); }
+            if (rd32(bc + 0x6de8) == 1) {  /* the fade-in zoom 1.25 -> 1.0, tinted */
+                float k = (float)(10 - cnt) * 0.25f / 10.0f;
+                k = k < 0.25f ? k : 0.25f;
+                k = k > 0.0f ? k : 0.0f;
+                sc = k + 1.0f;
+                int t = (cnt << 7) / 10 + 0x80;
+                col = (uint32_t)(t < 0xff ? t : 0xff) | 0xffffff00u;
+            }
+            iw = (float)rd32(tex + 0x38); ih = (float)rd32(tex + 0x3c);
+            float w4 = (float)(rd32(tex + 0x38) + 4);
+            x0 = (float)(int)(shx + fmaf(-w4, sc, 640.0f) * 0.5f);
+            y0 = (float)(int)(shy + fmaf(-ih, sc, 384.0f) * 0.5f);
+            W = sc * w4; H = sc * ih;
+            if (g_enh_log) rt_log("enh: btlbg x0 %g W %g sc %g iw %g col %08x\n", x0, W, sc, iw, col);
+            /* All three quads (the original's place, and a mirrored copy beside each edge) are drawn here with the same
+             * geometry the original uses (x0 integer, W = scale * (iw + 4), u 0..iw over it: byte-identical inside, checked).
+             * The picture's outermost texels blend (bilinear) with the empty texels beside the content rect, a dark line on
+             * the original's right edge and at every seam. So the u range is inset by half a texel on both ends (0.5 .. iw -
+             * 0.5 = the first / last texel centre, no blending) for all three; the quads abut exactly (x0 + W is the copy's
+             * x), whatever the scale or alpha, and the seam shows the same texel colour from both sides. No overlay strip. */
+            /* order B (taller canvas, dy): the margins per the mode (wsaxis.h ws_btlbg_quads, FFD_BTLBG_Y, owner's choice pending);
+             * v is inset by half a texel as u, for every quad, only then. */
+            ws_quad_t q[3];
+            float gh;
+            int n = ws_btlbg_quads(x0, y0, W, H, dx, dy, q, &gh);
+            for (int i = 0; i < n; i++) {
+                float f[8] = {q[i].x, q[i].y, q[i].w, q[i].h, 0.5f, dy ? 0.5f : 0, iw - 1.0f, dy ? ih - 1.0f : ih};
+                draw_image_ex(c, gfx, tex, f, q[i].flag, col, 9);
+            }
+            if (gh > 0) {
+                uint32_t avg = gl1_tex_top_avg((uint32_t)rd32(tex + 4));
+                if (avg) fill4(c, gfx, 0, -dy, 640, (int)ceilf(gh), ws_dim(avg, 3, 4), ws_dim(avg, 3, 4), avg, avg);
+            }
+            return 1;
+        }
+        call_body(c, off, &in_btlbg);
+        return 1;
+    }
+    case 0x384fd8:  /* BattleClass::BattleSceneDraw: everything it draws is the battle */
+        if (in_bsd) return 0;
+        g_in_battle++;
+        call_body(c, off, &in_bsd);
+        g_in_battle--;
+        return 1;
+    case 0x3e1998: {  /* GameClass::DrawWindow(gfx, x, y, w, h, a): a battle window touching a screen edge bleeds to the wide edge
+                       * (the nine-piece frame stretches, its corners keep their size) */
+        int dx = ws_ui_dx();  /* owner 12-11: battle windows stop at the centred 16:9 box (supersedes the 12-08 controller-mode 22 cap) */
+        if (!dx || !g_in_battle || g_band_nobleed) return 0;
+        /* owner 12-08 night (controller mode): battle windows (skill / item lists, their description, the title bar) stop at the 16:9 width on
+         * wider screens, centred: the bleed is capped at the 16:9 dx (ceil((384 * 16 / 9 - 640) / 2) = 22); 4:3 / 16:9 unchanged */
+        int32_t x = (int32_t)c->x[2], w = (int32_t)c->x[4];
+        if (x <= 0) { c->x[2] = (uint32_t)(x - dx); c->x[4] = (uint32_t)(w + dx); }
+        if (x + w >= 640) c->x[4] = (uint32_t)((int32_t)c->x[4] + dx);
+        return 0;
+    }
+    case 0x41b244: {  /* SpriteClass::BoxFSet(x, y, w, h, ...): the same edge rule (transition bars, error box) */
+        int dx = ws_dx();
+        if (!dx) return 0;
+        int32_t x = (int32_t)c->x[1], w = (int32_t)c->x[3];
+        if (x <= 0) { c->x[1] = (uint32_t)(x - dx); c->x[3] = (uint32_t)(w + dx); }
+        if (x + w >= 640) c->x[3] = (uint32_t)((int32_t)c->x[3] + dx);
+        return 0;
+    }
+    case 0x382470:  /* BattleClass::BattleSceneInit: the widget it builds (bottom-right panel + menu button) = the pane */
+        if (in_binit) return 0;
+        g_pane_add++; g_bsinit++;
+        call_body(c, off, &in_binit);
+        g_pane_add--; g_bsinit--;
+        return 1;
+    case 0x393e9c:  /* BattleClass::SetBtlPlayerCommand: the party command list (+ its L/R arrows) = the pane */
+        if (in_bcmd) return 0;
+        g_pane_add++; g_bcmd_add++;
+        call_body(c, off, &in_bcmd);
+        g_pane_add--; g_bcmd_add--;
+        return 1;
+    case 0x396ee4:  /* BattleClass::InitTargetCursor(int): the target list + Back + the side-switch pill. Owner 12-09: on wide screens they use the SCREEN EDGES
+                     * (list + Back right, pill left), as in 1.1.3. Not in controller mode: there the list is docked into the band (ctrlui_hooks.c 0x3971e8) */
+        if (in_btgt) return 0;
+        if (ctrlui_active()) {  /* order B: y only (the side-switch pill sits dy lower with the band; the list is docked) */
+            if (!ws_dy()) return 0;
+            g_ui_dy_add++;
+            call_body(c, off, &in_btgt);
+            g_ui_dy_add--;
+            return 1;
+        }
+        g_tgt_add++;
+        call_body(c, off, &in_btgt);
+        g_tgt_add--;
+        return 1;
+    case 0x413988:  /* MenuWidget::AddItem(widget, item): positions are absolute (+0x28), draw / update / hit rect all read them */
+        if (c->x[1]) anchor_forget(c->x[1]);  /* Fable R.3: a new item at a freed one's address (same vtable + id) is not that entry */
+        if (c->x[1] && (c->x[30] - IMG(0) == 0x3f82bc || c->x[30] - IMG(0) == 0x3f8480)) cmdlay_list_note(c->x[30] - IMG(0) == 0x3f8480, c->x[1]);
+        if (g_enh_log && c->x[1]) {
+            uint64_t it = c->x[1];
+            rt_log("enh: AddItem widget %#llx item %#llx vt %#llx id %d x %g y %g w %g h %g ret %#llx\n", (unsigned long long)c->x[0],
+                   (unsigned long long)it, (unsigned long long)(rd64(it) - IMG(0)), rd32(it + 8), rdf(it + 0x28), rdf(it + 0x2c),
+                   rdf(it + 0x30), rdf(it + 0x34), (unsigned long long)(c->x[30] - IMG(0)));
+        }
+        if (g_ui_dy_add && !g_pane_add && !g_tgt_add && c->x[1]) {  /* order B: the skill / item / equip lists, y only */
+            uint64_t it = c->x[1];
+            float bx = rdf(it + 0x28), by = rdf(it + 0x2c), bw = rdf(it + 0x30), bh = rdf(it + 0x34);
+            wrf(it + 0x2c, by + (float)ws_dy());
+            if (g_enh_on) anchor_item(it, 3, 1, bx, by, bw, bh, bx, bw);
+            return 0;
+        }
+        if ((g_pane_add || g_grp_add || g_field_add || g_tgt_add) && c->x[1]) {
+            int dx = ws_ui_dx(), ydy = g_pane_add || g_tgt_add;  /* order B: battle items sit dy lower (the UI flush with the bottom edge) */
+            uint64_t it = c->x[1];
+            float bx = rdf(it + 0x28), by = rdf(it + 0x2c), bw = rdf(it + 0x30), bh = rdf(it + 0x34);
+            if (ydy) wrf(it + 0x2c, by + (float)ws_dy());
+            int pad = g_field_add && bx == 0 && by == 0 && bw == 640 && bh == 384;
+            if (g_field_add && !ydy && !pad && by + bh <= 64.0f) {  /* top-edge anchor (12-11, pixel scaling / order B): a field HUD item in the
+                                                                    * top strip (the Menu pill) sits at the top edge, -dy */
+                ydy = -1;
+                wrf(it + 0x2c, by - (float)ws_dy());
+            }
+            int left = g_tgt_add && !g_pane_add && !g_grp_add && !g_field_add && bx + bw <= 320.0f;  /* the side-switch pill (x 4) */
+            if (left) {
+                wrf(it + 0x28, bx - (float)dx);
+                if (g_enh_on) anchor_item(it, 2, ydy, bx, by, bw, bh, rdf(it + 0x28), rdf(it + 0x30));
+                return 0;
+            }
+            if (pad) {
+                wrf(it + 0x28, (float)-ws_dx());  /* the slide pad: a full-screen touch capture reaches both screen margins (its clamp: SlidePad::Update pre-hook) */
+                wrf(it + 0x30, 640.0f + 2 * ws_dx());
+            } else
+                wrf(it + 0x28, bx + (float)dx);
+            if (g_enh_on) anchor_item(it, pad, ydy, bx, by, bw, bh, rdf(it + 0x28), rdf(it + 0x30));  /* also at dx 0: a later resize moves it */
+        }
+        return 0;
+    case 0x4138e4: {  /* MenuWidget::Draw(widget, gfx): order B, a widget drawn inside BattleDraw's translated window block (BattleMenuDraw's
+                       * command / skill / item lists) has its items moved at AddItem already: the translate is undone around it */
+        static int in_mwd;
+        if (in_mwd || !g_ui_pushed) return 0;
+        uint64_t gfx = c->x[1];
+        gfx_matrix_gy(c, gfx, 0, 0, 0);
+        gfx_matrix_gy(c, gfx, 1, 0, (float)-g_ui_pushed);
+        call_body(c, off, &in_mwd);
+        gfx_matrix_gy(c, gfx, 2, 0, 0);
+        return 1;
+    }
+    case 0x392344:  /* BattleClass::StartBattleMenuSkill(bool, bool) / StartBattleMenuEquipChange(int, bool): order B, their lists sit dy lower */
+    case 0x392f60: {
+        static int in_sk, in_eq;
+        int *in = off == 0x392344 ? &in_sk : &in_eq;
+        if (*in || !ws_dy()) return 0;
+        g_ui_dy_add++;
+        call_body(c, off, in);
+        g_ui_dy_add--;
+        return 1;
+    }
+    case 0x3fa330:  /* MenuClass::SetWorldMapParam: the right panel's two buttons (388 / 514, 126 wide) */
+        if (in_world) return 0;
+        g_grp_add++;
+        call_body(c, off, &in_world);
+        g_grp_add--;
+        return 1;
+    case 0x411810:  /* MenuClass::CreateWorldMapPlaceList: place list + scrollbar + Back, the same group */
+        if (in_wplace) return 0;
+        g_grp_add++;
+        call_body(c, off, &in_wplace);
+        g_grp_add--;
+        return 1;
+    case 0x409e80:  /* MenuClass::DrawMainMenu: layout ids 0x24..0x31 are moved only inside it and InitMenuItemCtrl (not DrawSaveSlotInfo) */
+        if (in_dmm) return 0;
+        layout_scope(1);
+        call_body(c, off, &in_dmm);
+        layout_scope(0);
+        return 1;
+    case 0x3ef3f0:  /* DrawMemberInfo */
+        if (in_dmi) return 0;
+        member_scope(1);
+        call_body(c, off, &in_dmi);
+        member_scope(0);
+        return 1;
+    case 0x3f7c84:  /* MenuClass::InitMenuItemCtrl: the main page's item positions from ids 0x2a / 0x30 */
+        if (in_imic) return 0;
+        layout_scope(1);
+        call_body(c, off, &in_imic);
+        layout_scope(0);
+        return 1;
+    case 0x3d5c54: {  /* FieldClass::AddScriptButton(field, id, name, x, y, w, h, ..): owner 12-11, a script button in the top strip (Disembark /
+                       * Embark, Map at y 6) sits at the top edge (-dy) like the Menu pill. The y argument is moved: the game calls this again for an
+                       * existing button and then rewrites its rect from the arguments (0x3d5de8), so the item itself cannot be anchored. */
+        int y = (int)c->x[4], h = (int)c->x[6], dy = ws_dy();
+        if (dy && y + h <= 64) c->x[4] = (uint64_t)(uint32_t)(y - dy);
+        return 0;
+    }
+    case 0x3af8e4:  /* FieldClass::FieldSceneInit: the field menu buttons (right edge 636) and the full-screen slide pad */
+        if (in_finit) return 0;
+        g_field_add++;
+        call_body(c, off, &in_finit);
+        g_field_add--;
+        return 1;
+    case 0x3ca910: {  /* FieldClass::DrawMoneyWindow: moved by -dx in two PRE hooks; the FillRect edge rule must not widen it (x <= 0 at 32:9) */
+        static int in_mw;
+        if (in_mw || !ws_dx()) return 0;
+        g_in_money = 1;
+        call_body(c, off, &in_mw);
+        g_in_money = 0;
+        return 1;
+    }
+    case 0x3c97dc: {  /* FieldClass::DrawFar(field, gfx): the far background fills the whole wide / tall view (wsaxis.h ws_far_copy) */
+        static int in_far;
+        uint64_t field = c->x[0], gfx = c->x[1];
+        float W = rdf(field + 0xc), H = rdf(field + 0x10);
+        int n = ws_far_cells(W, H);
+        /* field zoom: the backdrop is drawn at unit scale about the view's top-left (DrawFar places it at -fc14 = -W/2, -H/2), so the sky
+         * meets the 3D ground's fog as at zoom off (zoomed, a band of clear colour showed between them); the copies below still cover W x H */
+        const float fsx = g_far_sx, fsy = g_far_sy;
+        if (in_far || (n <= 1 && fsx == 0)) return 0;
+        if (g_enh_log) rt_log("enh: far background %gx%g, %d cells%s\n", W, H, n, fsx != 0 ? ", unit scale (field zoom)" : "");
+        if (fsx != 0) {
+            gfx_matrix_g(c, gfx, 0, 0);
+            gfx_matrix_gy(c, gfx, 1, -W * 0.5f, -H * 0.5f);
+            gfx_scale(c, gfx, fsx, fsy);
+            gfx_matrix_gy(c, gfx, 1, W * 0.5f, H * 0.5f);
+            c->x[0] = field; c->x[1] = gfx;
+        }
+        call_body(c, off, &in_far);
+        for (int i = 1; i < n; i++) {
+            float tx, ty, sx, sy;
+            ws_far_copy(W, H, i, &tx, &ty, &sx, &sy);
+            c->x[0] = field; c->x[1] = gfx;
+            gfx_matrix_g(c, gfx, 0, 0);
+            gfx_matrix_gy(c, gfx, 1, tx, ty);
+            gfx_scale(c, gfx, sx, sy);
+            call_body(c, off, &in_far);
+            gfx_matrix_g(c, gfx, 2, 0);
+        }
+        if (fsx != 0) gfx_matrix_g(c, gfx, 2, 0);
+        return 1;
+    }
+    case 0x3caf38: {  /* FieldClass::DrawMiniMap: the whole minimap is drawn at x 6 (left) or 514 (right, g_FiledMiniMapPosition != 0): one translate */
+        static int in_mm;
+        int dx = ws_ui_dx();
+        if (in_mm || !dx) return 0;
+        uint64_t pp = rd64(IMG(0x45cb58)), gfx = c->x[1];
+        float tx = (pp && rd32(pp) == 0) ? (float)-dx : (float)dx;
+        if (g_enh_log) rt_log("enh: minimap translate %g\n", tx);
+        gfx_matrix_g(c, gfx, 0, 0);
+        gfx_matrix_g(c, gfx, 1, tx);
+        call_body(c, off, &in_mm);
+        gfx_matrix_g(c, gfx, 2, 0);
+        return 1;
+    }
+    case 0x37f984: {  /* MtxTouchPanel::SetTouchRect(x, y, w, h, prio): the battle's literal rects (WIDESCREEN.md section 5) */
+        int dx = ws_dx(), dy = ws_dy();
+        if (!dx && !dy) return 0;
+        float x = c->v[0].f[0], y = c->v[1].f[0], w = c->v[2].f[0], h = c->v[3].f[0];
+        if ((x == 0 && w == 498 && ((y == 0 && h == 384) || (y == 38 && h == 346))) || (x == 0 && y == 0 && w == 640 && h == 384)) {
+            /* the field area / "anywhere": from the left screen edge; the field area (w 498) ends at the command pane, which sits at the 16:9
+             * box edge (owner 12-11: + ws_ui_dx), "anywhere" (w 640) reaches the right screen edge */
+            if (dx) { c->v[0].f[0] = (float)-dx; c->v[2].f[0] = w + dx + (w == 498 ? ws_ui_dx() : dx); }
+            if (dy) {  /* order B: the bottom margin; the top one too unless the rect leaves the top message band (y 38) */
+                if (y == 0) { c->v[1].f[0] = (float)-dy; c->v[3].f[0] = h + 2 * dy; }
+                else c->v[3].f[0] = h + dy;
+            }
+        } else if (x == 498 && y == 274 && w == 142 && h == 110) {
+            if (dx) c->v[0].f[0] = x + ws_ui_dx();  /* back / cancel under the moved pane (16:9 box) */
+            if (dy) c->v[1].f[0] = y + dy;  /* order B: under the pane, which sits dy lower */
+        }
+        return 0;
+    }
+    case 0x370d70:  /* MtxGraphics3D::SetFixViewPort (only MainScene::Paint, right before the pillar art): called with widescreen off too
+                     * (the generator emits no g_enh_on test here): the border art is never drawn, the bars stay black (owner 12-10) */
+        gl1_drop_game_draws(1);
+        return 0;
+    }
+    return 0;
+}

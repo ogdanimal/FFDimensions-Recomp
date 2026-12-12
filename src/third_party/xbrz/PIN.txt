@@ -1,0 +1,4 @@
+xBRZ 1.8 (2019-11-28) by Zenju, unmodified: https://sourceforge.net/projects/xbrz/files/xBRZ/xBRZ_1.8.zip/download
+zip sha256 e4e2513801c7097fe9a391b481a48b1890f80e696549d8cf27884bd223a4cba9
+Licence: GNU General Public License v3 (License.txt), with the author's linking exception in each file's header.
+Used by src/gfx/xbrz_glue.cpp (the "xBRZ 3x" / "xBRZ 4x" Art upscaler choices).

@@ -1,0 +1,74 @@
+/* Host settings (window host only): settings.ini in the data folder, see settings.c and docs/NOTES.md "Settings". */
+#pragma once
+
+enum { WM_WINDOWED, WM_BORDERLESS, WM_EXCLUSIVE, WM_COUNT };
+
+/* Low latency's default when settings.ini has no low_latency key (an explicit value is kept). Owner 12-12 from M's RP5 numbers:
+ * Mailbox there gave 42-70 frames over 20 ms per 300 (Fifo 8-17) and 1.1.3 58.6 fps, so Android starts with it off. */
+#ifdef __ANDROID__
+#define LOW_LATENCY_DEFAULT 0
+#else
+#define LOW_LATENCY_DEFAULT 1
+#endif
+
+typedef struct {
+    int language;        /* -1 = the system language (settings_os_language), else a getLanguage code 0 1 2 6 7 8 */
+    int window_mode;     /* WM_* */
+    int width, height;   /* window size in windowed mode; the display mode closest to it in exclusive fullscreen */
+    int vsync;
+    int volume;          /* master volume, percent 0..100 */
+    int pause_unfocused; /* pause the game and its sound while the window is in the background */
+    /* enhancements (gen 13; docs/NOTES.md "Image options", "Fast-forward", "Widescreen"); 0 = the original everywhere */
+    int filter;          /* GL1_FILTER_*: original (the game's), sharp (sharp-bilinear), nearest */
+    int supersample;     /* 1 off, 2 = render at 2x and average down */
+    int post;            /* GL1_POST_*: off, crt (CRT-lite scanlines), sharp (640x384 picture, sharp-bilinear upscale) */
+    int widescreen;      /* WS_* (field) */
+    int scaling;         /* SC_*: fit (any scale), pixel (whole scale k, the canvas = window / k: more of the game; docs/PIXEL-PERFECT-PLAN.md) */
+    int ff_speed;        /* fast-forward speed while the key is held: 2, 3 or 4 */
+    int controller_ui;   /* CTRLUI_OFF / AUTO / ON (docs/CONTROLLER-UI.md) */
+    int button_glyphs;   /* BG_*: auto, xbox, playstation, nintendo, keyboard */
+    int upscale;         /* UP_*: sprite upscaler off / scale2x / scale3x (docs/NOTES.md "Graphics A step 2") */
+    int motion_smoothing;  /* 0 off, 1 on (settings_load default, owner 12-11): field drawn at 60 fps between logic steps (interp_core.c); FFD_MOTION_SMOOTH pins it */
+    int exp_rate, gil_rate, jp_rate;
+    int encounter_rate;
+    int battle_speed;    /* percent: 100 (default), 150, 200, 300, 400; battles only (src/runtime/battle_speed.c, worker W) */
+    int invincible;      /* 0 off (default), 1 on: party members take no HP damage (rewards.h) */  /* random battles in percent: 100 (default, the original), 50, 25, 0 = off (rewards.h) */  /* battle reward rates in percent: 50..400 in steps of 50, 100 = the original (owner 12-11, rewards.c) */
+    int difficulty;      /* owner 12-12: 0 easy, 1 normal (default, the original), 2 hard (rewards.h) */
+    int always_run;      /* owner 12-12: 1 = walk at run speed without holding the run button (rewards.h run_*) */
+    int field_zoom;      /* FZ_*: field zoom-out off / 1.25x / 1.5x (owner 12-12, docs/FIELD-ZOOM.md) */
+    int low_latency;     /* 1 / 0: with vsync, the Mailbox present mode where the display offers it (owner 12-12, gl1.h); default
+                          * LOW_LATENCY_DEFAULT: on for the desktop, OFF on Android (owner 12-12: Mailbox paced worse on the RP5) */
+} settings_t;
+
+enum { FZ_OFF, FZ_125, FZ_150, FZ_COUNT };
+extern const char *const k_fzoom_tags[FZ_COUNT];
+extern const float k_fzoom_factor[FZ_COUNT];
+enum { UP_OFF, UP_2X, UP_3X, UP_XBR4X, UP_XBRZ3X, UP_XBRZ4X, UP_COUNT };  /* xBRZ: owner 12-12 (GPL-3.0, src/third_party/xbrz) */
+enum { WS_OFF, WS_16_9, WS_21_9, WS_FIT, WS_COUNT };
+enum { SC_FIT, SC_PIXEL, SC_COUNT };
+enum { BG_AUTO, BG_XBOX, BG_PLAYSTATION, BG_NINTENDO, BG_KEYBOARD, BG_COUNT };
+
+extern settings_t g_settings;
+
+#define LANG_COUNT 6
+extern const int k_lang_codes[LANG_COUNT];         /* 0 ja, 1 en, 2 fr, 6 zh-Hans, 7 zh-Hant, 8 ko */
+extern const char *const k_lang_names[LANG_COUNT]; /* each in its own language */
+extern const char *const k_lang_tags[LANG_COUNT];  /* ja en fr zh-Hans zh-Hant ko (settings.ini values) */
+
+/* Read path (missing file or keys = defaults). Remembers path for settings_save. */
+void settings_load(const char *path);
+/* Write the file (atomically: a temporary file renamed over it). Returns 0 on success. */
+int settings_save(void);
+void settings_set_path(const char *path);  /* where settings_save writes from now on (a data folder move) */
+extern int g_settings_migrated;  /* settings_load changed an old file (widescreen off -> fit, 12-10): window hosts call settings_save once */
+/* The system's preferred language mapped to the game's six (SDL_GetPreferredLocales), else 1 (English). */
+int settings_os_language(void);
+/* g_settings.language, or the system language for auto */
+int settings_language(void);
+/* index into k_lang_* for a getLanguage code, -1 if none */
+int settings_lang_index(int code);
+/* Push the enhancement settings to the renderer and the runtime (call after settings_load and after each change). */
+void settings_apply_enhancements(void);
+void settings_rate_text(int pct, char *out, int n);  /* 50 -> "0.5x", 100 -> "1x", 150 -> "1.5x" */
+extern const char *const k_difficulty_tags[3];
+extern const char *const k_filter_tags[3], *const k_post_tags[3], *const k_ws_tags[WS_COUNT], *const k_upscale_tags[UP_COUNT], *const k_onoff_tags[2], *const k_scaling_tags[SC_COUNT];

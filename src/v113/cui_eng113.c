@@ -1,0 +1,333 @@
+/* 1.1.3 side of src/runtime/cui_eng.h (controller UI, step a2b-1: build plumbing only).
+ * The inline parts live in cui_eng.h under FFD_V113; this file holds the non-inline ones, the MenuWidget::Update observe hook and the
+ * stubs for the host symbols padui.c needs that 1.1.3 does not have yet. Item A (12-11): padui itself (the MenuWidget::Update observe hook,
+ * padui_tick / padui_frame) runs always, as on 1.2.0, so the touch look gets full pad play; the look hooks are installed only when
+ * controller_ui != off (first switch-on) and check g_on. */
+#include "g32.h"
+#include "proto_game.h"
+#include "../host/settings.h"
+#include "../runtime/runtime.h"
+#include "../runtime/cui_eng.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* cui_off ids that are not known on 1.1.3 come back as >= 2^32; every access lands here: log once, hand out zeros */
+const void *cui_unknown_addr(uint64_t a) {
+    static uint8_t zero[65536];
+    static int logged;
+    if (!logged) { logged = 1; g32_log("cui: access to an unknown 1.1.3 offset (addr %#llx), reads 0, writes dropped (logged once)\n", (unsigned long long)a); }
+    return zero;
+}
+
+/* the string's width with the game's own MtxGraphics3D::GetStringWidth(gfx, str) 0x102dfc (B51; 1.2.0 0x3749c8); 0 when unknown.
+ * gfx = GameClass + 0x164dc (CUI_GAME_172F8), GameClass = *g_myApplet. g32_call restores the caller's registers. */
+int cui_str_width(void *hook, uint64_t str) {
+    uint64_t app = cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET));
+    uint64_t gc = app ? cui_rd_ptr(app) : 0;
+    uint64_t gfx = gc ? cui_rd_ptr(gc + cui_off(CUI_GAME_172F8)) : 0;
+    if (!gfx || !str) return 0;
+    uint32_t a[2] = {(uint32_t)gfx, (uint32_t)str};
+    int w = (int)(int32_t)g32_call((g32 *)hook, IMG32(0x102dfc) | 1u, 2, a);
+    return w > 0 && w < 400 ? w : 0;
+}
+
+/* guest functions: FN_HAND_DRAW = GameClass hand draw 0xc7e89 (V, a2b-2); the others are not known on 1.1.3 */
+static uint64_t cui_gcall(g32 *c, int fn, int nargs, const uint64_t *args) {
+    uint32_t fa = fn == CUI_FN_HAND_DRAW ? 0xc7e89 : fn == CUI_FN_SET_VIEW_ENABLE_ITEM ? 0xd0995 : fn == CUI_FN_RESERVE_SE ? 0xeeef9 :
+                  fn == CUI_FN_DRAW_STRING ? 0x9ecd5 : fn == CUI_FN_FONT_SIZE ? 0x72449 : 0;  /* GameClass::drawString(gc, str, x, y) 0x9ecd4 / MtxGraphics3D::GetFontSize(gfx) 0x72448 (Thumb, symbols) */  /* RESERVE_SE: SoundCtrlClass::ReserveSE(int) 0xeeef9 (V, hookmap) */  /* V: SetViewEnableItemID(list, cell), hookmap 0xd0995 (b1) */
+    if (fn == CUI_FN_RESERVE_SE && nargs >= 2 && getenv("FFD_PADUI_LOG")) g32_log("cui: ReserveSE(this %#llx, id %d)\n", (unsigned long long)args[0], (int)args[1]);
+    if (!fa) { g32_log("cui: guest fn %d not known on 1.1.3 (a2b-2)\n", fn); return 0; }
+    uint32_t a[4] = {0};
+    for (int i = 0; i < nargs && i < 4; i++) a[i] = (uint32_t)args[i];
+    return g32_call(c, IMG32(fa), nargs, a);
+}
+uint64_t cui_call(int fn, int nargs, const uint64_t *args) { return cui_gcall(g32_current(), fn, nargs, args); }
+uint64_t cui_call_nested(cui_hook_t c, int fn, int nargs, const uint64_t *args) { return cui_gcall(c, fn, nargs, args); }
+/* host symbols padui.c needs */
+int g_hook_frame;                      /* frame counter for padui's logs (1.2.0: ctrlui_hooks.c) */
+void (*g_hook_mark)(const char *tag);  /* 1.2.0: a probe marker; unused here */
+void rt_observe(cui_hook_t c, uint64_t off);  /* padui.c */
+/* observe hook at MenuWidget::Update (0xe90ed): widget = r0, LR = r14 -> padui's rt_observe */
+static int g_on;  /* controller_ui != off, followed live (cui113_poll) */
+static void hk_menuwidget(g32 *c, gaddr pc, void *user) {
+    (void)user;
+    rt_observe(c, pc - G_IMAGE_BASE);  /* always (1.2.0's HOST_OBSERVE is not gated by g_cui_on) */
+}
+
+void padui_select_apply_field(void);
+static void hk_selectapply(g32 *c, gaddr pc, void *user) { (void)c; (void)pc; (void)user; if (g_on) padui_select_apply_field(); }
+void padui_hand_draw(cui_hook_t c);
+static int hk_handdraw(g32 *c, gaddr pc, void *user) { (void)pc; (void)user; if (g_on) padui_hand_draw(c); return G32_HOOK_CONTINUE; }
+/* JobsMenuListControl::Draw at 0xd062a (`cmp r0,#0` after `ldrb r0,[r6,#0xa1]`, not yet run): r6 = list, r0 = hand flag; the loop's hand row/col slots are [sp+0x68]/[sp+0x64] (B49) */
+int padui_list_hand(uint64_t list, int *col, int *row);
+static int hk_pre(g32 *c, gaddr pc, void *user);
+static int hk_listhand(g32 *c, gaddr pc, void *user) {
+    (void)user;
+    int col, row;
+    hk_pre(c, pc, (void *)(uintptr_t)0xd062a);  /* the k_pre row at the same pc (the list's after-rows case); one hook per pc */
+    if (g_on && padui_list_hand(c->r[6], &col, &row)) {
+        c->r[0] = 1;
+        gst32(c->r[13] + 0x68, (uint32_t)row);
+        gst32(c->r[13] + 0x64, (uint32_t)col);
+    }
+    return G32_HOOK_CONTINUE;
+}
+/* config page 0 in controller mode (the 1.2.0 hooks in ctrlui_hooks.c, B48 item 1): the touch-only "Control" row (label 0x1a9, option group 0 =
+ * ids 0x1b4..0x1b6) is not built and the minimap row (label 0x1aa, options 0x1b7 / 0x1b8) moves up 65, in InitMenuItemCtrl 0xd2a64.
+ * Every hook checks the page (end id [sp+0x1c] == 0x1aa) so other pages and controller_ui=off are untouched. Hook runs before the instruction. */
+static int cfg_page0(g32 *c) { return g_on && gld32(c->r[13] + 0x1c) == 0x1aa; }
+static int hk_cfg_id(g32 *c, gaddr pc, void *user) { (void)pc; (void)user; if (cfg_page0(c) && c->r[4] == 0x1a8) c->r[4] = 0x1a9; return G32_HOOK_CONTINUE; }  /* 0xd2e80 before adds r4,#1 */
+static int hk_cfg_labely(g32 *c, gaddr pc, void *user) { (void)pc; (void)user; if (cfg_page0(c) && c->r[3] == 0x1aa) c->r[1] -= 65; return G32_HOOK_CONTINUE; }  /* 0xd2ece before adds r2,r2,r1 */
+static int hk_cfg_framey(g32 *c, gaddr pc, void *user) { (void)pc; (void)user; if (cfg_page0(c) && gld32(c->r[13] + 0x4c) == 0x1aa) c->r[2] -= 65; return G32_HOOK_CONTINUE; }  /* 0xd2f1e before adds r0,r0,r2 */
+static int hk_cfg_group(g32 *c, gaddr pc, void *user) { (void)pc; (void)user; if (g_on && c->r[0] == 2 && c->r[1] == 0) c->r[1] = 1; return G32_HOOK_CONTINUE; }  /* 0xd3338 before cmp r1,r0 (page 0: groups 0..2) */
+static int hk_cfg_opty(g32 *c, gaddr pc, void *user) { (void)pc; (void)user; if (g_on && (c->r[4] == 0x1b7 || c->r[4] == 0x1b8)) c->r[1] -= 65; return G32_HOOK_CONTINUE; }  /* 0xd33ac before adds r2,r2,r1 */
+int cui113_on(void) { return g_on; }
+
+/* ---- ctrlui_hooks.c on 1.1.3 (step Lb1a): the look hooks. rt_ctrlui113(c, off) is the 1.2.0 case code keyed by the 1.2.0 address; each 1.1.3
+ * hook below carries that address as its user data. Entry cases only (the Draw entries): the draw of the function is replaced (return 1)
+ * or runs (return 0). The cases call the original through cui_hook_call_orig (guarded by their own flags: the nested call reaches the hook again). */
+int rt_ctrlui113(cui_hook_t c, uint64_t off);
+static const struct { uint32_t off120, fn113; const char *name; } k_look[] = {
+    {0x4138e4, 0xe93ae, "MenuWidget::Draw (ctrlui look)"},
+    {0x3ac178, 0x9db18, "JobsMenuButton::Draw (ctrlui look)"},
+    {0x3ae7fc, 0x9fca8, "JobsMenuMemberInfoItem::Draw (ctrlui look)"},
+    {0x40f06c, 0xe5af8, "MenuClass::DrawLR (ctrlui look)"},
+    {0x40fcc0, 0xe6728, "MenuClass::DrawPlayerIconList (ctrlui look)"},
+    {0x419458, 0xee078, "JobsMenuSlidePad::Draw (ctrlui look)"},
+    /* Lb4 battlefield translate (case 0x37ba38 group; idle while band_up() is 0, as 1.2.0) */
+    {0x37ba38, 0x79a60, "MtxSpriteManager::Draw (ctrlui battle)"},
+    {0x3776b8, 0x76ee4, "MtxParticleManager::Draw (ctrlui battle)"},
+    {0x386f3c, 0x8103c, "BattleClass::StatusDispDraw (ctrlui battle)"},
+    {0x3f3a04, 0xcf104, "GameClass::DrawBtlIconAnime (ctrlui battle)"},
+    {0x397850, 0x8ee4c, "BattleClass::DrawTargetCursor (ctrlui battle)"},
+};
+void cui_hook_call_orig(cui_hook_t c, uint64_t off) {
+    for (unsigned i = 0; i < sizeof k_look / sizeof k_look[0]; i++)
+        if (k_look[i].off120 == off) {
+            uint32_t a[8] = {c->r[0], c->r[1], c->r[2], c->r[3]}, sp = c->r[13];
+            for (int k = 0; k < 4; k++) a[4 + k] = gld32(sp + 4u * (uint32_t)k);  /* the stack arguments (DrawBtlIconAnime's floats) */
+            g32_call(c, IMG32(k_look[i].fn113) | 1u, 8, a);  /* Thumb entry; g32_call restores c->r */
+            return;
+        }
+    g32_log("cui: call_orig %#llx not known on 1.1.3\n", (unsigned long long)off);
+}
+static int hk_look(g32 *c, gaddr pc, void *user) {
+    (void)pc;
+    if (!g_on) return G32_HOOK_CONTINUE;
+    return rt_ctrlui113(c, (uint64_t)(uintptr_t)user) ? G32_HOOK_RETURN : G32_HOOK_CONTINUE;
+}
+/* ---- Lb1b: mid-function sites (rt_ctrlui_pre113). A g32 call hook at the 1.1.3 instruction (Thumb bit set, runs before it); the per-site table
+ * maps the 1.2.0 x-registers / arg indices the shared case reads to 1.1.3 registers / stack words (B50; targets: see cui_eng.h). Maps are set only
+ * around the case call. Several rows may share one pc (one hook per pc, rows tried in order); `when_r1` = the row applies only if r1 holds that value
+ * (the save list's one AddWidget call = rows k = 0..3 by id). `skip` = the instruction is a `bl` the case replaces by "x (arg 2) = -2000" in 1.2.0;
+ * on 1.1.3 (DrawEdge has no x argument) it is skipped: r2 is set to a sentinel before the case and, if the case wrote -2000 there, the hook jumps
+ * past the 4-byte bl (G32_HOOK_JUMP). `fix` runs before the case (fills g_cui_vreg). */
+int8_t g_cui_regmap[32], g_cui_argmap[16];
+uint32_t g_cui_vreg[4];
+void rt_ctrlui_pre113(cui_hook_t c, uint64_t addr);
+typedef struct { uint32_t off120, pc113; int8_t reg[4][2]; int8_t arg[4][2]; uint32_t when_r1; uint8_t skip; int (*fix)(g32 *c); uint32_t when_r6; } pre_site_t;  /* reg/arg: 4 {from, to} pairs each, from < 0 or {0, 0} = end */
+#define NOM {{-1, 0}, {-1, 0}, {-1, 0}}  /* arg rows: the 4th pair zero-fills = {0, 0} = end */
+#define AREG(n) (32 + (n))      /* arg target: register n (>= 4) */
+#define FRM(off) (32 + (off) / 4)  /* reg target: the frame word [sp + off] */
+#define SKIP 0, 1
+static int fix_scrollbar(g32 *c);
+static int fix_shoptab(g32 *c);
+static int fix_cmdarrow(g32 *c);
+static const pre_site_t k_pre[] = {
+    /* DrawWidget zone table (item 1): entry pointer x26 -> r5 */
+    {0x40619c, 0xde8a6, {{26, 5}, {-1, 0}, {-1, 0}}, NOM},
+    {0x406100, 0xde974, {{26, 5}, {-1, 0}, {-1, 0}}, NOM},
+    {0x406134, 0xde99c, {{26, 5}, {-1, 0}, {-1, 0}}, NOM},
+    {0x405f7c, 0xdea4a, {{26, 5}, {-1, 0}, {-1, 0}}, {{0, 3}, {-1, 0}, {-1, 0}}},  /* x float s0 -> r3 bits */
+    {0x406000, 0xdeaba, {{26, 5}, {-1, 0}, {-1, 0}}, NOM},
+    /* item 2, save list: UpdateSaveSceneMode's AddWidget loop call (one pc, rows k = 0..3 by id in r1), rows 5 / 6 after the loop, SetScroll, DrawSaveSlot (r5 = pitch = DrawEdge h) */
+    {0x3ecd50, 0xcaaa8, NOM, NOM, 0x4e20},
+    {0x3ecdb8, 0xcaaa8, NOM, NOM, 0x4e21},
+    {0x3ece20, 0xcaaa8, NOM, NOM, 0x4e22},
+    {0x3ece88, 0xcaaa8, NOM, NOM, 0x4e23},
+    {0x3ece8c, 0xcaabe, NOM, NOM},
+    {0x3ecec0, 0xcaae0, NOM, NOM},
+    {0x3eebb0, 0xcbf20, {{10, 5}, {-1, 0}, {-1, 0}}, NOM},
+    {0x3eec5c, 0xcbf20, NOM, {{4, AREG(5)}, {-1, 0}, {-1, 0}}},
+    /* item 3, frameless rows (DrawBorderWindow / DrawLayoutData / DrawCursor with the x or y in r2 / r1: the 1.2.0 arg index is the register) */
+    {0x40c51c, 0xe372c, NOM, NOM}, {0x40bb5c, 0xe3018, NOM, NOM}, {0x40d208, 0xe425e, NOM, NOM}, {0x40d7f0, 0xe4642, NOM, NOM},
+    {0x40dda0, 0xe4ade, NOM, NOM}, {0x40e6ac, 0xe529a, NOM, NOM}, {0x405c4c, 0xde54c, NOM, NOM}, {0x405cb0, 0xde5a2, NOM, NOM},
+    {0x407d88, 0xe065c, NOM, NOM},  /* DrawShopTopCursor tab hand (x = r1) */
+    {0x408164, 0xe03ce, NOM, NOM},  /* both shop tabs (0x408238 is its second iteration; same case) */
+    /* DrawShopBg tab labels (centring, cui_str_width): x8 (the string table) -> vreg0 (fix); one pc, the pass in r6 (0xc8 Buy / 0xc9 Sell) */
+    {0x4081c0, 0xe0444, {{8, 96}, {-1, 0}, {-1, 0}}, NOM, 0, 0, fix_shoptab, 0xc8},
+    {0x4082a4, 0xe0444, {{8, 96}, {-1, 0}, {-1, 0}}, NOM, 0, 0, fix_shoptab, 0xc9},
+    {0x408874, 0xe094c, NOM, NOM}, {0x409354, 0xe12d2, NOM, NOM}, {0x3ae07c, 0x9f63a, NOM, NOM}, {0x4103e0, 0xe6d62, NOM, NOM}, {0x4105a8, 0xe6f0e, NOM, NOM},
+    {0x40c1b4, 0xe3568, NOM, NOM}, {0x40c1cc, 0xe357e, NOM, NOM}, {0x40c390, 0xe3600, NOM, NOM},
+    {0x3ac854, 0x9e2de, NOM, NOM}, {0x3ae9f0, 0x9fe6a, NOM, NOM}, {0x417278, 0xec302, NOM, NOM},  /* config rows' own hand (w1 = x = r1) */
+    /* Lb3 config sliders (JobsMenuHolizontalBar::Draw, widget x20 -> r5): segments at the gradient FillRect (the case's h / colours are [sp..sp+0x10]), thumb icon x (s0 -> r3 bits), thumb frame x (r3) */
+    {0x418c38, 0xed7c0, {{20, 5}, {-1, 0}, {-1, 0}}, NOM},
+    {0x418c74, 0xed814, NOM, {{0, AREG(3)}, {-1, 0}, {-1, 0}}},
+    {0x418ca8, 0xed844, NOM, NOM},
+    /* DrawEdge(this, id) has no x: skip the call */
+    {0x40c268, 0xe3584, NOM, NOM, SKIP}, {0x40c2f8, 0xe358c, NOM, NOM, SKIP},
+    {0x40b640, 0xe2d04, NOM, NOM, SKIP}, {0x40b6d0, 0xe2d0a, NOM, NOM, SKIP},
+    /* item 4B, main menu single list (rt_cmd_layout): the per-entry DrawEdge (skip, x = -2000) and the hand (x = r1) */
+    {0x40a0bc, 0xe1d20, NOM, NOM, SKIP}, {0x40a428, 0xe1e92, NOM, NOM, SKIP}, {0x40a6c8, 0xe2006, NOM, NOM},
+    /* item 5, list rows: the list x20 -> [sp+0x54]; item cells also row w22 -> [sp+0xac], column x28 -> [sp+0xd0] */
+    {0x3f4c08, 0xd05c8, {{20, FRM(0x54)}, {-1, 0}, {-1, 0}}, NOM},
+    {0x3f4d6c, 0xd0260, {{20, FRM(0x54)}, {22, FRM(0xac)}, {28, FRM(0xd0)}}, NOM},
+    /* DrawScrollBar (DrawImageEx soft-float: s1 = y -> r3, s3 = h -> [sp+4]); the track: bar y w22 -> [sp+0xb8], caps x27 / x28 -> [sp+0x68] / [sp+0x54], w21 = vreg0 (fix) */
+    {0x3ea424, 0xc8f04, {{22, FRM(0xb8)}, {27, FRM(0x68)}, {28, FRM(0x54)}, {21, 96}}, {{1, 3}, {3, 5}, {-1, 0}}, 0, 0, fix_scrollbar},
+    {0x3ea494, 0xc8f7e, NOM, {{1, 3}, {-1, 0}, {-1, 0}}},
+    {0x3ea50c, 0xc9002, NOM, {{1, 3}, {-1, 0}, {-1, 0}}},
+    /* ---- Lb4 battle (maps: B51 Lb4 table). Entry rows = the function's first instruction (r1 = gfx); epilogue / bl rows as listed */
+    {0x388648, 0x82606, NOM, NOM}, {0x387bbc, 0x81b9e, NOM, NOM}, {0x385278, 0x7fb1a, NOM, NOM}, {0x38527c, 0x7fb1e, NOM, NOM}, {0x3886a0, 0x82664, NOM, NOM},
+    {0x3880c4, 0x820f2, NOM, NOM},
+    {0x387f48, 0x81fc0, NOM, NOM}, {0x38778c, 0x81858, NOM, NOM}, {0x3877dc, 0x81880, NOM, NOM}, {0x387898, 0x81924, NOM, NOM}, {0x387ffc, 0x8203e, NOM, NOM},
+    {0x38869c, 0x82660, NOM, NOM}, {0x388700, 0x826a4, NOM, NOM}, {0x388724, 0x826c0, NOM, NOM},
+    {0x394034, 0x8beb0, {{19, FRM(0x18)}, {21, 4}, {-1, 0}}, NOM},
+    {0x3940c4, 0x8bf14, {{19, FRM(0x18)}, {-1, 0}, {-1, 0}}, NOM, 0, 0, fix_cmdarrow},
+    {0x38555c, 0x7fd3e, {{20, 5}, {19, 4}, {-1, 0}}, NOM},
+    /* Lb4c / Lb5: list Draw after the rows (this = r6), TOUCH TO START (y = [sp,#0] = arg 4), tap hint (y = r3) */
+    {0x3f4980, 0xcff30, NOM, NOM},  /* list Draw entry (push, this r0, gfx r1): the docked list's window */
+    {0x3f4f8c, 0xd062a, {{20, 6}, {-1, 0}, {-1, 0}}, NOM},
+    {0x3dbd20, 0xbe572, NOM, {{3, 4}, {1, 2}, {-1, 0}}},  /* + the string (arg 1 -> r2: the French check) */
+    {0x40a310, 0xe1de8, NOM, NOM},
+    {0x3f50b8, 0xd0794, {{20, FRM(0x54)}, {-1, 0}, {-1, 0}}, {{0, AREG(3)}, {-1, 0}, {-1, 0}}},
+    {0x3f5118, 0xd07f4, {{20, FRM(0x54)}, {-1, 0}, {-1, 0}}, {{0, AREG(3)}, {-1, 0}, {-1, 0}}},
+    {0x388368, 0x8234a, NOM, {{0, AREG(3)}, {-1, 0}, {-1, 0}}},
+    {0x3884e4, 0x824c6, NOM, NOM}, {0x388520, 0x824f8, NOM, NOM}, {0x3885bc, 0x82578, NOM, NOM}, {0x388614, 0x825c8, NOM, NOM},
+    {0x3971e8, 0x8e944, {{21, 5}, {-1, 0}, {-1, 0}}, NOM},
+    /* MtxTouchPanel::SetTouchRect entry (this r0, x r1, y r2, w r3, h [sp,#0]; soft-float): the case's float args 0..3. The pc is enhance113's hk_touchrect
+     * (one hook per pc): it calls cui113_pre_at after its widescreen edit, the 1.2.0 order (rt_enhance_pre before rt_ctrlui_pre) */
+    {0x37f984, 0x7be7e, NOM, {{0, 1}, {1, 2}, {2, 3}, {3, 4}}},
+    /* MenuClass::NameInputFunc state 0 at `cmp r0,#0` after `ldrb r0,[GetTouchInfo()+0x10]` (B48 item 16, B51): the case's w8 = r0 (one fake touch opens the box) */
+    {0x401d8c, 0xdb424, {{8, 0}, {-1, 0}, {-1, 0}}, NOM},
+};
+/* 0x8bf14 (AddItem of the arrows) runs twice per command build; the R arrow is the second pass (r1 == *(BC+0x6420), BC = [sp+0x18]) */
+static int fix_cmdarrow(g32 *c) { uint64_t bc = gld32(c->r[13] + 0x18); return bc && c->r[1] == (uint32_t)cui_rd_ptr(bc + cui_off(CUI_BATTLE_6E60)); }
+/* the case computes h = w21 + both caps' h; 1.1.3 holds the total ([sp+0xbc]) already: w21 (reg 21 -> vreg0) = total - caps */
+static int fix_scrollbar(g32 *c) {
+    uint32_t sp = c->r[13];
+    int32_t capa = cui_rd16(cui_rd_ptr(sp + 0x68) + cui_off(CUI_CAP_8)), capb = cui_rd16(cui_rd_ptr(sp + 0x54) + cui_off(CUI_CAP_8));
+    g_cui_vreg[0] = (uint32_t)((int32_t)gld32(sp + 0xbc) - (int16_t)capa - (int16_t)capb);
+    return 1;  /* run the row (fix() returning 0 skips it; this was missing: an undefined return could skip the scroll bar at random) */
+}
+/* x8 = the string table *(GameClass + 0x488a4) (Buy / Sell strings = slots 0x320 / 0x324 = CUI_SHOPBG_640 / 648); GameClass = **[sp+0x44] (e0422-e0426) */
+static int fix_shoptab(g32 *c) { uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_rd_ptr(c->r[13] + 0x44)));
+    g_cui_vreg[0] = (uint32_t)cui_rd_ptr(gc + cui_off(CUI_GAME_4DE00)); return g_cui_vreg[0] != 0; }  /* 0 = table not loaded: row skipped */
+static int hk_pre(g32 *c, gaddr pc, void *user) {
+    if (!g_on) return G32_HOOK_CONTINUE;
+    uint32_t pc113 = (uint32_t)(uintptr_t)user;
+    int jump = 0;
+    for (unsigned i = 0; i < sizeof k_pre / sizeof k_pre[0]; i++) {
+        const pre_site_t *s = &k_pre[i];
+        if (s->pc113 != pc113 || (s->when_r1 && c->r[1] != s->when_r1) || (s->when_r6 && c->r[6] != s->when_r6)) continue;
+        memset(g_cui_regmap, 0, sizeof g_cui_regmap);
+        memset(g_cui_argmap, 0, sizeof g_cui_argmap);
+        for (int k = 0; k < 4; k++) {
+            if (s->reg[k][0] >= 0 && (s->reg[k][0] | s->reg[k][1])) g_cui_regmap[s->reg[k][0]] = (int8_t)(s->reg[k][1] + 1);
+            if (s->arg[k][0] >= 0 && (s->arg[k][0] | s->arg[k][1])) g_cui_argmap[s->arg[k][0]] = (int8_t)(s->arg[k][1] + 1);  /* {0, 0} = identity = end (rows written with 3 pairs zero-fill the 4th) */
+        }
+        if (s->fix && !s->fix(c)) { memset(g_cui_regmap, 0, sizeof g_cui_regmap); memset(g_cui_argmap, 0, sizeof g_cui_argmap); continue; }
+        uint32_t r2 = c->r[2];
+        if (s->skip) c->r[2] = 0x12345678u;  /* sentinel: the case's "x = -2000" lands here */
+        rt_ctrlui_pre113(c, s->off120);
+        if (s->skip) { if (c->r[2] == (uint32_t)-2000) jump = 1; c->r[2] = r2; }
+        memset(g_cui_regmap, 0, sizeof g_cui_regmap);
+        memset(g_cui_argmap, 0, sizeof g_cui_argmap);
+    }
+    if (jump) { c->r[15] = (uint32_t)pc + 4; return G32_HOOK_JUMP; }  /* past the 4-byte Thumb bl */
+    return G32_HOOK_CONTINUE;
+}
+extern int g_enh113_touchrect;  /* enhance113.c: its hk_touchrect owns 0x7be7e (widescreen on); else the k_pre loop hooks it */
+/* a k_pre row whose pc another module's hook owns (one hook per pc): that hook calls this */
+void cui113_pre_at(g32 *c, uint32_t pc113) { hk_pre(c, IMG32(pc113), (void *)(uintptr_t)pc113); }
+/* placeholders for the hook helpers of later Lb steps (sites, guest calls from a case, gfx matrix): logged once, no effect */
+static void cui_later(const char *what) { static int n; if (n++ < 8) g32_log("cui: %s not implemented on 1.1.3 yet (a later Lb step)\n", what); }
+uint64_t cui_site(int id) { (void)id; return 0; }  /* return-address sites: the nested g32_call has its own return address */
+/* guest functions the cases call through cui_hook_invoke: arguments as the case set them (r0..r3, then the stack words from [sp]) */
+void cui_hook_invoke(cui_hook_t c, int hf) {
+    uint32_t a[9], sp = c->r[13];
+    for (int i = 0; i < 4; i++) a[i] = c->r[i];
+    for (int i = 0; i < 5; i++) a[4 + i] = gld32(sp + 4u * (uint32_t)i);
+    if (hf == CUI_HF_ADD_WIDGET) g32_call(c, IMG32(0x10628c) | 1u, 7, a);  /* MenuClass::AddWidget(menu, id, x, y, w, h, type) via its thunk (B50) */
+    else if (hf == CUI_HF_FILL_RECT) { a[8] = a[7]; g32_call(c, IMG32(0x104a6c) | 1u, 9, a); }  /* FillRect(gfx, x, y, w, h, c1, c2, c3, c4): the cases pass 3 colours, the 4th = the 3rd */
+    else if (hf == CUI_HF_NEW) c->r[0] = g32_call(c, IMG32(0x10012c) | 1u, 1, a);  /* operator new(size): the pointer in r0 */
+    else if (hf == CUI_HF_BUTTON_CTOR) g32_call(c, IMG32(0x10106c) | 1u, 9, a);  /* JobsMenuButton ctor(this, 3, 7, -1, [sp] str, x, y, w, h) */
+    else if (hf == CUI_HF_ADD_ITEM) g32_call(c, IMG32(0x10108c) | 1u, 2, a);  /* AddItem(menu, item) */
+    else if (hf == CUI_HF_DRAW_ENEMY_PARAM) g32_call(c, IMG32(0x8262d), 2, a);  /* DrawEnemyParamWindow(BC, gfx) */
+    else if (hf == CUI_HF_RESET_SCISSOR) g32_call(c, IMG32(0x102ddc) | 1u, 1, a);  /* MtxGraphics3D::ResetScissor(gfx) thunk (B49) */
+    else if (hf == CUI_HF_DRAW_WINDOW) g32_call(c, IMG32(0xc2c11), 7, a);  /* GameClass::DrawWindow(this, gfx, x, y, w, h, style) */
+    else if (hf == CUI_HF_SET_BTL_CMD) g32_call(c, IMG32(0x8bd49), 1, a);  /* BattleClass::SetBtlPlayerCommand(BC) (TSV) */
+    else if (hf == CUI_HF_INIT_TARGET) g32_call(c, IMG32(0x8e6a5), 2, a);  /* BattleClass::InitTargetCursor(BC, group) (B47 row 11) */
+    else cui_later("cui_hook_invoke");
+}
+/* MtxGraphics3D::PushMatrix 0x725a1 (gfx) / Translate 0x72679 (gfx, x, y, z: soft-float r1..r3) / PopMatrix 0x725dd (gfx); g32_call restores the registers */
+static uint32_t fb(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+void cui_gfx_matrix(cui_hook_t c, uint64_t gfx, int op, float tx) { (void)tx; uint32_t a[4] = {(uint32_t)gfx, 0, 0, 0}; g32_call(c, IMG32(op == 0 ? 0x725a1 : 0x725dd), 1, a); }
+void cui_gfx_translate(cui_hook_t c, uint64_t gfx, float tx, float ty) { uint32_t a[4] = {(uint32_t)gfx, fb(tx), fb(ty), 0}; g32_call(c, IMG32(0x72679), 4, a); }
+void *cui_cur_hook(void) { return proto_ctx(); }
+int g_band_nobleed;
+
+/* controller_ui off -> on at run time (F1 menu): the hooks are installed on the first switch-on, never at start when it is off; the
+ * blocks the JIT already translated are invalidated so they pick the hooks up. Later switches only flip g_on (the hooks check it). */
+static int g_installed;
+static void install_hooks(void) {
+    if (g_installed) return;
+    g_installed = 1;
+    g32_hook_observe(IMG32(0xaee8f), hk_selectapply, NULL, "MoveMessageSelect after Update (padui B)");
+    g32_hook_call(IMG32(0xbc0b7), hk_handdraw, NULL, "GameClass::MainDraw after DialogDraw (padui hand)");
+    g32_hook_call(IMG32(0xd062b), hk_listhand, NULL, "JobsMenuListControl::Draw hand test (padui list hand)");
+    g32_hook_call(IMG32(0xd2e81), hk_cfg_id, NULL, "InitMenuItemCtrl config label id (padui)");
+    g32_hook_call(IMG32(0xd2ecf), hk_cfg_labely, NULL, "InitMenuItemCtrl config label y (padui)");
+    g32_hook_call(IMG32(0xd2f1f), hk_cfg_framey, NULL, "InitMenuItemCtrl config value frame y (padui)");
+    g32_hook_call(IMG32(0xd3339), hk_cfg_group, NULL, "InitMenuItemCtrl config option group start (padui)");
+    g32_hook_call(IMG32(0xd33ad), hk_cfg_opty, NULL, "InitMenuItemCtrl config option y (padui)");
+    for (unsigned i = 0; i < sizeof k_look / sizeof k_look[0]; i++) {
+        g32_hook_call(IMG32(k_look[i].fn113), hk_look, (void *)(uintptr_t)k_look[i].off120, k_look[i].name);
+        g32_invalidate(IMG32(k_look[i].fn113) & ~1u, 4);
+    }
+    for (unsigned i = 0; i < sizeof k_pre / sizeof k_pre[0]; i++) {
+        unsigned j = 0;
+        while (j < i && k_pre[j].pc113 != k_pre[i].pc113) j++;
+        if (j < i || k_pre[i].pc113 == 0xd062a || (k_pre[i].pc113 == 0x7be7e && g_enh113_touchrect)) continue;  /* rows sharing a pc: one hook; 0xd062a is hk_listhand's, 0x7be7e enhance113's hk_touchrect */
+        g32_hook_call(IMG32(k_pre[i].pc113 | 1u), hk_pre, (void *)(uintptr_t)k_pre[i].pc113, "ctrlui look (mid-function site)");
+        g32_invalidate(IMG32(k_pre[i].pc113) & ~1u, 4);
+    }
+    static const uint32_t at[] = {0xaee8f, 0xbc0b7, 0xd062b, 0xd2e81, 0xd2ecf, 0xd2f1f, 0xd3339, 0xd33ad};
+    for (unsigned i = 0; i < sizeof at / sizeof at[0]; i++) g32_invalidate(IMG32(at[i]) & ~1u, 4);
+    g32_log("controller ui: padui hooks installed (controller_ui=%d)\n", g_settings.controller_ui);
+}
+void cui113_install(void) {
+    g32_hook_observe(IMG32(0xe90ed), hk_menuwidget, NULL, "MenuWidget::Update (padui)");  /* padui core: always (item A) */
+    padui_touch = proto_touch;  /* padui's 640x384 -> surface px conversion (to_surface) feeds it */
+    g_on = g_settings.controller_ui != CTRLUI_OFF;
+    if (g_on) install_hooks();
+}
+/* every host frame (main thread, not inside a guest call): follow the live setting */
+static void cui113_poll(void) {
+    int want = g_settings.controller_ui != CTRLUI_OFF;
+    if (want == g_on) return;
+    if (want) install_hooks();
+    else padui_release_all();
+    g_on = want;
+    g32_log("controller ui: %s at run time\n", want ? "on" : "off");
+}
+
+/* padui_tick; padui_frame + the FFD_LOG_PAD=1 target count (on change, and every 120 frames) */
+int padui_ntargets(void);
+void cui113_tick(void) { padui_tick(); }
+void cui113_frame(void) {
+    cui113_poll();  /* between renders, outside the JIT's Run: the cache invalidation is immediate */
+    g_hook_frame++;
+    padui_frame();
+    static int logpad = -1, last = -1;
+    if (logpad < 0) logpad = getenv("FFD_LOG_PAD") != NULL;
+    if (logpad) {
+        int n = padui_ntargets();
+        if (n != last || g_hook_frame % 120 == 0) { g32_log("padui: frame %d targets %d\n", g_hook_frame, n); last = n; }
+    }
+}
+
+/* the real canvas size (window pixels), from proto_boot / proto_size */
+void cui113_surface(int w, int h) { padui_surface(w, h); }

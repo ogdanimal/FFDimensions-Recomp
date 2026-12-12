@@ -1,0 +1,118 @@
+/* GLES 1.x state tracker. The imp_gl* shims (src/runtime/imports_gl.c) call these with plain host
+ * values; the tracker keeps GL state, turns each draw into transformed triangle-list vertices on the
+ * CPU and, when a WebGPU device is attached (gl1_gpu_*), renders the frame through Dawn.
+ * Without a device (ffd-headless) it tracks state only. */
+#pragma once
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef uint32_t GLenum1;
+
+void gl1_enable(GLenum1 cap, int on);
+void gl1_client_state(GLenum1 array, int on);
+void gl1_vertex_pointer(int size, GLenum1 type, int stride, const void *ptr);
+void gl1_color_pointer(int size, GLenum1 type, int stride, const void *ptr);
+void gl1_texcoord_pointer(int size, GLenum1 type, int stride, const void *ptr);
+void gl1_normal_pointer(GLenum1 type, int stride, const void *ptr);
+void gl1_color4f(float r, float g, float b, float a);
+void gl1_matrix_mode(GLenum1 mode);
+void gl1_load_identity(void);
+void gl1_load_matrixf(const float *m);
+void gl1_translatef(float x, float y, float z);
+void gl1_push_matrix(void);
+void gl1_pop_matrix(void);
+void gl1_viewport(int x, int y, int w, int h);
+void gl1_scissor(int x, int y, int w, int h);
+void gl1_clear_color(float r, float g, float b, float a);
+void gl1_clear(uint32_t mask);
+void gl1_blend_func(GLenum1 src, GLenum1 dst);
+void gl1_alpha_func(GLenum1 func, float ref);
+void gl1_depth_func(GLenum1 func);
+void gl1_depth_mask(int on);
+void gl1_fogf(GLenum1 pname, float v);
+void gl1_fogfv(GLenum1 pname, const float *v);
+void gl1_tex_envi(GLenum1 target, GLenum1 pname, int v);
+void gl1_tex_envfv(GLenum1 target, GLenum1 pname, const float *v);
+void gl1_gen_textures(int n, uint32_t *out);
+void gl1_delete_textures(int n, const uint32_t *names);
+int gl1_is_texture(uint32_t name);
+void gl1_bind_texture(GLenum1 target, uint32_t name);
+void gl1_tex_parameteri(GLenum1 target, GLenum1 pname, int v);
+void gl1_tex_image_2d(GLenum1 target, int level, int ifmt, int w, int h, GLenum1 fmt, GLenum1 type, const void *px);
+void gl1_mark_next_upload_map(int on);  /* the next compressed upload is a field map sheet (guest call stack contains LoadChipImage) */
+void gl1_compressed_tex_image_2d(GLenum1 target, int level, GLenum1 ifmt, int w, int h, int size, const void *data);
+void gl1_draw_arrays(GLenum1 mode, int first, int count);
+void gl1_draw_elements(GLenum1 mode, int count, GLenum1 type, const void *indices);
+void gl1_line_width(float w);
+
+/* --- host side --- */
+/* Create the WebGPU device. surface_desc: a wgpu::ChainedStruct describing the window surface
+ * (SurfaceSourceXlibWindow / SurfaceSourceWaylandSurface / ...), or NULL for offscreen only.
+ * Returns 0 on success. */
+int gl1_gpu_init(const void *surface_desc, int width, int height);
+/* Window (drawable) size in pixels changed. */
+void gl1_gpu_resize(int width, int height);
+/* Window surface went away (Android background) / came back with a new native window (surface_desc as for init). */
+void gl1_gpu_surface_lost(void);
+int gl1_gpu_surface_new(const void *surface_desc, int width, int height);
+/* Encode and submit everything the game drew since the last call, then present. */
+void gl1_gpu_end_frame(void);
+/* Write the last finished frame to a PNG file. Returns 0 on success. */
+int gl1_gpu_screenshot(const char *png_path);
+void gl1_gpu_shutdown(void);
+/* Draw an RGBA8 image (straight alpha) over this frame at target pixel (x, y), top-left origin, unscaled.
+ * Host UI (the name entry text box); call after the game's render, before gl1_gpu_end_frame. GL state is kept. */
+void gl1_overlay_rgba(const uint8_t *rgba, int w, int h, int x, int y);
+/* A plain colour rectangle over this frame (target pixels, straight alpha), e.g. to dim the game under a host menu. */
+void gl1_overlay_fill(int x, int y, int w, int h, float r, float g, float b, float a);
+/* Re-record the game's draws of the last finished frame (without its overlays) into this still-empty frame: a
+ * paused game stays visible under a host menu without calling render(). Returns 0, or -1 if there is nothing. */
+int gl1_replay_last_frame(void);
+/* Present with vsync (FIFO) or without (immediate). Default: on unless FFD_NO_VSYNC is set. */
+void gl1_set_vsync(int on);
+/* Low latency (owner 12-12): with vsync, present with Mailbox when the surface offers it (else Fifo, as before); live. Vsync off is
+ * unchanged (Immediate, else Mailbox, else Fifo). gl1_low_latency_available: -1 not known yet (no surface), 0 / 1. */
+void gl1_set_low_latency(int on);
+int gl1_low_latency_available(void);
+/* 1 while presenting blocks at the display's rate (Fifo): a host that relies on vsync for pacing needs its own timer otherwise */
+int gl1_present_paced(void);
+/* Number of draws in the last finished frame (for logs/tests). */
+int gl1_last_frame_draws(void);
+
+/* --- image options and widescreen (docs/NOTES.md "Image options", "Widescreen"); defaults = the original look --- */
+enum { GL1_FILTER_ORIGINAL, GL1_FILTER_SHARP, GL1_FILTER_NEAREST };  /* texture sampling of the game's art */
+enum { GL1_POST_OFF, GL1_POST_CRT, GL1_POST_SHARP };                 /* final pass; SHARP = drawn at 640x384, sharp-bilinear up */
+/* filter: GL1_FILTER_*; supersample: 1 or 2 (render target 2x the window, averaged down); post: GL1_POST_* */
+void gl1_set_image_options(int filter, int supersample, int post);
+/* Sprite upscaler (upscale.h): 0 off, 1 Scale2x, 2 Scale3x. Re-uploads the sprite textures at once. Off = byte-identical to before. */
+void gl1_set_upscale(int mode);
+/* From now on the game's draws use the GL viewport widened about its centre by factor (> 1), so a pass with its own
+ * projection fills a wider part of the window; 0 or 1 = off. Host overlays are never widened. */
+void gl1_set_wide(float factor);
+/* Wide canvas (docs/decomp/WIDESCREEN.md): from now on the game's draws keep their mapping (virtual x 0..640 = the old
+ * 4:3 box) but are clipped to the viewport widened by factor, so geometry at x < 0 or > 640 fills the margins. */
+void gl1_set_canvas(float factor);
+/* The y twins of gl1_set_wide / gl1_set_canvas (order B: windows narrower than 5:3, virtual y 0..384 = the box; the viewport
+ * grows about its centre vertically). 0 or 1 = off. */
+void gl1_set_wide_y(float factor);
+void gl1_set_canvas_y(float factor);
+/* scaling=pixel (settings.c): a whole-number scale k, the canvas = window / k in both axes (wsaxis.h ws_pixel_k; docs/PIXEL-PERFECT-PLAN.md) */
+void gl1_set_pixel(int on);
+int gl1_pixel_on(void);
+void gl1_set_field_zoom(float z);  /* field zoom-out: 1 off, 1.25, 1.5 (docs/FIELD-ZOOM.md) */
+float gl1_field_zoom(void);
+/* The mean colour (0xRRGGBBAA) of the opaque texels in the top 4 rows of GL texture `name` at its last upload, 0 if none (order B battle bg). */
+uint32_t gl1_tex_top_avg(uint32_t name);
+/* The window (drawable) size in pixels. */
+void gl1_window_size(int *w, int *h);
+/* Drop the game's draws from now until the frame ends (the pillar art beside a widescreen picture). */
+void gl1_drop_game_draws(int on);
+/* Forget everything recorded since the last end_frame without drawing it (extra render() calls of fast-forward). */
+void gl1_discard_frame(void);
+
+#ifdef __cplusplus
+}
+#endif

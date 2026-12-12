@@ -1,0 +1,117 @@
+# Tagged release: vMAJOR.MINOR.PATCH[-suffix] on a commit on main -> the Windows zip, the Linux tar.gz, the macOS app zip and the
+# signed Android APK as a DRAFT prerelease (owner 12-12: draft first, so every package is downloaded and tested before anyone sees it;
+# the owner publishes by hand).
+#
+# Triggers only on tag pushes (and workflow_dispatch run ON a tag: `gh workflow run release.yml --ref v0.1.0`), so fork PRs cannot
+# reach the game library or the signing key. The builds are validate.yml's own steps (workflow_call), not a copy. Nothing published
+# contains game data: players supply their own game; the publish job refuses any package holding a game file or generated code.
+
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: guard + version
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      vname: ${{ steps.ver.outputs.vname }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The tag is on main
+        run: |
+          if [ "$GITHUB_REF_TYPE" != tag ]; then echo "::error::$GITHUB_REF is not a tag; run this on the release tag."; exit 1; fi
+          # fetch-depth 0 already fetched every branch into refs/remotes/origin/; no second fetch (persist-credentials is false, so it
+          # would fail on a private repo: Fable C.6)
+          git rev-parse --verify -q refs/remotes/origin/main > /dev/null || { echo "::error::refs/remotes/origin/main missing from the checkout"; exit 1; }
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::tag $GITHUB_REF_NAME ($GITHUB_SHA) is not on main; refusing to release."; exit 1
+          fi
+
+      - name: The version
+        id: ver
+        run: |
+          TAG=$GITHUB_REF_NAME
+          printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' ||
+            { echo "::error::tag '$TAG' is not vMAJOR.MINOR.PATCH[-suffix]; refusing to release."; exit 1; }
+          test -s "release-notes/$TAG.md" || { echo "::error::no release-notes/$TAG.md (the release text)"; exit 1; }
+          echo "vname=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build
+    needs: guard
+    permissions:
+      contents: read
+    uses: ./.github/workflows/validate.yml
+    with:
+      release: true
+      vname: ${{ needs.guard.outputs.vname }}
+    secrets: inherit
+
+  publish:
+    name: publish (draft)
+    needs: [guard, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    permissions:
+      contents: write   # to create the draft release
+    steps:
+      - name: Checkout (the checks and the notes)
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      # Packages only (pkg-<platform>-<sha>): never the codegen artifacts
+      - name: Download the packages
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: pkg-*-${{ github.sha }}
+          path: out
+          merge-multiple: true
+
+      - name: The expected packages
+        run: |
+          ls -la out
+          for p in 'FFDimensions-windows-x64-*.zip' 'FFDimensions-linux-x64-*.tar.gz' 'FFDimensions-macos-arm64-*.zip' \
+                   'FFDimensions-android-arm64-*.apk'; do
+            compgen -G "out/$p" > /dev/null || { echo "::error::no $p"; exit 1; }
+          done
+          # the signed APK only (android-sign); never the unsigned one
+          if compgen -G 'out/*-unsigned.apk' > /dev/null; then echo "::error::an unsigned APK among the packages"; exit 1; fi
+
+      # Every package unpacked, nested archives too; refused by name (the game library, .obb, APK splits, generated C) and by the
+      # SHA-256 of every file against config/*.sha256; an archive it can't open is refused as well
+      - name: Refuse anything game-shaped
+        run: python3 tools/ci/refuse-game.py out/*
+
+      # No build-machine paths or personal names (needs no personal patterns: paths, the runner's and repo's own folders)
+      - name: Path check
+        run: python3 tools/pathcheck.py out/*
+
+      - name: SHA256SUMS
+        run: (cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
+            --title "FFDimensions-Recomp $TAG" --notes-file "release-notes/$TAG.md" out/*

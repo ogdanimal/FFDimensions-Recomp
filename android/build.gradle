@@ -1,0 +1,17 @@
+// Android port of the FFD recomp (docs/PLATFORM-ANDROID.md). Native code comes from the repo's root CMakeLists.txt.
+buildscript {
+    repositories {
+        mavenCentral()
+        google()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.7.3'
+    }
+}
+
+allprojects {
+    repositories {
+        mavenCentral()
+        google()
+    }
+}

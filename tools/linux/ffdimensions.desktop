@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Final Fantasy Dimensions (recomp)
+Comment=Native port of Final Fantasy Dimensions; needs your own copy of the game
+Exec=ffd
+Icon=ffdimensions
+Terminal=false
+Categories=Game;RolePlaying;
+StartupWMClass=ffd

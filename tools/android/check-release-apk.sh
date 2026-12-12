@@ -1,0 +1,123 @@
+#!/bin/bash
+# check-release-apk.sh (worker M, owner 12-11): the last gate before an Android APK goes to players.
+# usage: tools/android/check-release-apk.sh APK [EXPECTED_CERT_SHA256 | --any-cert]
+#   The expected certificate defaults to the owner's release key (RELEASE_CERT below = DIGEST in sign-release-apk.sh; public);
+#   --any-cert accepts any v2/v3 signer (test keys only: never for a package that goes to players).
+#   FFD_EXPECT_VERSION_CODE / FFD_EXPECT_VERSION_NAME override the expected version (default: defaultConfig in android/app/build.gradle).
+# Exit 0 + "PASS ..." when the APK is fit to publish; otherwise one "FAIL: ..." line per problem and exit 1 (exit 2 = cannot run).
+# Checks:
+#   - android:testOnly is not set and android:debuggable is not true (a testOnly APK cannot be installed by players; AGP sets it for IDE runs);
+#   - applicationId is exactly com.ffdimensions.recomp (not the .cov / .ref / .perf test apps);
+#   - versionCode / versionName are present and match the expected values;
+#   - signed with APK Signature Scheme v2 or v3 (apksigner), and the signer certificate's SHA-256 is the release key's (or EXPECTED_CERT_SHA256);
+#   - the parts a player needs are in (Fable 4.2: without libffd113.so the launcher silently plays 1.2.0 only): lib/arm64-v8a/libmain.so,
+#     libSDL3.so, libffd113.so; assets/THIRD-PARTY.txt naming dynarmic, mcl, oaknut and Boost (the 1.1.3 engine's notices); the fonts
+#     assets/fonts/NotoSans-Regular.ttf, NotoSans{JP,KR,SC,TC}-Regular.otf, OFL.txt, OFL-CJK.txt;
+#   - libmain.so and libffd113.so were built with the test hooks OFF (Fable R.1: testhooks.h's "ignored" message is in them);
+#   - every file, not only the .so (Fable 4.4: classes.dex, resources.arsc, AndroidManifest.xml, assets, META-INF), has no build-machine
+#     path or personal name: tools/pathcheck.py on the APK (raw bytes as ASCII / UTF-8 and UTF-16LE, the arsc / binary XML string pools);
+#   - no libffd113spike.so (debug 1.1.3 JIT spike), no coverage build (cov / gen-cov markers in the .so strings), no game file (by name and by
+#     the import hashes in config/ffd-*.sha256; config/deps.sha256 is our own pinned downloads, not game files), no build-machine path in the .so strings (/Users/, /home/<user>/, C:\, /private/tmp, /var/folders;
+#     third-party CI paths /home/runner/work/ of prebuilt libraries such as Dawn are reported, not failed).
+# Needs the Android build-tools (aapt2, apksigner): source ~/Android/env.sh first, or set FFD_BUILD_TOOLS.
+set -u
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+APK=${1:-}; CERT=${2:-}
+[ -n "$APK" ] && [ -f "$APK" ] || { echo "usage: $0 APK [EXPECTED_CERT_SHA256 | --any-cert]" >&2; exit 2; }
+# Fable 4.1: without a second argument the release key is required (before, any certificate passed)
+RELEASE_CERT=91:6F:8D:79:B8:79:A4:66:BC:5C:9F:E9:A8:FB:51:01:BF:DF:65:46:F2:D3:D7:0D:22:AD:87:3C:7F:1D:94:88
+if [ "$CERT" = "--any-cert" ]; then CERT=""; echo "note: --any-cert: the signer is not checked against the release key (test keys only)"; elif [ -z "$CERT" ]; then CERT=$RELEASE_CERT; fi
+BT=${FFD_BUILD_TOOLS:-}
+if [ -z "$BT" ]; then for d in "$HOME/Android/build-tools"/*/ "$HOME/Android/Sdk/build-tools"/*/ "${ANDROID_HOME:-/nonexistent}/build-tools"/*/; do [ -x "$d/aapt2" ] && BT=${d%/}; done; fi
+# FFD_BUILD_TOOLS may name a version only (e.g. 37.0.0): look it up under the SDKs above
+if [ -n "$BT" ] && [ ! -d "$BT" ]; then for d in "$HOME/Android/build-tools/$BT" "$HOME/Android/Sdk/build-tools/$BT" "${ANDROID_HOME:-/nonexistent}/build-tools/$BT"; do [ -x "$d/aapt2" ] && { BT=$d; break; }; done; fi
+AAPT2=${BT:+$BT/}aapt2; APKSIGNER=${BT:+$BT/}apksigner
+command -v "$AAPT2" >/dev/null || { echo "aapt2 not found (source ~/Android/env.sh or set FFD_BUILD_TOOLS)" >&2; exit 2; }
+WANT_ID=com.ffdimensions.recomp
+GRADLE=$ROOT/android/app/build.gradle
+WANT_VC=${FFD_EXPECT_VERSION_CODE:-$(sed -n 's/^ *versionCode \([0-9]*\).*/\1/p' "$GRADLE" | head -1)}
+WANT_VN=${FFD_EXPECT_VERSION_NAME:-$(sed -n 's/^ *versionName "\(.*\)".*/\1/p' "$GRADLE" | head -1)}
+
+FAILS=0; NOTES=()
+fail() { echo "FAIL: $*"; FAILS=$((FAILS + 1)); }
+
+# manifest flags
+MAN=$("$AAPT2" dump xmltree --file AndroidManifest.xml "$APK" 2>/dev/null) || { echo "FAIL: cannot read AndroidManifest.xml"; exit 1; }
+grep -q 'android:testOnly([^)]*)=true' <<<"$MAN" && fail "android:testOnly=true (players cannot install it; built from an IDE run or with -Pandroid.injected.testOnly=true)"
+grep -q 'android:debuggable([^)]*)=true' <<<"$MAN" && fail "android:debuggable=true (a debug build, not assembleRecompRelease)"
+
+# id and version
+BADGE=$("$AAPT2" dump badging "$APK" 2>/dev/null | head -1)
+ID=$(echo "$BADGE" | sed -n "s/.* name='\([^']*\)'.*/\1/p")
+VC=$(echo "$BADGE" | sed -n "s/.* versionCode='\([^']*\)'.*/\1/p")
+VN=$(echo "$BADGE" | sed -n "s/.* versionName='\([^']*\)'.*/\1/p")
+[ "$ID" = "$WANT_ID" ] || fail "applicationId '$ID', expected exactly $WANT_ID (a test flavour?)"
+[ -n "$VC" ] || fail "versionCode missing"
+[ -n "$VN" ] || fail "versionName missing"
+[ -n "$VC" ] && [ "$VC" != "$WANT_VC" ] && fail "versionCode $VC, expected $WANT_VC"
+[ -n "$VN" ] && [ "$VN" != "$WANT_VN" ] && fail "versionName '$VN', expected '$WANT_VN'"
+
+# signature
+SIG=$("$APKSIGNER" verify -v --print-certs "$APK" 2>&1); SIGRC=$?
+if [ $SIGRC -ne 0 ]; then
+  fail "not signed / signature does not verify ($(echo "$SIG" | grep -m1 -i 'error\|does not' | cut -c1-120))"
+else
+  echo "$SIG" | grep -qE 'Verified using v(2|3) scheme.*: true' || fail "not signed with APK Signature Scheme v2 or v3"
+  GOT=$(echo "$SIG" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
+  if [ -n "$CERT" ]; then
+    want=$(echo "$CERT" | tr -d ': ' | tr 'A-F' 'a-f')
+    [ "$GOT" = "$want" ] || fail "signer certificate SHA-256 $GOT, expected $want"
+  fi
+fi
+
+# contents
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/ffdapk.XXXXXX"); trap 'rm -rf "$TMP"' EXIT
+unzip -q -o "$APK" -d "$TMP/x" 2>/dev/null || { fail "cannot unzip"; }
+LIST=$(cd "$TMP/x" && find . -type f | sed 's|^\./||' | sort)
+echo "$LIST" | grep -q 'libffd113spike\.so$' && fail "contains libffd113spike.so (debug 1.1.3 JIT spike)"
+# Fable 4.2: what a player needs is in
+for f in lib/arm64-v8a/libmain.so lib/arm64-v8a/libSDL3.so lib/arm64-v8a/libffd113.so assets/THIRD-PARTY.txt assets/fonts/NotoSans-Regular.ttf \
+         assets/fonts/NotoSansJP-Regular.otf assets/fonts/NotoSansKR-Regular.otf assets/fonts/NotoSansSC-Regular.otf assets/fonts/NotoSansTC-Regular.otf \
+         assets/fonts/OFL.txt assets/fonts/OFL-CJK.txt; do
+  echo "$LIST" | grep -qx "$f" || fail "missing $f$([ "$f" = lib/arm64-v8a/libffd113.so ] && echo ' (the 1.1.3 engine: the launcher would play 1.2.0 only)')"
+done
+# Fable R.1: built with the test hooks compiled out (FFD_TEST_HOOKS=OFF, the release build type). Only an OFF build carries testhooks.h's
+# "ignored" message, so a hand build or a script edit that left them ON fails here.
+for so in lib/arm64-v8a/libmain.so lib/arm64-v8a/libffd113.so; do
+  [ -f "$TMP/x/$so" ] && ! LC_ALL=C grep -aqF 'this build has no test hooks (FFD_TEST_HOOKS=OFF)' "$TMP/x/$so" &&
+    fail "$so was built with the test hooks ON (no FFD_TEST_HOOKS=OFF message): not a release build"
+done
+if [ -f "$TMP/x/assets/THIRD-PARTY.txt" ]; then
+  for w in dynarmic mcl oaknut Boost; do grep -q "$w" "$TMP/x/assets/THIRD-PARTY.txt" || fail "assets/THIRD-PARTY.txt does not name $w (the 1.1.3 engine's notices)"; done
+fi
+echo "$LIST" | grep -qiE '(^|/)libjniproxy\.so$|\.obb$|(^|/)(base|split_[^/]*)\.apk$' && fail "contains a game file by name: $(echo "$LIST" | grep -iE '(^|/)libjniproxy\.so$|\.obb$|(^|/)(base|split_[^/]*)\.apk$' | head -3 | tr '\n' ' ')"
+HASHES=$(cat "$ROOT"/config/ffd-*.sha256 2>/dev/null | awk '{print $1}' | sort -u)
+if [ -n "$HASHES" ]; then
+  HIT=$(cd "$TMP/x" && find . -type f -size +1k -exec shasum -a 256 {} + | awk '{print $1, $2}' | while read h f; do echo "$HASHES" | grep -qx "$h" && echo "$f"; done)
+  [ -n "$HIT" ] && fail "contains game file(s) by import hash: $(echo $HIT)"
+else
+  NOTES+=("no config/ffd-*.sha256 found: hash check skipped")
+fi
+for so in $(echo "$LIST" | grep '\.so$'); do
+  S=$(strings -a "$TMP/x/$so")
+  grep -qE 'ffd-cov\.txt|gen-cov' <<<"$S" && fail "$so is a coverage build (cov / gen-cov markers)"
+  P=$(echo "$S" | grep -E '/Users/|/home/[A-Za-z0-9_.-]+/|[A-Za-z]:\\|/private/tmp/|/private/var/folders/|/var/folders/' | grep -v '^/home/runner/work/\|[^A-Za-z]/home/runner/work/' | sort -u)
+  [ -n "$P" ] && fail "$so has build-machine path(s): $(echo "$P" | head -2 | tr '\n' ' ')($(echo "$P" | wc -l | tr -d ' ') distinct)"
+  CI=$(echo "$S" | grep -o '/home/runner/work/[^/]*' | sort -u | sed 's|/home/runner/work/||' | tr '\n' ' ')
+  [ -n "$CI" ] && NOTES+=("$so: third-party CI paths of prebuilt $CI(allowed)")
+done
+
+# Fable 4.4: every file of the APK (dex, arsc, binary XML, assets, META-INF, the .so too), raw bytes as ASCII and UTF-16LE, the personal
+# words read at run time (tools/pathcheck.py prints a hit on one as "<personal word>")
+if command -v python3 >/dev/null; then
+  PC=$(python3 "$ROOT/tools/pathcheck.py" "$APK" 2>&1); PCRC=$?
+  if [ $PCRC -ne 0 ]; then fail "pathcheck: $(echo "$PC" | sed -n '2,4p' | sed 's/^ *//' | tr '\n' ' ')($(echo "$PC" | head -1 | sed 's/^pathcheck: //'))"
+  else NOTES+=("$(echo "$PC" | tail -1)"); fi
+else
+  fail "python3 not found: tools/pathcheck.py (paths and personal names in every file) did not run"
+fi
+
+for n in ${NOTES[@]+"${NOTES[@]}"}; do echo "note: $n"; done
+if [ $FAILS -gt 0 ]; then echo "check-release-apk: $FAILS problem(s) in $(basename "$APK")"; exit 1; fi
+SCHEMES=$(echo "$SIG" | sed -n 's/^Verified using \(v[0-9]\) scheme.*: true/\1/p' | tr '\n' ' ')
+echo "PASS $(basename "$APK"): $ID $VN ($VC), signed ${SCHEMES}cert $GOT, $(echo "$LIST" | grep -c '\.so$') libs, $(du -k "$APK" | cut -f1) KiB"

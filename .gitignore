@@ -1,0 +1,18 @@
+# Game files are copyrighted: never commit them. Each user extracts from their own install.
+orig/*
+!orig/README.md
+*.apk
+*.so
+*.obb
+# Ghidra project (large, rebuilt by tools/ghidra-analyze.sh)
+ghidra-project/
+*.gpr
+*.rep/
+*.lock*
+
+# Decompiler output of the game binary: local only
+analysis/decomp/
+analysis/java/
+.venv/
+build/
+__pycache__/

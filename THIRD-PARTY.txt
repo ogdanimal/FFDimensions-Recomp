@@ -1,0 +1,39 @@
+Third-party code in this repository. The project is licensed under the GNU General Public License v3 (GPL-3.0);
+xBRZ below is GPL-3.0 too, the other code here is MIT / BSD / public domain.
+=================================================================================================================
+
+xBRZ 1.8 (src/third_party/xbrz, unmodified; pin: src/third_party/xbrz/PIN.txt)
+  Author:  Zenju (zenju AT gmx DOT de)
+  Source:  https://sourceforge.net/projects/xbrz  xBRZ_1.8.zip (2019-11-28)
+  Licence: GNU General Public License v3 with the author's linking exception (each file's header); full text in
+           src/third_party/xbrz/License.txt.
+  Use:     the sprite upscaler modes "xbrz3x" / "xbrz4x" (src/gfx/xbrz_glue.cpp).
+
+
+xBR-lv2 (src/gfx/xbr.cpp)
+  Author:  Hyllian - sergiogdb@gmail.com
+  Source:  https://github.com/libretro/slang-shaders  edge-smoothing/xbr/shaders/xbr-lv2-standalone.slang
+  Licence: MIT. The file's header: "Copyright (C) 2011-2022 Hyllian - sergiogdb@gmail.com. Permission is hereby granted, free of
+           charge, to any person obtaining a copy of this software ..." (full text below).
+  Use:     CPU port of the shader's edge-detection and blending rules (hard-edge branch) for the sprite upscaler mode "xbr4x".
+
+   Copyright (C) 2011-2022 Hyllian - sergiogdb@gmail.com
+
+   Permission is hereby granted, free of charge, to any person obtaining a
+   copy of this software and associated documentation files (the
+   "Software"), to deal in the Software without restriction, including
+   without limitation the rights to use, copy, modify, merge, publish,
+   distribute, sublicense, and/or sell copies of the Software, and to permit
+   persons to whom the Software is furnished to do so, subject to the
+   following conditions:
+
+   The above copyright notice and this permission notice shall be included in
+   all copies or substantial portions of the Software.
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+   THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+   FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+   DEALINGS IN THE SOFTWARE.

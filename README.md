@@ -1,0 +1,70 @@
+# FFDimensions-Recomp
+
+A native port of **Final Fantasy Dimensions** (the Android release) for **Windows, Linux, macOS and Android**. One app plays both
+Android versions of the game and keeps one save shared by both:
+
+- **1.2.0** (64-bit ARM): statically recompiled to C and built as a native program.
+- **1.1.3** (the older 32-bit ARM build): its code runs through a built-in recompiler (dynarmic).
+
+**No game files are included.** You need your own copy of the game from Google Play; the app checks and imports it on first start.
+
+This is an unofficial fan project. It is not affiliated with or endorsed by Square Enix or Matrix Software. Final Fantasy Dimensions,
+its code, art, text and music belong to Square Enix; names and trademarks belong to their owners.
+
+## Download
+
+Get the package for your platform from the [Releases](../../releases) page. Each package has a README.txt with the steps for that
+platform: which game files it needs, where your data and saves live, and the controls.
+
+| Platform | Needs |
+|---|---|
+| Windows x64 | Windows 10 version 1903 or later, or Windows 11; Direct3D 12 |
+| Linux x86_64 | glibc 2.34 or newer (Ubuntu 22.04, Debian 12 or newer) |
+| macOS (Apple silicon) | macOS 13 or newer |
+| Android (arm64) | Android 10 or newer; Vulkan 1.1 |
+
+The game files: 1.2.0 = three of its Google Play APK splits (`base.apk`, `split_config.arm64_v8a.apk`, `split_asset_pack.apk`);
+1.1.3 = the game APK and its `.obb` data file. Put them in one folder and choose that folder (desktop) or select them all (Android).
+Every file is checked against the known release hashes in [config/](config).
+
+## Features
+
+All of them are in the settings menu: **F1**, the gamepad's **Back / View / Select** button, or a two-finger hold on Android. Everything is
+off or at the original value by default unless noted.
+
+- **Picture:** widescreen without border art at any window shape (on by default), Pixel-perfect scaling, **field zoom-out** (1.25x /
+  1.5x: more of the map around you, with the menus and text at full size), motion smoothing (60 fps walking and scrolling; on by
+  default), art upscalers (Scale2x, Scale3x, xBR, xBRZ), pixel filters, CRT-lite and sharp-pixels post-processing.
+- **Controls:** a controller look with button prompts and no touch buttons (Auto by default); a gamepad plays the whole game.
+  Rebind every button and key, set the stick dead zone, and use either of two gamepads. Hold to run (twice the walking speed).
+- **Gameplay:** EXP / Gil / JP rates (0.5x to 4x), encounter rate (down to off; story battles and bosses always happen), battle speed
+  (up to 4x), fast-forward (hold Tab or the right trigger), difficulty (Easy / Normal / Hard), and Invincible mode. Cheats: refill
+  HP / MP and add Gil. Battles where losing continues the story are never changed.
+- **Saves:** one save for both versions, an automatic backup at every start (the last 10 are kept), and a restore from the menu.
+- **Data folder:** move all the app's data (game files, saves, settings) to another folder from the menu.
+
+## Android: before you uninstall
+
+Uninstalling the Android app deletes its data, saves included (also in the "Shared (Android/data)" data folder). Copy
+`Android/data/com.ffdimensions.recomp/files/saves` to a computer first.
+
+## Building from source
+
+See [BUILDING.md](BUILDING.md). A build needs your own game files: the recompiler reads the game's library to generate the C code,
+which is never part of this repository.
+
+## Reporting a problem
+
+Open an issue with your platform, the game version (1.2.0 or 1.1.3), what happened, and the log (the package README says where it is).
+
+## Licence
+
+GPL-3.0, see [COPYING](COPYING). The licence covers this project's own code only. Third-party components and their licences are listed
+in [THIRD-PARTY.txt](THIRD-PARTY.txt).
+
+## Related
+
+- [FFDimensions-Decomp](https://github.com/ogdanimal/FFDimensions-Decomp): notes on the game's code and data formats, written while
+  making this port.
+- Prior ports of this game that showed the way: FFD-Vita (Rinnegatamante; runs the 1.1.3 library through a so-loader) and the FFD Switch
+  port (the same approach on a later arm64 build).

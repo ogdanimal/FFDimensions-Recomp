@@ -1,0 +1,16 @@
+# SHA-256 of every file the build downloads (Fable CI review C.4, W 12-12). tools/verify-download.sh checks each download against
+# this list BEFORE it is unpacked or used; a mismatch stops the build. Change a version = change its line here (in the same commit).
+# Dawn v20260807.225922 (github.com/encounter/dawn release assets; hashes = GitHub's published asset digests, linux-x86_64 re-hashed)
+76427f76b30071bdaea0a9a2c25a78650c33bebedf7e1a0e873084b0a61616c1  dawn-v20260807.225922/dawn-android-aarch64.tar.gz
+c36e2ef9c7b9d395462973dbb62076c246b9e550ec7bcfc224171e8d42b02b83  dawn-v20260807.225922/dawn-darwin-arm64.tar.gz
+581794bf00ae8dcd437ca092df126b1663617b546899cb4945ca7efdbf7a6e1e  dawn-v20260807.225922/dawn-linux-aarch64.tar.gz
+2a4523426ab9b3a8970b4e151c3b005304ad37c2c01bcff80c78fffe486fc768  dawn-v20260807.225922/dawn-linux-x86_64.tar.gz
+42a7a295c87b2e8a36312e2f84a5823aac63325e8e1d271bc7ced6f83bfb075f  dawn-v20260807.225922/dawn-windows-amd64.tar.gz
+# SDL3 source, the tag archive github.com/libsdl-org/SDL/archive/refs/tags/release-3.4.10.tar.gz (two downloads hashed equal)
+0dc11d980ba17250200718fa4e28011da293f27ed92f92203afffe396811f307  sdl-release-3.4.10.tar.gz
+# Noto fonts: Noto Sans from notofonts.github.io commit 28b15b4b (not main), Noto Sans CJK from the noto-cjk tag Sans2.004
+478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823  fonts/NotoSans-Regular.ttf
+dff723ba59d57d136764a04b9b2d03205544f7cd785a711442d6d2d085ac5073  fonts/NotoSansJP-Regular.otf
+faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9  fonts/NotoSansSC-Regular.otf
+5bab0cb3c1cf89dde07c4a95a4054b195afbcfe784d69d75c340780712237537  fonts/NotoSansTC-Regular.otf
+69975a0ac8472717870aefeab0a4d52739308d90856b9955313b2ad5e0148d68  fonts/NotoSansKR-Regular.otf

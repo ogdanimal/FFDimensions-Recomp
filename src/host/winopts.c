@@ -1,0 +1,168 @@
+/* Window options shared by the window hosts, see winopts.h (moved out of main_sdl.c so 1.1.3's main_win.c uses the same code). */
+#include "winopts.h"
+#include "remap.h"
+#include "settings.h"
+#include "../gfx/gl1.h"
+#include "../runtime/runtime.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+static SDL_Window *g_win;
+static int g_last_fs = WM_BORDERLESS;
+
+void winopts_init(SDL_Window *win) {
+    g_win = win;
+    if (g_settings.window_mode != WM_WINDOWED) g_last_fs = g_settings.window_mode;
+}
+
+void winopts_apply_window(void) {
+    const settings_t *st = &g_settings;
+    if (st->window_mode == WM_WINDOWED) {
+        SDL_SetWindowFullscreen(g_win, false);
+        if (SDL_GetWindowFlags(g_win) & SDL_WINDOW_MAXIMIZED) SDL_RestoreWindow(g_win);
+        SDL_SetWindowSize(g_win, st->width, st->height);
+    } else {
+        const SDL_DisplayMode *mode = NULL;
+        SDL_DisplayMode m;
+        if (st->window_mode == WM_EXCLUSIVE) {  /* the display mode closest to the chosen size, else the desktop's */
+            SDL_DisplayID d = SDL_GetDisplayForWindow(g_win);
+            if (SDL_GetClosestFullscreenDisplayMode(d, st->width, st->height, 0.0f, true, &m)) mode = &m;
+            else mode = SDL_GetDesktopDisplayMode(d);
+            if (!mode) rt_log("settings: no display mode (%s), borderless instead\n", SDL_GetError());
+        }
+        if (!SDL_SetWindowFullscreenMode(g_win, mode)) rt_log("settings: SetWindowFullscreenMode: %s\n", SDL_GetError());
+        if (!SDL_SetWindowFullscreen(g_win, true)) rt_log("settings: SetWindowFullscreen: %s\n", SDL_GetError());
+    }
+    SDL_SyncWindow(g_win);
+    int w = 0, h = 0;
+    SDL_GetWindowSize(g_win, &w, &h);
+    rt_log("settings: window mode %d, size %dx%d (asked %dx%d)\n", st->window_mode, w, h, st->width, st->height);
+}
+
+void winopts_apply_vsync(void) { if (!getenv("FFD_NO_VSYNC")) gl1_set_vsync(g_settings.vsync); }
+
+static int cmp_size(const void *a, const void *b) {
+    const int *x = a, *y = b;
+    return x[0] != y[0] ? x[0] - y[0] : x[1] - y[1];
+}
+
+/* the size row's choices: the display's fullscreen modes (exclusive), else common 16:9 window sizes that fit */
+int winopts_sizes(int out[][2], int max) {
+    int n = 0;
+    SDL_DisplayID d = SDL_GetDisplayForWindow(g_win);
+    if (g_settings.window_mode == WM_EXCLUSIVE) {
+        int cnt = 0;
+        SDL_DisplayMode **modes = SDL_GetFullscreenDisplayModes(d, &cnt);
+        for (int i = 0; modes && i < cnt && n < max; i++) {
+            int dup = 0;
+            for (int k = 0; k < n; k++) dup |= out[k][0] == modes[i]->w && out[k][1] == modes[i]->h;
+            if (!dup) { out[n][0] = modes[i]->w; out[n][1] = modes[i]->h; n++; }
+        }
+        SDL_free(modes);
+    }
+    if (n == 0) {
+        static const int presets[][2] = {{960, 540}, {1280, 720}, {1600, 900}, {1920, 1080}, {2560, 1440}, {3200, 1800}, {3840, 2160}};
+        SDL_Rect r = {0, 0, 1 << 20, 1 << 20};
+        if (!SDL_GetDisplayUsableBounds(d, &r)) r.w = r.h = 1 << 20;
+        for (size_t i = 0; i < sizeof presets / sizeof presets[0] && n < max; i++)
+            if (n == 0 || (presets[i][0] <= r.w && presets[i][1] <= r.h)) { out[n][0] = presets[i][0]; out[n][1] = presets[i][1]; n++; }
+    }
+    qsort(out, (size_t)n, sizeof out[0], cmp_size);
+    return n;
+}
+
+void winopts_note_size(void) {
+    if (g_settings.window_mode != WM_WINDOWED || (SDL_GetWindowFlags(g_win) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED |
+                                                                              SDL_WINDOW_MINIMIZED)))
+        return;
+    int w = 0, h = 0;
+    if (SDL_GetWindowSize(g_win, &w, &h) && w > 0 && h > 0) { g_settings.width = w; g_settings.height = h; }
+}
+
+void winopts_toggle_fullscreen(void) {
+    winopts_note_size();
+    if (g_settings.window_mode == WM_WINDOWED) g_settings.window_mode = g_last_fs;
+    else { g_last_fs = g_settings.window_mode; g_settings.window_mode = WM_WINDOWED; }
+    winopts_apply_window();
+    settings_save();
+}
+
+/* macOS: the green window button / Ctrl+Cmd+F enter or leave Cocoa fullscreen behind our back: follow it, so F11 and the menu's
+ * Display row start from the real state (the flag is checked because the events arrive late) */
+void winopts_system_fullscreen(int entered) {
+    int fs = (SDL_GetWindowFlags(g_win) & SDL_WINDOW_FULLSCREEN) != 0;
+    if (entered && g_settings.window_mode == WM_WINDOWED && fs) {
+        winopts_note_size();
+        g_settings.window_mode = g_last_fs;
+        rt_log("settings: window entered fullscreen on its own (green button)\n");
+    } else if (!entered && g_settings.window_mode != WM_WINDOWED && !fs) {
+        g_last_fs = g_settings.window_mode;
+        g_settings.window_mode = WM_WINDOWED;
+        rt_log("settings: window left fullscreen on its own\n");
+    }
+}
+
+int winopts_button_of_scancode(SDL_Scancode sc) {  /* owner 12-12: the remap (remap.c; defaults = arrows / WASD, Enter / Z = A, Esc / X = B,
+                                                    * C = X, V = Y, Q = L, E = R, Backspace = Start; Tab and Shift are fast-forward / run) */
+    int a = remap_action_of_key((int)sc);
+    return a >= 0 && a < PB_COUNT ? a : -1;
+}
+
+int winopts_stick2_of_scancode(int sc) {  /* step 6h: shared by both window hosts */
+    switch (sc) {
+    case SDL_SCANCODE_I: return PB_UP;
+    case SDL_SCANCODE_K: return PB_DOWN;
+    case SDL_SCANCODE_J: return PB_LEFT;
+    case SDL_SCANCODE_L: return PB_RIGHT;
+    default: return -1;
+    }
+}
+int winopts_button_of_pad(int b) {  /* the remap (remap.c; defaults: d-pad, south = A, east = B, west = X, north = Y, shoulders L / R, Start) */
+    int a = remap_action_of_pad(b);
+    return a >= 0 && a < PB_COUNT ? a : -1;
+}
+
+/* owner 12-12: two gamepads, either one plays: each pad keeps its own left stick and the one pushed furthest counts, so a resting
+ * second pad (its 0, 0 events) cannot cancel the first. Up to 4 pads; a removed pad calls this with both axes 0. */
+void winopts_pad_stick(unsigned which, int axis_y, float v, float *x, float *y) {
+    static struct { unsigned id; float x, y; int used; } p[4];
+    int k = -1;
+    for (int i = 0; i < 4; i++) if (p[i].used && p[i].id == which) k = i;
+    if (k < 0) for (int i = 0; i < 4; i++) if (!p[i].used) { k = i; p[i].used = 1; p[i].id = which; p[i].x = p[i].y = 0; break; }
+    if (k < 0) k = 0;
+    if (axis_y) p[k].y = v; else p[k].x = v;
+    float best = -1;
+    for (int i = 0; i < 4; i++) {
+        if (!p[i].used) continue;
+        float m = p[i].x * p[i].x + p[i].y * p[i].y;
+        if (m > best) { best = m; *x = p[i].x; *y = p[i].y; }
+    }
+}
+
+/* Shift+Esc quits only when pressed twice within 2 s (ORCH 12-12: Shift is the run key, Esc is B, so one Shift+Esc while running must
+ * not quit). The chord stays Shift+Esc whatever the remap says. Key repeats do not count. 1 = quit now; 0 = first press (armed: the key
+ * then acts as a plain Esc). */
+int winopts_quit_chord(uint64_t ms, int repeat) {
+    static uint64_t armed;
+    if (repeat) return 0;
+    if (armed && ms - armed <= 2000) { armed = 0; return 1; }
+    armed = ms ? ms : 1;
+    return 0;
+}
+
+void winopts_stick_as_dpad(float x, float y, int on[4], void (*button)(int pb, int down, void *user), void *user) {
+    float v[4] = {-y, y, -x, x}, dz = keys_deadzone();  /* the dead zone row: off below dz + 0.1, on above max(0.6, dz + 0.25) (25 %: 0.35 / 0.6) */
+    float off = dz + 0.1f, onv = dz + 0.25f > 0.6f ? dz + 0.25f : 0.6f;
+    for (int k = 0; k < 4; k++) {
+        int n = on[k] ? v[k] > off : v[k] > onv;
+        if (n != on[k]) button(PB_UP + k, on[k] = n, user);
+    }
+}
+
+int winopts_button_of_name(const char *name) {  /* script key names (up down left right a/confirm b x l r start y), as game.c's --key */
+    static const char *names[PB_COUNT] = {"up", "down", "left", "right", "a", "b", "x", "l", "r", "start", "y"};
+    if (!strcmp(name, "confirm")) return PB_A;
+    for (int i = 0; i < PB_COUNT; i++) if (!strcmp(name, names[i])) return i;
+    return -1;
+}

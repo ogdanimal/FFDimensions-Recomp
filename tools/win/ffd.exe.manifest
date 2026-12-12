@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- ffd.exe's manifest addition (a source of ffd in CMakeLists.txt: the linker merges it into the one it embeds, which holds asInvoker).
+     activeCodePage UTF-8 (Windows 10 1903+): the C runtime (fopen, getenv, argv) and the Win32 *A calls take UTF-8 paths, the same as SDL
+     (SDL_GetPrefPath, the folder picker), so a data folder such as D:\ffd test é works everywhere, ffd113.dll included (process-wide).
+     Keep the trustInfo out of this file: the merge of two trustInfo blocks gave a manifest Windows refused to start. -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>

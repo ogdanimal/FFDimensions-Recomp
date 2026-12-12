@@ -1,0 +1,177 @@
+/* Host-side runtime API (not included by generated code). */
+#pragma once
+#include "ffd_rt.h"
+#include <stdio.h>
+#include "../../build/gen/funcs.h"
+
+void rt_log(const char *fmt, ...);
+void rt_fatal(const char *fmt, ...) __attribute__((noreturn));
+/* A message for the player, then exit(1): stderr, and the window host's message box (rt_error_hook) if set. */
+void rt_error_exit(const char *title, const char *fmt, ...) __attribute__((noreturn));
+extern void (*rt_error_hook)(const char *title, const char *msg);
+int rt_no_dialogs(void);  /* FFD_NO_DIALOGS: no system dialogs (src/runtime/saves.h) */
+extern int g_trace_imports;
+
+uint64_t host_thunk(guest_fn fn, const char *name);
+const char *thunk_name(uint64_t addr);
+#define THUNK(fn) host_thunk(fn, #fn)
+
+ctx_t *ctx_new(void);
+ctx_t *ctx_current(void);
+void ctx_set_current(ctx_t *c);
+uint64_t guest_call(ctx_t *c, uint64_t addr, int n, const uint64_t *args);
+
+int image_load(const char *path);
+void image_run_init_array(ctx_t *c);
+uint64_t import_resolve(const char *name, int is_object);
+uint64_t image_symbol(const char *name);
+void jni_set_paths(const char *files, const char *storage, const char *res);
+const char *jni_files_dir(void);
+/* Save files (saves.c): crash-safe writes behind the guest's fopen/fclose, and the folder check before the game
+ * starts (-1 with a message for the player in err). */
+FILE *saves_fopen(const char *path, const char *mode);
+int saves_fclose(FILE *f, int *rc);
+int saves_check_dir(const char *dir, char *err, size_t en);
+void jni_set_obb(const char *obb);
+void jni_press_back(void);       /* Android back key (Escape on desktop) */
+/* getLanguage value (0 ja, 1 en, 2 fr, 6 zh-Hans, 7 zh-Hant, 8 ko; docs/decomp/TEXT.md). Set before game_init (the game
+ * reads it once at boot) and before the first text is drawn. FFD_LANG, if set, wins. Default 1 (English). */
+void jni_set_language(int lang);
+/* Name entry text box (MainActivity.createEditText). A host with a text box sets jni_edit_open; the box stays
+ * open (isEditTextExec true) until the host calls jni_edit_close with the result (OK) or NULL (Cancel = the
+ * default). Without a host box (headless) it closes at once with the default, or FFD_NAME. */
+extern void (*jni_edit_open)(const char *def, int max_len);
+void jni_edit_close(const char *result);
+extern int g_hook_frame, g_hook_log;
+
+/* Keyboard / gamepad on the field (keys.c). KEY_* = the slide pad's CalcDir codes. Sources are OR-ed, so a key
+ * released on one device does not cancel the same direction held on another. */
+enum { KEY_UP = 1, KEY_DOWN = 2, KEY_LEFT = 4, KEY_RIGHT = 8 };
+enum { KEYS_KEYBOARD, KEYS_GAMEPAD, KEYS_SCRIPT, KEYS_SOURCES };
+void keys_dir(int src, int key, int down);
+uint32_t keys_walk_keybit(void);  /* B36: one held App+0x2c d-pad bit for the current pad/keyboard direction, 0 = none */
+void keys_set_deadzone(float d);  /* 0.10..0.50 (owner 12-12 Controls row); default 0.25 */
+float keys_deadzone(void);
+void keys_stick(float x, float y);  /* left stick, -1..1 each, y down; dead zone 0.25, turn only up to 0.6, then walk */
+void keys_release_all(void);        /* focus lost */
+int keys_answer(int frame, int *dir, int *sub, float *mag);  /* CalcDir / CalcSubDir answer while a key or the stick is held; 0 = none */
+
+/* Gamepad UI (padui.c; docs/NOTES.md "Gamepad UI"): buttons -> the game's keypad bits, or a focus frame + taps on
+ * touch-only screens. Directions also walk on the field (keys_dir above). Hosts map their keys/buttons to PB_*. */
+enum { PB_UP, PB_DOWN, PB_LEFT, PB_RIGHT, PB_A, PB_B, PB_X, PB_L, PB_R, PB_START, PB_Y, PB_COUNT, PB_STICK2 = PB_COUNT /* prompt bar only: the right stick glyph */ };
+void padui_button(int src, int b, int down);  /* src = KEYS_KEYBOARD / KEYS_GAMEPAD / KEYS_SCRIPT */
+void padui_stick2(float x, float y);          /* right stick (step 6h): world-map viewer pan */
+void padui_stick2_key(int dir, int down);     /* keyboard I J K L = right stick up / left / down / right (dir = PB_UP..PB_RIGHT) */
+void padui_stick(float x, float y);           /* left stick: walking (keys_stick) and a d-pad for menus */
+void padui_release_all(void);                 /* focus lost */
+void padui_pointer(void);                     /* mouse/touch used: hide the focus frame until the next pad press */
+void padui_surface(int w, int h);             /* surface size in pixels (sizeChange) */
+void padui_frame(void);                       /* before each render() */
+void padui_draw(void);                        /* after render(), before the frame is finished */
+void padui_tick(void);                        /* Java getKeyEvent: one logic tick starts */
+/* Controller UI state (ctrlui.c; docs/CONTROLLER-UI.md): whether the controller presentation is active and which glyph set to show.
+ * Settings come from the host (settings_apply_enhancements); input is tracked by padui. Nothing is drawn from this yet. */
+enum { CTRLUI_OFF, CTRLUI_AUTO, CTRLUI_ON };                          /* controller_ui */
+enum { CTRLUI_XBOX, CTRLUI_PLAYSTATION, CTRLUI_NINTENDO, CTRLUI_KEYBOARD };  /* glyph_style */
+void ctrlui_configure(int mode, int glyph_setting);  /* mode CTRLUI_*; glyph_setting 0 = auto, 1..4 = style + 1 (button_glyphs) */
+void ctrlui_set_pad_type(int style);                 /* host: the pad that sends buttons looks like this (CTRLUI_XBOX..NINTENDO) */
+void ctrlui_input(int src);                          /* padui: a button/stick/key press from KEYS_* (KEYS_SOURCES = the stick) */
+void ctrlui_input_pointer(void);                     /* padui: mouse or touch used */
+int rt_cmd_layout(void);                            /* step 4a: the main-menu single-window layout is applied this frame (enhance.c) */
+int rt_save_compact(void);                         /* step 6c: the compact save list is applied (latched at the save scene's widget build) */
+int ctrlui_active(void);                             /* 1 = controller presentation now */
+void ctrlui_battle_relayout(void);                   /* Fable 2.4: rebuild the docked battle lists after a resize (ctrlui_hooks.c) */
+float rt_battle_tap_y(float y);                    /* controller UI: a battle tap mapped to the unshifted battlefield (ctrlui_hooks.c) */
+int ctrlui_glyph_style(void);                        /* CTRLUI_XBOX..KEYBOARD */
+extern void (*padui_touch)(int action, float x, float y);  /* host's touch entry (game_touch) */
+extern void (*padui_modal)(int b);  /* set while a host box (name entry keyboard) takes every button pulse */
+extern void (*g_hook_mark)(const char *tag);
+extern int g_map_loads;                      /* hooks.c: LoadMap calls so far */
+extern int g_player_pos[3];                   /* hooks.c: controlled character's layer, x, y (field; -1 = unknown) */
+/* Prompt bar (padui.c): the buttons that do something on the screen up now; label = system_message section 0 id (0 = glyph alone). */
+typedef struct { int button, sysmsg, flags; const char *text; } padui_prompt_t;  /* text: a ready label (a list row), used when sysmsg is 0 */
+enum { PP_ON = 1, PP_PLUS_R = 2 };
+int padui_prompts(padui_prompt_t *out, int max);         /* returns the count (0 = no bar); max >= 6 */
+int padui_help_focus(void);                              /* Help list in controller mode: 0 = game row has the focus, 1 = the host "Controls" row has it, -1 = not on the Help list (or a host box is up) */
+int padui_help_host(void);                               /* 1 while the host Controls pill has the focus (also while its page is open) */
+extern void (*padui_controls_open)(void);                /* set by the host (controls_page.c): opens the Controls page (it installs padui_modal) */
+int padui_item_mode(void);                               /* step 4b: Item page mode for the host tag (0 Use, 1 Organize, 2 Discard), -1 = no tag */
+int padui_worldmap_back(uint64_t item);                 /* controller UI step 6g: the world-map viewer's Back button (JobsMenuButton) */
+int padui_config_tab(uint64_t item);                      /* controller UI step 6h: config page tabs 1 2 3 (MenuWidget 0x18d..0x18f) */
+void padui_config_row(void *ctx, uint64_t item);          /* padui.c: config option values laid out by label width (controller mode), pristine when off */
+void padui_shop_tabs(float db, float ds, int wb, int ws);   /* padui.c: the shop Buy / Sell labels moved by db / ds (label widths wb / ws): zones follow */
+void padui_save_label_w(int id, int w);                    /* padui.c: measured Yes / No label width (save scene) */
+void padui_name_label_w(int id, int w);                    /* padui.c: measured name-entry Reset / Accept label width */
+int padui_side_badge(float r[4]);                          /* padui.c: battle target select side-switch pill (id -5 / -3) window rect for the d-pad badge, 0 = none */
+int padui_target_badge(float r[4]);                        /* padui.c: battle target select "all" pill window rect for the X badge, 0 = none */
+extern int (*padui_glyph_width)(int h, int style, int button);  /* padui.c: the host's ov_glyph_width (set by promptbar_draw; NULL in a host without the overlay) */
+void padui_title_glyph_set(float x, float y, float w, float h);  /* padui.c: the title's PRESS (A) TO START glyph slot this frame (game coords) */
+int padui_title_glyph(int win_w, int win_h, int r[4]);         /* padui.c: that slot in window pixels (once per frame), 0 = none */
+int padui_save_yn(int id);                                 /* padui.c: save-scene Yes / No drawn frameless (no pill, no icon) in controller mode */
+int ctrlui_btl_hidden(uint64_t item);                     /* ctrlui_hooks.c: battle Back / group-swipe pill not drawn in controller mode (hit rect kept) */
+extern uint64_t g_draw_widget;
+int padui_frameless_button(uint64_t item);
+int padui_frame_hidden(int id);                          /* walk W16: DrawWidget entries drawn without their DrawButton frame (name entry 0x162 / 0x163) */
+int padui_name_auto(void);                              /* controller UI step 6i: 1 once per name entry (fake touch opens the text box) */
+int padui_pill_hidden(int id);                           /* controller UI: is the MenuClass widget table entry `id` a pill to leave undrawn now? */
+int padui_list_hand(uint64_t list, int *col, int *row);  /* controller UI step 3: JobsMenuListControl::Draw draws the game hand at the focused cell */
+#ifndef FFD_V113  /* 1.1.3: cui_hook_t = g32 * */
+void padui_hand_draw(ctx_t *c);                          /* controller UI step 3: end of MainDraw, the game hand at the focused item */
+#endif
+void padui_select_apply(uint64_t widget);               /* controller UI step 2d: writes the pending B result into the select-list widget (ctrlui_hooks.c) */
+const char *padui_sysmsg(int id);                        /* the game's own string in the running language, or NULL */
+int padui_scene(void);                        /* GameClass+0x175f8: 1 title, 3 field, 4 battle; -1 before init */
+
+/* argument helpers for import shims */
+#define A(i) (c->x[i])
+#define P(i) ((void *)(uintptr_t)c->x[i])
+#define S(i) ((const char *)(uintptr_t)c->x[i])
+#define RET(v) (c->x[0] = (uint64_t)(v))
+#define FA(i) (c->v[i].f[0])
+#define DA(i) (c->v[i].df[0])
+#define RETF(v) WF32(c, 0, (v))
+#define RETD(v) WF64(c, 0, (v))
+
+/* guest variadic arguments: from registers (a variadic call) or from an AArch64 va_list */
+typedef struct {
+    ctx_t *c;
+    int va;
+    int gr, vr;           /* register mode: next x / v register */
+    uint64_t stack;       /* next stack slot */
+    uint64_t gr_top, vr_top;
+    int gr_offs, vr_offs; /* va_list mode */
+} gargs_t;
+void gargs_regs(gargs_t *g, ctx_t *c, int first_gr, int first_vr);
+void gargs_va(gargs_t *g, ctx_t *c, uint64_t va_list_ptr);
+uint64_t gargs_int(gargs_t *g);
+double gargs_double(gargs_t *g);
+int gformat(char *out, size_t n, const char *fmt, gargs_t *g);
+
+/* subsystems */
+void jni_init(void);
+uint64_t jni_env(void);
+uint64_t jni_activity(void);
+void gl_log_open(const char *path);
+void gl_frame_end(void);
+
+/* Opt-in deterministic mode for the reference diff runs (--fixed-clock / FFD_FIXED_CLOCK=1): the game's clock_gettime and
+ * time() advance 1/60 s per render(); the host feeds exactly 800 audio frames per render(). Off = wall clock. */
+extern int g_fixed_clock;
+/* Enhancements (enhance.c; docs/NOTES.md "Fast-forward", "Widescreen") */
+void rt_ff_set_speed(int k);        /* 2..4 */
+void rt_ff_hold(int on);            /* the fast-forward key is held / released */
+int rt_ff_factor(void);             /* current clock speed (1 = normal) */
+int64_t rt_ff_offset_ns(void);      /* added to every clock the game reads */
+void rt_ff_render_begin(void);      /* around each render(): play time stays real time */
+void rt_ff_render_end(void);
+void rt_widescreen_set(float aspect);  /* 0 off, -1 = the window's shape, else width / height */
+void rt_enhance_frame_begin(void);     /* before each render() */
+int rt_ws_dx(void);                    /* the margin on each side of the 640 box (0 = not wide) */
+int rt_ws_dy(void);                    /* order B: the margin above / below the 384 box (0 = 5:3 and wider, or off) */
+int rt_ws_capped(void);                /* owner 12-11: 1 = wider than 16:9, the UI sits in a centred 16:9 box (rt_ws_dx is its margin) */
+int rt_ws_width(void);                 /* this frame's logical width (640 = 4:3 box) */
+void audio_duck(int on);               /* imports_sl.c: fade the mixed output out (on) / back in */
+/* Coverage builds (-DFFD_COVERAGE=ON; docs/COVERAGE.md): dump the counters to FFD_COV_OUT. No-ops otherwise. */
+void rt_cov_init(void);
+void rt_cov_dump(void);
+void rt_fixed_clock_set_frame(uint64_t frame);

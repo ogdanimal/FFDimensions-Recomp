@@ -1,0 +1,38 @@
+/* Button / key remapping (owner 12-12, docs/FEATURES-0.1-M.md 2). Shared by both window hosts (main_sdl.c, v113/main_win.c),
+ * the F1 menu (settings_ui.c, the "Remap buttons" page) and the glyphs (overlay.c).
+ * Actions RM_UP..RM_Y are the game's PB_* buttons (same numbers); RM_MENU (the F1 menu), RM_FF (fast-forward hold) and RM_RUN (run hold)
+ * are host actions. Each action has one gamepad button and up to two keyboard keys. Fixed on top of any mapping: F1 and the gamepad's
+ * Back / Select button open the menu, the Android back key is B, keypad Enter is A, the left stick walks. */
+#pragma once
+
+enum { RM_UP, RM_DOWN, RM_LEFT, RM_RIGHT, RM_A, RM_B, RM_X, RM_L, RM_R, RM_START, RM_Y, RM_MENU, RM_FF, RM_RUN, RM_COUNT };
+/* gamepad "buttons": SDL_GAMEPAD_BUTTON_* (0..SDL_GAMEPAD_BUTTON_COUNT-1) plus the two triggers */
+enum { RM_PAD_LT = 100, RM_PAD_RT = 101 };
+
+extern int remap_pad[RM_COUNT];     /* -1 = none */
+extern int remap_key[RM_COUNT][2];  /* SDL_Scancode, 0 = none */
+
+void remap_defaults(void);
+int remap_action_of_key(int scancode);  /* RM_* bound to the key (fixed aliases included), -1 none */
+int remap_action_of_pad(int button);    /* RM_* bound to the pad button / RM_PAD_LT / RM_PAD_RT, -1 none */
+/* binds: the action's pad button (a clash swaps: the other action gets this one's old button) / key slot (a clash swaps too) */
+void remap_bind_pad(int action, int button);
+void remap_bind_key(int action, int slot, int scancode);
+
+/* settings.ini: pad_<action>=<button name>, key_<action>=<key>[,<key>] (SDL key names); names are the action ids below */
+const char *remap_action_id(int action);    /* "up", "a", "menu", "ff", "run", ... */
+const char *remap_action_label(int action); /* "A (OK)", "Fast-forward (hold)", ... for the remap page */
+int remap_parse(const char *k, const char *v);  /* 1 = a pad_* / key_* line, taken */
+void remap_write(void *file);                   /* FILE*: the [controls] lines */
+const char *remap_pad_name(int button);     /* "south", "lb", "lt", ... ("" none) */
+const char *remap_key_name(int scancode);   /* SDL's name ("Return", "Left Shift"; "" none) */
+void remap_set_key_names(const char *(*name)(int scancode), int (*from)(const char *name));  /* the window host, before settings_load */
+
+/* glyphs (overlay.c): OVG_* of the physical pad button that plays a game-button glyph OVG_A..OVG_ZR / START / SELECT, and the keyboard
+ * key name for it (NULL = keep the default label) */
+int remap_glyph_pad(int ovg);
+int remap_pad_ovg(int button);  /* OVG_* drawing a physical pad button, -1 none (paddles, guide, ...) */
+const char *remap_glyph_key(int ovg);
+
+/* stick dead zone, percent 10..50 (default 25): walking and the stick as a d-pad in menus */
+extern int remap_deadzone_pct;

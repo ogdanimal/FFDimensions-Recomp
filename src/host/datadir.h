@@ -1,0 +1,71 @@
+/* The per-user data folder of the all-in-one launcher (docs/LAUNCHER.md section 3): one root, one subfolder per game version,
+ * shared files at the top.
+ *
+ *   <root>/config.txt     import=ffd-1.2.0 / import=ffd-1.1.3 (one line per imported version), last_version=1.2.0|1.1.3
+ *   <root>/settings.ini   shared by both versions (D6a)
+ *   <root>/v120/game/{lib/arm64-v8a/libjniproxy.so, assets/main.obb, raw/}
+ *   <root>/v113/game/{lib/armeabi/libjniproxy.so, assets/main.113....obb, raw/}
+ *   <root>/saves/files/save.bin (+ backups), shared by both versions (older builds: v120/ffd-data, v113/files, moved in at the first start)
+ *
+ * Old 1.2.0 installs keep game/ and ffd-data/ at the root; datadir_open() moves them under v120/ (D8a, rename on the same volume).
+ * Every path is resolved item by item: the v120/ copy when it exists, else the old root copy (the fallback reader), so an
+ * interrupted or failed move still plays. Owner decisions live behind these seams: D6 = datadir_settings_path(), D8 = DATADIR_MIGRATE
+ * and datadir_migrate(), D1/D4 = datadir_last() (default version), saves = the one shared folder (12-10). */
+#pragma once
+#include <stddef.h>
+
+typedef enum { FFD_V120 = 0, FFD_V113 = 1, FFD_NVER } ffd_ver_t;
+
+typedef struct {
+    char dir[1200];    /* <root>/v120 or <root>/v113 */
+    char game[1200];   /* the game files folder (a new import writes here): lib/<abi>/libjniproxy.so, assets/, raw/ */
+    char lib[1200];    /* the engine library */
+    char obb[1200];    /* the data pack */
+    char raw[1200];    /* res/raw folder */
+    char saves[1200];  /* the shared <root>/saves (game_set_data_dir / FFD113_DATA; save.bin in its files/) */
+} ffd_paths_t;
+
+/* Resolve the root (Android: the app files dir; desktop: FFD_DATA_DIR, else SDL_GetPrefPath), create it, and move an old 1.2.0
+ * layout into v120/ (when migration is on, see datadir.c). 0 ok, nonzero = no data folder (message on stderr). */
+int datadir_open(void);
+const char *datadir_root(void);
+
+/* Paths for a version, with the fallback reader for 1.2.0's old root layout. */
+void datadir_paths(ffd_ver_t v, ffd_paths_t *p);
+const char *datadir_settings_path(void);       /* D6a: <root>/settings.ini for both versions */
+const char *datadir_version_name(ffd_ver_t v); /* "1.2.0" / "1.1.3" */
+
+/* config.txt. imported = an import= line for v; ready = imported (Android 1.2.0: or adb-pushed files without one) and lib + obb present. */
+int datadir_imported(ffd_ver_t v);
+int datadir_ready(ffd_ver_t v);
+int datadir_set_imported(ffd_ver_t v, int on);  /* rewrites config.txt atomically; 0 ok */
+ffd_ver_t datadir_last(void);                   /* last_version=, else the default (D4a: 1.2.0) */
+int datadir_set_last(ffd_ver_t v);
+int datadir_count_ready(void);
+
+/* Owner decision 12-10: ONE save folder for both engines, <root>/saves (files/save.bin inside, as both engines expect). datadir_open()
+ * moves the old per-version saves in once (datadir_migrate_saves, logs one line). Old copy_saves= lines in config.txt are ignored. */
+
+/* F1 "Remove <v> game files" (never the playing version: the caller's rule): drops v's import= line first (so a half-done removal never
+ * counts as imported), then deletes its game folder (<root>/v1xx/game, or 1.2.0's old <root>/game). Saves are never touched. 0 ok. */
+/* User-chosen data folder (owner 12-11, docs/DATA-FOLDER-PLAN.md). datadir_open() resolves FFD_DATA_DIR > <default>/datafolder.txt > the
+ * default, finishes an interrupted move, and asks (Quit / Use the default for this run) when the pointer's folder is missing (the pointer is kept).
+ * A move runs on a worker thread: copy into <new>/.ffd-moving with a SHA-256 check of every file, rename into place, write the pointer, delete
+ * the old copy. A folder that already holds a data folder (config.txt) is switched to as it is (nothing copied, nothing deleted). The game must
+ * restart after DM_DONE (the engines keep files of the old root open). */
+enum { DM_IDLE, DM_RUNNING, DM_DONE, DM_FAILED };
+const char *datadir_default_root(void);
+const char *datadir_missing(void);          /* "" or the pointer's folder that was not available at this start */
+int datadir_env_override(void);             /* FFD_DATA_DIR decides the folder: no move */
+int datadir_move_start(const char *new_root);       /* 0 = started (or switched at once), -1 = refused: reason from datadir_move_status */
+int datadir_move_status(int *pct, char *msg, size_t n);
+int datadir_moving(void);  /* Fable 1.2: a move is copying / renaming: Quit and the window close wait until it is done */  /* DM_*; msg = the new root (DM_DONE) or the reason (DM_FAILED) */
+int datadir_pick_folder(char *out, size_t n);       /* desktop: SDL_ShowOpenFolderDialog (W: Windows / Linux checks); Android: 0 */
+int datadir_choices(char paths[][1024], const char **labels, int max);  /* Android pick-list (app folders, SD card if present); desktop: 0 */
+int datadir_remove_game(ffd_ver_t v);
+void datadir_drop_jit_list(void);  /* delete v113/jit-warm.blocks (D5b): on 1.1.3 remove and re-import */
+/* owner 12-12: automatic save backups (saves/backups/, the last 10, made at each start). list: newest first; restore: stages the
+ * backup as <root>/import/save.bin (the next start imports it; 0 = staged) */
+typedef struct { char name[64], when[32]; int play_s; } datadir_backup_t;  /* play_s: the play time in seconds, -1 unknown */
+int datadir_backup_list(datadir_backup_t *out, int max);
+int datadir_backup_restore(const char *name);

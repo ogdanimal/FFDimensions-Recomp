@@ -1,0 +1,882 @@
+/* Window host (M3): SDL3 window, WebGPU (Dawn) rendering, mouse as touch.
+ * Usage: ffd <libjniproxy.so> <main.obb> <res/raw dir> [options]
+ *   --size WxH      initial window size in pixels (default 1280x720)
+ *   --frames N      quit after N frames
+ *   --volume V      output gain 0..1 (default 1)
+ *   --mute          no audio device (the game's sound queues still drain on the wall clock)
+ *   --run-unfocused keep running when the window loses focus (default: pause game and sound, like Android)
+ *   --lang L        game language for this run: ja, en, fr, zh-Hans, zh-Hant, ko or a getLanguage code (not saved)
+ * Settings (settings.c, docs/NOTES.md "Settings"): settings.ini in the data folder (app mode), else ffd-data/ of the run
+ *   folder; FFD_SETTINGS=<file> overrides. F1 / gamepad Back opens the settings menu (settings_ui.c; the game pauses),
+ *   F11 / Alt+Enter toggles fullscreen. --size and --volume override the file for one run.
+ * Fast-forward: hold Tab or the gamepad's right trigger (speed 2x..4x from the settings; enhance.c).
+ * Keys and gamepad (padui.c, docs/NOTES.md "Gamepad UI"): arrows / WASD / d-pad / left stick walk on the field and
+ *   move the game's menu cursor (or the focus frame on touch-only screens); Enter / Z / pad A = confirm;
+ *   Escape / X / pad B = cancel (on the field: main menu); pad Start = cancel / menu; C / pad X = secondary key;
+ *   Q / pad L1, E / pad R1 = previous / next member. Shift+Escape quits; F12 = screenshot (<data folder>/screenshots/).
+ *   FFD_VIRTUAL_PAD=1 attaches an SDL virtual gamepad that script keys pad-up/down/left/right, pad-a, pad-b, pad-x,
+ *   pad-y, pad-l1, pad-r1, pad-start, stick-up/down/left/right (full tilt), stick-*-slight (0.3) drive (test: real
+ *   gamepad event path).
+ * Name entry: the game's createEditText opens a text box (textbox.c) fed by SDL text input and its on-screen
+ * keyboard (gamepad / arrows through padui); Enter = OK,
+ *   Escape = Cancel, a click outside = Cancel (as Android's dialog). FFD_NAME skips it.
+ *   --shot/--tap/--drag/--wav  test script (game.h)
+ * Env: FFD_GPU=vulkan|gles|gl (backend), FFD_GPU_CPU=1 (software adapter), FFD_NO_VSYNC=1.
+ * Audio: the SDL3 device's own thread pulls the mixer (imports_sl.c, locked against the game thread), as Android's
+ * mixer runs beside the game: a slow frame no longer starves the device, because the game keeps seconds of music
+ * queued. FFD_AUDIO_PUSH=1 = the old way (the game thread tops the stream up to AUDIO_AHEAD_MS after each frame;
+ * a frame over that long is a gap). --fixed-clock pulls 800 frames per render() and opens no device. */
+#include "../runtime/win32.h"  /* Windows: setenv and the other POSIX pieces (nothing elsewhere); before runtime.h */
+#include "../runtime/runtime.h"
+#include "../runtime/rewards.h"  /* rewards_helper (F1 cheat rows) */
+#include "remap.h"  /* buttons / keys (owner 12-12) */
+#include "../gfx/gl1.h"
+#include "../runtime/audio.h"
+#include "game.h"
+#include "textbox.h"
+#include "promptbar.h"
+#include "controls_page.h"
+#include "import.h"
+#include "datadir.h"
+#include "launcher.h"
+#include "gpu_surface.h"
+#include "longpress.h"
+#include "touchq.h"
+#include "settings.h"
+#include "settings_ui.h"
+#include "winopts.h"
+
+#include <SDL3/SDL.h>
+/* F12 (Fable review 5.8 / 6.2): into <data folder>/screenshots/ with the date and time in the name (a frame number alone repeats every
+ * run); a run without a data folder (tests, dev) keeps the current folder */
+static const char *shot_path(const char *prefix, int frame) {
+    static char p[1400];
+    const char *root = datadir_root();
+    SDL_Time now;
+    SDL_DateTime dt = {0};
+    if (SDL_GetCurrentTime(&now)) SDL_TimeToDateTime(now, &dt, true);
+    if (root && root[0]) {
+        char d[1200];
+        snprintf(d, sizeof d, "%s/screenshots", root);
+        SDL_CreateDirectory(d);
+        snprintf(p, sizeof p, "%s/%s-%04d%02d%02d-%02d%02d%02d-%05d.png", d, prefix, dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second, frame);
+    } else snprintf(p, sizeof p, "%s-shot-%05d.png", prefix, frame);
+    return p;
+}
+
+#ifdef __ANDROID__
+#include <SDL3/SDL_main.h>  /* main -> SDL_main, called by SDLActivity (libmain.so) */
+#include <pthread.h>
+#endif
+#include <webgpu/webgpu.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "testhooks.h"  /* test_getenv: compiled out of release builds (Fable 6.3) */
+
+/* Mouse -> touch: the shared queue (touchq.c) holds each up until 60 ms after its down (the game's 30 Hz tick) */
+#define queue_touch touchq_push
+
+static SDL_Window *g_win;
+
+/* rt_error_exit (save folder problems, the game's "Error Code N"): a message box over the window, as Android's dialog */
+static void error_box(const char *title, const char *msg) {
+    if (rt_no_dialogs()) return;  /* FFD_NO_DIALOGS: scripted runs, stderr only (src/runtime/saves.h) */
+    rt_log("error box shown\n");
+    if (!SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, msg, g_win)) rt_log("error box: %s\n", SDL_GetError());
+    else rt_log("error box closed\n");
+}
+
+/* ---- keyboard and gamepad -> padui.c (PB_* buttons; directions also walk, keys.c) */
+#define button_of_scancode winopts_button_of_scancode  /* winopts.c, shared with the 1.1.3 window host */
+#define stick2_of_scancode winopts_stick2_of_scancode  /* winopts.c, shared with the 1.1.3 window host (I J K L = right stick, step 6h) */
+#define button_of_pad winopts_button_of_pad  /* winopts.c, shared with the 1.1.3 window host */
+static float g_stick_x, g_stick_y;
+static void menu_stick_button(int pb, int down, void *user) { (void)user; settings_ui_button(pb, down, SDL_GetTicks()); }
+static int g_stick_dir[4];  /* settings menu: the stick as d-pad buttons (PB_UP..PB_RIGHT held) */
+
+/* The controller UI picks button glyphs by the pad that was last used (ctrlui.c). Unknown and Android's built-in pad = Xbox. */
+static void note_pad_type(SDL_JoystickID id) {
+    SDL_Gamepad *gp = SDL_GetGamepadFromID(id);
+    int style = CTRLUI_XBOX;
+    switch (gp ? SDL_GetGamepadType(gp) : SDL_GAMEPAD_TYPE_UNKNOWN) {
+    case SDL_GAMEPAD_TYPE_PS3: case SDL_GAMEPAD_TYPE_PS4: case SDL_GAMEPAD_TYPE_PS5: style = CTRLUI_PLAYSTATION; break;
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO: case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT: case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: style = CTRLUI_NINTENDO; break;
+    default: break;
+    }
+    ctrlui_set_pad_type(style);
+}
+
+/* FFD_VIRTUAL_PAD=1: an SDL virtual gamepad (no pad needs to be plugged in), driven by script keys */
+static SDL_Joystick *g_vpad;
+
+static void vpad_attach(void) {
+    /* test windows are hidden (no keyboard focus): SDL then drops joystick motion away from the axis's rest value, and the rest value is the
+     * first one it saw, for a script stick the full deflection itself, so a stick-X release (back to 0) never arrived and padui kept the
+     * direction held, auto-repeating to the end of the run (12-10). Background events on for the virtual pad only. */
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    SDL_VirtualJoystickDesc d;
+    SDL_INIT_INTERFACE(&d);
+    d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    d.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+    d.name = "FFD virtual pad";
+    SDL_JoystickID id = SDL_AttachVirtualJoystick(&d);
+    if (!id || !(g_vpad = SDL_OpenJoystick(id))) { rt_log("virtual pad: %s\n", SDL_GetError()); return; }
+    rt_log("virtual pad attached (joystick %u, gamepad %d)\n", (unsigned)id, SDL_IsGamepad(id));
+}
+
+static int vpad_key(const char *name, int down) {
+    static const struct { const char *name; int button, axis; float value; } map[] = {
+        {"pad-up", SDL_GAMEPAD_BUTTON_DPAD_UP, -1, 0}, {"pad-down", SDL_GAMEPAD_BUTTON_DPAD_DOWN, -1, 0},
+        {"pad-left", SDL_GAMEPAD_BUTTON_DPAD_LEFT, -1, 0}, {"pad-right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT, -1, 0},
+        {"pad-a", SDL_GAMEPAD_BUTTON_SOUTH, -1, 0}, {"pad-b", SDL_GAMEPAD_BUTTON_EAST, -1, 0},
+        {"pad-x", SDL_GAMEPAD_BUTTON_WEST, -1, 0}, {"pad-y", SDL_GAMEPAD_BUTTON_NORTH, -1, 0},
+        {"pad-l1", SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, -1, 0}, {"pad-r1", SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, -1, 0},
+        {"pad-start", SDL_GAMEPAD_BUTTON_START, -1, 0}, {"pad-back", SDL_GAMEPAD_BUTTON_BACK, -1, 0},
+        {"stick-up", -1, SDL_GAMEPAD_AXIS_LEFTY, -1}, {"stick-down", -1, SDL_GAMEPAD_AXIS_LEFTY, 1},
+        {"stick-left", -1, SDL_GAMEPAD_AXIS_LEFTX, -1}, {"stick-right", -1, SDL_GAMEPAD_AXIS_LEFTX, 1},
+        {"stick-up-slight", -1, SDL_GAMEPAD_AXIS_LEFTY, -0.3f}, {"stick-down-slight", -1, SDL_GAMEPAD_AXIS_LEFTY, 0.3f},
+        {"stick-left-slight", -1, SDL_GAMEPAD_AXIS_LEFTX, -0.3f}, {"stick-right-slight", -1, SDL_GAMEPAD_AXIS_LEFTX, 0.3f},
+    };
+    for (size_t i = 0; i < sizeof map / sizeof map[0]; i++) {
+        if (strcmp(name, map[i].name)) continue;
+        if (down < 0) return 1;
+        if (!g_vpad) rt_fatal("script key %s needs FFD_VIRTUAL_PAD=1", name);
+        if (map[i].button >= 0) SDL_SetJoystickVirtualButton(g_vpad, map[i].button, down != 0);
+        /* 32766, not 32767: SDL_SendJoystickAxis takes an axis whose FIRST value is +-32767 for a trigger resting at full travel and
+         * re-bases on the next small value instead of reporting it (see vpad_attach for the other half) */
+        else SDL_SetJoystickVirtualAxis(g_vpad, map[i].axis, down ? (Sint16)(map[i].value * 32766) : 0);
+        return 1;
+    }
+    return 0;
+}
+
+static void edit_open(const char *def, int max_len) {
+    textbox_open(def, max_len);
+    SDL_StartTextInput(g_win);
+}
+
+#define AUDIO_AHEAD_MS 100
+static SDL_AudioStream *g_audio;
+static int g_audio_fed, g_audio_underruns; /* push mode: stream found empty after the first feed (a gap was heard) */
+static int g_audio_push;                   /* FFD_AUDIO_PUSH=1 */
+static uint64_t g_audio_last_ns;           /* push mode: when the stream was last topped up to AUDIO_AHEAD_MS */
+static double g_audio_gap_ms;              /* push mode: estimated silence the device played */
+
+static uint64_t g_cb_n, g_cb_last_ns, g_cb_max_ns, g_cb_frames, g_cb_over30;  /* pull mode: how steadily the device thread calls us */
+
+static void SDLCALL audio_cb(void *ud, SDL_AudioStream *s, int additional, int total) {
+    (void)ud; (void)total;
+    int frames = additional / 4;
+    uint64_t now = SDL_GetTicksNS();
+    if (g_cb_last_ns) {
+        uint64_t d = now - g_cb_last_ns;
+        if (d > g_cb_max_ns) g_cb_max_ns = d;
+        if (d > 30000000) g_cb_over30++;
+    }
+    g_cb_last_ns = now;
+    g_cb_n++;
+    g_cb_frames += frames > 0 ? (uint64_t)frames : 0;
+    if (frames > 0) SDL_PutAudioStreamData(s, game_audio_pull(frames), frames * 4);
+}
+
+static void open_audio(float volume) {
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) { rt_log("audio: SDL_INIT_AUDIO failed (%s), running silent\n", SDL_GetError()); return; }
+    SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, AUDIO_RATE};
+    const char *push = getenv("FFD_AUDIO_PUSH");
+    g_audio_push = push && *push && strcmp(push, "0");
+    g_audio = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, g_audio_push ? NULL : audio_cb, NULL);
+    if (!g_audio) { rt_log("audio: no playback device (%s), running silent\n", SDL_GetError()); return; }
+    SDL_SetAudioStreamGain(g_audio, volume);
+    SDL_ResumeAudioStreamDevice(g_audio);
+    rt_log("audio: SDL driver %s, %d Hz stereo s16, gain %.2f, %s\n", SDL_GetCurrentAudioDriver(), AUDIO_RATE, volume,
+           g_audio_push ? "pushed after each frame" : "pulled by the device");
+    SDL_AudioSpec dev;
+    int dev_frames = 0;
+    if (SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(g_audio), &dev, &dev_frames))
+        rt_log("audio: device %d Hz, %d frames per period (%.1f ms)\n", dev.freq, dev_frames, dev.freq ? dev_frames * 1000.0 / dev.freq : 0.0);
+}
+
+static void feed_audio(void) {
+    if (g_fixed_clock) { game_audio_pull(AUDIO_RATE / 60); return; }  /* exactly 800 frames per render(), no device */
+    if (!g_audio) { game_audio_by_clock(); return; }
+    if (!g_audio_push) return;  /* the device's thread pulls (audio_cb) */
+    int queued = SDL_GetAudioStreamQueued(g_audio) / 4;
+    uint64_t now = SDL_GetTicksNS();
+    if (queued == 0 && g_audio_fed) {
+        g_audio_underruns++;
+        double gap = (double)(now - g_audio_last_ns) / 1e6 - AUDIO_AHEAD_MS;
+        if (gap > 0) { g_audio_gap_ms += gap; rt_log("audio: gap of about %.0f ms (frame %d)\n", gap, g_hook_frame); }
+    }
+    g_audio_fed = 1;
+    g_audio_last_ns = now;
+    int want = AUDIO_RATE * AUDIO_AHEAD_MS / 1000 - queued;
+    if (want <= 0) return;
+    SDL_PutAudioStreamData(g_audio, game_audio_pull(want), want * 4);
+}
+
+/* FFD_STALL=frame:ms[,frame:ms...]: a debug knob that sleeps after that frame's render(), a stand-in for a slow frame */
+static void stall_test(int f) {
+    static int n = -1, at[16], ms[16];
+    if (n < 0) {
+        n = 0;
+        const char *e = test_getenv("FFD_STALL");
+        while (e && *e && n < 16 && sscanf(e, "%d:%d", &at[n], &ms[n]) == 2) {
+            n++;
+            e = strchr(e, ',');
+            if (e) e++;
+        }
+    }
+    for (int i = 0; i < n; i++)
+        if (at[i] == f) { rt_log("stall: %d ms after frame %d\n", ms[i], f); SDL_DelayNS((uint64_t)ms[i] * 1000000); }
+}
+
+static void deliver_touch(int action, float x, float y) {
+    if (action != 1 || getenv("FFD_LOG_TOUCH")) rt_log("touch(%d, 0, %.0f, %.0f)\n", action, x, y);
+    game_touch(action, 0, x, y);
+}
+static void flush_touches(void) { touchq_flush(SDL_GetTicks(), deliver_touch); }
+
+/* ---- settings (settings.c, settings_ui.c) */
+static int g_running = 1;
+static float g_cli_volume = -1;
+
+
+static void apply_volume(void) {
+    g_cli_volume = -1;  /* a menu change replaces --volume */
+    if (g_audio) SDL_SetAudioStreamGain(g_audio, g_settings.volume / 100.0f);
+}
+
+static void host_quit(void) { g_running = 0; }
+
+static void settings_toggle(void) {
+    if (settings_ui_active()) { settings_ui_close(); return; }
+    if (textbox_active()) return;  /* the name entry box is modal */
+    winopts_note_size();
+    memset(g_stick_dir, 0, sizeof g_stick_dir);
+    settings_ui_open();
+}
+
+/* script keys: f1 (settings menu), f11 (fullscreen), f12 (screenshot), click-X-Y (mouse); while the menu is open the PB names drive it */
+static int host_key(const char *name, int down) {
+    if (!strcmp(name, "f12")) {  /* a real F12 key event through SDL's queue (tests the screenshot path) */
+        if (down > 0) { SDL_Event e = {0}; e.type = SDL_EVENT_KEY_DOWN; e.key.key = SDLK_F12; e.key.down = true; SDL_PushEvent(&e); }
+        return 1;
+    }
+    if (!strcmp(name, "f1") || !strcmp(name, "f11")) {
+        if (down > 0) { if (name[1] == '1' && name[2] == 0) settings_toggle(); else winopts_toggle_fullscreen(); }
+        return 1;
+    }
+    if (down >= 0 && settings_ui_active()) {
+        static const char *names[PB_COUNT] = {"up", "down", "left", "right", "a", "b", "x", "l", "r", "start", "y"};
+        for (int i = 0; i < PB_COUNT; i++)
+            if (!strcmp(name, names[i]) || (i == PB_A && !strcmp(name, "confirm"))) {
+                settings_ui_button(i, down, SDL_GetTicks());
+                return 1;
+            }
+    }
+    int sc;  /* sc-N / pad-N: a key (SDL scancode N) / gamepad button N (100 = left trigger, 101 = right) through SDL's queue (remap tests) */
+    int shift = !strncmp(name, "scs-", 4);  /* scs-N: the same with Shift held (the Shift+Esc quit test) */
+    if (sscanf(name + shift, "sc-%d", &sc) == 1 || (shift && sscanf(name, "scs-%d", &sc) == 1)) {
+        if (down < 0) return 1;
+        SDL_Event e = {0};
+        e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP; e.key.scancode = (SDL_Scancode)sc; e.key.key = SDL_GetKeyFromScancode((SDL_Scancode)sc, 0, false); e.key.down = down != 0;
+        if (shift) e.key.mod = SDL_KMOD_LSHIFT;
+        SDL_PushEvent(&e);
+        return 1;
+    }
+    if (sscanf(name, "pad-%d", &sc) == 1) {
+        if (down < 0) return 1;
+        if (sc >= 100) { SDL_Event e = {0}; e.type = SDL_EVENT_GAMEPAD_AXIS_MOTION; e.gaxis.axis = sc == 100 ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER; e.gaxis.value = down ? 32767 : 0; SDL_PushEvent(&e); return 1; }
+        SDL_Event e = {0};
+        e.type = down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP; e.gbutton.button = (Uint8)sc; e.gbutton.down = down != 0;
+        SDL_PushEvent(&e);
+        return 1;
+    }
+    int cx, cy;  /* click-X-Y: a left click at window pixel (X, Y) through SDL's own event queue (tests the mouse path) */
+    if (sscanf(name, "size-%dx%d", &cx, &cy) == 2) {  /* size-WxH: a window resize mid-run (Fable 2.4 tests; the 1.1.3 host has the twin) */
+        if (down > 0) SDL_SetWindowSize(g_win, cx, cy);
+        return 1;
+    }
+    if (sscanf(name, "click-%d-%d", &cx, &cy) == 2) {
+        if (down < 0) return 1;
+        float d = SDL_GetWindowPixelDensity(g_win);
+        SDL_Event e;
+        SDL_zero(e);
+        e.type = SDL_EVENT_MOUSE_MOTION;
+        e.motion.windowID = SDL_GetWindowID(g_win);
+        e.motion.x = cx / d;
+        e.motion.y = cy / d;
+        if (down) SDL_PushEvent(&e);
+        SDL_zero(e);
+        e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+        e.button.windowID = SDL_GetWindowID(g_win);
+        e.button.button = SDL_BUTTON_LEFT;
+        e.button.down = down != 0;
+        e.button.x = cx / d;
+        e.button.y = cy / d;
+        SDL_PushEvent(&e);
+        return 1;
+    }
+    return vpad_key(name, down);
+}
+
+/* fast-forward hold: Tab, the gamepad's right trigger, script key "ff" (game.c); speed from settings (2x..4x) */
+enum { FF_KEY = 1, FF_TRIGGER = 2 };
+static int g_ff_src;
+static void ff_input(int src, int on) {
+    g_ff_src = on ? g_ff_src | src : g_ff_src & ~src;
+    rt_ff_hold(g_ff_src != 0);
+}
+
+/* one gamepad button (SDL_GAMEPAD_BUTTON_* or a trigger, remap.h RM_PAD_*) through the remap (owner 12-12): game buttons, the menu,
+ * fast-forward and run; while the remap page waits, the press is its answer */
+static int g_trig[2];
+static const char *rm_sc_name(int sc) { return SDL_GetScancodeName((SDL_Scancode)sc); }
+static int rm_sc_from(const char *n) { SDL_Scancode s = SDL_GetScancodeFromName(n); return s == SDL_SCANCODE_UNKNOWN ? 0 : (int)s; }
+static void pad_input(int b, int pressed) {
+    if (pressed && settings_ui_capture_pad(b)) return;
+    int a = remap_action_of_pad(b);
+    if (a == RM_MENU) { if (pressed) settings_toggle(); return; }
+    if (a == RM_FF) { if (!settings_ui_active() || !pressed) ff_input(FF_TRIGGER, pressed); return; }
+    if (a == RM_RUN) { run_hold(RUN_TRIGGER, pressed); return; }
+    if (a < 0) return;
+    if (settings_ui_active()) settings_ui_button(a, pressed, SDL_GetTicks());
+    else padui_button(KEYS_GAMEPAD, a, pressed);  /* name entry box too (padui_modal) */
+}
+
+/* pause / resume as one step (focus loss, minimise, Android background): guest sound, keys, SDL audio */
+static void choose_version(int v) { datadir_set_last((ffd_ver_t)v); }  /* F1 Game version row: next start (D1) */
+static void import_files(void) { import_more(FFD_V120); }
+static int remove_version(int v) { return v != FFD_V120 ? datadir_remove_game((ffd_ver_t)v) : -1; }  /* F1 Remove: never the playing version */
+static int g_paused, g_rendered;  /* g_rendered: the game drew a frame; before that its sound object does not exist yet and
+                                  * game_suspend() crashed (seen once: focus lost while the import window closed, 12-10) */
+static void pause_game(void) {
+    if (g_paused || !g_rendered) return;
+    g_paused = 1;
+    g_ff_src = 0;
+    rt_ff_hold(0);
+    run_hold(RUN_KEY | RUN_TRIGGER | RUN_SCRIPT, 0);
+    game_suspend();
+    padui_release_all();
+    if (g_audio) SDL_PauseAudioStreamDevice(g_audio);
+}
+static void resume_game(void) {
+    if (!g_paused) return;
+    g_paused = 0;
+    if (g_audio) { SDL_ClearAudioStream(g_audio); g_audio_fed = 0; SDL_ResumeAudioStreamDevice(g_audio); }
+    game_resume();
+    touchq_clear();  /* drop clicks that arrived while paused */
+}
+
+#define g_background gpu_surface_background()  /* Android lifecycle (gpu_surface.c) */
+
+#ifdef __ANDROID__
+/* Android has no command line: <files dir>/args.txt (one argument per line; `ENV NAME=VALUE` lines set an environment
+ * variable; `${FILES}` = the app's files dir) is read if it exists. Used by the reference diff runs (tools/refdiff). */
+static char **load_args_file(int *argc) {
+    const char *files = SDL_GetAndroidInternalStoragePath();
+    if (!files) return NULL;
+    char path[1200];
+    snprintf(path, sizeof path, "%s/args.txt", files);
+    FILE *f = fopen(path, "r");
+    if (!f) return NULL;
+    int cap = 1024, n = 0;
+    char **av = calloc((size_t)cap, sizeof *av);
+    av[n++] = "ffd";
+    char line[1500];
+    while (fgets(line, sizeof line, f)) {
+        if (n + 2 >= cap) { cap *= 2; av = realloc(av, (size_t)cap * sizeof *av); }
+        line[strcspn(line, "\r\n")] = 0;
+        if (!line[0]) continue;
+        char out[2000];
+        size_t o = 0;
+        for (const char *p = line; *p && o < sizeof out - 1;) {
+            if (!strncmp(p, "${FILES}", 8)) { o += (size_t)snprintf(out + o, sizeof out - o, "%s", files); p += 8; }
+            else out[o++] = *p++;
+        }
+        out[o < sizeof out ? o : sizeof out - 1] = 0;
+        if (!strncmp(out, "ENV ", 4)) {
+            char *eq = strchr(out + 4, '=');
+            if (eq) { *eq = 0; setenv(out + 4, eq + 1, 1); rt_log("args.txt: env %s=%s\n", out + 4, eq + 1); }
+            continue;
+        }
+        av[n++] = strdup(out);
+    }
+    fclose(f);
+    *argc = n;
+    return av;
+}
+/* Debug-only 1.1.3 JIT spike (ORCH 12-10; docs/LAUNCHER.md section 6), reached only with `ENV FFD_V113_SPIKE=1` in args.txt: is executable
+ * memory for dynarmic available in the app's own SELinux domain? Probes an anonymous RWX mapping, then dlopens libffd113spike.so (the 1.1.3
+ * headless host built as a shared library, packaged in the cov APK only when build/v113-spike-libs exists) and runs it in this process on
+ * the 1.1.3 files in <files>/v113 (pushed by the test, removed after). Log: <files>/v113spike.txt; done.txt at the end.
+ * Compiled only into the cov test app (FFD_COVERAGE): release APKs carry none of it. */
+#ifdef FFD_COVERAGE
+#include <dlfcn.h>
+#include <errno.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+static int v113_spike(void) {
+    const char *files = SDL_GetAndroidInternalStoragePath();
+    char p[1200], lib[1200], obb[1200], raw[1200], data[1200], fonts[1200];
+    snprintf(p, sizeof p, "%s/v113spike.txt", files);
+    if (!freopen(p, "w", stdout)) return 1;
+    dup2(fileno(stdout), 2);
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    void *m = mmap(NULL, 1 << 20, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    printf("spike: anonymous RWX mmap: %s\n", m == MAP_FAILED ? strerror(errno) : "ok");
+    if (m != MAP_FAILED) {
+        static const uint32_t ret_insns[] = {0x52800540u /* mov w0, #42 */, 0xd65f03c0u /* ret */};
+        memcpy(m, ret_insns, sizeof ret_insns);
+        __builtin___clear_cache((char *)m, (char *)m + sizeof ret_insns);
+        printf("spike: code written to RWX memory returns %d\n", ((int (*)(void))m)());
+        munmap(m, 1 << 20);
+    }
+    void *h = dlopen("libffd113spike.so", RTLD_NOW | RTLD_LOCAL);
+    printf("spike: dlopen libffd113spike.so: %s\n", h ? "ok" : dlerror());
+    int rc = 1;
+    if (h) {
+        int (*fn)(int, char **) = (int (*)(int, char **))dlsym(h, "ffd113_main");
+        snprintf(lib, sizeof lib, "%s/v113/libjniproxy.so", files);
+        snprintf(obb, sizeof obb, "%s/v113/main.113.com.square_enix.android_googleplay.ffl_gp.obb", files);
+        snprintf(raw, sizeof raw, "%s/v113/raw", files);
+        snprintf(data, sizeof data, "%s/v113/data", files);
+        snprintf(fonts, sizeof fonts, "%s/v113/fonts", files);
+        mkdir(data, 0755);
+        setenv("FFD113_DATA", data, 1);
+        setenv("FFD_FONTS", fonts, 1);
+        setenv("FFD113_FIXED_CLOCK", "1", 1);
+        setenv("FFD113_SLOW", "20", 0);
+        char frames[16];
+        snprintf(frames, sizeof frames, "%s", getenv("FFD_V113_FRAMES") ? getenv("FFD_V113_FRAMES") : "600");
+        char *av[] = {"ffd113", lib, obb, raw, frames, "--stats", "100", NULL};
+        printf("spike: ffd113_main %s\n", fn ? "found" : "missing");
+        fflush(stdout);
+        if (fn) rc = fn(7, av);
+        printf("spike: ffd113_main returned %d\n", rc);
+    }
+    fflush(stdout);
+    snprintf(p, sizeof p, "%s/done.txt", files);
+    FILE *d = fopen(p, "w");
+    if (d) { fprintf(d, "spike %d\n", rc); fclose(d); }
+    _exit(rc);
+}
+#endif /* FFD_COVERAGE */
+static int ffd_run(int argc, char **argv) {  /* see main() at the end */
+    char **from_file = load_args_file(&argc);
+    if (from_file) argv = from_file;
+#ifdef FFD_COVERAGE
+    if (test_getenv("FFD_V113_SPIKE")) return v113_spike();  /* debug-only spike (docs/LAUNCHER.md section 6): off unless args.txt sets it */
+#endif
+#else
+int main(int argc, char **argv) {
+    {   /* all-in-one launcher (launcher.c): `--v113 ...` / `--v113-headless ...` / started as ffd113-win or ffd113-proto = the 1.1.3 engine */
+        int rc = launcher_cli(argc, argv);
+        if (rc >= 0) return rc;
+    }
+#endif
+    game_key_host = host_key;
+    const char *pos[3] = {0};
+    int npos = 0, w = 0, h = 0, frames = -1, mute = 0, run_unfocused = 0, cli_lang = -1;
+    const char *done_file = NULL, *unknown_opt = NULL;
+    if (getenv("FFD_FIXED_CLOCK")) { g_fixed_clock = 1; mute = 1; }
+    for (int i = 1; i < argc; i++) {
+        if (argv[i][0] == '-' && argv[i][1] == '-') {
+            const char *val = i + 1 < argc ? argv[i + 1] : NULL;
+            if (!strcmp(argv[i], "--size") && val) { sscanf(val, "%dx%d", &w, &h); i++; continue; }
+            if (!strcmp(argv[i], "--frames") && val) { frames = atoi(val); i++; continue; }
+            if (!strcmp(argv[i], "--volume") && val) { g_cli_volume = (float)atof(val); i++; continue; }
+            if (!strcmp(argv[i], "--lang") && val) {
+                for (int k = 0; k < LANG_COUNT; k++)
+                    if (!SDL_strcasecmp(val, k_lang_tags[k])) cli_lang = k_lang_codes[k];
+                if (cli_lang < 0 && val[0] >= '0' && val[0] <= '9') cli_lang = atoi(val);
+                if (cli_lang < 0) { fprintf(stderr, "--lang: ja, en, fr, zh-Hans, zh-Hant, ko or a number\n"); return 2; }
+                i++;
+                continue;
+            }
+            if (!strcmp(argv[i], "--mute")) { mute = 1; continue; }
+            if (!strcmp(argv[i], "--run-unfocused")) { run_unfocused = 1; continue; }
+            if (!strcmp(argv[i], "--fixed-clock")) { g_fixed_clock = 1; mute = 1; continue; }
+            if (!strcmp(argv[i], "--done-file") && val) { done_file = val; i++; continue; }
+            if (game_script_option(argv[i], val)) { i++; continue; }
+#ifdef FFD_WITH_V113
+            /* maybe a 1.1.3 host option (launcher_app passes every option on): decided after the loop; its value is skipped here */
+            if (!unknown_opt) unknown_opt = argv[i];
+            if (val && strncmp(val, "--", 2)) i++;
+            continue;
+#endif
+            fprintf(stderr, "unknown option %s\n", argv[i]);
+            return 2;
+        }
+        if (npos < 3) pos[npos++] = argv[i];
+    }
+    if (npos != 0 && npos < 3) {
+        fprintf(stderr, "usage: %s <libjniproxy.so> <main.obb> <res/raw dir> [--size WxH] [--frames N] [--volume V] [--mute] [--run-unfocused] "
+                        "[--shot N:file.png] [--tap N:x:y] [--drag N:x0:y0:x1:y1:len[:hold]] [--wav out.wav]\n", argv[0]);
+        return 2;
+    }
+    if (npos == 0) {  /* app mode: the version to play (D1, launcher.c); 1.1.3 runs its own host here and returns */
+        int rc = launcher_app(argc, argv);
+        if (rc >= 0) return rc;
+    }
+    if (unknown_opt) { fprintf(stderr, "unknown option %s\n", unknown_opt); return 2; }
+    g_trace_imports = getenv("FFD_TRACE_IMPORTS") != NULL;
+
+#ifdef _WIN32
+    SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON, "1");  /* window/taskbar icon = ffd.exe's icon resource 1 (tools/win/ffd.rc.in) */
+    SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON_SMALL, "1");
+#endif
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
+    rt_error_hook = error_box;
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) rt_log("gamepad: SDL_INIT_GAMEPAD failed (%s)\n", SDL_GetError());
+    else if (getenv("FFD_VIRTUAL_PAD")) vpad_attach();
+    char app_paths[3][1200];  /* app mode (no positional arguments): per-user data folder, first-run import (import.c) */
+    if (npos == 0) {
+        int ir = import_prepare(app_paths[0], app_paths[1], app_paths[2], sizeof app_paths[0]);
+        if (ir == 3) {  /* 1.1.3 imported and chosen: its own host from a clean SDL state (launcher.c) */
+            SDL_Quit();
+            setenv("FFD_GAME_VERSION", "1.1.3", 1);
+            int rc = launcher_app(argc, argv);
+            return rc >= 0 ? rc : 1;
+        }
+        if (ir != 0) return 1;
+        datadir_set_last(FFD_V120);  /* D1: the last played version starts next time */
+        for (int i = 0; i < 3; i++) pos[i] = app_paths[i];
+    }
+    {   /* settings.ini: app mode = the data folder's root (datadir.c, shared by both game versions), else ./ffd-data */
+        char sp[1300];
+        const char *env = getenv("FFD_SETTINGS");
+        if (env && *env) snprintf(sp, sizeof sp, "%s", env);
+        else if (npos == 0) snprintf(sp, sizeof sp, "%s", datadir_settings_path());
+        else snprintf(sp, sizeof sp, "%s/settings.ini", game_data_dir());
+        remap_set_key_names(rm_sc_name, rm_sc_from);  /* SDL key names for the remap lines (remap.c) */
+        settings_load(sp);
+        if (g_settings_migrated) settings_save();  /* settings_version 2 written once (settings.c) */
+    }
+    if (w > 0 && h > 0) { g_settings.width = w; g_settings.height = h; }  /* --size: this run */
+    else { w = g_settings.width; h = g_settings.height; }
+    float volume = g_cli_volume >= 0 ? g_cli_volume : g_settings.volume / 100.0f;
+    int boot_lang = cli_lang >= 0 ? cli_lang : settings_language();
+    jni_set_language(boot_lang);  /* before game_load: FFD_LANG still wins there */
+    if (getenv("FFD_LANG")) boot_lang = atoi(getenv("FFD_LANG"));
+    settings_apply_enhancements();  /* image options, widescreen, fast-forward speed */
+    settings_host_t sh = {winopts_apply_window, winopts_apply_vsync, apply_volume, host_quit, winopts_sizes, 0};
+    if (npos == 0) {  /* app mode: the launcher rows of the F1 menu (Game version needs both versions; Import game files) */
+        sh.running_version = FFD_V120;
+        sh.choose_version = choose_version;
+        sh.version_count = datadir_count_ready;
+        sh.remove_version = remove_version;
+#ifdef FFD_WITH_V113
+        sh.import_files = import_files;
+#endif
+    }
+    sh.game_helper = rewards_helper;  /* owner 12-12: Refill HP / MP and Add Gil (rewards.c), in app and test mode */
+    settings_ui_init(&sh, boot_lang);
+    SDL_Window *win = SDL_CreateWindow("Final Fantasy Dimensions (recomp)", w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
+#ifdef __APPLE__
+                                       | SDL_WINDOW_METAL
+#endif
+#ifdef __ANDROID__
+                                       | SDL_WINDOW_FULLSCREEN  /* immersive: no status/navigation bars, the surface is the whole display */
+#endif
+                                       | (getenv("FFD_HIDDEN_WINDOW") ? SDL_WINDOW_HIDDEN : 0)  /* test runs: no window on screen */
+                                       );
+    if (!win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
+    g_win = win;
+    winopts_init(win);
+    SDL_StopTextInput(win);  /* only while the name entry box is open */
+    if (g_settings.window_mode != WM_WINDOWED) winopts_apply_window();
+    int pw, ph;
+    SDL_GetWindowSizeInPixels(win, &pw, &ph);
+
+    winopts_apply_vsync();
+    if (gpu_surface_init(win, pause_game, resume_game) != 0) return 1;  /* gpu_surface.c: the window's surface + Android lifecycle */
+    SDL_GetWindowSizeInPixels(win, &pw, &ph);
+
+    if (!mute) open_audio(volume);
+    rt_cov_init();
+    if (game_load(pos[0], pos[1], pos[2]) != 0) return 1;
+    jni_edit_open = edit_open;
+    game_size(pw, ph);
+    uint64_t r = game_init();
+    rt_log("init() = %llu\n", (unsigned long long)r);
+
+    int last = game_script_last_frame();
+    uint64_t next = SDL_GetTicksNS();
+    double slow_ms = getenv("FFD_SLOW") ? atof(getenv("FFD_SLOW")) : 0;  /* FFD_SLOW=ms: the hitch log below */
+    const uint64_t period = 16666667;
+    int down = 0, box_down = 0, focused = 1, minimized = 0;
+    for (int f = 0; g_running && (frames < 0 || f < frames); f++) {
+        SDL_Event ev;
+        while (SDL_PollEvent(&ev)) {
+            switch (ev.type) {
+            case SDL_EVENT_QUIT:  /* Fable 1.2: a window close while the data folder is being moved waits for the move (asked again after) */
+                if (datadir_moving()) { SDL_Log("datadir: move in progress: the window stays open until it is done"); break; }
+                g_running = 0;
+                break;
+            case SDL_EVENT_TEXT_INPUT:
+                textbox_input(ev.text.text);
+                break;
+            case SDL_EVENT_KEY_DOWN:
+                if (ev.key.key == SDLK_ESCAPE && (ev.key.mod & SDL_KMOD_SHIFT) && !ev.key.repeat &&
+                    winopts_quit_chord(SDL_GetTicks(), 0)) {  /* Shift+Esc twice within 2 s quits, not during a data-folder move (Fable R.5) */
+                    if (datadir_moving()) SDL_Log("datadir: move in progress: Shift+Esc waits until it is done");
+                    else g_running = 0;
+                }
+                else if (ev.key.key == SDLK_ESCAPE && (ev.key.mod & SDL_KMOD_SHIFT) && !ev.key.repeat && (rt_log("Shift+Esc: press again within 2 s to quit\n"), 0)) {}
+                else if (ev.key.key == SDLK_F12 && !ev.key.repeat) {  /* screenshot of the next frame (shot_path) */
+                    const char *shot = shot_path("ffd", f);
+                    gl1_gpu_screenshot(shot);
+                    rt_log("F12: %s\n", shot);
+                }
+                else if ((ev.key.key == SDLK_F11 || ((ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) &&
+                                                     (ev.key.mod & SDL_KMOD_ALT))) && !ev.key.repeat)
+                    winopts_toggle_fullscreen();
+                else if (!ev.key.repeat && settings_ui_capture_key((int)ev.key.scancode)) {}  /* the remap page is waiting for a key */
+                else if (remap_action_of_key((int)ev.key.scancode) == RM_MENU && !ev.key.repeat) settings_toggle();  /* F1 (+ any bound key) */
+                else if (remap_action_of_key((int)ev.key.scancode) == RM_FF && !ev.key.repeat && !settings_ui_active() && !textbox_active())
+                    ff_input(FF_KEY, 1);
+                else if (remap_action_of_key((int)ev.key.scancode) == RM_RUN && !settings_ui_active() && !textbox_active())
+                    run_hold(RUN_KEY, 1);  /* hold to run (owner 12-12) */
+                else if (settings_ui_active()) {  /* the menu is modal */
+                    if (button_of_scancode(ev.key.scancode) >= 0 && !ev.key.repeat)
+                        settings_ui_button(button_of_scancode(ev.key.scancode), 1, SDL_GetTicks());
+                }
+                else if (textbox_active()) {  /* the box is modal: keys go to it, not to the game */
+                    if (ev.key.key == SDLK_BACKSPACE) textbox_key(TEXTBOX_BACKSPACE);
+                    else if ((ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && !ev.key.repeat) textbox_key(TEXTBOX_ENTER);
+                    else if (ev.key.key == SDLK_ESCAPE && !ev.key.repeat) textbox_key(TEXTBOX_CANCEL);
+                    else if ((ev.key.key == SDLK_UP || ev.key.key == SDLK_DOWN || ev.key.key == SDLK_LEFT || ev.key.key == SDLK_RIGHT) &&
+                             !ev.key.repeat)  /* arrows: the on-screen keyboard's cursor */
+                        padui_button(KEYS_KEYBOARD, button_of_scancode(ev.key.scancode), 1);
+                    if (!textbox_active()) SDL_StopTextInput(win);
+                }
+                else if (stick2_of_scancode(ev.key.scancode) >= 0) padui_stick2_key(stick2_of_scancode(ev.key.scancode), 1);
+                else if (button_of_scancode(ev.key.scancode) >= 0 && !ev.key.repeat) padui_button(KEYS_KEYBOARD, button_of_scancode(ev.key.scancode), 1);
+                break;
+            case SDL_EVENT_KEY_UP:
+                if (remap_action_of_key((int)ev.key.scancode) == RM_FF) ff_input(FF_KEY, 0);
+                if (remap_action_of_key((int)ev.key.scancode) == RM_RUN) run_hold(RUN_KEY, 0);
+                if (stick2_of_scancode(ev.key.scancode) >= 0) padui_stick2_key(stick2_of_scancode(ev.key.scancode), 0);
+                if (button_of_scancode(ev.key.scancode) >= 0) {
+                    padui_button(KEYS_KEYBOARD, button_of_scancode(ev.key.scancode), 0);
+                    settings_ui_button(button_of_scancode(ev.key.scancode), 0, SDL_GetTicks());
+                }
+                break;
+            case SDL_EVENT_GAMEPAD_ADDED: {
+                SDL_Gamepad *gp = SDL_OpenGamepad(ev.gdevice.which);
+                rt_log("gamepad: %s %s\n", gp ? "opened" : "cannot open", gp ? SDL_GetGamepadName(gp) : SDL_GetError());
+                break;
+            }
+            case SDL_EVENT_GAMEPAD_REMOVED: {
+                SDL_Gamepad *gp = SDL_GetGamepadFromID(ev.gdevice.which);
+                if (gp) SDL_CloseGamepad(gp);
+                for (int b = 0; b < PB_COUNT; b++) padui_button(KEYS_GAMEPAD, b, 0);
+                winopts_pad_stick((unsigned)ev.gdevice.which, 0, 0, &g_stick_x, &g_stick_y);  /* its stick slot rests */
+                winopts_pad_stick((unsigned)ev.gdevice.which, 1, 0, &g_stick_x, &g_stick_y);
+                padui_stick(g_stick_x = 0, g_stick_y = 0);
+                rt_log("gamepad: removed\n");
+                break;
+            }
+            case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+            case SDL_EVENT_GAMEPAD_BUTTON_UP: {
+                int pressed = ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN, b = ev.gbutton.button;
+                if (getenv("FFD_LOG_PAD")) rt_log("gamepad: button %d %s\n", b, pressed ? "down" : "up");
+                if (pressed) note_pad_type(ev.gbutton.which);
+                pad_input(b, pressed);
+                break;
+            }
+            case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+                if (ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
+                    /* the triggers act as buttons (defaults: left = run, right = fast-forward; remap.c), on at 0.6, off below 0.3 */
+                    int t = ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, on = g_trig[t] ? ev.gaxis.value > 9830 : ev.gaxis.value > 19660;
+                    if (on != g_trig[t]) { g_trig[t] = on; if (on) note_pad_type(ev.gaxis.which); pad_input(t ? RM_PAD_RT : RM_PAD_LT, on); }
+                    break;
+                }
+                if (ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTX || ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTY) {  /* step 6h: world-map pan */
+                    static float rx, ry;
+                    *(ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTX ? &rx : &ry) = ev.gaxis.value / 32767.0f;
+                    if (!settings_ui_active()) padui_stick2(rx < -1 ? -1 : rx, ry < -1 ? -1 : ry);
+                    break;
+                }
+                if (ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX || ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY)  /* per pad (two pads, owner 12-12) */
+                    winopts_pad_stick((unsigned)ev.gaxis.which, ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY, ev.gaxis.value / 32767.0f, &g_stick_x, &g_stick_y);
+                else break;
+                if (getenv("FFD_LOG_PAD")) rt_log("gamepad: stick (%.2f, %.2f)\n", g_stick_x, g_stick_y);
+                if (settings_ui_active()) {  /* the stick as a d-pad, with hysteresis */
+                    winopts_stick_as_dpad(g_stick_x, g_stick_y, g_stick_dir, menu_stick_button, NULL);
+                    break;
+                }
+                note_pad_type(ev.gaxis.which);
+                padui_stick(g_stick_x < -1 ? -1 : g_stick_x, g_stick_y < -1 ? -1 : g_stick_y);
+                break;
+#ifdef __APPLE__
+            /* the green window button and Ctrl+Cmd+F enter / leave Cocoa fullscreen behind our back: follow it, so F11 and
+             * the menu's Display row start from the real state (the flag is checked because the events arrive late) */
+            case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+                winopts_system_fullscreen(1);
+                break;
+            case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+                winopts_system_fullscreen(0);
+                break;
+#endif
+            case SDL_EVENT_WINDOW_FOCUS_LOST: focused = 0; break;
+            case SDL_EVENT_WINDOW_FOCUS_GAINED: focused = 1; break;
+            case SDL_EVENT_WINDOW_MINIMIZED: minimized = 1; break;
+            case SDL_EVENT_WINDOW_RESTORED: case SDL_EVENT_WINDOW_MAXIMIZED: minimized = 0; break;
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                pw = ev.window.data1;
+                ph = ev.window.data2;
+                rt_log("window pixel size %dx%d\n", pw, ph);
+                gl1_gpu_resize(pw, ph);
+                game_size(pw, ph);
+                settings_ui_pointer_reset();
+                break;
+            case SDL_EVENT_FINGER_DOWN:  /* two-finger hold into the menu (longpress.c); the game's touch is SDL's mouse event */
+            case SDL_EVENT_FINGER_UP:
+            case SDL_EVENT_FINGER_CANCELED:
+            case SDL_EVENT_FINGER_MOTION:
+                longpress_finger(ev.type == SDL_EVENT_FINGER_DOWN ? 0 : ev.type == SDL_EVENT_FINGER_MOTION ? 1 : 2, (uint64_t)ev.tfinger.fingerID,
+                                 ev.tfinger.x * pw, ev.tfinger.y * ph, settings_ui_active() || textbox_active(), SDL_GetTicks());
+                break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+            case SDL_EVENT_MOUSE_MOTION: {
+                float d = SDL_GetWindowPixelDensity(win);
+                float x = (ev.type == SDL_EVENT_MOUSE_MOTION ? ev.motion.x : ev.button.x) * d;
+                float y = (ev.type == SDL_EVENT_MOUSE_MOTION ? ev.motion.y : ev.button.y) * d;
+                x = x < 0 ? 0 : x > pw ? (float)pw : x;
+                y = y < 0 ? 0 : y > ph ? (float)ph : y;
+                /* a click means the window has the user again, even if no FOCUS_GAINED came (WSLg with
+                 * synthetic X input sends none); that click only resumes, it is not a tap */
+                /* touch way into the menu (longpress.c: hold on the frame around the picture; Android, or FFD_LONGPRESS=1) */
+                if (longpress_event(ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? 0 : ev.type == SDL_EVENT_MOUSE_BUTTON_UP ? 2 : 1, x, y, pw, ph,
+                                    settings_ui_active() || textbox_active(), SDL_GetTicks()))
+                    break;
+                if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !focused) focused = 1;
+                else if (settings_ui_active()) {  /* modal: hover selects, a left click (on release) acts */
+                    settings_ui_pointer(x, y, ev.type == SDL_EVENT_MOUSE_BUTTON_UP && ev.button.button == SDL_BUTTON_LEFT);
+                    if (down) { down = 0; queue_touch(2, x, y); }
+                }
+                else if (textbox_active()) {  /* modal: clicks go to the box (a press that began before it opened does not) */
+                    if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT) box_down = 1;
+                    if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP && ev.button.button == SDL_BUTTON_LEFT && box_down) { box_down = 0; textbox_click(x, y); }
+                    if (!textbox_active()) SDL_StopTextInput(win);
+                    if (down) { down = 0; queue_touch(2, x, y); }  /* never leave the game a finger down */
+                }
+                else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT) { down = 1; padui_pointer(); queue_touch(0, x, y); }
+                else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP && ev.button.button == SDL_BUTTON_LEFT && down) { down = 0; queue_touch(2, x, y); }
+                else if (ev.type == SDL_EVENT_MOUSE_MOTION && down) queue_touch(1, x, y);
+                break;
+            }
+            default: break;
+            }
+        }
+        {
+            float lx, ly;
+            if (longpress_poll(SDL_GetTicks(), settings_ui_active() || textbox_active(), &lx, &ly)) { settings_toggle(); if (down) { down = 0; queue_touch(2, lx, ly); } }
+        }
+        int want_pause = minimized || g_background || (!focused && !run_unfocused && g_settings.pause_unfocused);
+        int menu = settings_ui_active();
+        if (want_pause || menu) pause_game();
+        else if (g_paused) { resume_game(); down = 0; next = SDL_GetTicksNS(); }
+        if (g_paused && !menu) {  /* Android stops rendering while paused; the game has no catch-up, so this pauses it */
+            SDL_WaitEventTimeout(NULL, 100);
+            f--;
+            continue;
+        }
+        if (menu) {  /* settings menu over the last game frame; render() is not called, so the game stays paused */
+            if (want_pause) { SDL_WaitEventTimeout(NULL, 100); f--; continue; }
+            settings_ui_update(SDL_GetTicks());
+            game_script_before(f);  /* script keys / shots still run (tests); frames count on */
+            gl1_replay_last_frame();
+            gl1_overlay_fill(0, 0, pw, ph, 0, 0, 0, 0.45f);
+            settings_ui_draw(pw, ph);
+            game_script_after();
+            gl1_gpu_end_frame();
+            if (last >= 0 && frames < 0 && f > last + 2) break;
+            if (g_fixed_clock) continue;
+            next += period;
+            uint64_t now = SDL_GetTicksNS();
+            if (next > now) SDL_DelayNS(next - now);
+            else if (now - next > 100000000) next = now;
+            continue;
+        }
+        if (!textbox_active() && SDL_TextInputActive(win)) SDL_StopTextInput(win);  /* closed by the gamepad keyboard */
+        flush_touches();
+        game_script_before(f);
+        uint64_t t0 = SDL_GetTicksNS();
+        game_render();
+        g_rendered = 1;
+        stall_test(f);
+        textbox_draw(pw, ph, (uint32_t)f);
+        promptbar_draw(pw, ph);
+        controls_page_draw(pw, ph);
+        game_script_after();
+        uint64_t t1 = SDL_GetTicksNS();
+        gl1_gpu_end_frame();
+        gl_frame_end();
+        uint64_t t2 = SDL_GetTicksNS();
+        feed_audio();
+        if (slow_ms > 0 && (t2 - t0) / 1e6 > slow_ms)  /* FFD_SLOW=ms: per-frame hitch log (the 1.1.3 window host's FFD113_SLOW, same phases) */
+            rt_log("slow: frame %d %.1f ms = render %.1f + gpu %.1f\n", f, (t2 - t0) / 1e6, (t1 - t0) / 1e6, (t2 - t1) / 1e6);
+        if (f < 3 || f % 300 == 0) rt_log("frame %d (%d draws)\n", f, gl1_last_frame_draws());
+        if (last >= 0 && frames < 0 && f > last + 2) break;  /* scripted run: stop after the last event */
+        /* vsync paces us when it works; this keeps 60 Hz when it doesn't (e.g. some WSLg setups) */
+        if (g_fixed_clock) continue;  /* deterministic run: no pacing, the clock is virtual */
+        next += period;
+        uint64_t now = SDL_GetTicksNS();
+        if (next > now) SDL_DelayNS(next - now);
+        else if (now - next > 100000000) next = now;
+    }
+    if (settings_ui_active()) settings_ui_close();
+    {   /* keep a window size the user dragged to */
+        int ow = g_settings.width, oh = g_settings.height;
+        winopts_note_size();
+        if (ow != g_settings.width || oh != g_settings.height) settings_save();
+    }
+    if (g_audio) SDL_PauseAudioStreamDevice(g_audio);  /* the device thread stops pulling before the wav closes */
+    game_audio_close();
+    rt_cov_dump();
+    if (done_file) { FILE *df = fopen(done_file, "w"); if (df) { fprintf(df, "done after %d frames\n", g_hook_frame); fclose(df); } }
+    if (g_audio) {
+        if (g_audio_push) rt_log("audio: %d underruns, about %.0f ms of gaps\n", g_audio_underruns, g_audio_gap_ms);
+        else rt_log("audio: device pulled %llu times, %.2f s of sound, longest interval %.1f ms, %llu intervals over 30 ms\n",
+                    (unsigned long long)g_cb_n, (double)g_cb_frames / AUDIO_RATE, g_cb_max_ns / 1e6, (unsigned long long)g_cb_over30);
+        SDL_DestroyAudioStream(g_audio);
+    }
+    gl1_gpu_shutdown();
+#ifdef __APPLE__
+    gpu_surface_shutdown();
+#endif
+    SDL_DestroyWindow(win);
+    SDL_Quit();
+    return 0;
+}
+
+#ifdef __ANDROID__
+/* SDLActivity runs SDL_main on a Java thread (about 1 MB of stack); the generated code nests one host call per guest
+ * call and needs the stack Linux gives the main thread, so the real main runs on a thread with a big one. */
+static void *ffd_thread(void *arg) {
+    void **a = arg;
+    *(int *)a[2] = ffd_run(*(int *)a[0], (char **)a[1]);
+    return NULL;
+}
+
+int main(int argc, char **argv) {
+    int rc = 1;
+    void *a[3] = {&argc, argv, &rc};
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 64u << 20);
+    pthread_t t;
+    if (pthread_create(&t, &at, ffd_thread, a) != 0) return ffd_run(argc, argv);
+    pthread_join(t, NULL);
+    return rc;
+}
+#endif

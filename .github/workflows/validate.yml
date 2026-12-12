@@ -1,0 +1,599 @@
+# Build validation for FFDimensions-Recomp (Final Fantasy Dimensions, Android 1.2.0 recompiled): Windows, Linux, macOS, Android.
+# (Pattern: the owner's Skies of Arcadia Legends / Hybrid Heaven recomps; docs/orch/RELEASE-PLAN-0.1.0.md section 1b.)
+#
+# On a push this is validation only: nothing is signed or published; each job uploads a short-lived artifact. release.yml CALLS
+# this workflow (workflow_call, release: true) so a tagged release is built by exactly these steps.
+#
+# NO GAME FILES LEAVE THE CODEGEN JOB. The game's library (1.2.0 libjniproxy.so, its SHA-256 in config/ffd-1.2.0-extracted.sha256)
+# lives in a private secrets repo, cloned with a read-only token in the codegen job only and deleted right after (if: always()).
+# The generated C is game-derived too, so it travels between jobs ENCRYPTED (FFD_ARTIFACT_KEY), kept one day, within the run only.
+# The build jobs never see the library; players supply their own game.
+#
+# Required secrets (set by the owner: tools/set-release-secrets.sh; never in this repository):
+#   FFD_SECRETS_REPO_WITH_PAT -> https://x-access-token:<PAT>@github.com/<owner>/<private secrets repo>.git
+#       (a fine-grained, read-only, expiring PAT) holding lib/arm64-v8a/libjniproxy.so of 1.2.0
+#   FFD_ARTIFACT_KEY          -> any long random string (encrypts the codegen artifact)
+#   RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_PASSWORD, RELEASE_KEY_ALIAS -> Android release signing, only in the
+#       android-sign job (environment `release`: v* tags, the owner approves)
+#
+# Fork PRs cannot run this: push + workflow_dispatch + workflow_call only, so the secrets are never in scope for unmerged code.
+
+name: validate
+
+on:
+  workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
+      vname:      # the tag minus its leading v (0.1.0)
+        type: string
+        default: ''
+  workflow_dispatch:
+  push:
+    branches: [dev, main]
+    paths-ignore:
+      - '**.md'
+      - '.gitignore'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: ${{ !inputs.release }}
+
+env:
+  LLVM_VERSION: 20.1.8
+  # GitHub's published digest of the release asset (the same pin as the owner's Skies recomp)
+  LLVM_WINDOWS_SHA256: f229769f11d6a6edc8ada599c0cda964b7dee6ab1a08c6cf9dd7f513e85b107f
+  # glibc 2.34 (Rocky Linux 9.4 = the RHEL 9 baseline): the Linux package must load there (docs/PLATFORM-LINUX.md)
+  GLIBC_234_IMAGE: rockylinux/rockylinux:9.4@sha256:4b9c7b0285aa68f45ef42308fb7a364ffb63b461645cfb22c53212d85d16bf93
+
+jobs:
+  # ---------------------------------------------------------------------------------------------------------------------------------
+  codegen:
+    name: codegen
+    environment: ci
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Python venv for the generator
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet --require-hashes --only-binary :all: -r tools/ci/requirements-codegen.txt
+
+      - name: Fetch the game library (private secrets repo)
+        env:
+          SECRETS_URL: ${{ secrets.FFD_SECRETS_REPO_WITH_PAT }}
+        run: |
+          test -n "$SECRETS_URL" || { echo "::error::FFD_SECRETS_REPO_WITH_PAT is not set"; exit 1; }
+          # The token goes to git as an HTTP header through the environment: not in git's arguments (visible to other processes)
+          # and not in the clone's .git/config
+          REST=${SECRETS_URL#https://}
+          AUTH=$(printf '%s' "${REST%%@*}" | base64 -w0)
+          TOKEN=${REST%%@*}
+          echo "::add-mask::${TOKEN#*:}"   # the bare PAT too (Fable C nit), not only its base64 header form
+          echo "::add-mask::$AUTH"
+          GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $AUTH" \
+            git clone -q --depth 1 "https://${REST#*@}" "$RUNNER_TEMP/s"
+          # Only the one file the generator reads, checked against the pinned hash
+          mkdir -p orig/lib/arm64-v8a
+          cp "$RUNNER_TEMP/s/lib/arm64-v8a/libjniproxy.so" orig/lib/arm64-v8a/
+          rm -rf "$RUNNER_TEMP/s"
+          SUM=$(awk '$2 == "lib/arm64-v8a/libjniproxy.so" {print $1}' config/ffd-1.2.0-extracted.sha256)
+          test ${#SUM} = 64 || { echo "::error::no hash for lib/arm64-v8a/libjniproxy.so in config/ffd-1.2.0-extracted.sha256"; exit 1; }
+          echo "$SUM  orig/lib/arm64-v8a/libjniproxy.so" | sha256sum -c --quiet -
+
+      - name: Generate code
+        run: make build/gen/funcs.h build/gen/import_hashes.h   # import_hashes.h: from config/ only; -DFFD_GENERATE=OFF builds do not make it (M 12-12)
+
+      - name: Delete the private input
+        if: always()
+        run: rm -rf orig/lib "$RUNNER_TEMP/s"
+
+      - name: Refuse game files in the output
+        run: |
+          if find build/gen -type f \( -name '*.so' -o -name '*.obb' -o -name '*.apk' \) | grep .; then
+            echo "::error::the generator's output holds a game file"; exit 1
+          fi
+
+      - name: Encrypt codegen
+        shell: bash  # -o pipefail: a failed tar must not encrypt a cut-short stream
+        env:
+          FFD_ARTIFACT_KEY: ${{ secrets.FFD_ARTIFACT_KEY }}
+        run: |
+          test -n "$FFD_ARTIFACT_KEY" || { echo "::error::FFD_ARTIFACT_KEY is not set; refusing to upload game-derived code in the clear."; exit 1; }
+          tar czf - build/gen | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:FFD_ARTIFACT_KEY -out codegen.tar.gz.enc
+          rm -rf build/gen
+
+      - name: Upload codegen
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: run-codegen
+          path: codegen.tar.gz.enc
+          if-no-files-found: error
+          retention-days: 1
+
+      # Not game-derived: the placeholder icon (tools/mkicon.c) for ffd.exe's resources; built here because the Windows runner has no
+      # ImageMagick
+      - name: Windows icon
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick > /dev/null
+          tools/fetch-deps.sh fonts
+          mkdir -p build/win
+          cc -O2 -o build/win/mkicon tools/mkicon.c -lm
+          build/win/mkicon build/deps/fonts/NotoSans-Regular.ttf build/win/icon1024.png
+          convert build/win/icon1024.png -define icon:auto-resize=256,128,64,48,32,16 build/win/ffd.ico
+
+      - name: Upload the icon
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: win-icon
+          path: build/win/ffd.ico
+          if-no-files-found: error
+          retention-days: 1
+
+  # ---------------------------------------------------------------------------------------------------------------------------------
+  windows:
+    name: windows
+    environment: ci
+    needs: codegen
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - name: Long paths, no line-ending conversion
+        run: |
+          git config --system core.longpaths true
+          git config --system core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0   # git describe: the package's version
+          persist-credentials: false
+
+      - name: Download codegen
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: run-codegen
+
+      - name: Download the icon
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: win-icon
+          path: build/win
+
+      - name: Decrypt codegen
+        shell: bash
+        env:
+          FFD_ARTIFACT_KEY: ${{ secrets.FFD_ARTIFACT_KEY }}
+        run: |
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:FFD_ARTIFACT_KEY -in codegen.tar.gz.enc | tar xzf -
+          rm codegen.tar.gz.enc
+          test -f build/gen/funcs.h
+
+      - name: Download LLVM ${{ env.LLVM_VERSION }}
+        shell: bash
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/llvm.tar.xz" \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/clang+llvm-$LLVM_VERSION-x86_64-pc-windows-msvc.tar.xz"
+          echo "$LLVM_WINDOWS_SHA256  $RUNNER_TEMP/llvm.tar.xz" | sha256sum -c --quiet -
+          # --force-local: GNU tar would read the "D:" of D:\a\_temp as a remote host
+          mkdir -p /c/llvm && tar --force-local -xf "$RUNNER_TEMP/llvm.tar.xz" -C /c/llvm
+          echo "LLVM_ROOT=C:\\llvm\\clang+llvm-$LLVM_VERSION-x86_64-pc-windows-msvc" >> "$GITHUB_ENV"
+
+      # tools/win/build.bat pins one MSVC toolset and never falls back. The pin is 14.50, the toolset the local release builds use:
+      # 14.52 (the runner image's newest since 12-07) has an STL that refuses our LLVM 20 clang (STL1000 "expected Clang 22 or newer").
+      # The runner gets 14.50 side by side through the Visual Studio installer when it lacks it (a few minutes), so CI builds with the
+      # same compiler + STL as a local build. No fallback to another toolset: a different STL is a new compiler gate (W 12-12).
+      - name: Visual Studio and the MSVC 14.50 toolset
+        shell: pwsh
+        env:
+          MSVC_PIN: '14.50'
+          MSVC_COMPONENT: Microsoft.VisualStudio.Component.VC.14.50.18.0.x86.x64
+        run: |
+          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+          $vs = & "$installer\vswhere.exe" -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { Write-Output "::error::no Visual Studio with the C++ x64 tools"; exit 1 }
+          $msvc = Join-Path $vs 'VC\Tools\MSVC'
+          Write-Output "Visual Studio: $vs; MSVC toolsets: $((Get-ChildItem $msvc -Directory).Name -join ' ')"
+          if (-not (Get-ChildItem $msvc -Directory -Filter "$env:MSVC_PIN.*")) {
+            Write-Output "installing the MSVC $env:MSVC_PIN toolset side by side ($env:MSVC_COMPONENT)"
+            $vsargs = @('modify', '--installPath', "`"$vs`"", '--add', $env:MSVC_COMPONENT, '--quiet', '--norestart', '--nocache')
+            $p = Start-Process -FilePath "$installer\vs_installer.exe" -ArgumentList $vsargs -Wait -PassThru
+            Write-Output "vs_installer exit code $($p.ExitCode)"
+            if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { Write-Output "::error::the MSVC $env:MSVC_PIN install failed"; exit 1 }
+          }
+          $got = Get-ChildItem $msvc -Directory -Filter "$env:MSVC_PIN.*"
+          if (-not $got) { Write-Output "::error::MSVC $env:MSVC_PIN is not in $msvc after the install"; exit 1 }
+          Write-Output "MSVC toolset pinned: $($got.Name -join ' ')"
+          "VSDIR=$vs" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "FFD_MSVC_VER=$env:MSVC_PIN" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      # tools/win/package.sh reads PE imports with GNU objdump (MSYS2's binutils, preinstalled MSYS2 on the runner) and calls python3
+      - name: objdump and python3
+        shell: bash
+        run: |
+          /c/msys64/usr/bin/pacman -S --noconfirm --needed binutils > /dev/null
+          /c/msys64/usr/bin/objdump --version | head -1
+          mkdir -p "$HOME/bin" && printf '#!/bin/sh\nexec python "$@"\n' > "$HOME/bin/python3" && chmod +x "$HOME/bin/python3"
+
+      - name: dynarmic (the 1.1.3 engine)
+        shell: bash
+        run: tools/v113/fetch-dynarmic.sh
+
+      - name: Build and package
+        shell: bash
+        env:
+          FFD_CI: '1'
+          FFD_PREBUILT_GEN: '1'
+        run: |
+          export PATH="$HOME/bin:$PATH:/c/msys64/usr/bin"   # objdump after Git's tools, never before them
+          export FFD_JOBS=$(nproc)
+          tools/win/package.sh "$(cygpath -m "$RUNNER_TEMP")/ffd"
+          mkdir -p pkg && cp "$RUNNER_TEMP"/ffd/dist/FFDimensions-windows-x64-*.zip pkg/
+
+      - name: Upload the package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: pkg-windows-${{ github.sha }}
+          path: pkg/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------------------------------------------------------------
+  # Linux: built on the newest Ubuntu (the toolchain the packages are made with locally: clang 21, GCC 15's libstdc++ linked
+  # statically) with the glibc 2.34 compat shims (CMake FFD_GLIBC_COMPAT, src/runtime/glibc_compat.c); tools/linux/package.sh refuses a
+  # binary needing a newer GLIBC_ symbol, and the last step loads the packaged binaries in a real glibc 2.34 system.
+  linux:
+    name: linux
+    environment: ci
+    needs: codegen
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0   # git describe: the package's version
+          persist-credentials: false
+
+      - name: Download codegen
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: run-codegen
+
+      - name: Decrypt codegen
+        env:
+          FFD_ARTIFACT_KEY: ${{ secrets.FFD_ARTIFACT_KEY }}
+        run: |
+          set -o pipefail
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:FFD_ARTIFACT_KEY -in codegen.tar.gz.enc | tar xzf -
+          rm codegen.tar.gz.enc
+          test -f build/gen/funcs.h
+
+      # SDL3 is built from source (tools/fetch-deps.sh): the same window / audio / input back ends as the local packages
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld ninja-build cmake imagemagick binutils \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libdecor-0-dev libegl-dev libgles-dev libgl-dev libdrm-dev libgbm-dev libvulkan-dev \
+            libasound2-dev libpulse-dev libsndio-dev libdbus-1-dev libudev-dev libibus-1.0-dev > /dev/null
+
+      - name: Dawn, SDL3, fonts, dynarmic
+        run: |
+          tools/fetch-deps.sh
+          tools/v113/fetch-dynarmic.sh
+
+      - name: Build and package
+        env:
+          CMAKE_ARGS: -DFFD_GENERATE=OFF   # build/gen is the decrypted codegen; there is no orig/ here
+        run: |
+          FFD_JOBS=$(nproc) tools/linux/package.sh
+          mkdir -p pkg && cp build/dist/FFDimensions-linux-x64-*.tar.gz pkg/
+
+      - name: Load in glibc 2.34
+        run: |
+          mkdir t && tar -xzf pkg/*.tar.gz -C t
+          D=$(ls -d t/*/)
+          docker run --rm -v "$PWD/$D:/p:ro" "$GLIBC_234_IMAGE" bash -c \
+            'ldd --version | head -1; for f in /p/ffd /p/libffd113.so; do [ -f "$f" ] || continue; out=$(ldd "$f" 2>&1); echo "$out";
+             if grep -q "not found" <<< "$out"; then echo "::error::$(basename "$f") does not load with glibc 2.34"; exit 1; fi; done'
+
+      - name: Upload the package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: pkg-linux-${{ github.sha }}
+          path: pkg/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------------------------------------------------------------
+  # macOS (M): Apple silicon, `make dist` = the ad-hoc signed app (tools/package-macos.sh: test hooks OFF, no build-machine paths, pathcheck on
+  # the zip and the dmg). Only the zip is the package: release.yml unpacks every package to check it, and it cannot open a dmg.
+  macos:
+    name: macos
+    environment: ci   # FFD_ARTIFACT_KEY (decrypts the codegen)
+    needs: codegen
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0   # git describe: the package's version
+          persist-credentials: false
+
+      # A release ships what its tag says: the tag (v<vname>) must equal android/app/build.gradle's versionName, the version every
+      # package carries (APK versionName, the macOS app's CFBundleShortVersionString)
+      - name: Tag = build.gradle versionName
+        if: ${{ inputs.release }}
+        env:
+          VNAME: ${{ inputs.vname }}
+        run: |
+          VN=$(sed -n 's/^ *versionName "\(.*\)".*/\1/p' android/app/build.gradle | head -1)
+          [ "$VN" = "$VNAME" ] || { echo "::error::tag v$VNAME but android/app/build.gradle says versionName $VN"; exit 1; }
+
+      - name: Download codegen
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: run-codegen
+
+      # Homebrew's OpenSSL 3 (on the runner image), not the system LibreSSL: the same enc as the codegen job
+      - name: Decrypt codegen
+        shell: bash  # -o pipefail
+        env:
+          FFD_ARTIFACT_KEY: ${{ secrets.FFD_ARTIFACT_KEY }}
+        run: |
+          "$(brew --prefix openssl@3)/bin/openssl" enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:FFD_ARTIFACT_KEY \
+            -in codegen.tar.gz.enc | tar xzf -
+          rm codegen.tar.gz.enc
+          test -f build/gen/funcs.h
+          tools/mkhashes.sh build/gen   # import_hashes.h: from config/ only (the generator does not run here)
+
+      # The newest Xcode on the image (the local builds use the macOS 26 SDK's clang); printed for the record
+      - name: Xcode and Ninja
+        shell: bash
+        run: |
+          xcode=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          sudo xcode-select -s "$xcode"
+          clang --version | head -1
+          # Ninja: the official release, checked against GitHub's published digest of the asset (not Homebrew's moving formula)
+          curl -fsSL -o "$RUNNER_TEMP/ninja-mac.zip" https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-mac.zip
+          echo "c99048673aa765960a99cf10c6ddb9f1fad506099ff0a0e137ad8960a88f321b  $RUNNER_TEMP/ninja-mac.zip" | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/bin" && unzip -q -o "$RUNNER_TEMP/ninja-mac.zip" -d "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Dawn, SDL3, fonts, dynarmic
+        run: |
+          tools/fetch-deps.sh
+          tools/v113/fetch-dynarmic.sh
+
+      - name: Build and package
+        env:
+          CMAKE_ARGS: -DFFD_GENERATE=OFF   # build/gen is the decrypted codegen; there is no orig/ here
+        run: |
+          make dist JOBS=$(sysctl -n hw.ncpu)
+          rm -rf build/gen
+          mkdir -p pkg && cp build/dist/FFDimensions-macos-arm64-*.zip pkg/
+
+      - name: Upload the package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: pkg-macos-${{ github.sha }}
+          path: pkg/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------------------------------------------------------------
+  # Android (M), three jobs as the owner's Skies recomp:
+  #   android-module  holds the decrypted codegen and the key; runs only the NDK, CMake and Ninja (tools/android/build-module.sh).
+  #   android         Gradle, its plugins and their downloaded dependencies: no secrets, no generated C; packages the module's libraries
+  #                   (-PffdPrebuiltLibs) into the UNSIGNED release APK and checks it.
+  #   android-sign    release runs only (environment `release`: the owner approves): signs it with the release key and checks it in full.
+  android-module:
+    name: android-module
+    environment: ci   # FFD_ARTIFACT_KEY
+    needs: codegen
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Download codegen
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: run-codegen
+
+      - name: Decrypt codegen
+        env:
+          FFD_ARTIFACT_KEY: ${{ secrets.FFD_ARTIFACT_KEY }}
+        run: |
+          set -o pipefail
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:FFD_ARTIFACT_KEY -in codegen.tar.gz.enc | tar xzf -
+          rm codegen.tar.gz.enc
+          test -f build/gen/funcs.h
+
+      # The NDK and CMake versions android/app/build.gradle pins, from Google through the runner image's sdkmanager
+      - name: NDK, CMake, Ninja
+        run: |
+          NDKV=$(sed -n 's/^ *ndkVersion *= *"\(.*\)".*/\1/p' android/app/build.gradle | head -1)
+          CMAKEV=$(sed -n 's/^ *version *= *"\(.*\)".*/\1/p' android/app/build.gradle | head -1)
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKM" || { echo "::error::no sdkmanager under ANDROID_HOME=$ANDROID_HOME"; exit 1; }
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "ndk;$NDKV" "cmake;$CMAKEV" > /dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build > /dev/null
+
+      - name: Dawn, SDL3 source, fonts, dynarmic
+        run: |
+          tools/fetch-deps.sh android
+          tools/v113/fetch-dynarmic.sh
+
+      - name: Build the native libraries
+        run: |
+          FFD_JOBS=$(nproc) tools/android/build-module.sh build/android-libs
+          rm -rf build/gen build/android-module
+          # debug info off before the upload (the artifact is the APK's libraries; the APK packaging strips them the same way)
+          NDKV=$(sed -n 's/^ *ndkVersion *= *"\(.*\)".*/\1/p' android/app/build.gradle | head -1)
+          "$ANDROID_HOME/ndk/$NDKV/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-unneeded build/android-libs/arm64-v8a/*.so
+          ls -l build/android-libs/arm64-v8a
+
+      - name: Upload the native libraries
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: android-module-${{ github.sha }}
+          path: build/android-libs
+          if-no-files-found: error
+          retention-days: 1
+
+  android:
+    name: android
+    needs: android-module
+    runs-on: ubuntu-26.04   # no environment: this job gets no secrets
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      # A release ships what its tag says: the tag (v<vname>) must equal android/app/build.gradle's versionName, the version every
+      # package carries (APK versionName, the macOS app's CFBundleShortVersionString)
+      - name: Tag = build.gradle versionName
+        if: ${{ inputs.release }}
+        env:
+          VNAME: ${{ inputs.vname }}
+        run: |
+          VN=$(sed -n 's/^ *versionName "\(.*\)".*/\1/p' android/app/build.gradle | head -1)
+          [ "$VN" = "$VNAME" ] || { echo "::error::tag v$VNAME but android/app/build.gradle says versionName $VN"; exit 1; }
+
+      - name: Validate the Gradle wrapper
+        uses: gradle/actions/wrapper-validation@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+
+      - name: Download the native libraries
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: android-module-${{ github.sha }}
+          path: build/android-libs
+
+      - name: JDK 21
+        uses: actions/setup-java@03ad4de0992f5dab5e18fcb136590ce7c4a0ac95 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # The NDK only strips the libraries when packaging (no CMake runs: -PffdPrebuiltLibs)
+      - name: NDK
+        run: |
+          NDKV=$(sed -n 's/^ *ndkVersion *= *"\(.*\)".*/\1/p' android/app/build.gradle | head -1)
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKM" || { echo "::error::no sdkmanager under ANDROID_HOME=$ANDROID_HOME"; exit 1; }
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "ndk;$NDKV" > /dev/null
+
+      - name: SDL3 Java sources and fonts
+        run: tools/fetch-deps.sh android
+
+      # Release mode builds the APK unsigned (no key variables here); the build's own guards run: release refused when testOnly or
+      # debuggable, no build-machine paths in the stripped libraries
+      - name: Build the APK
+        env:
+          VNAME: ${{ inputs.vname }}
+        run: |
+          cd android
+          ./gradlew --no-daemon assembleRecompRelease -PffdPrebuiltLibs=build/android-libs
+          cd ..
+          if [ -z "$VNAME" ]; then VERSION=dev-${GITHUB_SHA::7}; else VERSION=$VNAME; fi
+          mkdir -p apk
+          cp android/app/build/outputs/apk/recomp/release/app-recomp-release-unsigned.apk "apk/FFDimensions-android-arm64-$VERSION-unsigned.apk"
+
+      # Everything check-release-apk.sh checks except the signature: a copy signed with a throwaway key made here (--any-cert); the
+      # unsigned APK itself is what the next job signs
+      - name: Check the APK
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1); BT=${BT%/}
+          keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway.jks" -alias t -keyalg RSA -keysize 2048 -validity 1 \
+            -storepass throwaway -keypass throwaway -dname CN=throwaway > /dev/null
+          "$BT/zipalign" -p -f 4 apk/*-unsigned.apk "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/throwaway.jks" --ks-key-alias t --ks-pass pass:throwaway --v1-signing-enabled false \
+            --out "$RUNNER_TEMP/check.apk" "$RUNNER_TEMP/aligned.apk"
+          FFD_BUILD_TOOLS=$BT tools/android/check-release-apk.sh "$RUNNER_TEMP/check.apk" --any-cert
+          rm -f "$RUNNER_TEMP/throwaway.jks" "$RUNNER_TEMP/aligned.apk" "$RUNNER_TEMP/check.apk"
+
+      - name: Upload the unsigned APK
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: android-unsigned-${{ github.sha }}
+          path: apk/*-unsigned.apk
+          if-no-files-found: error
+          retention-days: ${{ inputs.release && 1 || 7 }}
+
+  # Release runs only. Nothing runs here but the runner image's Android build-tools (zipalign, apksigner, aapt2) and JDK, through
+  # tools/android/sign-release-apk.sh: it signs (v2 + v3), then check-release-apk.sh in full, which refuses any signer but the release key
+  # (certificate SHA-256 91:6F:8D:79:...:7F:1D:94:88, pinned in both scripts). The key material is deleted whatever happens.
+  android-sign:
+    name: android-sign
+    if: ${{ inputs.release }}
+    environment: release   # v* tags only; the owner approves
+    needs: android
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout (the signing and checking scripts)
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Download the unsigned APK
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: android-unsigned-${{ github.sha }}
+          path: unsigned
+
+      - name: Decode the keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "::error::RELEASE_KEYSTORE_BASE64 is not set: cannot sign a release"; exit 1; }
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+
+      - name: Sign and check
+        env:
+          FFD_KEYSTORE: ${{ runner.temp }}/release.jks
+          FFD_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          FFD_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          FFD_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          shopt -s nullglob
+          IN=(unsigned/*-unsigned.apk)
+          [ ${#IN[@]} = 1 ] || { echo "::error::expected one unsigned APK, found ${#IN[@]}"; exit 1; }
+          test -n "$FFD_KEY_ALIAS" && test -n "$FFD_KEYSTORE_PASSWORD" || { echo "::error::RELEASE_KEY_ALIAS / RELEASE_STORE_PASSWORD not set"; exit 1; }
+          mkdir -p pkg
+          OUT="pkg/$(basename "${IN[0]}" -unsigned.apk).apk"
+          tools/android/sign-release-apk.sh "${IN[0]}" "$OUT" < /dev/null
+          ls -la pkg
+
+      - name: Delete the key material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Upload the package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: pkg-android-${{ github.sha }}
+          path: pkg/*.apk
+          if-no-files-found: error
+          retention-days: 7

@@ -1,0 +1,1113 @@
+/* 1.1.3 widescreen, phases P0 + P1 (the FIELD): docs/V113-WIDESCREEN.md, reference src/runtime/enhance.c (1.2.0).
+ * FFD113_WIDESCREEN=off|16:9|21:9|fit|A:B (default off). Off installs no hook at all and the per-frame function returns at once, so
+ * the game runs byte-identically. FFD113_ENH_LOG=1 logs what the hooks see (verification of the UNVERIFIED points of the plan).
+ *
+ * Host frame (P0): enhance113_frame_begin() before each render(): window size -> logical width W (384 x aspect), gl1_set_canvas.
+ * The game keeps its own 4:3 letterbox viewport; gl1 clips the game's draws to the viewport widened by the factor.
+ * Hooks (1.1.3 vaddr, Thumb; C = call hook that edits registers then lets the original run, N = nested guest call with a re-entry flag):
+ *   0xa9ffd  FieldClass::DrawMapField(field, gfx, zoom)   N  view width +0xc = W, gl1_set_wide(W/640) around the body
+ *   0x76f25  MtxPrimitive::Init(this, a, b, cap)          C  cap 0xccc -> 0x3330 (tile batches hold the wider view)
+ *   0x7387d  MtxGraphics3D::FillRect(gfx,x,y,w,h)         C  edge rule: x <= 0 reaches -dx, x + w >= 640 reaches 640 + dx
+ *   0x73945  MtxGraphics3D::FillRect(gfx,x,y,w,h,c0..c3)  N  same; a 4-colour fill keeps its rect + flat side strips
+ *   0xa08c5  FieldClass::FieldSceneInit(this)             N  field_add++ (the menu buttons and slide pad built there)
+ *   0xe9439  MenuWidget::AddItem(widget, item)            C  items built in FieldSceneInit move +dx; the full-screen pad widens to [-dx, 640+dx]
+ *   0xb2379  FieldClass::DrawMoneyWindow(this, gfx)       N  in_money (no FillRect edge rule)
+ *   0xb2422 / 0xb2456  DrawMoneyWindow DrawWindow / DrawString calls   C  x -= dx
+ *   0xb27ad  FieldClass::DrawMiniMap(this, gfx)           N  Push/Translate(+-dx)/Pop around the body
+ *   0xb1661  FieldClass::DrawFar(this, gfx)               N  the far background (airship sky) again as mirrored copies over W x H
+ *   0xef635  SpriteClass::BoxFSet(this, x, y, w, h, ..)   C  the same edge rule (transition bars)
+ *   0xacf2e / 0xacf34  FieldClass::SetTriggerKeyPush      C  card hit test: divisor W -> 1, minus (W-640)/2
+ *   0xacf88            FieldClass::SetTriggerKeyPush      C  card hit test y (order B): divisor H -> 384, minus (H-384)/2
+ *   0xb222c  FieldClass::DrawTimer (r1 = window x, r6 = this)  C  right-anchored window x + a share of dx
+ *   0xedf36  JobsMenuSlidePad::Update (after the 658.0 literal load) C  clamp literal = item w + 18
+ * P4 world map viewer hooks: see the P4 block above hk_testparty and docs/V113-WIDESCREEN.md (Status P4).
+ * P2 battle hooks: see the P2 block above enhance113_install and docs/V113-WIDESCREEN.md (Status P2).
+ * Not done (TODO): E1 SceneDraw (frame_begin already opts every frame in),
+ * anchored items / window-resize resync (anchor_item, widget_resync), SetFixViewPort (N/A: no border art in 1.1.3). */
+#include "g32.h"
+#include "proto_game.h"
+#include "cmdlay.h"
+int ctrlui_active(void);  /* src/runtime/ctrlui.c */
+void ctrlui_battle_relayout(void);  /* src/runtime/ctrlui_hooks.c: rebuild the docked command / target lists (2.4) */
+#include "../gfx/gl1.h"
+#include "wsaxis.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "testhooks.h"  /* test_getenv: compiled out of release builds (Fable 6.3) */
+
+#define FIELD_PRIM_CAP 0x3330
+
+static float g_aspect;  /* 0 off, -1 = the window's shape, else width / height */
+static int g_on, g_log;
+static int g_frame;     /* this frame's logical width, 0 = 4:3 */
+static float g_fx;      /* exact 384 x aspect */
+static float g_fy;      /* order B: exact 640 / aspect when the window is narrower than 5:3, else 0 */
+static float g_wide_now;
+static float g_wide_now_y;  /* order B: the field pass factor on y */
+static int g_frame_h;       /* order B: the field view height when narrower than 5:3, else 0 */
+static int g_in_money, g_field_add;
+static int g_ui_dy_add;  /* order B: StartBattleMenuSkill / StartBattleMenuEquipChange run (their lists move down by dy, x stays) */
+static int g_in_battle, g_pane_add, g_cmd_add;  /* g_cmd_add: SetBtlPlayerCommand builds the command window (2.4) */  /* P2: BattleSceneDraw runs / the battle's pane widgets are being built */
+static int g_en_s;                   /* P2: the enemy shift of this battle */
+static int g_grp_add;                /* P4: the world-map viewer's right-panel widgets are being built (+dx) */
+
+static uint32_t fbits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+static float bitsf(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
+static int ws_full_dx(void) { return g_frame && g_fx > 640.0f ? (int)ceilf((g_fx - 640.0f) * 0.5f) : 0; }  /* the whole screen: pictures, fills */
+static int ws_dy(void) { return ws_margin(g_fy, 384.0f); }
+/* owner 12-11 (16:9 cap, 1.2.0 enhance.c ws_ui_dx): UI anchoring uses at most the margin of a centred 16:9 box of the canvas height */
+static int ws_dx(void) {
+    int dx = ws_full_dx(), cap = ws_margin((384.0f + 2.0f * (float)ws_dy()) * 16.0f / 9.0f, 640.0f);
+    return dx < cap ? dx : cap;
+}
+static void set_wide(float f) { g_wide_now = f; gl1_set_wide(f); }
+
+static void refresh(void) {
+    g_frame = 0; g_fx = 0; g_fy = 0; g_wide_now = 0; g_wide_now_y = 0; g_frame_h = 0;
+    if (!g_on) return;
+    int dw, dh;
+    gl1_window_size(&dw, &dh);
+    ws_axes_t r = ws_axes(g_aspect, dw, dh);  /* shared with 1.2.0 (wsaxis.h) */
+    if (r.fy > 0) { g_fy = r.fy; g_frame_h = ws_view_h(r.fy); gl1_set_canvas_y(g_fy / 384.0f); }  /* order B: narrower than 5:3 */
+    if (r.w <= 640) return;
+    g_frame = r.w;
+    g_fx = r.fx;
+    gl1_set_canvas(g_fx / 640.0f);
+}
+
+static void layout_sync(int dx);
+/* test knob FFD113_TEST_FIELD=timer,money (works with widescreen off too): pokes FieldClass (gc + 0x32c08) like 1.2.0's --fpoke:
+ * timer = flags byte +0 |= 2 (| 8 when "timerpop"), counter +8 = 100; money = byte +0x568 = 1. The game data has no TIMER event. */
+static void test_field_poke(void) {
+    static const char *e;
+    static int init;
+    if (!init) { e = test_getenv("FFD113_TEST_FIELD"); init = 1; }
+    if (!e) return;
+    gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
+    if (!gc) return;
+    gaddr f = gc + 0x32c08;
+    if (strstr(e, "timer")) { gst32(f, (gld32(f) & ~0xffu) | (gld32(f) & 0xff) | (strstr(e, "timerpop") ? 10 : 2)); gst32(f + 8, 100); }
+    if (strstr(e, "money")) gst32(f + 0x568, (gld32(f + 0x568) & ~0xffu) | 1);
+}
+
+static void anchor_resync(int dx, int dy);
+static void widget_resync(int dx, int dy);
+static void en_resync(void);
+void enhance113_frame_begin(void) {
+    test_field_poke();
+    refresh();  /* off: only zeroes the margins */
+    {   /* Fable 2.4: a window resize or a Picture size change while items / a battle live: place them again (1.2.0 layout_sync order) */
+        static int ldx = -1, lfdx, ldy;
+        int dx = ws_dx(), fdx = ws_full_dx(), dy = ws_dy();
+        if (ldx >= 0 && (dx != ldx || fdx != lfdx || dy != ldy)) { anchor_resync(dx, dy); widget_resync(dx, dy); en_resync(); ctrlui_battle_relayout(); }
+        ldx = dx; lfdx = fdx; ldy = dy;
+    }
+    if (!g_on) { layout_sync(0); return; }  /* widescreen off: the controller-UI main-menu layout only */
+    layout_sync(ws_dx());
+}
+
+/* call the hooked function's own body from its hook (the nested call reaches the hook again: the flag lets it through) */
+static uint32_t call_body(g32 *c, gaddr fn, int n, int *inside) {
+    uint32_t a[4] = {c->r[0], c->r[1], c->r[2], c->r[3]};
+    *inside = 1;
+    uint32_t r = (uint32_t)g32_call(c, fn, n, a);
+    *inside = 0;
+    return r;
+}
+
+/* Field zoom-out: screen-coordinate event effects at unit scale (1.2.0 enhance.c scr_effects_note). 1.1.3: the same 13 slots at
+ * FieldClass+0x64 (0x30 each, flags +8, BTLACT indexes +0x14 / +0x18); an end's MtxObjCtrl = GameClass+0x40c90 + 0x780 * index (BTLACT
+ * +0x5f8, FieldClass::MoveEffect 0xb0380), the slot's MtxEfcCtrl = FieldClass+0x2d4 + 4 * slot (SetEffect 0xb0b00); 3D view =
+ * FieldClass+0xa5c == 1 (IsViewMode3D). */
+static void matrix(g32 *c, gaddr fn, gaddr gfx, float tx);  /* below: PushMatrix / Translate / PopMatrix */
+static gaddr g_scr_obj[39];
+static int g_scr_n;
+static float g_scr_sx, g_scr_sy;
+static float g_far_sx, g_far_sy;  /* field zoom: DrawFar's backdrop at unit scale about the view's top-left (1.2.0 enhance.c); 0 = off */
+static void scr_effects_note(gaddr field, float sx, float sy) {
+    static int off = -1;  /* TEST FFD_NO_SCRFX: the zoom applies to them too (before / after shots) */
+    if (off < 0) off = test_getenv("FFD_NO_SCRFX") != NULL;
+    gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
+    g_scr_n = 0;
+    if (!gc || off) return;
+    for (int i = 0; i < 13; i++) {
+        gaddr s = field + 0x64 + (gaddr)i * 0x30;
+        if (!gld32(s)) continue;
+        uint32_t fl = gld32(s + 8);
+        if (g_log) { static uint32_t seen[13]; if (seen[i] != fl) g32_log("field zoom: effect slot %d flags %#x\n", i, fl); seen[i] = fl; }
+        if (!(fl & 0x3000) || ((fl & 4) && (fl & 0x10)) || ((fl & 8) && (fl & 0x20))) continue;  /* screen end, no character end */
+        for (int e = 0; e < 2; e++) {
+            uint32_t idx = gld32(s + 0x14 + 4 * (gaddr)e);
+            gaddr o = idx < 13 ? gld32(gc + 0x40c90 + idx * 0x780) : 0;
+            if (o) g_scr_obj[g_scr_n++] = o;
+        }
+        gaddr efc = gld32(field + 0x2d4 + (gaddr)i * 4);
+        if (efc) g_scr_obj[g_scr_n++] = efc;
+    }
+    g_scr_sx = sx; g_scr_sy = sy;
+    if (g_scr_n && g_log) { static int last; if (last != g_scr_n) g32_log("field zoom: %d screen-coordinate effect object(s) at unit scale\n", g_scr_n); last = g_scr_n; }
+}
+static int scr_draw(g32 *c, gaddr body, int nargs, int *in) {  /* MtxObjCtrl::Draw(obj, gfx) 0x767a8 / MtxEfcCtrl::Draw(efc, gfx, m) 0x6f20e */
+    if (*in || !g_scr_n) return G32_HOOK_CONTINUE;
+    gaddr obj = c->r[0], gfx = c->r[1], m = c->r[2];
+    int hit = 0;
+    for (int i = 0; i < g_scr_n; i++) hit |= g_scr_obj[i] == obj;
+    if (!hit) return G32_HOOK_CONTINUE;
+    uint32_t sc[5] = {gfx, fbits(g_scr_sx), fbits(g_scr_sy), fbits(1.0f), fbits(1.0f)};
+    matrix(c, IMG32(0x725a1), gfx, 0);  /* PushMatrix */
+    g32_call(c, IMG32(0x72711), 5, sc);  /* Scale */
+    c->r[0] = obj; c->r[1] = gfx; c->r[2] = m;
+    call_body(c, body, nargs, in);
+    matrix(c, IMG32(0x725dd), gfx, 0);  /* PopMatrix */
+    return G32_HOOK_RETURN;
+}
+static int hk_objdraw(g32 *c, gaddr pc, void *u) { static int in; (void)pc; (void)u; return scr_draw(c, IMG32(0x767a9), 2, &in); }
+static int hk_efcdraw(g32 *c, gaddr pc, void *u) { static int in; (void)pc; (void)u; return scr_draw(c, IMG32(0x6f20f), 3, &in); }
+
+static int hk_mapfield(g32 *c, gaddr pc, void *u) {
+    static int in;
+    (void)pc; (void)u;
+    /* field zoom-out (docs/FIELD-ZOOM.md, setting field_zoom): view size z x the canvas, viewport unchanged. The card game (scenario
+     * GameClass+0x190c0 = 7, map FieldClass+0xbf00 = 350) stays at 1x: its touch test (SetTriggerKeyPush) assumes unit scale. */
+    float zoom = gl1_field_zoom();
+    if (zoom != 1.0f) {
+        gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
+        if (gc && gld32(gc + 0x190c0) == 7 && gld32(c->r[0] + 0xbf00) == 350) zoom = 1.0f;
+    }
+    if (in || (!g_frame && !g_frame_h && zoom == 1.0f)) return G32_HOOK_CONTINUE;
+    float prev = g_wide_now, prev_y = g_wide_now_y;
+    int vw = g_frame ? g_frame : 640, vh = g_frame_h ? g_frame_h : 384, zx = g_frame || zoom != 1.0f, zy = g_frame_h || zoom != 1.0f;
+    /* zoomed: the 8 tile batches (FieldClass+0xbea4, MtxPrimitive 0x44 each, capacity +0x30, fill +0x10) follow the zoomed view,
+     * re-inited live (MtxPrimitive::Init, as 1.2.0); zoom off: FieldSceneInit's cap (hk_prim_init) as before */
+    const float zw = zoom != 1.0f ? ws_zoom_view(vw, zoom) : (float)vw, zh = zoom != 1.0f ? ws_zoom_view(vh, zoom) : (float)vh;
+    gaddr prims = zoom != 1.0f ? gld32(c->r[0] + 0xbea4) : 0;
+    int cap = prims ? ws_field_prim_cap(zw, zh, FIELD_PRIM_CAP) : 0;
+    for (int i = 0; prims && i < 8; i++)
+        if ((int)gld32(prims + (gaddr)i * 0x44 + 0x30) < cap) {
+            uint32_t a[4] = {prims + (uint32_t)i * 0x44, 4, 1, (uint32_t)cap}, sv[4] = {c->r[0], c->r[1], c->r[2], c->r[3]};
+            g32_call(c, IMG32(0x76f25), 4, a);  /* the nested call leaves r0-r3 changed: DrawMapField's arguments are put back */
+            for (int j = 0; j < 4; j++) c->r[j] = sv[j];
+            if (i == 7) g32_log("field zoom: tile batches raised to %d vertices\n", cap);
+        }
+    if (zx) {
+        gst32(c->r[0] + 0xc, fbits(zw));  /* view width; SceneDraw wrote 640 at its start */
+        set_wide(vw / 640.0f);
+    }
+    if (zoom != 1.0f && gld32(c->r[0] + 0xa5c) != 1) scr_effects_note(c->r[0], zw / (float)vw, zh / (float)vh);  /* not in the 3D view */
+    if (zoom != 1.0f) g_far_sx = zw / (float)vw, g_far_sy = zh / (float)vh;
+    if (zy) {  /* order B: view height +0x10, the pass grows vertically (shared rule, wsaxis.h) */
+        gst32(c->r[0] + 0x10, fbits(zh));
+        g_wide_now_y = vh / 384.0f; gl1_set_wide_y(g_wide_now_y);
+    }
+    call_body(c, IMG32(0xa9ffd), 3, &in);
+    g_scr_n = 0;
+    g_far_sx = g_far_sy = 0;
+    if (prims) {  /* the batch fill: a new peak per cap is logged; FULL = tiles dropped */
+        static int peak, peak_cap;
+        int fill = 0;
+        for (int i = 0; i < 8; i++) { int n = (int)gld32(prims + (gaddr)i * 0x44 + 0x10); if (n > fill) fill = n; }
+        if (peak_cap != cap) peak = 0, peak_cap = cap;
+        if (fill > peak && (fill >= cap || fill >= peak + cap / 16)) {
+            g32_log("field zoom %.2f: tile batch fill %d / %d vertices (view %.0f x %.0f)%s\n", zoom, fill, cap, zw, zh, fill >= cap ? " FULL" : "");
+            peak = fill;
+        }
+    }
+    if (zx) set_wide(prev);
+    if (zy) { g_wide_now_y = prev_y; gl1_set_wide_y(prev_y); }
+    return G32_HOOK_RETURN;
+}
+
+static int hk_prim_init(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    if (c->r[3] == 0xccc) c->r[3] = FIELD_PRIM_CAP;  /* only FieldSceneInit uses 0xccc (two sites) */
+    return G32_HOOK_CONTINUE;
+}
+
+extern int g_band_nobleed;  /* cui_eng113.c, set by the shared controller-UI band cases: the window / fill being drawn is a band slot, no bleed (1.2.0 enhance.c) */
+static int edge_rule_ok(void) { return ((g_frame && g_fx > 640.0f) || ws_dy()) && g_wide_now <= 1.0f && g_wide_now_y <= 1.0f && !g_in_money && !g_band_nobleed; }
+
+/* FillRect(gfx, x, y, w, h): h [sp]. The x rule edits the registers in place (order A); the y rule (order B) calls the body with
+ * the grown rect (h is on the caller's stack) and returns. */
+static int hk_fill5(g32 *c, gaddr pc, void *u) {
+    static int in;
+    (void)pc; (void)u;
+    if (in || !edge_rule_ok()) return G32_HOOK_CONTINUE;
+    int32_t x = (int32_t)c->r[1], y = (int32_t)c->r[2], w = (int32_t)c->r[3], dx = ws_full_dx(), dy = ws_dy();
+    if (!(ws_touch_l(x) && ws_touch_r(x, w))) dx = ws_dx();  /* owner 12-11: a plain fill on one edge is part of a window (16:9 box) */
+    int32_t h = dy ? (int32_t)gld32(c->r[13]) : 0;
+    if (!ws_fill_hit(x, y, w, h, dx, dy)) return G32_HOOK_CONTINUE;
+    int gx = x, gy = y, gw = w, gh = h;
+    ws_fill_grow(&gx, &gy, &gw, &gh, dx, dy);
+    if (!dy) { c->r[1] = (uint32_t)gx; c->r[3] = (uint32_t)gw; return G32_HOOK_CONTINUE; }
+    uint32_t a[5] = {c->r[0], (uint32_t)gx, (uint32_t)gy, (uint32_t)gw, (uint32_t)gh};
+    in = 1;
+    g32_call(c, IMG32(0x7387d), 5, a);
+    in = 0;
+    return G32_HOOK_RETURN;
+}
+
+/* FillRect(gfx, x, y, w, h, c0, c1, c2, c3): h [sp], c0..c3 [sp+4..+16] (corners TL, TR, BL, BR) */
+static int hk_fill8(g32 *c, gaddr pc, void *u) {
+    static int in;
+    (void)pc; (void)u;
+    if (in || !edge_rule_ok()) return G32_HOOK_CONTINUE;
+    int32_t x = (int32_t)c->r[1], y = (int32_t)c->r[2], w = (int32_t)c->r[3], dx = ws_full_dx(), dy = ws_dy();
+    uint32_t sp = c->r[13], h = gld32(sp);
+    if (!ws_fill_hit(x, y, w, (int32_t)h, dx, dy)) return G32_HOOK_CONTINUE;
+    uint32_t col[4] = {gld32(sp + 4), gld32(sp + 8), gld32(sp + 12), gld32(sp + 16)}, gfx = c->r[0];
+    ws_cell_t cell[8];
+    int n = ws_fill_cells(x, y, w, (int32_t)h, dx, dy, col, cell);  /* shared grid (wsaxis.h): dy = 0 gives the left / right strips */
+    in = 1;
+    for (int i = 0; i < n; i++) {
+        uint32_t a[9] = {gfx, (uint32_t)cell[i].x, (uint32_t)cell[i].y, (uint32_t)cell[i].w, (uint32_t)cell[i].h,
+                         cell[i].c[0], cell[i].c[1], cell[i].c[2], cell[i].c[3]};
+        g32_call(c, IMG32(0x73945), 9, a);
+    }
+    in = 0;
+    return G32_HOOK_CONTINUE;  /* then the original rect */
+}
+
+static int hk_boxfset(g32 *c, gaddr pc, void *u) {  /* r0 this, r1 x, r2 y, r3 w (checked in the disassembly) */
+    (void)pc; (void)u;
+    int dx = ws_full_dx();
+    if (!dx) return G32_HOOK_CONTINUE;
+    int32_t x = (int32_t)c->r[1], w = (int32_t)c->r[3];
+    if (x <= 0) { c->r[1] = (uint32_t)(x - dx); c->r[3] = (uint32_t)(w + dx); }
+    if (x + w >= 640) c->r[3] = (uint32_t)((int32_t)c->r[3] + dx);
+    return G32_HOOK_CONTINUE;
+}
+
+static int hk_fieldinit(g32 *c, gaddr pc, void *u) {
+    static int in;
+    (void)pc; (void)u;
+    if (in) return G32_HOOK_CONTINUE;
+    refresh();  /* the map may load between frames (--map): W from the current window */
+    g_field_add++;
+    c->r[0] = call_body(c, IMG32(0xa08c5), 1, &in);
+    g_field_add--;
+    return G32_HOOK_RETURN;
+}
+
+/* MenuItem floats: x +0x1c, y +0x20, w +0x24, h +0x28 (plan: V/I/V/V) */
+/* Fable 2.4: items placed by this hook are placed again from their recorded base when dx / dy change while they live (a window resize,
+ * Picture size; Widescreen itself keeps its boot value, enhance113_set_aspect), as 1.2.0's anchor_resync (enhance.c). kind 0 = right of
+ * the 4:3 box (+dx), 1 = the slide pad (both margins), 2 = left anchor (-dx), 3 = y only (the order-B lists); ydy +1 = flush with the bottom
+ * (battle UI), -1 = the top strip (field HUD), 0 = stays. Items move by the CHANGE of dx / dy since they were placed (the game itself moves
+ * some after AddItem: the battle command window opens by growing its w / h, the name pill takes its text width), so an entry is
+ * matched by vtable and id only (the slide pad also by the width it was given)
+ * and dropped when those no longer match (freed or reused). Guest memory stays mapped (mem.c keeps freed pages), so these reads are safe (the 1.2.0 scene check, Fable 3.4,
+ * guards host memory). */
+typedef struct { gaddr it; uint32_t vt; int32_t id; int kind, ydy, adx, ady, cmd, scene; float lw, h; } anch113_t;
+#define ANCH113_N 256
+static anch113_t g_anch[ANCH113_N];
+static int g_anch_n, g_anch_next;
+/* the scene (GameClass +0x166dc; 1.2.0 +0x175f8) an entry / the enemy shift was made in: a resync in another scene drops it (Fable R.3) */
+static int g_btlinit;  /* inside InitBtl (hk_btl_init): it runs while the scene field still holds the old scene (3 = field), so its items and
+                        * the enemy shift belong to the battle (4) (0 boot, 1 title, 3 field, 4 battle, 6 error, as 1.2.0) */
+static int anch_scene(void) { if (g_btlinit) return 4; gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0; return gc ? (int32_t)gld32(gc + 0x166dc) : -1; }
+static void anchor_forget(gaddr it) { for (int i = 0; i < g_anch_n; i++) if (g_anch[i].it == it) g_anch[i].it = 0; }
+static void anchor_note(gaddr it, int kind, int ydy) {
+    int k = -1;
+    for (int i = 0; i < g_anch_n; i++) if (g_anch[i].it == it) k = i;
+    if (k < 0) k = g_anch_n < ANCH113_N ? g_anch_n++ : g_anch_next++ % ANCH113_N;
+    g_anch[k] = (anch113_t){it, gld32(it), (int32_t)gld32(it + 4), kind, ydy, ws_dx(), ws_dy(), g_cmd_add, anch_scene(), bitsf(gld32(it + 0x24)), bitsf(gld32(it + 0x28))};
+}
+static void anchor_resync(int dx, int dy) {
+    int n = 0, fdx = ws_full_dx(), scene = anch_scene();
+    for (int i = 0; i < g_anch_n; i++) {
+        anch113_t *a = &g_anch[i];
+        if (!a->it) continue;
+        if (a->scene != scene) { a->it = 0; continue; }  /* its scene ended: never read it (Fable R.3, as 1.2.0's 3.4 check) */
+        if (gld32(a->it) != a->vt || (int32_t)gld32(a->it + 4) != a->id ||
+            (a->kind == 1 && bitsf(gld32(a->it + 0x24)) != a->lw)) {
+            if (g_log) g32_log("enh: resync drop %#x id %d\n", a->it, a->id);
+            a->it = 0; continue;
+        }
+        /* the command window in the controller look is docked into the band (ctrlui_hooks.c 0x394034: width and pill from the canvas):
+         * it is rebuilt by the game's own builder (ctrlui_battle_relayout below), not moved (a plain dx move left it too wide / too far
+         * left: RP5, Pixel -> Fit and 1920 -> 1440) */
+        if (a->cmd && ctrlui_active()) { a->adx = dx; a->ady = dy; continue; }
+        float x = bitsf(gld32(a->it + 0x1c)), y = bitsf(gld32(a->it + 0x20));
+        if (a->kind == 1) { x = (float)-fdx; a->lw = 640.0f + 2 * fdx; }
+        else if (a->kind == 2) x -= (float)(dx - a->adx);
+        else if (a->kind == 0) x += (float)(dx - a->adx);
+        y += (float)(a->ydy * (dy - a->ady));
+        gst32(a->it + 0x1c, fbits(x));
+        gst32(a->it + 0x20, fbits(y));
+        if (a->kind == 1) gst32(a->it + 0x24, fbits(a->lw));  /* only the slide pad's width is ours (Fable R.6) */
+        a->adx = dx; a->ady = dy;
+        n++;
+    }
+    if (g_log) g32_log("enh: resync dx %d dy %d: %d items\n", dx, dy, n);
+}
+
+static int hk_additem(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    gaddr it = c->r[1];
+    if (!it) return G32_HOOK_CONTINUE;
+    anchor_forget(it);  /* Fable R.3: a new item at a freed one's address (same vtable + id) is not that entry */
+    { uint32_t lr = c->r[14] & ~1u; if (lr == IMG32(0xd2c1c) || lr == IMG32(0xd2d50)) cmdlay_list_note(lr == IMG32(0xd2d50), it); }  /* the main page's party / member-pick lists (1.2.0 0x3f82bc / 0x3f8480) */
+    if (g_log && g_on)
+        g32_log("enh: AddItem widget %#x item %#x vt %#x id %d x %g y %g w %g h %g field_add %d pane %d dx %d\n", c->r[0], it, gld32(it) - G_IMAGE_BASE,
+                (int32_t)gld32(it + 4), bitsf(gld32(it + 0x1c)), bitsf(gld32(it + 0x20)), bitsf(gld32(it + 0x24)), bitsf(gld32(it + 0x28)), g_field_add, g_pane_add, ws_dx());
+    if (g_ui_dy_add && !g_pane_add) {  /* order B: the skill / item / equip lists, y only */
+        float by0 = bitsf(gld32(it + 0x20));
+        gst32(it + 0x20, fbits(by0 + (float)ws_dy()));
+        anchor_note(it, 3, 1);
+        return G32_HOOK_CONTINUE;
+    }
+    if (!g_field_add && !g_pane_add && !g_grp_add) return G32_HOOK_CONTINUE;
+    int dx = ws_dx();
+    float bx = bitsf(gld32(it + 0x1c)), by = bitsf(gld32(it + 0x20)), bw = bitsf(gld32(it + 0x24)), bh = bitsf(gld32(it + 0x28));
+    if (g_pane_add && !g_grp_add && !g_field_add) gst32(it + 0x20, fbits(by + (float)ws_dy()));  /* order B: battle items sit dy lower (the UI flush with the bottom edge) */
+    if (g_field_add && !(bx == 0 && by == 0 && bw == 640 && bh == 384) && by + bh <= 64.0f)
+        gst32(it + 0x20, fbits(by - (float)ws_dy()));  /* top-edge anchor (12-11): a field HUD item in the top strip (the Menu pill) sits at the top edge (1.2.0 enhance.c) */
+    int kind = 0, ydy = g_pane_add && !g_grp_add && !g_field_add ? 1 : g_field_add && by + bh <= 64.0f && !(bx == 0 && by == 0 && bw == 640 && bh == 384) ? -1 : 0;
+    if (g_field_add && bx == 0 && by == 0 && bw == 640 && bh == 384) {  /* the slide pad: a full-screen touch capture reaches both margins */
+        gst32(it + 0x1c, fbits((float)-ws_full_dx()));
+        gst32(it + 0x24, fbits(640.0f + 2 * ws_full_dx()));
+        kind = 1;
+    } else if (g_pane_add && !g_grp_add && !g_field_add && bx + bw <= 320.0f) {
+        gst32(it + 0x1c, fbits(bx - (float)dx));  /* P2: the battle's left-edge item (the auto toggle, x 4) anchors left, not +dx */
+        kind = 2;
+    } else
+        gst32(it + 0x1c, fbits(bx + (float)dx));
+    anchor_note(it, kind, ydy);
+    return G32_HOOK_CONTINUE;
+}
+
+static int hk_money(g32 *c, gaddr pc, void *u) {
+    static int in;
+    (void)pc; (void)u;
+    if (in || !ws_dx()) return G32_HOOK_CONTINUE;
+    g_in_money = 1;
+    c->r[0] = call_body(c, IMG32(0xb2379), 2, &in);
+    g_in_money = 0;
+    return G32_HOOK_RETURN;
+}
+static int hk_money_win(g32 *c, gaddr pc, void *u) {  /* DrawWindow(this, gfx, x = 0x28 (r2), ..): left item */
+    (void)pc; (void)u;
+    if (g_log) g32_log("enh: money DrawWindow r2 %d\n", (int32_t)c->r[2]);
+    int dx = ws_dx();
+    if (dx) c->r[2] = (uint32_t)((int32_t)c->r[2] - dx);
+    return G32_HOOK_CONTINUE;
+}
+static int hk_money_str(g32 *c, gaddr pc, void *u) {  /* DrawString(.., x = r3): its text */
+    (void)pc; (void)u;
+    if (g_log) g32_log("enh: money DrawString r3 %d r2 %d\n", (int32_t)c->r[3], (int32_t)c->r[2]);
+    int dx = ws_dx();
+    if (dx) c->r[3] = (uint32_t)((int32_t)c->r[3] - dx);
+    return G32_HOOK_CONTINUE;
+}
+
+static void matrix(g32 *c, gaddr fn, gaddr gfx, float tx) {
+    uint32_t a[4] = {gfx, fbits(tx), 0, 0};
+    g32_call(c, fn, fn == IMG32(0x72679) ? 4 : 1, a);
+}
+static int hk_minimap(g32 *c, gaddr pc, void *u) {  /* DrawMiniMap(this, gfx): drawn at x 6 (left) or 514 (right, position != 0) */
+    static int in;
+    (void)pc; (void)u;
+    int dx = ws_dx();
+    if (in || !dx) return G32_HOOK_CONTINUE;
+    gaddr gfx = c->r[1];
+    float tx = gld32(IMG32(0x28c0dc)) == 0 ? (float)-dx : (float)dx;
+    if (g_log) g32_log("enh: minimap translate %g\n", tx);
+    matrix(c, IMG32(0x725a1), gfx, 0);
+    matrix(c, IMG32(0x72679), gfx, tx);
+    c->r[0] = call_body(c, IMG32(0xb27ad), 2, &in);
+    matrix(c, IMG32(0x725dd), gfx, 0);
+    return G32_HOOK_RETURN;
+}
+
+static float gldf(gaddr a) { uint32_t u = gld32(a); float f; memcpy(&f, &u, 4); return f; }
+static int hk_script_button(g32 *c, gaddr pc, void *u) {  /* AddScriptButton(this, id, name, x, [sp] y, [sp+4] w, [sp+8] h, ..): owner 12-11, a top-strip
+                                                         * script button (Disembark / Embark, Map) at the top edge (-dy) like Menu; 1.2.0 0x3d5c54 */
+    (void)pc; (void)u;
+    int dy = ws_dy(), y = (int)gld32(c->r[13]), h = (int)gld32(c->r[13] + 8);
+    if (dy && y + h <= 64) gst32(c->r[13], (uint32_t)(y - dy));
+    return G32_HOOK_CONTINUE;
+}
+
+static int hk_far(g32 *c, gaddr pc, void *u) {  /* DrawFar(this, gfx): the far background as a grid of mirrored copies over W x H (wsaxis.h ws_far_copy, 1.2.0 0x3c97dc) */
+    static int in;
+    (void)pc; (void)u;
+    gaddr field = c->r[0], gfx = c->r[1];
+    float W = gldf(field + 0xc), H = gldf(field + 0x10);
+    int n = ws_far_cells(W, H);
+    const float fsx = g_far_sx, fsy = g_far_sy;  /* field zoom: unit scale about the view's top-left (1.2.0 enhance.c case 0x3c97dc) */
+    if (in || (n <= 1 && fsx == 0)) return G32_HOOK_CONTINUE;
+    if (g_log) g32_log("enh: far background %gx%g, %d cells%s\n", W, H, n, fsx != 0 ? ", unit scale (field zoom)" : "");
+    if (fsx != 0) {
+        uint32_t t0[4] = {gfx, fbits(-W * 0.5f), fbits(-H * 0.5f), 0}, s0[5] = {gfx, fbits(fsx), fbits(fsy), fbits(1.0f), fbits(1.0f)},
+                 t1[4] = {gfx, fbits(W * 0.5f), fbits(H * 0.5f), 0};
+        matrix(c, IMG32(0x725a1), gfx, 0);
+        g32_call(c, IMG32(0x72679), 4, t0);
+        g32_call(c, IMG32(0x72711), 5, s0);
+        g32_call(c, IMG32(0x72679), 4, t1);
+        c->r[0] = field; c->r[1] = gfx;
+    }
+    call_body(c, IMG32(0xb1661), 2, &in);
+    for (int i = 1; i < n; i++) {
+        float tx, ty, sx, sy;
+        ws_far_copy(W, H, i, &tx, &ty, &sx, &sy);
+        uint32_t t[4] = {gfx, fbits(tx), fbits(ty), 0}, sc[5] = {gfx, fbits(sx), fbits(sy), fbits(1.0f), fbits(1.0f)};
+        matrix(c, IMG32(0x725a1), gfx, 0);
+        g32_call(c, IMG32(0x72679), 4, t);
+        g32_call(c, IMG32(0x72711), 5, sc);
+        c->r[0] = field; c->r[1] = gfx;
+        call_body(c, IMG32(0xb1661), 2, &in);
+        matrix(c, IMG32(0x725dd), gfx, 0);
+    }
+    if (fsx != 0) matrix(c, IMG32(0x725dd), gfx, 0);
+    return G32_HOOK_RETURN;
+}
+
+/* SetTriggerKeyPush: cardX = trunc(trunc(W/2 + x) / W * 640): the divisor W (r1 at 0xacf2e) becomes 1, then (r0 at 0xacf34) minus (W-640)/2 */
+static float g_card_dx;
+static int hk_card_div(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    float w = bitsf(c->r[1]);
+    if (g_log) g32_log("enh: card fdiv r0 %g r1 %g\n", bitsf(c->r[0]), w);
+    g_card_dx = w > 640.5f ? (w - 640.0f) * 0.5f : 0;
+    if (g_card_dx > 0) c->r[1] = fbits(1.0f);
+    return G32_HOOK_CONTINUE;
+}
+static int hk_card_mul(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    if (g_log) g32_log("enh: card fmul r0 %g r1 %g dx %g\n", bitsf(c->r[0]), bitsf(c->r[1]), g_card_dx);
+    if (g_card_dx > 0) { c->r[0] = fbits(bitsf(c->r[0]) - g_card_dx); c->r[1] = fbits(1.0f); }
+    return G32_HOOK_CONTINUE;
+}
+/* the y twin (order B): cardY = trunc(trunc(H/2 + y) / H * 384 - 26) with H = +0x10; under the taller field pass the view is centred on the
+ * box, so cardY = trunc(H/2 + y) - (H - 384) / 2 - 26: at the fdiv (r0 = trunc(H/2 + y), r1 = H) r0 loses (H - 384) / 2 and r1 becomes 384 */
+static int hk_card_ydiv(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    float h = bitsf(c->r[1]);
+    if (g_log) g32_log("enh: card y fdiv r0 %g H %g\n", bitsf(c->r[0]), h);
+    if (h > 384.5f) { c->r[0] = fbits(bitsf(c->r[0]) - (h - 384.0f) * 0.5f); c->r[1] = fbits(384.0f); }
+    return G32_HOOK_CONTINUE;
+}
+/* test log only (FFD113 g_log): r0 = touch - card before MATH_ABS; x at 0xacf52 (limit 27), y at 0xacfb0 (limit 35) */
+static int hk_card_cmp(g32 *c, gaddr pc, void *u) {
+    (void)u;
+    int d = (int)c->r[0], lim = pc == IMG32(0xacf52) ? 27 : 35;
+    g32_log("enh: card %c diff %d -> %s\n", lim == 27 ? 'x' : 'y', d, (d < 0 ? -d : d) <= lim ? "HIT" : "miss");
+    return G32_HOOK_CONTINUE;
+}
+
+/* JobsMenuSlidePad::Update: the clamp literal 658.0 = item width 640 + 18, loaded into r0 just before; r4 = this (item w at +0x24) */
+static int hk_slidepad(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    float w = bitsf(gld32(c->r[4] + 0x24)) + 18.0f;
+    if (g_log) g32_log("enh: slide pad r0 %g item w %g\n", bitsf(c->r[0]), w - 18.0f);
+    if (g_frame && w != 658.0f) c->r[0] = fbits(w);
+    return G32_HOOK_CONTINUE;
+}
+
+/* FieldClass::DrawTimer, at the `str r2,[sp,#0x20]` after the window x/y are known: r1 = window x (558 = right edge 640 - 82; it slides in
+ * from the centre 279), r2 = y, r6 = this = the timer struct (B47 rows 14/16: flags byte +0 (bit 3 pop-up), counter +8, as 1.2.0) */
+static int hk_timer(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    int dx = ws_dx();
+    gaddr t = c->r[6];
+    int x = (int32_t)c->r[1], fl = gld32(t) & 0xff, cnt = (int32_t)gld32(t + 8);
+    if (g_log) g32_log("enh: timer x %d y %d flags %#x counter %d\n", x, (int32_t)c->r[2], fl, cnt);
+    if (!dx || ((fl & 8) && cnt <= 9)) return G32_HOOK_CONTINUE;
+    if (x > 279) c->r[1] = (uint32_t)(x + (int)((int64_t)dx * (x >= 558 ? 279 : x - 279) / 279));
+    return G32_HOOK_CONTINUE;
+}
+
+/* ---- P2: battle (plan E6 E7 E8 E10 E11 E21 P5-P9 P14 P15; 1.2.0 reference enhance.c) ---- */
+#define EN_EXTRA 40  /* as 1.2.0 (owner 12-08): k = dx + 40, still clamped by the formation's left edge */
+static const gaddr DRAWIMAGEEX = IMG32(0x7451c) | 1;
+
+/* DrawBtlBg's single DrawImageEx call (0x80fcc): r0 gfx, r1 tex, r2 x0, r3 y0 (float bits), [sp] W, +4 H, +8 u, +0xc v, +0x10 uw, +0x14 vh,
+ * +0x18 flag, +0x1c col, +0x20 mode. A mirrored copy (flag 1) beside each side; u / uw inset by half a texel on all three (no bilinear dark seam). */
+static int hk_btlbg(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    int dx = ws_full_dx(), dy = ws_dy();
+    if (!dx && (!dy || ws_btlbg_mode() == WS_BTLBG_OFF)) return G32_HOOK_CONTINUE;
+    uint32_t sp = c->r[13];
+    float x0 = bitsf(c->r[2]), y0 = bitsf(c->r[3]), W = bitsf(gld32(sp)), H = bitsf(gld32(sp + 4)), iw = bitsf(gld32(sp + 0x10)), ih = bitsf(gld32(sp + 0x14));
+    if (g_log) g32_log("enh: btlbg x0 %g y0 %g W %g H %g iw %g ih %g u %g v %g flag %d col %08x mode %d\n", x0, y0, W, H, iw, ih, bitsf(gld32(sp + 8)), bitsf(gld32(sp + 0xc)), (int)gld32(sp + 0x18), gld32(sp + 0x1c), (int)gld32(sp + 0x20));
+    gst32(sp + 8, fbits(0.5f));
+    gst32(sp + 0x10, fbits(iw - 1.0f));
+    if (dy) { gst32(sp + 0xc, fbits(0.5f)); gst32(sp + 0x14, fbits(ih - 1.0f)); }  /* order B: v inset as u (the original quad too) */
+    /* the quads of the 1.2.0 DrawBtlBg hook (wsaxis.h ws_btlbg_quads): the copies here, the original (orig, maybe zoomed) is the game's own call */
+    ws_quad_t q[3];
+    float gh;
+    int n = ws_btlbg_quads(x0, y0, W, H, dx, dy, q, &gh);
+    for (int i = 0; i < n; i++) {
+        if (q[i].orig) { c->r[2] = fbits(q[i].x); c->r[3] = fbits(q[i].y); gst32(sp, fbits(q[i].w)); gst32(sp + 4, fbits(q[i].h)); continue; }
+        uint32_t a[13] = {c->r[0], c->r[1], fbits(q[i].x), fbits(q[i].y), fbits(q[i].w), fbits(q[i].h), fbits(0.5f), gld32(sp + 0xc),
+                          fbits(iw - 1.0f), gld32(sp + 0x14), (uint32_t)q[i].flag, gld32(sp + 0x1c), gld32(sp + 0x20)};
+        g32_call(c, DRAWIMAGEEX, 13, a);
+    }
+    if (gh > 0) {
+        uint32_t avg = gl1_tex_top_avg(gld32(c->r[1] + 4));
+        if (avg) {
+            uint32_t top = ws_dim(avg, 3, 4), a[9] = {c->r[0], 0, (uint32_t)-dy, 640, (uint32_t)(int)ceilf(gh), top, top, avg, avg};
+            g32_call(c, IMG32(0x73945), 9, a);
+        }
+    }
+    return G32_HOOK_CONTINUE;  /* then the original quad */
+}
+
+static int hk_btl_draw(g32 *c, gaddr pc, void *u) {
+    static int in;
+    (void)pc; (void)u;
+    if (in) return G32_HOOK_CONTINUE;
+    g_in_battle++;
+    c->r[0] = call_body(c, IMG32(0x7f8e9), 2, &in);
+    g_in_battle--;
+    return G32_HOOK_RETURN;
+}
+static int hk_btl_init(g32 *c, gaddr pc, void *u) {
+    static int in;
+    (void)pc; (void)u;
+    if (in) return G32_HOOK_CONTINUE;
+    g_pane_add++; g_btlinit++;
+    c->r[0] = call_body(c, IMG32(0x7de69), 1, &in);
+    g_pane_add--; g_btlinit--;
+    return G32_HOOK_RETURN;
+}
+static int hk_btl_cmd(g32 *c, gaddr pc, void *u) {
+    static int in;
+    (void)pc; (void)u;
+    if (in) return G32_HOOK_CONTINUE;
+    g_pane_add++; g_cmd_add++;
+    c->r[0] = call_body(c, IMG32(0x8bd49), 1, &in);
+    g_pane_add--; g_cmd_add--;
+    return G32_HOOK_RETURN;
+}
+
+/* order B (owner 12-11): the battle UI flush with the bottom edge. BattleDraw's BottomMsgDraw (0x7fcc4) and window block (0x7fd28: party,
+ * enemy, target mode, skill info, BattleMenuDraw) are drawn through a translate by dy (r4 = gfx); popped where both paths join before
+ * MenuWidget::Draw (0x7fcd0), whose items are moved at AddItem. 1.2.0: enhance.c 0x38540c / 0x385548 / 0x385418. */
+static int g_ui_pushed;
+static void matrix_y(g32 *c, gaddr fn, gaddr gfx, float ty) {
+    uint32_t a[4] = {gfx, 0, fbits(ty), 0};
+    g32_call(c, fn, fn == IMG32(0x72679) ? 4 : 1, a);
+}
+static int hk_ui_push(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    int dy = ws_dy();
+    if (dy && !g_ui_pushed) { g_ui_pushed = dy; matrix_y(c, IMG32(0x725a1), c->r[4], 0); matrix_y(c, IMG32(0x72679), c->r[4], (float)dy); }
+    return G32_HOOK_CONTINUE;
+}
+static int g_drawer_clip;
+static int hk_ui_pop(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    if (g_ui_pushed) { g_ui_pushed = 0; matrix_y(c, IMG32(0x725dd), c->r[4], 0); }
+    /* owner 12-11 (16:9 cap): the drawer's MenuWidget::Draw (next) is clipped to the 16:9 box: closed, it hides past the box edge
+     * (1.2.0 enhance.c 0x385418 / 0x385424); hk_drawer_end (0x7fcdc, after the call) restores the full canvas */
+    if (ws_full_dx() > ws_dx()) { g_drawer_clip = 1; gl1_set_canvas((640.0f + 2.0f * (float)ws_dx()) / 640.0f); }
+    return G32_HOOK_CONTINUE;
+}
+static int hk_drawer_end(g32 *c, gaddr pc, void *u) {
+    (void)c; (void)pc; (void)u;
+    if (g_drawer_clip) { g_drawer_clip = 0; gl1_set_canvas(g_fx / 640.0f); }
+    return G32_HOOK_CONTINUE;
+}
+/* MenuWidget::Draw calls inside the translated block (BattleMenuDraw 0x8273c, DrawBattleMenuMain / Skill / Item / EquipChange 0x8e17c /
+ * 0x8e1d6 / 0x8e246 / 0x8e2ca, SelectTargetDraw 0x8dfe2: the target list, Back and the side-switch pill): the lists' items are moved at AddItem already, so the translate is popped before the call and pushed again at
+ * its return (r4 still = gfx is not guaranteed there: the gfx is kept). 1.2.0: enhance.c 0x4138e4. The veneer 0x1016ac cannot carry a hook. */
+static gaddr g_ui_gfx;
+static int g_ui_susp;
+static int hk_ui_wsusp(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    if (!g_ui_pushed) return G32_HOOK_CONTINUE;
+    g_ui_susp = g_ui_pushed; g_ui_gfx = c->r[1];
+    matrix_y(c, IMG32(0x725dd), g_ui_gfx, 0);
+    return G32_HOOK_CONTINUE;
+}
+static int hk_ui_wres(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    if (!g_ui_susp) return G32_HOOK_CONTINUE;
+    matrix_y(c, IMG32(0x725a1), g_ui_gfx, 0); matrix_y(c, IMG32(0x72679), g_ui_gfx, (float)g_ui_susp);
+    g_ui_susp = 0;
+    return G32_HOOK_CONTINUE;
+}
+/* StartBattleMenuSkill(this, bool, bool) 0x8a470 / StartBattleMenuEquipChange(this, int, bool) 0x8afbc: their lists sit dy lower */
+static int hk_ui_lists(g32 *c, gaddr pc, void *u) {
+    static int in_sk, in_eq;
+    (void)u;
+    int sk = pc == IMG32(0x8a470), *in = sk ? &in_sk : &in_eq;
+    if (*in || !ws_dy()) return G32_HOOK_CONTINUE;
+    g_ui_dy_add++;
+    c->r[0] = call_body(c, IMG32(sk ? 0x8a471 : 0x8afbd), 3, in);
+    g_ui_dy_add--;
+    return G32_HOOK_RETURN;
+}
+
+/* InitTargetCursor(this, int): builds the target list + Back (row 11 rect literal 0x8eb14) in 1.1.3 (1.2.0: inside SetBtlPlayerCommand) */
+static int hk_btl_target(g32 *c, gaddr pc, void *u) {
+    static int in;
+    (void)pc; (void)u;
+    if (in) return G32_HOOK_CONTINUE;
+    g_pane_add++;
+    c->r[0] = call_body(c, IMG32(0x8e6a5), 2, &in);
+    g_pane_add--;
+    return G32_HOOK_RETURN;
+}
+
+/* GameClass::DrawWindow(this, gfx, x, y, w [sp], h [sp+4], a [sp+8]) at entry: a battle window touching an edge bleeds to the wide edge */
+static int hk_drawwindow(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    int dx = ws_dx();
+    if (!dx || !g_in_battle || g_band_nobleed) return G32_HOOK_CONTINUE;
+    int32_t x = (int32_t)c->r[2], w = (int32_t)gld32(c->r[13]);
+    if (x <= 0) { c->r[2] = (uint32_t)(x - dx); w += dx; }
+    if (x + (int32_t)gld32(c->r[13]) >= 640) w += dx;
+    gst32(c->r[13], (uint32_t)w);
+    return G32_HOOK_CONTINUE;
+}
+
+/* BattleMain: the bottom-right panel x 586.0 (closed) / 480.0 (open), 4 store sites: the value sits in r0 (0x7f00e, 0x7efb8) or r3 (0x7f09c, 0x7effa) */
+static int hk_panel_r0(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; int dx = ws_dx(); if (dx) c->r[0] = fbits(bitsf(c->r[0]) + (float)dx); return G32_HOOK_CONTINUE; }
+static int hk_panel_r3(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; int dx = ws_dx(); if (dx) c->r[3] = fbits(bitsf(c->r[3]) + (float)dx); return G32_HOOK_CONTINUE; }
+
+/* MtxTouchPanel::SetTouchRect(this, x, y, w, [sp] h, [sp+4] prio): the battle's literal rects (1.2.0 table) */
+void cui113_pre_at(g32 *c, uint32_t pc113);
+int g_enh113_touchrect;  /* hk_touchrect installed (widescreen on) */
+static int hk_touchrect(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    int dx = ws_dx(), dy = ws_dy();
+    if (!ws_full_dx() && !dy) { cui113_pre_at(c, 0x7be7e); return G32_HOOK_CONTINUE; }
+    float x = bitsf(c->r[1]), y = bitsf(c->r[2]), w = bitsf(c->r[3]), h = bitsf(gld32(c->r[13]));
+    if (g_log) g32_log("enh: SetTouchRect %g %g %g %g\n", x, y, w, h);
+    /* order B: h is the caller's stack argument [sp]; the rect is rewritten there before the body reads it (as 1.2.0's s3) */
+    if ((x == 0 && w == 498 && ((y == 0 && h == 384) || (y == 38 && h == 346))) || (x == 0 && y == 0 && w == 640 && h == 384)) {
+        int fdx = ws_full_dx();  /* from the left screen edge; the field area (w 498) ends at the command pane (16:9 box), "anywhere" at the right screen edge */
+        if (fdx) { c->r[1] = fbits((float)-fdx); c->r[3] = fbits(w + fdx + (w == 498 ? dx : fdx)); }
+        if (dy) {
+            if (y == 0) { c->r[2] = fbits((float)-dy); gst32(c->r[13], fbits(h + 2 * dy)); }
+            else gst32(c->r[13], fbits(h + dy));
+        }
+    } else if (x == 498 && y == 274 && w == 142 && h == 110) {
+        if (dx) c->r[1] = fbits(x + (float)dx);
+        if (dy) c->r[2] = fbits(y + (float)dy);  /* order B: under the pane, which sits dy lower */
+    }
+    if (g_log) g32_log("enh: SetTouchRect -> %g %g %g %g\n", bitsf(c->r[1]), bitsf(c->r[2]), bitsf(c->r[3]), bitsf(gld32(c->r[13])));
+    cui113_pre_at(c, 0x7be7e);  /* the controller UI's SetTouchRect case (cui_eng113.c k_pre), after the widescreen edit as on 1.2.0 */
+    return G32_HOOK_CONTINUE;
+}
+
+/* enemy shift. P5 at 0x917ac (SetBtlEnemyParam after the base x/y stores): this = [sp+0x24]; formation count +0x6304, rows +0x6308 (id, x, y, flags) */
+/* the shift s of the enemy rows for a full margin dx0: the leftmost row (a visible one first) moves to dx0 - 8 from the left edge, at most
+ * dx0 + EN_EXTRA, never right (s >= 0); a back attack (+0x7390 bit 2) keeps the game's rows. Used at SetBtlEnemyParam and by the resync. */
+static int en_shift_for(gaddr b, int dx0) {
+    int s = 0;
+    if (dx0 > 0 && !(gld32(b + 0x7390) & 4)) {
+        int n = (int32_t)gld32(b + 0x6304), lf = 1 << 30, lv = 1 << 30;
+        for (int i = 0; i < n && i < 8; i++) {
+            gaddr r = b + 0x6308 + (uint32_t)i * 16;
+            int id = (int32_t)gld32(r), x = (int32_t)gld32(r + 4), fl = (int32_t)gld32(r + 12);
+            if (!id) continue;
+            if (id == 48 || id == 94 || (id >= 294 && id <= 298) || id == 401 || id == 426 || id == 434 || id == 464 || id == 558 || id == 559 || id == 579 || id == 627) x -= 8;
+            if (x < lf) lf = x;
+            if (!(fl & 1) && x < lv) lv = x;
+        }
+        int L = lv < (1 << 30) ? lv : lf;
+        if (L < (1 << 30)) { s = L + dx0 - 8; if (s > dx0 + EN_EXTRA) s = dx0 + EN_EXTRA; if (s < 0) s = 0; }
+    }
+    return s;
+}
+/* Fable 2.4: the battle whose enemy slots got the shift, the shift applied and each slot's x as written; en_resync moves the live enemy
+ * slots by the difference when dx changes mid-battle (a slot whose x is no longer the one written is left alone: battle over or reused) */
+static gaddr g_en_b, g_en_bc;
+#define EN_SLOTS 13  /* BattleClass::InitBtlAct: 13 BTLACT slots (5 party + 8 enemies); was 12, missing slot 12 (Fable R.4) */
+static int g_en_applied, g_en_x[EN_SLOTS], g_en_scene;
+static void en_resync(void) {
+    if (!g_en_bc || !g_en_b) return;
+    if (anch_scene() != g_en_scene) { g_en_bc = 0; return; }  /* only in the battle that shifted them (Fable R.3) */
+    int s = en_shift_for(g_en_b, ws_full_dx()), d = s - g_en_applied, n = 0;
+    if (!d) return;
+    for (int i = 0; i < EN_SLOTS; i++) {
+        gaddr b = g_en_bc + 0x180 + (uint32_t)i * 0x780;
+        if (gld32(b + 0x10) != 1 || !(gld32(b) & 0xff) || (int32_t)gld32(b + 0x5ec) != g_en_x[i]) continue;
+        g_en_x[i] -= d;
+        gst32(b + 0x5ec, (uint32_t)g_en_x[i]);
+        /* the drawn position: the slot's work object (BTLACT +0x5f8, MoveBasePos / MovePos) keeps x as floats at +0x10 (base), +0x1c and
+         * +0x98 (current / drawn); they move by the same amount, so an idle enemy is drawn at its new spot at once (Ghidra C 0x65744) */
+        gaddr w = gld32(b + 0x5f8);
+        if (w) { static const uint32_t xo[3] = {0x10, 0x1c, 0x98}; for (int k = 0; k < 3; k++) gst32(w + xo[k], fbits(bitsf(gld32(w + xo[k])) - (float)d)); }
+        n++;
+    }
+    if (!n) { g_en_bc = 0; return; }  /* no live enemy slot of that battle */
+    g_en_applied = s;
+    g_en_s = s;  /* the action scripts' x (hk_en_script2 / 3) take the same shift */
+    if (g_log) g32_log("enh: enemy resync s %d (%+d), %d slots\n", s, -d, n);
+}
+static int hk_en_param(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    int dx0 = ws_full_dx();
+    gaddr b = gld32(c->r[13] + 0x24);
+    int s = en_shift_for(b, dx0);
+    g_en_b = b;
+    g_en_s = s;  /* applied once after InitBtlStatus (the back attack is decided there) */
+    if (g_log) g32_log("enh: enemy base x %d s %d dx %d count %d\n", (int32_t)gld32(c->r[4] + 0x5ec), s, dx0, (int32_t)gld32(b + 0x6304));
+    return G32_HOOK_CONTINUE;
+}
+/* P6 at 0x7ecb6 (InitBtl after bl InitBtlStatus): this = r6; BTLACT array BC+0x180, stride 0x780, 12 slots (the formation rows start at +0x6304), enemy flag +0x10, base x +0x5ec */
+static int hk_en_shift(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    gaddr bc = c->r[6];
+    if (g_log) g32_log("enh: after InitBtlStatus back %#x s %d\n", gld32(bc + 0x7390) & 0xff, g_en_s);
+    if (g_en_s && !(gld32(bc + 0x7390) & 4)) {
+        for (int i = 0; i < EN_SLOTS; i++) {
+            gaddr b = bc + 0x180 + (uint32_t)i * 0x780;
+            if (g_log) g32_log("enh:  slot %d active %d enemy %d x %d y %d\n", i, gld32(b) & 0xff, (int32_t)gld32(b + 0x10), (int32_t)gld32(b + 0x5ec), (int32_t)gld32(b + 0x5f0));
+            if (gld32(b + 0x10) == 1 && (gld32(b) & 0xff)) gst32(b + 0x5ec, gld32(b + 0x5ec) - (uint32_t)g_en_s);
+            g_en_x[i] = (int32_t)gld32(b + 0x5ec);
+        }
+    } else {
+        g_en_s = 0;
+        for (int i = 0; i < EN_SLOTS; i++) g_en_x[i] = (int32_t)gld32(bc + 0x180 + (uint32_t)i * 0x780 + 0x5ec);
+    }
+    g_en_bc = bc;
+    g_en_applied = g_en_s;
+    g_en_scene = anch_scene();
+    return G32_HOOK_CONTINUE;
+}
+static int hk_en_script3(g32 *c, gaddr pc, void *u) {  /* 0x87300: r0 = the x int (before i2f), r6 = BTLACT */
+    (void)pc; (void)u;
+    int en = gld32(c->r[6] + 0x10) == 1;
+    if (g_log) g32_log("enh: script mode 3 enemy %d x %d s %d\n", en, (int32_t)c->r[0], g_en_s);
+    if (g_en_s && en) c->r[0] = (uint32_t)((int32_t)c->r[0] - g_en_s);
+    return G32_HOOK_CONTINUE;
+}
+static int hk_en_script2(g32 *c, gaddr pc, void *u) {  /* 0x864d8: x in [sp+0xec], r5 = BTLACT */
+    (void)pc; (void)u;
+    int en = gld32(c->r[5] + 0x10) == 1;
+    if (g_log) g32_log("enh: script mode 2 enemy %d x %d s %d\n", en, (int32_t)gld32(c->r[13] + 0xec), g_en_s);
+    if (g_en_s && en) gst32(c->r[13] + 0xec, gld32(c->r[13] + 0xec) - (uint32_t)g_en_s);
+    return G32_HOOK_CONTINUE;
+}
+static int hk_en_cursor(g32 *c, gaddr pc, void *u) {  /* 0x8eecc: movs r0,#6 just before MATH_MAX */
+    (void)pc; (void)u;
+    if (g_en_s) c->r[0] = (uint32_t)(6 - g_en_s);
+    return G32_HOOK_CONTINUE;
+}
+
+/* ---- P3: menus (plan E5 E15 E17 P4 P10; 1.2.0 reference enhance.c layout_apply / MoveSlide; controller UI skipped) ----
+ * The layout.dat table (GameClass+0x488dc, a guest pointer; BE16 count, 14-byte records from +2; x = BE s16 at record + 5) is patched from a pristine copy:
+ * global ids every frame (frame_begin), the scoped ids (command window frames 0x2b..0x31, Time / Gil labels 0x24..0x29) only inside DrawMainMenu /
+ * InitMenuItemCtrl (the same ids are DrawSaveSlotInfo's). AddWidget's table x then follows the record; a widget not driven by a record
+ * (Change / Back, flags & 3) takes the edge rule: x <= 8 -> -dx, x + w >= 624 -> +dx. */
+static int g_in_dmm, g_in_imic, g_in_dmi;
+static int layout_id_patched(int id) { return cmdlay_id_patched(id); }
+int rt_save_compact(void);
+static void layout_sync(int dx) { cmdlay_save(rt_save_compact()); cmdlay_cfgbody(); cmdlay_name(); cmdlay_sync(dx, ctrlui_active()); }  /* the 1.2.0 order (enhance.c layout_sync) */  /* every frame, before render (src/runtime/cmdlay.c, shared with 1.2.0) */
+static void layout_scope(int on) { cmdlay_scope(on, ws_dx()); }
+
+static int hk_dmm(g32 *c, gaddr pc, void *u) {  /* MenuClass::DrawMainMenu(this, gfx, int) */
+    (void)pc; (void)u;
+    if (g_in_dmm || !cmdlay_wanted(ws_dx())) return G32_HOOK_CONTINUE;
+    layout_scope(1);
+    c->r[0] = call_body(c, IMG32(0xe1bcd), 3, &g_in_dmm);
+    layout_scope(0);
+    return G32_HOOK_RETURN;
+}
+static int hk_imic(g32 *c, gaddr pc, void *u) {  /* MenuClass::InitMenuItemCtrl(this, int) */
+    (void)pc; (void)u;
+    if (g_in_imic || !cmdlay_wanted(ws_dx())) return G32_HOOK_CONTINUE;
+    layout_scope(1);
+    c->r[0] = call_body(c, IMG32(0xd2a65), 2, &g_in_imic);
+    layout_scope(0);
+    return G32_HOOK_RETURN;
+}
+
+static int hk_dmi(g32 *c, gaddr pc, void *u) {  /* GameClass::DrawMemberInfo (4 register args, no stack args): the member rows spread (controller list only) */
+    (void)pc; (void)u;
+    if (g_in_dmi) return G32_HOOK_CONTINUE;
+    cmdlay_member_scope(1);
+    c->r[0] = call_body(c, IMG32(0xcc555), 4, &g_in_dmi);
+    cmdlay_member_scope(0);
+    return G32_HOOK_RETURN;
+}
+
+/* MenuClass::AddWidget(this, id, flags), at the `str r2,[r1,#4]` that stores the layout x: r2 = x, r1 = the table entry, r5 = id, w = [sp+4], flags = [sp+0x10] */
+/* Fable 2.4: the MenuClass widget table entries this hook moves (the battle command window, id 0x186, the Back / Change pills): the
+ * hook pc is the x store `str r2, [r1, #4]` (r1 = the entry: id +0, x +4, y +8, w +0xc, h +0x10), so the entry's x / y addresses are
+ * recorded and moved again on a dx / dy change, as 1.2.0's widget_resync (inside the MenuClass object: never freed). An entry the game
+ * rewrote (a new page) is dropped. */
+typedef struct { gaddr addr; int32_t base, side, last, axis; } wtab113_t;  /* axis 0 = x (dx), 1 = y (dy) */
+static wtab113_t g_wtab[64];
+static int g_wtab_n;
+static void widget_note(gaddr addr, int32_t base, int side, int32_t last, int axis) {
+    int k = -1;
+    for (int i = 0; i < g_wtab_n; i++) if (g_wtab[i].addr == addr) k = i;
+    if (k < 0) k = g_wtab_n < 64 ? g_wtab_n++ : 0;
+    g_wtab[k] = (wtab113_t){addr, base, side, last, axis};
+}
+static void widget_resync(int dx, int dy) {
+    for (int i = 0; i < g_wtab_n; i++) {
+        wtab113_t *t = &g_wtab[i];
+        if (!t->addr || (int32_t)gld32(t->addr) != t->last) { t->addr = 0; continue; }
+        t->last = t->base + t->side * (t->axis ? dy : dx);
+        gst32(t->addr, (uint32_t)t->last);
+    }
+}
+static int hk_addwidget(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    int dx = ws_dx();
+    int32_t fl = (int32_t)gld32(c->r[13] + 0x10), x = (int32_t)c->r[2], w = (int32_t)gld32(c->r[13] + 4), id = (int32_t)c->r[5];
+    if (g_log && dx) g32_log("enh: AddWidget id %#x x %d w %d flags %d dx %d\n", id, x, w, fl, dx);
+    if (!(fl & 3) || id == 0x142 || id == 0x143 || id == 0x192 || layout_id_patched(id)) return G32_HOOK_CONTINUE;
+    int side = x <= 8 ? -1 : (x + w >= 624 ? 1 : 0);
+    if (dx && side) c->r[2] = (uint32_t)(x + side * dx);
+    if (side) widget_note(c->r[1] + 4, x, side, (int32_t)c->r[2], 0);
+    /* order B (owner 12-10): a record in the bottom strip touching the bottom edge (y >= 300, y + h >= 376: Back / Change pills) goes +dy
+     * (1.2.0: enhance.c 0x406624). y = [sp+8] (loaded right after this pc, stored at entry +8), h = r0 */
+    int32_t y = (int32_t)gld32(c->r[13] + 8), h = (int32_t)c->r[0], dy = ws_dy();
+    int yside = y >= 300 && y + h >= 376 ? 1 : y <= 8 && y + h <= 64 ? -1 : 0;  /* the twin (12-11): top strip -> top edge */
+    if (dy && yside) gst32(c->r[13] + 8, (uint32_t)(y + yside * dy));
+    if (yside) widget_note(c->r[1] + 8, y, yside, y + yside * dy, 1);
+    return G32_HOOK_CONTINUE;
+}
+
+/* MenuClass::MoveSlide(this): state (+0xb3c) 3 slides the page offset (+0xb40) by 160 a step until |off| >= 640, then off = dir (+0xb44) * 640 and state 4.
+ * On the wide canvas the old page must leave the whole picture: N = 160 * ceil((640 + dx) / 160) (a multiple of 160: state 5 still reaches 0). */
+static int hk_moveslide(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    gaddr m = c->r[0];
+    int dx = ws_full_dx();
+    if (!dx || gld32(m + 0xb3c) != 3) return G32_HOOK_CONTINUE;
+    int32_t n = 160 * ((640 + dx + 159) / 160), off = (int32_t)gld32(m + 0xb40), dir = (int32_t)gld32(m + 0xb44);
+    if (g_log) g32_log("enh: MoveSlide off %d dir %d n %d\n", off, dir, n);
+    if (abs(off) < n) gst32(m + 0xb40, (uint32_t)(off + dir * 0xa0));
+    else { gst32(m + 0xb40, (uint32_t)(dir * n)); gst32(m + 0xb3c, 4); }
+    return G32_HOOK_RETURN;
+}
+
+/* GameClass::DrawLayoutData(this, gfx, id, x) at `adds r5, r4, r0`: r4 = the record x as an unsigned 16 bit value (a patched x < 0 is stored as s16) */
+static int hk_laydraw(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    if (c->r[4] & 0x8000) c->r[4] = (uint32_t)(int32_t)(int16_t)c->r[4];
+    return G32_HOOK_CONTINUE;
+}
+
+/* ---- P4: world map viewer (plan E13 E14 P16-P21 P26-P32; 1.2.0 reference enhance.c; owner decision: the map pane sits at the left screen edge) ----
+ * DrawWorldMap (0xe5f08): the pane = SetScissor(gfx, 0, 0, 384, 384) + one Push/Translate(-dx) until the scissor reset; the flat gap strip
+ * (384 - dx, 0, 4 + 2dx, 384) is drawn before the right panel frame (x 388 -> +dx). The panel widgets (Town / Dungeon, place list, scrollbar, Back) are built
+ * by SetWorldMapParam / CreateWorldMapPlaceList (g_grp_add: AddItem +dx). The player icon strip is right-anchored (r4 += dx, its tap rects +dx).
+ * ExecWorldMap's touch reads return a vector2 through a hidden pointer (an sp slot): the pane moved by -dx, so x + dx. */
+static const gaddr PUSHMATRIX = IMG32(0x725a1), TRANSLATE = IMG32(0x72679), POPMATRIX = IMG32(0x725dd);
+
+static int hk_wm_scissor(g32 *c, gaddr pc, void *u) {  /* 0xe5f6e: r1 = x 0 */
+    (void)pc; (void)u;
+    int dx = ws_dx();
+    if (g_log) g32_log("enh: world map scissor x %d y %d dx %d\n", (int32_t)c->r[1], (int32_t)c->r[2], dx);
+    if (dx && (int32_t)c->r[1] == 0) c->r[1] = (uint32_t)-dx;
+    return G32_HOOK_CONTINUE;
+}
+static int hk_wm_push(g32 *c, gaddr pc, void *u) {  /* 0xe5f76: r0 = gfx (r6) */
+    (void)pc; (void)u;
+    int dx = ws_dx();
+    if (!dx) return G32_HOOK_CONTINUE;
+    matrix(c, PUSHMATRIX, c->r[0], 0);
+    matrix(c, TRANSLATE, c->r[0], (float)-dx);
+    return G32_HOOK_CONTINUE;
+}
+static int hk_wm_pop(g32 *c, gaddr pc, void *u) {  /* 0xe66a2: the ResetScissor call, r6 = gfx */
+    (void)pc; (void)u;
+    if (ws_dx()) matrix(c, POPMATRIX, c->r[6], 0);
+    return G32_HOOK_CONTINUE;
+}
+static int hk_wm_panel(g32 *c, gaddr pc, void *u) {  /* 0xe66cc: DrawWindow(this, gfx = r1, x = r2 388, y = r3 44, ..) */
+    (void)pc; (void)u;
+    int dx = ws_dx();
+    if (g_log) g32_log("enh: world map panel x %d y %d dx %d\n", (int32_t)c->r[2], (int32_t)c->r[3], dx);
+    int dy = ws_dy();
+    if (dy) {  /* order B (12-11): narrower than 5:3, the margins above / below the box get the flat edge colour (1.2.0: enhance.c 0x40fc64) */
+        uint32_t col = 0x182038ffu, t[9] = {c->r[1], (uint32_t)-ws_full_dx(), (uint32_t)-dy, (uint32_t)(640 + 2 * ws_full_dx()), (uint32_t)dy, col, col, col, col};
+        g32_call(c, IMG32(0x73945), 9, t);
+        t[2] = 384;
+        g32_call(c, IMG32(0x73945), 9, t);
+    }
+    if (!dx) return G32_HOOK_CONTINUE;
+    uint32_t col = 0x182038ffu, a[9] = {c->r[1], (uint32_t)(384 - dx), 0, (uint32_t)(4 + 2 * dx), 384, col, col, col, col};
+    g32_call(c, IMG32(0x73945), 9, a);
+    c->r[2] = (uint32_t)((int32_t)c->r[2] + dx);
+    return G32_HOOK_CONTINUE;
+}
+static int hk_wm_icons(g32 *c, gaddr pc, void *u) {  /* 0xe678a: r4 = 640 - 44 n (strip x) */
+    (void)pc; (void)u;
+    int dx = ws_dx();
+    if (g_log) g32_log("enh: world map icon strip x %d dx %d\n", (int32_t)c->r[4], dx);
+    c->r[4] = (uint32_t)((int32_t)c->r[4] + dx);
+    return G32_HOOK_CONTINUE;
+}
+static int hk_wm_icontap(g32 *c, gaddr pc, void *u) {  /* 0xdc844: SetTouchRect, r1 = x (float bits) */
+    (void)pc; (void)u;
+    int dx = ws_dx();
+    if (g_log) g32_log("enh: world map icon tap x %g dx %d\n", bitsf(c->r[1]), dx);
+    if (dx) c->r[1] = fbits(bitsf(c->r[1]) + (float)dx);
+    return G32_HOOK_CONTINUE;
+}
+/* the seven touch reads (hook after the call; the vector2 is at sp + N, x first). u = N */
+static int hk_wm_touch(g32 *c, gaddr pc, void *u) {
+    if (!g_on) return G32_HOOK_CONTINUE;  /* the widescreen gate (ws_gate) for the one hook with its own user value */
+    int dx = ws_dx();
+    gaddr p = c->r[13] + (gaddr)(uintptr_t)u;
+    if (g_log) g32_log("enh: world map touch %#x x %g y %g dx %d\n", pc, bitsf(gld32(p)), bitsf(gld32(p + 4)), dx);
+    if (dx) gst32(p, fbits(bitsf(gld32(p)) + (float)dx));
+    return G32_HOOK_CONTINUE;
+}
+static int hk_wm_param(g32 *c, gaddr pc, void *u) {  /* MenuClass::SetWorldMapParam: the panel's two tab buttons */
+    static int in;
+    (void)pc; (void)u;
+    if (in) return G32_HOOK_CONTINUE;
+    g_grp_add++;
+    c->r[0] = call_body(c, IMG32(0xd43e1), 1, &in);
+    g_grp_add--;
+    return G32_HOOK_RETURN;
+}
+static int hk_wm_places(g32 *c, gaddr pc, void *u) {  /* MenuClass::CreateWorldMapPlaceList: place list + scrollbar + Back */
+    static int in;
+    (void)pc; (void)u;
+    if (in) return G32_HOOK_CONTINUE;
+    g_grp_add++;
+    c->r[0] = call_body(c, IMG32(0xe7cd9), 1, &in);
+    g_grp_add--;
+    return G32_HOOK_RETURN;
+}
+
+static int hk_testparty(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; if (c->r[0] < 2) c->r[0] = 2; return G32_HOOK_CONTINUE; } 
+/* test knob FFD113_TEST_SLIDE=1: the party-size check of SelectMember (0xdc292, r0 = count) reads 2, so MoveSlide runs with the 1-member test party */
+
+static float g_cfg_aspect;  /* settings.ini widescreen (settings113.c): 0 off, -1 fit, else a ratio; FFD113_WIDESCREEN overrides */
+
+static void install_menu_hooks(void) {  /* installed with widescreen off too: cmdlay serves the controller UI as well */
+    g32_hook_call(IMG32(0xe9439), hk_additem, NULL, "MenuWidget::AddItem(ws)");
+    g32_hook_call(IMG32(0xe1bcc), hk_dmm, NULL, "MenuClass::DrawMainMenu(ws)");
+    g32_hook_call(IMG32(0xd2a64), hk_imic, NULL, "MenuClass::InitMenuItemCtrl(ws)");
+    g32_hook_call(IMG32(0xcc554), hk_dmi, NULL, "GameClass::DrawMemberInfo(ws)");
+}
+
+void rewards113_install(void);  /* rewards113.c: battle reward rates, every setting */
+static int g_installed;  /* the widescreen hooks are in (enhance113_install) */
+
+static int ws_gate(g32 *c, gaddr pc, void *u) {  /* every widescreen hook: nothing while widescreen and pixel scaling are both off */
+    if (!g_on) return G32_HOOK_CONTINUE;
+    return ((g32_hook_call_fn)u)(c, pc, NULL);
+}
+static void ws_hook(gaddr addr, g32_hook_call_fn fn, const char *name) { g32_hook_call(addr, ws_gate, (void *)fn, name); }
+
+/* g_aspect / g_on from FFD113_WIDESCREEN (wins) or the settings (enhance113_set_aspect + the pixel scaling flag); live */
+static void ws_reconfigure(void) {
+    const char *s = getenv("FFD113_WIDESCREEN");
+    char cfg[32];
+    int was = g_on;
+    if (!s || !*s) {
+        if (g_cfg_aspect == 0 && !gl1_pixel_on() && gl1_field_zoom() <= 1.0f) s = "off";
+        else if (g_cfg_aspect == 0) snprintf(cfg, sizeof cfg, "pixel"), s = cfg;  /* pixel scaling or the field zoom with widescreen off: aspect 0 (k < 2 = no pixel canvas) */
+        else if (g_cfg_aspect < 0) s = "fit";
+        else snprintf(cfg, sizeof cfg, "%d:%d", (int)(g_cfg_aspect * 1000 + 0.5f), 1000), s = cfg;
+    }
+    if (!strcmp(s, "off")) g_on = 0;
+    else if (!strcmp(s, "fit")) g_aspect = -1, g_on = 1;
+    else if (!strcmp(s, "pixel")) g_aspect = 0, g_on = 1;
+    else {
+        int a = 0, b = 0;
+        if (sscanf(s, "%d:%d", &a, &b) != 2 || a <= 0 || b <= 0) { g32_log("FFD113_WIDESCREEN=%s: not off|fit|A:B, widescreen off\n", s); g_on = 0; }
+        else g_aspect = (float)a / (float)b, g_on = 1;
+    }
+    if (g_on != was || g_log) g32_log("widescreen: %s\n", s);
+}
+
+/* Fable 2.4 (a): the Widescreen setting keeps its boot value until a restart (F1 says so: SHF_WS_RESTART); a live change only half
+ * applied (the canvas at once, the battle scene not). Picture size still applies live (gl1_pixel_on, ws_reconfigure + the resync). */
+void enhance113_set_aspect(float a) {
+    static int set;  /* the first call = the boot settings (before or after install, by host) */
+    if (!set) g_cfg_aspect = a, set = 1;
+    else if (a != g_cfg_aspect) g32_log("widescreen: the change applies after a restart\n");
+    if (g_installed) ws_reconfigure();
+}  /* settings_apply_enhancements: after gl1_set_pixel */
+
+void enhance113_install(void) {
+    rewards113_install();
+    install_menu_hooks();
+    g_log = getenv("FFD113_ENH_LOG") != NULL;
+    /* owner 12-11 (ORCH): the hooks are always installed (g32 hooks cannot be added once the game runs), each behind ws_gate: off (no
+     * widescreen, no pixel scaling) they pass straight through, so a Scaling / Widescreen change in F1 applies live as in 1.2.0 */
+    g_installed = 1;
+    ws_reconfigure();
+    ws_hook(IMG32(0xa9ffd), hk_mapfield, "FieldClass::DrawMapField(ws)");
+    ws_hook(IMG32(0x76f25), hk_prim_init, "MtxPrimitive::Init(ws)");
+    ws_hook(IMG32(0x767a9), hk_objdraw, "MtxObjCtrl::Draw(field zoom)");
+    ws_hook(IMG32(0x6f20f), hk_efcdraw, "MtxEfcCtrl::Draw(field zoom)");
+    ws_hook(IMG32(0x7387d), hk_fill5, "MtxGraphics3D::FillRect5(ws)");
+    ws_hook(IMG32(0x73945), hk_fill8, "MtxGraphics3D::FillRect8(ws)");
+    ws_hook(IMG32(0xa08c5), hk_fieldinit, "FieldClass::FieldSceneInit(ws)");
+    ws_hook(IMG32(0xb2379), hk_money, "FieldClass::DrawMoneyWindow(ws)");
+    ws_hook(IMG32(0xb2422), hk_money_win, "DrawMoneyWindow+DrawWindow(ws)");
+    ws_hook(IMG32(0xb2456), hk_money_str, "DrawMoneyWindow+DrawString(ws)");
+    ws_hook(IMG32(0xb27ad), hk_minimap, "FieldClass::DrawMiniMap(ws)");
+    ws_hook(IMG32(0xb1661), hk_far, "FieldClass::DrawFar(ws)");
+    ws_hook(IMG32(0xba1d5), hk_script_button, "FieldClass::AddScriptButton(ws)");
+    ws_hook(IMG32(0xef635), hk_boxfset, "SpriteClass::BoxFSet(ws)");
+    ws_hook(IMG32(0xacf2e), hk_card_div, "SetTriggerKeyPush+fdiv(ws)");
+    ws_hook(IMG32(0xacf34), hk_card_mul, "SetTriggerKeyPush+fmul(ws)");
+    ws_hook(IMG32(0xacf88), hk_card_ydiv, "SetTriggerKeyPush+fdiv y(ws)");
+    if (g_log) {
+        ws_hook(IMG32(0xacf52), hk_card_cmp, "SetTriggerKeyPush+abs x(log)");
+        ws_hook(IMG32(0xacfb0), hk_card_cmp, "SetTriggerKeyPush+abs y(log)");
+    }
+    ws_hook(IMG32(0xedf36), hk_slidepad, "JobsMenuSlidePad::Update(ws)");
+    ws_hook(IMG32(0xb222c), hk_timer, "FieldClass::DrawTimer(ws)");
+    ws_hook(IMG32(0x80fcc), hk_btlbg, "DrawBtlBg+DrawImageEx(ws)");
+    ws_hook(IMG32(0x7f8e8), hk_btl_draw, "BattleClass::BattleSceneDraw(ws)");
+    ws_hook(IMG32(0x7de68), hk_btl_init, "BattleClass::BattleSceneInit(ws)");
+    ws_hook(IMG32(0x8bd48), hk_btl_cmd, "BattleClass::SetBtlPlayerCommand(ws)");
+    ws_hook(IMG32(0x8e6a4), hk_btl_target, "BattleClass::InitTargetCursor(ws)");
+    ws_hook(IMG32(0xc2c10), hk_drawwindow, "GameClass::DrawWindow(ws)");
+    ws_hook(IMG32(0x7f00e), hk_panel_r0, "BattleMain+586.0 a(ws)");
+    ws_hook(IMG32(0x7f09c), hk_panel_r3, "BattleMain+586.0 b(ws)");
+    ws_hook(IMG32(0x7efb8), hk_panel_r0, "BattleMain+480.0 a(ws)");
+    ws_hook(IMG32(0x7effa), hk_panel_r3, "BattleMain+480.0 b(ws)");
+    ws_hook(IMG32(0x7fcc4), hk_ui_push, "BattleDraw+BottomMsgDraw push(ws)");
+    ws_hook(IMG32(0x7fd28), hk_ui_push, "BattleDraw+windows push(ws)");
+    ws_hook(IMG32(0x7fcd0), hk_ui_pop, "BattleDraw+MenuWidget::Draw pop(ws)");
+    ws_hook(IMG32(0x7fcdc), hk_drawer_end, "BattleDraw: after the drawer draw, canvas clip back(ws)");
+    {
+        static const uint32_t call[6] = {0x8273c, 0x8e17c, 0x8e1d6, 0x8e246, 0x8e2ca, 0x8dfe2};
+        for (int i = 0; i < 6; i++) {
+            ws_hook(IMG32(call[i]), hk_ui_wsusp, "battle MenuWidget::Draw call: translate off(ws)");
+            ws_hook(IMG32(call[i] + 4), hk_ui_wres, "battle MenuWidget::Draw return: translate on(ws)");
+        }
+    }
+    ws_hook(IMG32(0x8a470), hk_ui_lists, "BattleClass::StartBattleMenuSkill(ws)");
+    ws_hook(IMG32(0x8afbc), hk_ui_lists, "BattleClass::StartBattleMenuEquipChange(ws)");
+    ws_hook(IMG32(0x7be7e), hk_touchrect, "MtxTouchPanel::SetTouchRect(ws)");
+    g_enh113_touchrect = 1;  /* cui_eng113.c: the controller UI case rides on this hook */
+    ws_hook(IMG32(0x917ac), hk_en_param, "SetBtlEnemyParam(ws)");
+    ws_hook(IMG32(0x7ecb6), hk_en_shift, "InitBtl+InitBtlStatus(ws)");
+    ws_hook(IMG32(0x87300), hk_en_script3, "BattleScriptExec mode 3(ws)");
+    ws_hook(IMG32(0x864d8), hk_en_script2, "BattleScriptExec mode 2(ws)");
+    ws_hook(IMG32(0x8eecc), hk_en_cursor, "DrawTargetCursor(ws)");
+    ws_hook(IMG32(0xdee70), hk_addwidget, "MenuClass::AddWidget(ws)");
+    if (test_getenv("FFD113_TEST_SLIDE")) ws_hook(IMG32(0xdc292), hk_testparty, "TESTSLIDE party>=2");
+    ws_hook(IMG32(0xdc5d8), hk_moveslide, "MenuClass::MoveSlide(ws)");
+    ws_hook(IMG32(0xc74c8), hk_laydraw, "GameClass::DrawLayoutData(ws)");
+    ws_hook(IMG32(0xe5f6e), hk_wm_scissor, "DrawWorldMap+SetScissor(ws)");
+    ws_hook(IMG32(0xe5f76), hk_wm_push, "DrawWorldMap+PushMatrix(ws)");
+    ws_hook(IMG32(0xe66a2), hk_wm_pop, "DrawWorldMap+ResetScissor(ws)");
+    ws_hook(IMG32(0xe66cc), hk_wm_panel, "DrawWorldMap+DrawWindow(ws)");
+    ws_hook(IMG32(0xe678a), hk_wm_icons, "DrawPlayerIconList(ws)");
+    ws_hook(IMG32(0xdc844), hk_wm_icontap, "CalcPlayerIconTapIndex+SetTouchRect(ws)");
+    {
+        static const struct { uint32_t a, n; } t[] = {{0xdb8b0, 0x88}, {0xdb8da, 0x80}, {0xdb982, 0x88}, {0xdbd14, 0x80}, {0xdbd2e, 0x78}, {0xdbd5c, 0x68}, {0xdbd72, 0x60}};
+        for (int i = 0; i < 7; i++) g32_hook_call(IMG32(t[i].a), hk_wm_touch, (void *)(uintptr_t)t[i].n, "ExecWorldMap touch(ws)");
+    }
+    ws_hook(IMG32(0xd43e0), hk_wm_param, "MenuClass::SetWorldMapParam(ws)");
+    ws_hook(IMG32(0xe7cd8), hk_wm_places, "MenuClass::CreateWorldMapPlaceList(ws)");
+}
+
+int rt_ws_capped(void) { return ws_full_dx() > ws_dx(); }
+int rt_ws_dx(void) { return ws_dx(); }  /* the controller-UI hooks (ctrlui_hooks.c cui_ws_dx) */
+int rt_ws_dy(void) { return ws_dy(); }  /* order B */

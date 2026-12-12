@@ -1,0 +1,161 @@
+/* 1.1.3 guest hooks, P1 (docs/V113-PROTO.md "Plan: hook port"): observe-only probes, off unless FFD113_HOOKS lists them.
+ *   FFD113_HOOKS=probe   log FieldClass::SetMapChange / SetMapChangeLoad / SetNextMode / LoadMap / BattleClass::InitAppearEnemy / LoadFormation (this - GameClass, args)
+ *                        and count GameClass::Rand calls (report at exit)
+ *   FFD113_HOOKS=decide  call hooks that always continue on Rand + GetStringWidth (decidehot: + DrawImageEx): step-once test and cost
+ *   FFD113_HOOKS=saveprobe  log loadSaveFile arguments
+ *   FFD113_HOOKS=hot     count calls of two per-draw functions (DrawImageEx, GetStringWidth): the cost of an observe hook
+ * Addresses: docs/decomp/v113-hookmap.tsv (1.1.3 vaddr, Thumb bit set). Nothing here changes guest state. */
+#include "g32.h"
+#include "../runtime/saves.h"
+#include "../runtime/fixedrand.h"
+
+#include <stdlib.h>
+#include <string.h>
+#include "testhooks.h"  /* test_getenv: compiled out of release builds (Fable 6.3) */
+
+static gaddr game_class(void) {  /* GameClass = *(*g_myApplet), g_myApplet at 1.1.3 vaddr 0x28c808 */
+    gaddr app = gld32(IMG32(0x28c808));
+    return app ? gld32(app) : 0;
+}
+
+static void log_this_args(g32 *c, gaddr pc, void *user) {
+    int nargs = (int)(intptr_t)user;
+    gaddr gc = game_class();
+    g32_log("[hook] %s frame %llu: this %#x (GameClass+%#x)", g32_hook_name(pc), (unsigned long long)g32_clock_frame, c->r[0],
+            gc ? c->r[0] - gc : 0);
+    for (int i = 1; i < nargs; i++) g32_log(" a%d %d", i, (int32_t)g32_arg(c, i));
+    extern uint64_t g32_rand_calls;
+    g32_log(" lrand48 %llu\n", (unsigned long long)g32_rand_calls);
+}
+
+static void count_only(g32 *c, gaddr pc, void *user) { (void)c; (void)pc; (void)user; }
+static int call_continue(g32 *c, gaddr pc, void *user) { (void)c; (void)pc; (void)user; return G32_HOOK_CONTINUE; }
+
+static const char *pstr(uint32_t a) {  /* a printable guest C string or "?" */
+    if (a < G_IMAGE_BASE || a >= 0xf0000000u) return "?";
+    const char *s = (const char *)G2H(a);
+    for (int i = 0; i < 64 && s[i]; i++) if (s[i] < 32 || s[i] > 126) return "?";
+    return s;
+}
+static int save_probe(g32 *c, gaddr pc, void *user) {
+    (void)pc; (void)user;
+    g32_log("[hook] loadSaveFile frame %llu: r0 %#x '%s' r1 %#x '%s' r2 %#x lr %#x\n", (unsigned long long)g32_clock_frame, c->r[0],
+            pstr(c->r[0]), c->r[1], pstr(c->r[1]), c->r[2], c->r[14]);
+    return G32_HOOK_CONTINUE;
+}
+
+/* Graphics B: FieldClass::LoadChipImage(int,int,int) 0xa81c8 (Thumb 0xa81c9) loads the two map tile sheets. The hook runs the body as a
+ * nested guest call with g_in_chip set; the glCompressedTexImage2D shim tags the upload (gl1_mark_next_upload_map). Thumb-1 code has
+ * no fp chain, so 1.2.0's frame walk (imports_gl.c in_load_chip_image) cannot be used. */
+int g_in_chip;
+static int hk_loadchip(g32 *c, gaddr pc, void *user) {
+    (void)user;
+    if (g_in_chip) return G32_HOOK_CONTINUE;  /* the game's own body, called below */
+    uint32_t a[4] = {c->r[0], c->r[1], c->r[2], c->r[3]};
+    g_in_chip = 1;
+    uint32_t r = (uint32_t)g32_call(c, pc | 1u, 4, a);
+    g_in_chip = 0;
+    c->r[0] = r;
+    return G32_HOOK_RETURN;
+}
+void chip113_install(void) {
+    if (test_getenv("FFD_NO_CHIPHOOK")) return;
+    g32_hook_call(IMG32(0xa81c9), hk_loadchip, NULL, "FieldClass::LoadChipImage");
+}
+
+/* FFD113_HOOKS=pos (TEST): log the controlled character's tile when it changes (FieldClass::MoveCharaControl(int*), r1 = chara, ints
+ * [3] x [4] y, as 1.2.0 hooks.c player_pos) and the first BattleMenuMain call of each battle (first command menu) with the clock frame */
+static void log_player(g32 *c, gaddr pc, void *user) {
+    (void)pc; (void)user;
+    static int lx = -1, ly = -1;
+    int x = (int)gld32(c->r[1] + 12), y = (int)gld32(c->r[1] + 16);
+    if (x != lx || y != ly) { g32_log("[pos] frame %llu player (%d, %d)\n", (unsigned long long)g32_clock_frame, x, y); lx = x; ly = y; }
+}
+static void log_menu(g32 *c, gaddr pc, void *user) {
+    (void)c; (void)pc; (void)user;
+    static uint64_t last = 0;
+    if (!last || g32_clock_frame > last + 120) g32_log("[pos] frame %llu BattleMenuMain\n", (unsigned long long)g32_clock_frame);
+    last = g32_clock_frame;
+}
+
+/* --force-back FRAME (test only, as 1.2.0 game.c force_rand): the two Rand(256) of the battle start roll return 255 = back attack. Call hook at
+ * GameClass::Rand entry (r1 = n); replaces the result (G32_HOOK_RETURN). Off unless the option is given. */
+extern int g_force_back_from;
+static int fb_done;
+static int force_back_hook(g32 *c, gaddr pc, void *user) {
+    (void)pc; (void)user;
+    if (g32_clock_frame < (uint64_t)g_force_back_from || fb_done >= 2 || c->r[1] != 256) return G32_HOOK_CONTINUE;
+    fb_done++;
+    c->r[0] = 255; c->r[1] = 0;
+    g32_log("force-back: Rand(256) -> 255 (%d of 2) at frame %llu\n", fb_done, (unsigned long long)g32_clock_frame);
+    return G32_HOOK_RETURN;
+}
+
+/* FFD113_RAND_FIXED=1 (test only, src/runtime/fixedrand.h): every GameClass::Rand(n) (r1 = n) returns the shared fixed sequence, as
+ * 1.2.0 FFD_RAND_FIXED. FFD_RAND_LOG=1 logs each call with its caller (lr). Off by default. */
+static uint32_t rf_state = 1, rf_calls;
+static int rand_fixed_hook(g32 *c, gaddr pc, void *user) {
+    (void)pc; (void)user;
+    uint32_t n = c->r[1], v = rt_rand_fixed_next(&rf_state, (int32_t)n);
+    if (getenv("FFD_RAND_LOG"))
+        g32_log("rand-fixed %u: Rand(%u) -> %u frame %llu lr %08x\n", ++rf_calls, n, v, (unsigned long long)g32_clock_frame, c->r[14]);
+    c->r[0] = v; c->r[1] = 0;
+    return G32_HOOK_RETURN;
+}
+
+void hooks113_install(void) {
+    if (rt_rand_fixed_on("FFD113_RAND_FIXED")) {
+        g32_hook_call(IMG32(0xca629), rand_fixed_hook, NULL, "GameClass::Rand(fixed)");
+        g32_log("rand-fixed: on (GameClass::Rand = fixed LCG)\n");
+    } else if (g_force_back_from >= 0) g32_hook_call(IMG32(0xca629), force_back_hook, NULL, "GameClass::Rand(force-back)");
+    const char *h = getenv("FFD113_HOOKS");
+    if (!h) return;
+    if (strstr(h, "probe")) {
+        g32_hook_observe(IMG32(0xa0cd1), log_this_args, (void *)(intptr_t)9, "FieldClass::SetMapChange");
+        g32_hook_observe(IMG32(0xa1e63), log_this_args, (void *)(intptr_t)6, "FieldClass::SetMapChangeLoad");
+        g32_hook_observe(IMG32(0x7de2d), log_this_args, (void *)(intptr_t)1, "BattleClass::InitAppearEnemy");
+        g32_hook_observe(IMG32(0xca629), count_only, NULL, "GameClass::Rand");
+        g32_hook_observe(IMG32(0xa1ee7), log_this_args, (void *)(intptr_t)2, "FieldClass::SetNextMode");
+        g32_hook_observe(IMG32(0xa1f65), log_this_args, (void *)(intptr_t)6, "FieldClass::LoadMap");
+        g32_hook_observe(IMG32(0x9d4e9), log_this_args, (void *)(intptr_t)2, "BattleClass::LoadFormation");
+    }
+    if (strstr(h, "pos")) {
+        g32_hook_observe(IMG32(0xa5ab9), log_player, NULL, "FieldClass::MoveCharaControl");
+        g32_hook_observe(IMG32(0x8bf91), log_menu, NULL, "BattleClass::BattleMenuMain");
+    }
+    if (strstr(h, "saveprobe")) g32_hook_call(IMG32(0x7cf4d), save_probe, NULL, "loadSaveFile(probe)");
+    if (strstr(h, "decide")) {  /* call hooks that always continue: the step-once path and its cost */
+        g32_hook_call(IMG32(0xca629), call_continue, NULL, "GameClass::Rand(decide)");
+        g32_hook_call(IMG32(0x750c9), call_continue, NULL, "MtxGraphics3D::GetStringWidth(decide)");
+        if (strstr(h, "decidehot")) g32_hook_call(IMG32(0x7451d), call_continue, NULL, "MtxGraphics3D::DrawImageEx(decide)");
+    }
+    if (strstr(h, "hot") && !strstr(h, "decidehot")) {
+        g32_hook_observe(IMG32(0x7451d), count_only, NULL, "MtxGraphics3D::DrawImageEx");
+        g32_hook_observe(IMG32(0x750c9), count_only, NULL, "MtxGraphics3D::GetStringWidth");
+    }
+}
+
+/* 1.1.3 entry point of the shared save rules (src/runtime/saves.c; was saves113.c). loadSaveFile(const char *name) (0x7cf4c, Thumb) returns a
+ * {buffer, size} struct through the hidden pointer in r0 (AAPCS: an 8-byte struct is returned in memory); r1 = name. A call hook that replaces
+ * the function: the shared read check, the game's own body, then the shared post-load rules on the game's buffer. */
+#define F_LOAD_SAVE_FILE 0x7cf4du
+static int load_save_file(g32 *c, gaddr pc, void *user) {
+    static int inside;
+    (void)user;
+    if (inside) return G32_HOOK_CONTINUE;  /* the game's own body, called below */
+    uint32_t ret = c->r[0], namep = c->r[1];
+    const char *name = gstr(namep);
+    char path[1300];
+    snprintf(path, sizeof path, "%s/%s", jni32_files_dir(), name);  /* the game's own path: data dir + "/" + name */
+    saves_load_check(path);
+    uint32_t a[2] = {ret, namep};
+    inside = 1;
+    g32_call(c, pc | 1u, 2, a);
+    inside = 0;
+    uint32_t buf = gld32(ret), size = gld32(ret + 4);
+    if (getenv("FFD113_SAVE_LOG")) g32_log("[save] loadSaveFile(%s): buffer %#x size %u\n", name, buf, size);
+    saves_after_load(name, path, buf ? (uint8_t *)G2H(buf) : NULL, size);
+    c->r[0] = ret;
+    return G32_HOOK_RETURN;
+}
+void saves113_install(void) { g32_hook_call(IMG32(F_LOAD_SAVE_FILE), load_save_file, NULL, "loadSaveFile"); }

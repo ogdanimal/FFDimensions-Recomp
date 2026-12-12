@@ -1,0 +1,29 @@
+// ffd.exe resources (configured by CMakeLists.txt from tools/win/ffd.rc.in; tools/win/build.sh makes ffd.ico and
+// version.txt). The icon is the placeholder from tools/mkicon.c (no game art).
+#include <winver.h>
+
+1 ICON "ffd.ico"
+
+1 VERSIONINFO
+FILEVERSION @FFD_VER_NUM@
+PRODUCTVERSION @FFD_VER_NUM@
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904b0"
+    BEGIN
+      VALUE "FileDescription", "Final Fantasy Dimensions (recomp)"
+      VALUE "ProductName", "FF Dimensions recomp"
+      VALUE "FileVersion", "@FFD_RELEASE_VERSION@"
+      VALUE "ProductVersion", "@FFD_RELEASE_VERSION@ (@FFD_VERSION@)"
+      VALUE "OriginalFilename", "ffd.exe"
+      VALUE "Comments", "Static recompilation of Final Fantasy Dimensions (Android 1.2.0). Contains no game files."
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

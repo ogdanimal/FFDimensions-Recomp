@@ -1,0 +1,7 @@
+# CI codegen only (Fable CI review C.4): the generator's two packages, wheels only, every file hash-pinned.
+#   pip install --require-hashes --only-binary :all: -r tools/ci/requirements-codegen.txt
+# Same versions as tools/recomp/requirements.txt (keep the two in step). Hashes from PyPI (x86_64 Linux wheel; pyelftools is pure Python).
+capstone==5.0.9 \
+    --hash=sha256:273fd8d747d2e35c88f91450be51a603ecfaafb00d96d9f315dcb8689c86193e
+pyelftools==0.33 \
+    --hash=sha256:f215ad5f47d3f1373a21496a6c9e0707c622840d0622f23ff7ce08678b020036

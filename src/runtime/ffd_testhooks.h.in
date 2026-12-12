@@ -1,0 +1,3 @@
+/* Written by CMake from src/runtime/ffd_testhooks.h.in (option FFD_TEST_HOOKS). Only the files that include testhooks.h depend on it,
+ * so switching the option rebuilds those, not the generated game code. */
+#define FFD_TEST_HOOKS @FFD_TEST_HOOKS_01@

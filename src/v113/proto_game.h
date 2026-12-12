@@ -1,0 +1,40 @@
+#pragma once
+#include "g32.h"
+
+int proto_boot(const char *lib, const char *obb, const char *raw, int w, int h);  /* load, init_array, sizeChange, init */
+void proto_size(int w, int h);
+void proto_render(void);
+void proto_frame_end(void);  /* after each render(): advance the clock; under the fixed clock the guest threads run here */
+void proto_touch(int action, float x, float y);  /* 0 down, 1 move, 2 up (surface pixels) */
+double proto_now_ms(void);
+uint32_t proto_call(gaddr fn, int n, const uint32_t *args);  /* a guest call on the render thread (between frames) */
+int script113_option(const char *opt, const char *val);    /* script113.c: --map / --battle / --flag / --var / --mode (TEST) */
+void script113_frame(int f);                               /* run the script events of frame f (before its render) */
+void proto_suspend(void);                                  /* SoundCtrlClass::Suspend / Resume (window focus) */
+void proto_resume(void);
+void audio32_mix(int16_t *out, int frames);       /* shims_sl.c */
+void interp113_install(void);      /* interp113.c: motion smoothing hooks (src/runtime/interp_core.c) */
+void enhance113_install(void);      /* enhance113.c: FFD113_WIDESCREEN hooks (none when off) */
+void enhance113_frame_begin(void);  /* before each render() */
+void enhance113_set_aspect(float a);  /* settings.ini widescreen (0 off, -1 fit, else ratio); before enhance113_install */
+void jni32_set_language(int lang);    /* jni32.c: getLanguage value (0 ja, 1 en, 2 fr, 6 zh-Hans, 7 zh-Hant, 8 ko), before proto_boot */
+void cui113_install(void);            /* cui_eng113.c: padui observe hook (only with controller_ui != off) */
+void cui113_tick(void);               /* getKeyEvent stub: padui_tick */
+void cui113_frame(void);              /* main_win.c, before proto_render: padui_frame */
+int cui113_on(void);
+void cui113_surface(int w, int h);    /* padui_surface when controller_ui is on */
+void pad113_install(void);            /* pad113.c: CalcDir / CalcSubDir walking hooks */
+void pad113_button(int src, int pb, int down);  /* KEYS_KEYBOARD / KEYS_GAMEPAD / KEYS_SCRIPT, PB_* */
+void pad113_stick(float x, float y);  /* left stick, -1..1, y down */
+void pad113_release_all(void);        /* focus lost, pad removed */
+void settings113_init(void);          /* settings113.c: load settings.ini (FFD_SETTINGS, else $FFD113_DATA/settings.ini) and apply it */
+/* src/runtime/ff.c: fast-forward (shared with 1.2.0, engine side in settings113.c) */
+void rt_ff_set_speed(int k);        /* 2..4 (settings.c) */
+void rt_ff_hold(int on);            /* the fast-forward key is held / released */
+int rt_ff_factor(void);
+int64_t rt_ff_offset_ns(void);      /* added to every clock the game reads */
+void rt_ff_render_begin(void);      /* around each render(): play time stays real time */
+void rt_ff_render_end(void);
+void audio_duck(int on);            /* shims_sl.c: fade the mixed output out (on) / back in */
+void rt_log(const char *fmt, ...);
+g32 *proto_ctx(void);  /* the render-thread guest context (cmdlay: label measuring between frames) */

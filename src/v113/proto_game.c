@@ -1,0 +1,162 @@
+/* The Java start-up sequence and per-frame calls for the 1.1.3 prototype hosts (main_proto.c headless, main_win.c window). */
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
+#include "../runtime/battle_speed.h"
+#include "proto_game.h"
+#include "../gfx/gl1.h"
+#include "../runtime/wsaxis.h"
+#include "../runtime/interp_core.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <time.h>
+
+int g_fixed_clock;  /* gl1.cpp reads it (deterministic runs of the 1.2.0 host); set from g32_fixed in proto_boot */
+
+/* font.c logs through rt_log (src/runtime) */
+void rt_log(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+#ifdef __ANDROID__
+    va_list ap2;  /* inside the app stderr goes nowhere: logcat too, tag ffd113 */
+    va_copy(ap2, ap);
+    __android_log_vprint(ANDROID_LOG_INFO, "ffd113", fmt, ap2);
+    va_end(ap2);
+#endif
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+}
+
+#define JAVA(n) "Java_com_square_1enix_android_1googleplay_ffl_1gp_MainActivity_" n
+static g32 *g_c;
+g32 *proto_ctx(void) { return g_c; }
+uint32_t proto_call(gaddr fn, int n, const uint32_t *args) { return (uint32_t)g32_call(g_c, fn, n, args); }
+static gaddr g_env, g_act, s_size, s_init, s_render, s_touch, s_pause, s_resume;
+
+static gaddr sym(const char *n) {
+    gaddr a = g32_image_symbol(n);
+    if (!a) g32_fatal("symbol %s not found", n);
+    return a;
+}
+double proto_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
+}
+static uint32_t fbits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+
+int proto_boot(const char *lib, const char *obb, const char *raw, int w, int h) {
+    g32_trace = getenv("FFD113_TRACE") != NULL;
+    g32_fixed = getenv("FFD113_FIXED_CLOCK") != NULL;
+    g_fixed_clock = g32_fixed;  /* gl1: the upscaler's worker results are collected deterministically */
+    if (g_mem_init() != 0) return 1;
+    /* the OBB path splits into the storage dir (getStoragePath) and the pack name (getPackFileName) */
+    char obb_dir[1024], files[1100];
+    snprintf(obb_dir, sizeof obb_dir, "%s", obb);
+    char *slash = strrchr(obb_dir, '/');
+#ifdef _WIN32
+    char *bs = strrchr(obb_dir, '\\');  /* Windows paths: D:\dir\main.113...obb */
+    if (bs && (!slash || bs > slash)) slash = bs;
+#endif
+    const char *obb_name = slash ? obb + (slash - obb_dir) + 1 : obb;
+    if (slash) slash[1] = 0; else snprintf(obb_dir, sizeof obb_dir, "./");
+    const char *data = getenv("FFD113_DATA") ? getenv("FFD113_DATA") : "build/v113-data";
+    mkdir(data, 0755);
+    settings113_init();
+    snprintf(files, sizeof files, "%s/files", data);
+    mkdir(files, 0755);
+    { char err[1400]; if (saves_check_dir(files, err, sizeof err) != 0)  /* the shared rule (saves.c); same wording as 1.2.0 game.c */
+          rt_error_exit("Final Fantasy Dimensions", "%s\n\nThe game keeps its saves there. Check that the folder exists and that you "
+                        "can write to it, then start the game again.", err); }
+    g_c = g32_thread_new(8u << 20);
+    jni32_init(files, obb_dir, obb_name, raw);
+    double t0 = proto_now_ms();
+    if (g32_image_load(lib) != 0) return 1;
+    hooks113_install();
+    chip113_install();
+    enhance113_install();
+    interp113_install();
+    saves113_install();
+    pad113_install();
+    cui113_install();  /* controller UI hooks, only with controller_ui != off */
+    g32_image_run_init(g_c);
+    g32_log("load + init_array: %.1f ms\n", proto_now_ms() - t0);
+    g_env = jni32_env();
+    g_act = jni32_activity();
+    s_size = sym(JAVA("sizeChange"));
+    s_init = sym(JAVA("init"));
+    s_render = sym(JAVA("render"));
+    s_touch = sym(JAVA("touch"));
+    s_pause = sym(JAVA("pause"));
+    s_resume = sym(JAVA("resume"));
+    proto_size(w, h);
+    t0 = proto_now_ms();
+    uint32_t a[2] = {g_env, g_act};
+    uint64_t r = g32_call(g_c, s_init, 2, a);
+    g32_log("init() = %llu (%.1f ms)\n", (unsigned long long)r, proto_now_ms() - t0);
+    return 0;
+}
+
+/* the app's own pause / resume (MainActivity.pause / resume: GameClass virtual Pause -> SoundCtrlClass::Suspend, sound paused); the window host
+ * calls them while the game is not rendered (focus lost, F1 menu). SoundCtrlClass::Suspend itself is a member: it cannot be called bare. */
+void proto_suspend(void) {
+    if (g32_fixed) { g32_log("suspend skipped (fixed clock: the sound thread only runs at frame sync)\n"); return; }
+    uint32_t a[2] = {g_env, g_act};
+    g32_call(g_c, s_pause, 2, a);
+    g32_log("suspend (sound paused)\n");
+}
+void proto_resume(void) {
+    if (g32_fixed) return;
+    uint32_t a[2] = {g_env, g_act};
+    g32_call(g_c, s_resume, 2, a);
+    g32_log("resume (sound resumed)\n");
+}
+
+void proto_size(int w, int h) {
+    cui113_surface(w, h);  /* padui's canvas size for its touch conversion */
+    uint32_t a[4] = {g_env, g_act, (uint32_t)w, (uint32_t)h};
+    g32_call(g_c, s_size, 4, a);
+}
+
+void proto_render(void) {
+    uint32_t a[2] = {g_env, g_act};
+    static int stats = -1, nrender;
+    if (stats < 0) stats = getenv("FFD_JNI_STATS") && *getenv("FFD_JNI_STATS") == '1';
+    void jni32_frame(void), jni32_stats_log(int frame);
+    jni32_frame();  /* JNI local references older than a second are freed (review 3.1) */
+    if (stats && ++nrender % 3600 == 0) jni32_stats_log(nrender);
+    /* fast-forward past 2x: the game runs at most one logic step per render(), so call it more often and show only the last picture.
+     * Battle speed first: it sets the clock rate (and so rt_ff_factor) for this frame */
+    rt_battle_speed_frame();
+    for (int extra = (rt_ff_factor() + 1) / 2 - 1; extra > 0; extra--) {
+        enhance113_frame_begin();
+        rt_ff_render_begin();
+        interp_core_render_begin();
+        g32_call(g_c, s_render, 2, a);
+        interp_core_render_end();
+        rt_ff_render_end();
+        gl1_discard_frame();
+    }
+    enhance113_frame_begin();
+    rt_ff_render_begin();
+    interp_core_render_begin();  /* motion smoothing (interp113.c): a new render() */
+    g32_call(g_c, s_render, 2, a);
+    interp_core_render_end();  /* the real positions back before anything else reads them */
+    rt_ff_render_end();
+}
+
+/* after the frame: the fixed clock's next frame (lockstep guest threads run here) */
+void proto_frame_end(void) {
+    if (g32_fixed) g32_frame_sync();
+    else g32_clock_frame++;
+}
+
+/* touch(env, act, int action, int id, float x, float y): soft-float, x and y on the stack. action 0 down, 1 move, 2 up */
+void proto_touch(int action, float x, float y) {
+    { int dw, dh; gl1_window_size(&dw, &dh); ws_touch_to_fit(dw, dh, &x, &y); }  /* scaling=pixel: the pixel box -> the game's fit box (1.2.0 game.c) */
+    uint32_t a[6] = {g_env, g_act, (uint32_t)action, 0, fbits(x), fbits(y)};
+    g32_call(g_c, s_touch, 6, a);
+}

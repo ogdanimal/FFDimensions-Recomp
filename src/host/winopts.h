@@ -1,0 +1,20 @@
+/* Window options shared by the window hosts (1.2.0 main_sdl.c, 1.1.3 src/v113/main_win.c): window mode / size / vsync / the
+ * settings menu's size list, F11 fullscreen toggle, keyboard -> menu buttons. SDL only; engine-free. */
+#pragma once
+#include <SDL3/SDL.h>
+
+void winopts_init(SDL_Window *win);        /* after settings_load: remembers the window and the last fullscreen mode */
+void winopts_apply_window(void);           /* g_settings.window_mode / width / height changed */
+void winopts_apply_vsync(void);            /* FFD_NO_VSYNC=1 wins */
+int winopts_sizes(int out[][2], int max);  /* settings_host_t.sizes */
+void winopts_note_size(void);              /* remember a size the user dragged the window to (windowed, not maximised) */
+void winopts_toggle_fullscreen(void);      /* F11 / Alt+Enter: window <-> last fullscreen mode, saved */
+int winopts_button_of_scancode(SDL_Scancode sc);  /* PB_* of a keyboard key (arrows / WASD, Enter / Z = A, Esc / X = B, ...), -1 none */
+void winopts_system_fullscreen(int entered);  /* macOS SDL_EVENT_WINDOW_ENTER / LEAVE_FULLSCREEN: follow a change made by the system */
+int winopts_button_of_name(const char *name);  /* PB_* of a script key name, -1 none */
+int winopts_stick2_of_scancode(int sdl_scancode);  /* I J K L = right stick up / left / down / right as PB_UP..PB_RIGHT (world-map viewer pan), -1 none */
+void winopts_pad_stick(unsigned which, int axis_y, float v, float *x, float *y);  /* per-pad left stick; *x, *y = the one pushed furthest */
+int winopts_quit_chord(uint64_t ms, int repeat);  /* Shift+Esc: 1 = the second press within 2 s (quit) */
+int winopts_button_of_pad(int sdl_gamepad_button);  /* PB_* of an SDL_GAMEPAD_BUTTON_*, -1 none (d-pad, A/B/X/Y, shoulders, Start) */
+/* a stick as four d-pad buttons with hysteresis (0.6 on / 0.35 off); on[4] = the caller's held state (up down left right) */
+void winopts_stick_as_dpad(float x, float y, int on[4], void (*button)(int pb, int down, void *user), void *user);

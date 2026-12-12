@@ -1,0 +1,58 @@
+/* Battle reward rates (owner 12-11, RC3): EXP / Gil / JP x0.5..x4. Both engines scale the game's OWN reward percentages
+ * (GameClass+0x169d4 / d8 / dc in 1.2.0, +0x15d8c / 90 / 94 in 1.1.3; normally 100) around BattleClass::AddEnemyDropData (once per
+ * defeated enemy) and the AddDropExp / Gil / AP helpers, then put them back. The game's own math and caps apply unchanged:
+ * per enemy reward * pct / 100 (floor); below 1x the game adds the full reward and the battle total's increase is scaled instead
+ * (floor, but >= 1 when it was > 0); battle totals capped at 9,999,999 (EXP, Gil), 999 per enemy for AP; the results screen
+ * shows the scaled numbers. At 100 / 100 / 100 the hooks return at once (the original, byte-identical). */
+#pragma once
+
+void rewards_set(int exp_pct, int gil_pct, int jp_pct);  /* settings_apply_enhancements; 50..400 */
+extern int g_reward_pct[3];  /* exp, gil, jp in percent */
+int rewards_active(void);    /* any rate != 100 */
+/* the game's percentage p scaled by our rate q (percent): p * q / 100, at least 1 when p > 0 */
+int rewards_scale_pct(int p, int q);
+int rewards_below_increase(int d, int q);  /* rates < 100: the total's increase d scaled, >= 1 when d > 0 */
+
+/* Encounter rate (owner 12-11): 100 (default, the original), 50, 25, 0 = no random battles. The map's encounter ratio
+ * (FieldClass+0xad0 in 1.2.0: set from the map info on LoadMap or by script op 0x3a) is what the field's event script reads with
+ * map(.., 0, 0) through FieldClass::GetReferenceMap; that read returns ratio * pct / 100. Scripted battles (op 0x50 with a fixed
+ * formation) do not read it. */
+extern int g_encounter_pct;
+void encounter_set(int pct);
+int encounter_scale(int ratio);
+
+/* Invincible (owner 12-11): party members take no HP damage. The pending HP change (1.2.0 BTLACT+0xc8 + +0xcc, 1.1.3 +0xc4 + +0xc8)
+ * is cleared before BattleClass::ReflectionDamageOne applies it, when it is negative and the target is a party member. Exempt: battles
+ * whose "losing continues the story" bit is set (1.2.0 BattleClass+0x7dd4 bit 1, 1.1.3 +0x737c bit 1, read by BattleScaduleLose: no
+ * game over), so a battle meant to be lost still ends. Owner 12-11: KO, Petrify, Slow Petrify and Doom (status bits 7, 6, 8, 15 of the
+ * status word, 1.2.0 BTLACT+0xb4 / 1.1.3 +0xb0) are stripped from the pending ADD word (1.2.0 +0xe0 | +0xe4, 1.1.3 +0xdc | +0xe0; AddStatus),
+ * the instant-death flag (bit 16 of 1.2.0 +0xbc / 1.1.3 +0xb8) is cleared, and BattleClass::DeadBtlCharacter does nothing for a party
+ * member (HP kept >= 1, KO bit cleared). Other statuses (poison, sleep, blind, ...) are unchanged. */
+#define INVINCIBLE_STATUS_MASK 0x81c0u  /* Doom 0x8000 | Slow Petrify 0x100 | KO 0x80 | Petrify 0x40 */
+extern int g_invincible;
+void invincible_set(int on);
+
+/* Difficulty (owner 12-12, docs/FEATURES-0.1-M.md 4): 0 Easy, 1 Normal (default: the original, every hook returns at once), 2 Hard.
+ * Enemy max / current HP x0.75 / x1.5, scaled once per battle before its first hit (the hit hooks below; InitBtlStatus resets).
+ * Damage an enemy deals to a party member x0.5 / x1.5: the change one hit makes to the target's display/pending HP field (1.2.0 BTLACT+0xc8,
+ * 1.1.3 +0xc4) right after BattleClass::SetNormalPhysicAttack / SetNormalMagicAttack / SetMagicDamage (the outermost one), so the damage
+ * number shown and the HP change agree (the popup reads that field, PlayDamageEfc). A hit stays >= 1, the game's -9999 clamp is kept.
+ * Battles where losing continues the story (the lose bit, as Invincible) are left alone on every setting. */
+extern int g_difficulty;
+void difficulty_set(int d);
+int difficulty_hp_pct(void);              /* 75 / 100 / 150 */
+int difficulty_scale_hp(int hp);          /* >= 1 when hp > 0 */
+int difficulty_scale_hit(int d);          /* d < 0 = damage: scaled, at least -1, at most -9999 */
+
+/* owner 12-12 cheats for the F1 rows (settings_host_t.game_helper, HELPER_* of settings_ui.h): 1 done, 0 not now (only on the field with no event,
+ * menu or battle running), -1 failed. 1.2.0: rewards.c; 1.1.3: rewards113_helper (src/v113/rewards113.c). */
+int rewards_helper(int kind);
+
+/* Hold to run (owner 12-12, docs/FEATURES-0.1-M.md 3): while run is held (left trigger / Shift / script key "run") or "Always run" is on,
+ * the player's walk takes half the frames per tile: FieldClass::CalcCharaAnimeSpeed (the step's frame count) is halved while
+ * FieldClass::MoveCharaControl (the player's own control; skipped under the event field lock) runs. Scripted moves are untouched. */
+enum { RUN_KEY = 1, RUN_TRIGGER = 2, RUN_SCRIPT = 4 };
+void run_hold(int src, int on);
+void run_always_set(int on);
+int run_active(void);
+int run_scale_frames(int frames);  /* halved (odd counts alternate down / up), at least 1 */

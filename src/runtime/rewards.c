@@ -1,0 +1,293 @@
+/* Battle reward rates, the 1.2.0 engine side (rewards.h). Generator HOST_REPLACE entries (tools/recomp/ffdrecomp.py):
+ *   0x39c4f8 BattleClass::AddEnemyDropData(BTLACT&)  per defeated enemy: EXP, Gil, AP (= JP) and the drop roll
+ *   0x39c950 AddDropExp(int), 0x39c9ac AddDropGil(int), 0x39ca08 AddDropAP(int)  (no direct callers found; covered anyway)
+ * Each reads GameClass+0x169d4 / d8 / dc (a percentage, 100 in play) as total += n * pct / 100 (floor), capped. We set those three to
+ * pct * rate / 100 for the one call and restore them, so nothing is scaled twice and the item drop roll is untouched. */
+#include "runtime.h"
+#include "rewards.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+static uint64_t rd64(uint64_t a) { uint64_t v; memcpy(&v, (void *)(uintptr_t)a, 8); return v; }
+static int32_t rd32(uint64_t a) { int32_t v; memcpy(&v, (void *)(uintptr_t)a, 4); return v; }
+static void wr32(uint64_t a, int32_t v) { memcpy((void *)(uintptr_t)a, &v, 4); }
+
+#define RATE_OFF 0x169d4u
+
+static uint64_t game_class(void) {
+    uint64_t app = rd64(IMG(0x465268));  /* g_myApplet */
+    return app ? rd64(app) : 0;
+}
+
+int rewards_is_hook(uint64_t off) { return off == 0x399ac8 || off == 0x39f1fc || off == 0x39fd44 || off == 0x3a1314 || off == 0x3b780c || off == 0x3ba3f0 || off == 0x3bb03c || off == 0x3d292c || off == 0x389d34 || off == 0x38a760 || off == 0x3a2904 || off == 0x3cf588 || off == 0x39c4f8 || off == 0x39c950 || off == 0x39c9ac || off == 0x39ca08; }
+
+static int encounter_hook(ctx_t *c) {  /* FieldClass::GetReferenceMap(field, kind, a, b): (a, b) = (0, 0) reads the encounter ratio +0xad0 */
+    static int inside, tlog = -1;
+    if (tlog < 0) { const char *e = getenv("FFD_ENCOUNTER_LOG"); tlog = e && *e == '1'; }
+    if (inside || c->x[2] != 0 || c->x[3] != 0 || (g_encounter_pct == 100 && !tlog)) return 0;
+    inside = 1;
+    uint64_t lr = c->x[30];
+    call_indirect(c, IMG(0x3cf588));
+    c->x[30] = lr;
+    inside = 0;
+    int r = (int)c->x[0], v = encounter_scale(r);
+    if (tlog) rt_log("encounter: ratio %d -> %d (rate %d%%)\n", r, v, g_encounter_pct);
+    c->x[0] = (uint64_t)(uint32_t)v;
+    return 1;
+}
+
+static int damage_hook(ctx_t *c) {  /* BattleClass::ReflectionDamageOne(battle, BTLACT&): HP += pending (+0xc8 + +0xcc) (rewards.h, Invincible) */
+    static int tlog = -1, told;
+    if (tlog < 0) { const char *e = getenv("FFD_DAMAGE_LOG"); tlog = e && *e == '1'; }
+    if (!g_invincible && !tlog) return 0;
+    uint64_t b = c->x[0], t = c->x[1];
+    int pend = rd32(t + 0xc8) + rd32(t + 0xcc), lose_ok = (rd32(b + 0x7dd4) & 2) != 0;
+    int party = t - b >= 0x1a8 && t - b < 0x2ae8;  /* party BTLACTs +0x1a8 + i * 0x840 (5 slots); enemies from +0x2ae8 */
+    if (tlog && pend) rt_log("damage: target +%#llx %s pending %d hp %d/%d lose-continues %d\n", (unsigned long long)(t - b), party ? "party" : "enemy",
+                             pend, rd32(t + 0x30), rd32(t + 0x2c), lose_ok);
+    if (g_invincible && party) {
+        if (lose_ok) {
+            if (!told && (pend < 0 || (rd32(t + 0xe4) | rd32(t + 0xe0)) & INVINCIBLE_STATUS_MASK)) { rt_log("invincible: off in this battle (losing continues the story)\n"); told = 1; }
+            return 0;
+        }
+        if (pend < 0) { wr32(t + 0xc8, 0); wr32(t + 0xcc, 0); }
+        uint32_t add = (uint32_t)rd32(t + 0xe0) | (uint32_t)rd32(t + 0xe4);
+        if (tlog && (add & INVINCIBLE_STATUS_MASK || rd32(t + 0xbc) & 0x10000))
+            rt_log("invincible: blocked status %#x / instant death %d on +%#llx\n", add & INVINCIBLE_STATUS_MASK, (rd32(t + 0xbc) >> 16) & 1, (unsigned long long)(t - b));
+        wr32(t + 0xe0, (int32_t)((uint32_t)rd32(t + 0xe0) & ~INVINCIBLE_STATUS_MASK));
+        wr32(t + 0xe4, (int32_t)((uint32_t)rd32(t + 0xe4) & ~INVINCIBLE_STATUS_MASK));
+        wr32(t + 0xbc, (int32_t)((uint32_t)rd32(t + 0xbc) & ~0x10000u));  /* the instant-death flag (ReflectionDamageOne -> DeadBtlCharacter) */
+    }
+    return 0;  /* the game's body applies what is left */
+}
+
+static int dead_hook(ctx_t *c) {  /* BattleClass::DeadBtlCharacter(battle, BTLACT&, bool): any KO path (HP 0, instant death, stone, doom) */
+    uint64_t b = c->x[0], t = c->x[1];
+    if (!g_invincible || t - b < 0x1a8 || t - b >= 0x2ae8 || (rd32(b + 0x7dd4) & 2)) return 0;
+    rt_log("invincible: KO of party +%#llx blocked\n", (unsigned long long)(t - b));
+    if (rd32(t + 0x30) < 1) wr32(t + 0x30, 1);
+    wr32(t + 0xb4, (int32_t)((uint32_t)rd32(t + 0xb4) & ~INVINCIBLE_STATUS_MASK));
+    return 1;  /* the body is skipped */
+}
+
+/* BattleClass::AddSlowlyStone(battle, BTLACT&, int add) -> int (1 = stoned). M 12-11 (Fable 2.2 tail): for a party member (BTLACT+0x14 != 1) the
+ * stone step at counter +0x1f8 >= 20 ORs Petrify 0x40 into +0xb4 itself: neither DeadBtlCharacter nor ReflectionDamageOne sees it. Invincible
+ * blocks Slow Petrify like the other INVINCIBLE_STATUS_MASK statuses: the status and its counter are cleared and the body skipped (returns 0). */
+static int slow_hook(ctx_t *c) {
+    uint64_t b = c->x[0], t = c->x[1];
+    if (!g_invincible || t - b < 0x1a8 || t - b >= 0x2ae8 || (rd32(b + 0x7dd4) & 2)) return 0;
+    if (rd32(t + 0xb4) & 0x100) rt_log("invincible: slow petrify of party +%#llx removed\n", (unsigned long long)(t - b));
+    wr32(t + 0xb4, (int32_t)((uint32_t)rd32(t + 0xb4) & ~0x100u));
+    wr32(t + 0x1f8, 0);
+    c->x[0] = 0;
+    return 1;
+}
+
+/* ---- difficulty (rewards.h, owner 12-12). Hooks (generator HOST_REPLACE): InitBtlStatus 0x399ac8 (a new battle),
+ * SetNormalPhysicAttack 0x39f1fc (Attack and the dances that use it; the game's own wake is in it), SetNormalMagicAttack 0x39fd44 and
+ * SetMagicDamage 0x3a1314 (abilities, magic, items). Each returns at once (the game's body runs) on Normal. */
+#define BT_PARTY0 0x1a8u
+#define BT_STRIDE 0x840u
+#define BT_SLOTS 13
+static int g_diff_done, g_hit_depth;
+static int lose_bit(uint64_t b) { return (rd32(b + 0x7dd4) & 2) != 0; }
+static void diff_battle_start(uint64_t b) {  /* once per battle, before its first hit: enemy max / current HP */
+    if (g_diff_done || g_difficulty == 1) return;
+    g_diff_done = 1;
+    if (lose_bit(b)) { rt_log("difficulty: not in this battle (losing continues the story)\n"); return; }
+    int n = 0;
+    for (int i = 0; i < BT_SLOTS; i++) {
+        uint64_t e = b + BT_PARTY0 + (uint64_t)i * BT_STRIDE;
+        if (rd32(e + 0x14) != 1 || rd32(e + 0x2c) <= 0) continue;  /* enemies only, with HP */
+        wr32(e + 0x2c, difficulty_scale_hp(rd32(e + 0x2c)));
+        wr32(e + 0x30, difficulty_scale_hp(rd32(e + 0x30)));
+        n++;
+    }
+    rt_log("difficulty: %s, %d enemies' HP x%d%%\n", g_difficulty ? "hard" : "easy", n, difficulty_hp_pct());
+}
+static int hit_hook(ctx_t *c, uint64_t off) {
+    static int tlog = -1;
+    if (tlog < 0) { const char *e = getenv("FFD_DIFF_LOG"); tlog = e && *e == '1'; }
+    if (off == 0x399ac8) { g_diff_done = 0; return 0; }  /* InitBtlStatus: a new battle; the body runs */
+    if (g_difficulty == 1 || g_hit_depth) return 0;  /* off, or nested in an outer hit (that one measures) */
+    uint64_t b = c->x[0], a = c->x[1], t = c->x[2];
+    diff_battle_start(b);
+    int t0 = rd32(t + 0xc8), a0 = rd32(a + 0xc8);
+    g_hit_depth = 1;
+    uint64_t lr = c->x[30];
+    call_indirect(c, IMG(off));  /* the game's own body */
+    c->x[30] = lr;
+    g_hit_depth = 0;
+    if (!lose_bit(b)) {
+        uint64_t who[2] = {t, a}, oth[2] = {a, t};
+        int before[2] = {t0, a0};
+        for (int k = 0; k < (a == t ? 1 : 2); k++) {  /* the target, or the attacker when the hit was turned back on it */
+            int d = rd32(who[k] + 0xc8) - before[k];
+            if (d >= 0 || rd32(who[k] + 0x14) != 0 || rd32(oth[k] + 0x14) != 1) continue;  /* enemy -> party damage only */
+            int v = before[k] + difficulty_scale_hit(d);
+            wr32(who[k] + 0xc8, v < -9999 ? -9999 : v);
+            if (tlog) rt_log("difficulty: hit on +%#llx %d -> %d\n", (unsigned long long)(who[k] - b), d, difficulty_scale_hit(d));
+        }
+    }
+    return 1;
+}
+
+/* ---- hold to run (rewards.h): MoveCharaControl 0x3b780c marks the player's own walk; CalcCharaAnimeSpeed 0x3ba3f0 (the frames of one tile
+ * step, read by SetCharaAction into the chara's +0x68) is halved inside it while run is held. */
+static int g_in_ctrl, g_in_speed;  /* call_indirect of a replaced function re-enters this hook: the flags let the body run */
+static int run_hook(ctx_t *c, uint64_t off) {
+    static int tlog = -1;
+    if (tlog < 0) { const char *e = getenv("FFD_RUN_LOG"); tlog = e && *e == '1'; }
+    if (off == 0x3b780c) {
+        if (!run_active() || g_in_ctrl) return 0;
+        uint64_t lr = c->x[30];
+        g_in_ctrl = 1;
+        call_indirect(c, IMG(off));
+        g_in_ctrl = 0;
+        c->x[30] = lr;
+        return 1;
+    }
+    if (!g_in_ctrl || g_in_speed) return 0;  /* CalcCharaAnimeSpeed outside the player's control: the body runs */
+    int idx = (int)c->x[1];
+    uint64_t lr = c->x[30];
+    g_in_speed = 1;
+    call_indirect(c, IMG(off));
+    g_in_speed = 0;
+    c->x[30] = lr;
+    int f = (int)c->x[0], walk = 0;
+    uint64_t gc = game_class(), tab = gc ? rd64(gc + 0x44c90) : 0;  /* the field table: +0x11e = the normal walk's frames */
+    if (tab) walk = *(uint8_t *)(uintptr_t)(tab + 0x11e);
+    int v = f >= walk ? run_scale_frames(f) : f;  /* faster than a walk (a ride set by the script's CHARA_SPEED): unchanged */
+    if (tlog) rt_log("run: speed %d frames %d -> %d (walk %d)\n", idx, f, v, walk);
+    c->x[0] = (uint64_t)(uint32_t)v;
+    return 1;
+}
+
+/* ---- crash guards (owner 12-12, always on; the original crashes in these cases too, docs/COVERAGE.md round 3 map tour). Each only acts where the
+ * game would read through a NULL pointer, so normal play is byte-identical; a one-time log line says when one fires.
+ * 1) FieldClass::LoadMapInfo 0x3bb03c: a layer record (FieldClass+0xdc40, 0x28 bytes, count +0xdc38) that flags an array (tiles +0 / +0x10,
+ *    sub +1 / +0x18, attributes +2 / +0x20) the loader did not allocate (it allocates only for a present layer, byte +0) has that flag cleared
+ *    once after the load, so every reader takes the game's own "no data" branch (scenario 4 map 2: layer 1 not present but attributes
+ *    flagged -> GetLayerOfPosition and DrawMapField read NULL + 0x400).
+ * 2) FieldClass::MoveScript 0x3d292c: op 0x20 CHARA_POSITION or 0x5A EVENT_ANIME_CHANGE whose event id has no character (GetCharaOfEventID NULL,
+ *    then a read of +0x10): the op is skipped, as the game itself does for op 0x1F (scenario 6 map 625: op 0x20 for id 6 on a map with events
+ *    0-3). 0x5A's sub-op 3 second lookup is checked too. */
+static uint64_t chara_of_event(uint64_t fc, int id) {  /* FieldClass::GetCharaOfEventID: 64 records of 200 bytes at +0xc68, id at +0 */
+    for (int i = 0; i < 64; i++) if (rd32(fc + 0xc68 + 200u * (uint32_t)i) == id) return fc + 0xc68 + 200u * (uint32_t)i;
+    return 0;
+}
+static int guard_hook(ctx_t *c, uint64_t off) {
+    static int told_layer, told_op;
+    uint64_t fc = c->x[0];
+    if (off == 0x3d292c) {  /* MoveScript(this, char *op, int *) */
+        const uint8_t *op = (const uint8_t *)(uintptr_t)c->x[1];
+        if (!op || (op[0] != 0x5a && op[0] != 0x20)) return 0;
+        int id, id2 = 0, two = 0;
+        if (op[0] == 0x20) id = op[2] & 1 ? rd32(fc + 0xe9ac + 4u * op[3]) : op[3];  /* CHARA_POSITION: mask byte 2, event id byte 3 */
+        else {  /* EVENT_ANIME_CHANGE: mask byte 3, event id byte 4; sub-op 3 also looks up byte 5 */
+            id = op[3] & 1 ? rd32(fc + 0xe9ac + 4u * op[4]) : op[4];
+            id2 = op[3] & 2 ? rd32(fc + 0xe9ac + 4u * op[5]) : op[5];
+            two = op[1] == 3;
+        }
+        if (chara_of_event(fc, id) && (!two || chara_of_event(fc, id2))) return 0;
+        if (!told_op++) rt_log("guard: script op %#x for event %d without a character on map %d: skipped (the game would crash)\n", op[0],
+                               two && chara_of_event(fc, id) ? id2 : id, rd32(fc + 0xdc10));
+        return 1;
+    }
+    /* LoadMapInfo(this, data, ...): after the game's own body, a layer whose arrays were not allocated (LoadMapInfo allocates the tile array
+     * +0x10, the sub array +0x18 and the attribute array +0x20 only when the layer's present byte +0 is set) loses the flags of what it lacks */
+    static int inside;  /* call_indirect re-enters this hook: the second time the body runs */
+    if (inside) return 0;
+    uint64_t lr = c->x[30];
+    inside = 1;
+    call_indirect(c, IMG(off));
+    inside = 0;
+    c->x[30] = lr;
+    int n = rd32(fc + 0xdc38);
+    uint64_t arr = rd64(fc + 0xdc40);
+    for (int k = 0; arr && k < n && k < 64; k++) {
+        uint8_t *rec = (uint8_t *)(uintptr_t)(arr + 0x28u * (uint32_t)k);
+        uint64_t r = (uint64_t)(uintptr_t)rec;
+        int t = rec[0] && !rd64(r + 0x10), s1 = rec[1] && !rd64(r + 0x18), a = rec[2] && !rd64(r + 0x20);
+        if (!t && !s1 && !a) continue;
+        if (!told_layer++) rt_log("guard: map layer %d has %s flagged but not loaded: read as empty (the game would crash on it)\n", k,
+                                  a ? "attributes" : t ? "tiles" : "a second array");
+        if (t) rec[0] = 0;
+        if (s1) rec[1] = 0;
+        if (a) rec[2] = 0;
+    }
+    return 1;
+}
+
+int rewards_hook(ctx_t *c, uint64_t off) {
+    if (off == 0x399ac8 || off == 0x39f1fc || off == 0x39fd44 || off == 0x3a1314) return hit_hook(c, off);
+    if (off == 0x3b780c || off == 0x3ba3f0) return run_hook(c, off);
+    if (off == 0x3bb03c || off == 0x3d292c) return guard_hook(c, off);
+    if (off == 0x389d34) return dead_hook(c);
+    if (off == 0x38a760) return slow_hook(c);
+    if (off == 0x3a2904) return damage_hook(c);
+    if (off == 0x3cf588) return encounter_hook(c);
+    static int inside, logged, tlog = -1;
+    if (tlog < 0) { const char *e = getenv("FFD_REWARD_LOG"); tlog = e && *e == '1'; }  /* tests: the totals after every call, 1x too */
+    if (inside || (!rewards_active() && !tlog)) return 0;
+    uint64_t gc = game_class(), battle = c->x[0];
+    if (!gc) return 0;
+    int keep[3];
+    for (int i = 0; i < 3; i++) {
+        keep[i] = rd32(gc + RATE_OFF + 4u * i);
+        if (g_reward_pct[i] > 100) wr32(gc + RATE_OFF + 4u * i, rewards_scale_pct(keep[i], g_reward_pct[i]));
+    }
+    int t0[3];
+    for (int i = 0; i < 3; i++) t0[i] = rd32(battle + 0x7e04 + 4u * i);  /* BattleClass+0x7e04 / 08 / 0c: the battle's EXP / Gil / AP */
+    if (!logged) {
+        rt_log("rewards: %#llx with exp %d%% gil %d%% jp %d%% (the game's own rates %d / %d / %d)\n", (unsigned long long)off,
+               g_reward_pct[0], g_reward_pct[1], g_reward_pct[2], keep[0], keep[1], keep[2]);
+        logged = 1;
+    }
+    inside = 1;
+    uint64_t lr = c->x[30];
+    call_indirect(c, IMG(off));  /* the game's own body */
+    c->x[30] = lr;
+    inside = 0;
+    for (int i = 0; i < 3; i++) {
+        wr32(gc + RATE_OFF + 4u * i, keep[i]);
+        if (g_reward_pct[i] < 100) wr32(battle + 0x7e04 + 4u * i, t0[i] + rewards_below_increase(rd32(battle + 0x7e04 + 4u * i) - t0[i], g_reward_pct[i]));
+    }
+    if (tlog)  /* BattleClass+0x7e04 / 08 / 0c = the battle's EXP / Gil / AP totals; GameClass money = [0x21488 + 4 * [0x21730]] */
+        rt_log("rewards: after %#llx: battle exp %d gil %d jp %d, money %d\n", (unsigned long long)off, rd32(battle + 0x7e04),
+               rd32(battle + 0x7e08), rd32(battle + 0x7e0c), rd32(gc + 0x21488 + 4u * (uint32_t)rd32(gc + 0x21730)));
+    return 1;
+}
+
+/* ---- owner 12-12 cheats (F1 Gameplay rows, settings_host_t.game_helper): only on the field with nothing else running (the scene is the
+ * field, no game menu / dialog / shop / save screen, the script's player lock and UI suspend counters at 0: padui's CX_FIELD + B36). */
+static int field_idle(uint64_t gc) {
+    uint8_t menu, dialog, shop, save;
+    memcpy(&menu, (void *)(uintptr_t)(gc + 0x34460), 1); memcpy(&dialog, (void *)(uintptr_t)(gc + 0x4def0), 1);
+    memcpy(&shop, (void *)(uintptr_t)(gc + 0x4d968), 1); memcpy(&save, (void *)(uintptr_t)(gc + 0x4e0c8), 1);
+    return rd32(gc + 0x175f8) == 3 && !menu && !dialog && !shop && !save && rd32(gc + 0x350d0 + 0xe468) <= 0 && rd32(gc + 0x350d0 + 0xe46c) <= 0;
+}
+int rewards_helper(int kind) {  /* 0 = HELPER_REFILL, 1 = HELPER_ADD_GIL (settings_ui.h) */
+    uint64_t gc = game_class();
+    if (!gc) return -1;
+    if (!field_idle(gc)) { rt_log("cheat: not now (only on the field with nothing running)\n"); return 0; }
+    if (kind == 0) {  /* the party list GC+0x21428 + 0x20 * [GC+0x21424]: member ids, -1 ends; records GC+0x1a180 + id * 0x4c4 */
+        int pi = rd32(gc + 0x21424), n = 0;
+        for (int j = 0; j < 8 && pi >= 0 && pi < 3; j++) {
+            int id = rd32(gc + 0x21428 + 0x20u * (uint32_t)pi + 4u * (uint32_t)j);
+            if (id < 0 || id >= 24) break;
+            uint64_t m = gc + 0x1a180 + (uint64_t)id * 0x4c4;
+            if (rd32(m + 0x118) > 0) wr32(m + 0x118, rd32(m + 0x1f0));  /* current HP = max (+0x1f0, SetJobStatus); a KO'd member stays KO'd */
+            wr32(m + 0x11c, rd32(m + 0x1f4));                          /* MP = max */
+            n++;
+        }
+        rt_log("cheat: refill HP / MP of %d party members\n", n);
+        return 1;
+    }
+    uint64_t a = gc + 0x21488 + 4u * (uint32_t)rd32(gc + 0x21730);  /* GameClass::GetMoney */
+    int v = rd32(a), nv = v >= 9999999 ? v : v + 10000 > 9999999 ? 9999999 : v + 10000;
+    wr32(a, nv);
+    rt_log("cheat: gil %d -> %d\n", v, nv);
+    return 1;
+}

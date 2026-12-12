@@ -1,0 +1,5 @@
+; ffd113.dll exports (src/v113/CMakeLists.txt, WIN32): the launcher entries only, as engine-desktop.map on Linux
+EXPORTS
+    ffd113_main
+    ffd113_proto_main
+    ffd113_set_import

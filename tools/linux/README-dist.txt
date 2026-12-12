@@ -1,0 +1,157 @@
+FF Dimensions (recomp) for Linux (x86_64)
+
+This is a native port of Final Fantasy Dimensions for Android. It plays
+version 1.2.0 (its ARM64 code statically recompiled) and the older version
+1.1.3 (its 32-bit ARM code run through a built-in recompiler, libffd113.so).
+It contains NO game files: you need your own copy of the game.
+
+What you need (either version, or both)
+  Version 1.2.0 from Google Play, three of its APK splits:
+    base.apk
+    split_config.arm64_v8a.apk
+    split_asset_pack.apk
+  (split_config.en.apk and split_config.xhdpi.apk are not needed; they are
+  ignored if they are in the folder.)
+  Pull them from your own Android device (for example with adb:
+  "adb shell pm path com.square_enix.android_googleplay.ffl_gp" lists them,
+  "adb pull <path>" copies each one).
+  Version 1.1.3: the game APK and its data file
+    main.113.com.square_enix.android_googleplay.ffl_gp.obb
+  (Google Play keeps the data file in
+  Android/obb/com.square_enix.android_googleplay.ffl_gp/).
+  Put all the files in one folder (the 1.1.3 data file may be in a
+  subfolder). Files of both versions can share it.
+  A 64-bit x86 Linux with glibc 2.34 or newer (Ubuntu 22.04, Debian 12,
+  Fedora 35, or later), X11 or Wayland, and a Vulkan driver (Mesa or your
+  GPU vendor's; "vulkaninfo --summary" shows one).
+
+First run
+  1. Unpack this folder anywhere and run ./ffd. Keep libffd113.so and the
+     deps folder next to it.
+  2. A message explains what is needed; choose "Choose folder..." and pick the
+     folder with your files (the folder dialog needs xdg-desktop-portal or
+     zenity, which desktops normally have). Every complete version in it is
+     checked (SHA-256) and unpacked once (about a minute). A wrong or
+     incomplete set is rejected with a message naming the file.
+     Without a folder dialog: FFD_IMPORT_DIR=/path/to/apks ./ffd
+  With both versions imported the version played last starts (1.2.0 the
+  first time); change it in the settings (F1, Game version). Later runs go
+  straight to its title screen.
+  Menu entry: ./install-desktop-entry.sh adds the game to your desktop's
+  application menu (it writes ~/.local/share/applications/ffdimensions.desktop
+  pointing at this folder; run it again if you move the folder).
+
+Where things live
+  ~/.local/share/FFDimensions/   ($XDG_DATA_HOME/FFDimensions if that is set)
+    v120/game/     version 1.2.0's files, unpacked from your APKs
+    v113/game/     version 1.1.3's files
+    saves/         your save (and its backups), shared by both versions
+    settings.ini   the settings below
+  Save backups: every start keeps a copy of the save in saves/backups/
+  (the last 10, named by date and time). To go back to one: F1, Game,
+  "Restore a save backup", pick it with Left / Right and press A twice;
+  it becomes the save at the next start (the save it replaces is kept as
+  saves/files/save.bin.before-import). By hand: copy a backup to
+  import/save.bin in the data folder and start the game.
+  Reset: quit the game and delete that folder (copy saves/ first to keep
+  your save). The next run asks for the APK folder again.
+  FFD_DATA_DIR=/some/folder ./ffd uses another folder instead.
+
+Settings
+  The settings have six tabs: Game (version, language, data folder, import,
+  remove, restore a save backup), Gameplay (EXP, Gil and JP rates, encounter rate, battle speed, invincible), Display (window mode, window size, VSync, widescreen, picture
+  size), Picture (pixel filter, supersampling, post-process, art upscaler,
+  motion smoothing), Controls (controller look, button icons, fast-forward
+  speed, stick dead zone, remap buttons) and Sound (master volume, pausing in the background). Q / E, a
+  gamepad's LB / RB or a click on a tab switch tabs; Back to the game and Quit
+  are on every tab. The Data folder row moves all saves, settings and game
+  files to a folder you pick (copied, checked, then removed from the old place).
+  F1 (or a gamepad's Back / View / Select button) opens the settings over the
+  paused game: language, window or fullscreen (borderless or exclusive), window
+  size, VSync, master volume, pausing in the background. F11 or Alt+Enter
+  switches between window and fullscreen at any time. The language defaults to
+  your system's (Japanese, English, French, Chinese simplified or traditional,
+  Korean; else English) and changes after a restart. The menu also has: Game
+  version (which version starts next time), Import game files (add the other
+  version), Remove the other version's game files (never the save). Music and
+  sound effect volumes are in the game's own Config menu.
+
+Picture and play options (F1; saved in settings.ini)
+  Widescreen        Fit window (default): the game fills the window at any
+                    shape, wide or tall (21:9, 16:9, 16:10, 3:2, 4:3); no
+                    border art. 16:9 / 21:9 fix the shape; Off = the
+                    original picture with black bars.
+  Motion smoothing  On (default): walking and scrolling on the field are
+                    drawn at 60 frames per second (the game moves at 30).
+                    Off = the original movement.
+  Controller look   Auto (default): button prompts and no touch buttons
+                    once you press a key or gamepad button, the touch look
+                    again after a click. On / Off keep one look. A gamepad
+                    plays the whole game in either look, in both versions.
+  Button icons      Auto (the last device used), Xbox, PlayStation,
+                    Nintendo, Keyboard.
+  Art upscaler      Off (default), Scale2x, Scale3x, xBR 4x: smooths the
+                    pixel art (characters, monsters, icons, map tiles and
+                    the title logo).
+  Picture size      Fit (default) or Pixel-perfect: the game drawn at a
+                    whole-number scale, showing more of the world around
+                    the edges. Needs a window of at least 1280x768
+                    (smaller windows use Fit).
+  Pixel filter      Original (the game's), Sharp, Nearest.
+  Supersampling, Post-process (CRT-lite scanlines, Sharp pixels): more
+                    picture options.
+  EXP / Gil / JP rate  0.5x to 4x (default 1x = the original): the EXP, Gil and
+                    JP each battle gives. Battle rewards only; a change
+                    applies from the next battle.
+  Encounter rate    1x (default), 0.5x, 0.25x, Off: how often random battles
+                    happen. Story battles and bosses always happen.
+  Battle speed      1x (default), 1.5x, 2x, 3x, 4x: battles run faster all the
+                    time; the field is unchanged.
+  Invincible        Off (default) / On: the party takes no HP damage (not in
+                    battles where losing continues the story).
+  Difficulty        Easy (enemies 0.75x HP, half the damage to the party) /
+                    Normal (default, the original) / Hard (1.5x HP, 1.5x
+                    damage); from the next battle, not in battles where
+                    losing continues the story.
+  Refill HP / MP    cheats (Gameplay tab, press twice): full HP and MP for
+  Add 10,000 Gil    the party (KO'd members are not revived) / +10,000 Gil
+                    up to 9,999,999. Only on the field, not in a battle,
+                    event or menu.
+  Run               hold Shift or the gamepad's left trigger to walk twice as
+                    fast on the field and the world map (not on the chocobo
+                    or the airship); "Always run" (Gameplay tab) runs without
+                    holding anything.
+  Remap buttons     F1 > Controls > Remap buttons...: pick an action, the
+                    column (gamepad, key 1, key 2) and press A, then the new
+                    button or key (5 s; F1 or the gamepad's Back cancels). A
+                    button already in use swaps with it. "Reset to defaults"
+                    restores them. F1 and the gamepad's Back button always
+                    open the menu; two gamepads can both play. "Stick dead
+                    zone" (10 to 50 %, default 25 %) is on the same tab.
+  Fast-forward      hold Tab or the gamepad's right trigger; speed 2x, 3x
+                    or 4x (sound muted meanwhile).
+
+Controls
+  Mouse         = touch (click, or hold and drag to walk on the field)
+  Keyboard      arrows / WASD     move, menu cursor
+                Enter / Z         confirm (A)
+                Esc / X           cancel, back; on the field: open the menu (B)
+                C                 secondary action (X)
+                Q / E             previous / next character (L / R)
+                F1                settings
+                F11, Alt+Enter    fullscreen
+                F12               screenshot into the data folder (screenshots/)
+                Shift+Esc         quit (press twice within 2 seconds)
+  Gamepad       d-pad / left stick move, A confirm, B cancel, Y menu (Y or B
+                closes it again; battle: Y = Auto), X
+                secondary, L1 / R1 previous / next character (shops: Buy /
+                Sell; Item menu: Use / Discard), Start = menu / cancel
+                (shops: Equipment; Item menu: Organize), Back = settings.
+  On screens the game made for touch only (battle commands, title, dialogs,
+  config ...) a light frame shows what A will press; move it with the d-pad.
+  Name entry: move the frame onto the name and press A. Type on the keyboard,
+  or use the on-screen keys with a gamepad (A types, X deletes, L / R change
+  letters / numbers, Start = OK, B = Cancel).
+
+Credits and licences: see THIRD-PARTY.txt. Final Fantasy Dimensions is (c)
+Square Enix; this project is not affiliated with Square Enix.

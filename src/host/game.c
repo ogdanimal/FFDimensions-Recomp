@@ -1,0 +1,799 @@
+#include "game.h"
+#include "../runtime/wsaxis.h"
+#include "../gfx/gl1.h"
+
+#include "../runtime/win32.h"
+#include "../runtime/runtime.h"
+#include "../runtime/rewards.h"  /* run_hold (script key "run") */
+#include "../runtime/battle_speed.h"
+#include "../gfx/gl1.h"
+#include "../runtime/fixedrand.h"
+#include "overlay.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
+
+#define JAVA(n) "Java_com_square_1enix_android_1googleplay_ffl_1gp_MainActivity_" n
+
+static ctx_t *g_ctx;
+static void padui_tap(int action, float x, float y);
+static uint64_t g_env, g_act;
+static uint64_t g_sym_size, g_sym_init, g_sym_render, g_sym_touch;
+
+static uint64_t sym(const char *n) {
+    uint64_t a = image_symbol(n);
+    if (!a) rt_fatal("symbol %s not found", n);
+    return a;
+}
+
+static char g_data_dir[1024] = "ffd-data";  /* saves; the app uses a per-user folder (import.c) */
+void game_set_data_dir(const char *dir) { snprintf(g_data_dir, sizeof g_data_dir, "%s", dir); }
+const char *game_data_dir(void) { return g_data_dir; }
+
+static char g_save_src[1024];
+static int g_ngcdump, g_gcdump_f[8];          /* --gcdump (1.1.3 offset probe) */
+static const char *g_gcdump_path[8];  /* --save: copied over <data dir>/files/save.bin before the game starts */
+
+static void copy_save(const char *files) {
+    char dst[1200];
+    snprintf(dst, sizeof dst, "%s/save.bin", files);
+    FILE *in = fopen(g_save_src, "rb");
+    if (!in) rt_fatal("--save: cannot read %s", g_save_src);
+    FILE *out = fopen(dst, "wb");
+    if (!out) rt_fatal("--save: cannot write %s", dst);
+    char buf[65536];
+    size_t n, total = 0;
+    while ((n = fread(buf, 1, sizeof buf, in)) > 0) { fwrite(buf, 1, n, out); total += n; }
+    fclose(in);
+    fclose(out);
+    if (total != 260000) rt_log("--save: %s is %zu bytes, not 260000: the game will wipe it\n", g_save_src, total);
+    rt_log("--save: %s from %s\n", dst, g_save_src);
+}
+
+int game_load(const char *lib, const char *obb, const char *raw_dir) {
+    char files[1100], storage[1100];
+    snprintf(files, sizeof files, "%s/files", g_data_dir);
+    snprintf(storage, sizeof storage, "%s/storage", g_data_dir);
+    mkdir(g_data_dir, 0755);
+    mkdir(files, 0755);
+    mkdir(storage, 0755);
+    char err[1500];
+    if (saves_check_dir(files, err, sizeof err) != 0)
+        rt_error_exit("Final Fantasy Dimensions", "%s\n\nThe game keeps its saves there. Check that the folder exists and that you "
+                      "can write to it, then start the game again.", err);
+    if (g_save_src[0]) copy_save(files);
+    jni_set_paths(files, storage, raw_dir);
+    jni_set_obb(obb);
+    if (image_load(lib) != 0) return 1;
+    jni_init();
+    g_ctx = ctx_new();
+    ctx_set_current(g_ctx);
+    image_run_init_array(g_ctx);
+    rt_log("init_array done\n");
+    g_env = jni_env();
+    g_act = jni_activity();
+    g_sym_size = sym(JAVA("sizeChange"));
+    g_sym_init = sym(JAVA("init"));
+    g_sym_render = sym(JAVA("render"));
+    g_sym_touch = sym(JAVA("touch"));
+    g_hook_log = getenv("FFD_HOOKS") != NULL;
+    g_hook_on = g_hook_on || g_hook_log;  /* a script with tags turned it on already */
+    rt_interp_init();  /* motion smoothing (src/runtime/interp.c) */
+    padui_touch = padui_tap;
+    return 0;
+}
+
+void game_size(int w, int h) {
+    padui_surface(w, h);
+    uint64_t a[4] = {g_env, g_act, (uint64_t)(uint32_t)w, (uint64_t)(uint32_t)h};
+    guest_call(g_ctx, g_sym_size, 4, a);
+}
+
+static void rand_fixed_setup(void);
+uint64_t game_init(void) {
+    rand_fixed_setup();
+    uint64_t a[2] = {g_env, g_act};
+    return guest_call(g_ctx, g_sym_init, 2, a);
+}
+
+void game_render(void) {
+    uint64_t a[2] = {g_env, g_act};
+    if (g_fixed_clock) rt_fixed_clock_set_frame((uint64_t)g_hook_frame);
+    /* fast-forward past 2x: the game runs at most one logic step per render() (TIMING.md), so call it more often and
+     * show only the last picture. Battle speed first: it sets the clock rate (and so k) for this frame */
+    rt_battle_speed_frame();
+    int k = rt_ff_factor();
+    for (int extra = (k + 1) / 2 - 1; extra > 0; extra--) {
+        rt_enhance_frame_begin();
+        rt_ff_render_begin();
+        padui_frame();
+        guest_call(g_ctx, g_sym_render, 2, a);
+        rt_interp_render_end();
+        rt_ff_render_end();
+        gl1_discard_frame();
+    }
+    rt_enhance_frame_begin();
+    rt_ff_render_begin();
+    padui_frame();
+    guest_call(g_ctx, g_sym_render, 2, a);
+    rt_interp_render_end();  /* motion smoothing: the real positions back before anything else reads them */
+    rt_ff_render_end();
+    padui_draw();
+    g_hook_frame++;
+    void jni_frame(void), jni_stats_log(int frame);
+    jni_frame();  /* JNI local references older than a second are freed (review 3.1) */
+    static int stats = -1;
+    if (stats < 0) stats = getenv("FFD_JNI_STATS") && *getenv("FFD_JNI_STATS") == '1';
+    if (stats && g_hook_frame % 3600 == 0) jni_stats_log((int)g_hook_frame);
+}
+
+/* Window focus lost / regained: pause and resume the game's sound like Android's onPause does
+ * (GameClass::Suspend -> SoundCtrlClass::Suspend). The host also stops calling render while paused;
+ * the game has no catch-up (TIMING.md), so that pauses the game. We call the sound functions directly
+ * rather than the pause()/resume() natives: resume() assumes the GL context was lost and re-creates
+ * every texture. */
+void game_suspend(void) { guest_call(g_ctx, IMG(0x419f3c), 0, NULL); rt_log("suspend (sound paused)\n"); }
+void game_resume(void) { guest_call(g_ctx, IMG(0x419f7c), 0, NULL); rt_log("resume (sound resumed)\n"); }
+
+void game_back(void) { jni_press_back(); }
+
+static void padui_tap(int action, float x, float y) { game_touch(action, 0, x, y); }
+
+void game_touch(int action, int id, float x, float y) {
+    uint64_t a[4] = {g_env, g_act, (uint64_t)(uint32_t)action, (uint64_t)(uint32_t)id};
+    g_ctx->v[0].d[0] = g_ctx->v[0].d[1] = 0;
+    g_ctx->v[1].d[0] = g_ctx->v[1].d[1] = 0;
+    { int dw, dh; gl1_window_size(&dw, &dh); ws_touch_to_fit(dw, dh, &x, &y); }  /* scaling=pixel: the pixel box -> the game's fit box */
+    g_ctx->v[0].f[0] = x;
+    g_ctx->v[1].f[0] = rt_battle_tap_y(y);  /* controller UI: the battlefield is drawn higher (owner 12-08) */
+    guest_call(g_ctx, g_sym_touch, 4, a);
+}
+
+/* ------------------------------------------------------------------ audio */
+#include "../runtime/audio.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static FILE *g_wav;
+static uint64_t g_wav_frames;
+
+static void wav_header(FILE *f, uint64_t frames) {
+    uint32_t data = (uint32_t)(frames * 4), rate = AUDIO_RATE, byte_rate = AUDIO_RATE * 4;
+    uint32_t riff = 36 + data, fmt_len = 16;
+    uint16_t pcm = 1, ch = 2, align = 4, bits = 16;
+    fwrite("RIFF", 1, 4, f); fwrite(&riff, 4, 1, f); fwrite("WAVEfmt ", 1, 8, f);
+    fwrite(&fmt_len, 4, 1, f); fwrite(&pcm, 2, 1, f); fwrite(&ch, 2, 1, f); fwrite(&rate, 4, 1, f);
+    fwrite(&byte_rate, 4, 1, f); fwrite(&align, 2, 1, f); fwrite(&bits, 2, 1, f);
+    fwrite("data", 1, 4, f); fwrite(&data, 4, 1, f);
+}
+
+const int16_t *game_audio_pull(int frames) {
+    static int16_t *buf;
+    static int cap;
+    if (frames > cap) { buf = realloc(buf, (size_t)frames * 4); cap = frames; }
+    audio_mix(buf, frames);
+    if (g_wav) { fwrite(buf, 4, (size_t)frames, g_wav); g_wav_frames += (uint64_t)frames; }
+    return buf;
+}
+
+void game_audio_by_clock(void) {
+    static uint64_t t0, done;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    uint64_t ns = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    if (!t0) t0 = ns;
+    uint64_t want = (ns - t0) * AUDIO_RATE / 1000000000ull;
+    while (done < want) {
+        int n = want - done > 4800 ? 4800 : (int)(want - done);
+        game_audio_pull(n);
+        done += (uint64_t)n;
+    }
+}
+
+void game_audio_close(void) {
+    if (!g_wav) return;
+    fseek(g_wav, 0, SEEK_SET);
+    wav_header(g_wav, g_wav_frames);
+    fclose(g_wav);
+    g_wav = NULL;
+    rt_log("wav: %llu frames (%.2f s)\n", (unsigned long long)g_wav_frames, (double)g_wav_frames / AUDIO_RATE);
+}
+
+/* ------------------------------------------------------------------ keys */
+#include <string.h>
+
+int (*game_key_host)(const char *name, int down);
+
+/* script key names -> PB_* buttons (padui.c); "confirm" = A. "back" stays the Android back key (game_back). */
+static int key_button_of(const char *name) {
+    static const char *names[PB_COUNT] = {"up", "down", "left", "right", "a", "b", "x", "l", "r", "start", "y"};
+    if (!strcmp(name, "confirm")) return PB_A;
+    for (int i = 0; i < PB_COUNT; i++) if (!strcmp(name, names[i])) return i;
+    return -1;
+}
+
+/* step 6h: "stick2-up" etc. = the right stick held fully (world-map viewer pan) */
+static int stick2_dir(const char *name) {
+    static const char *names[4] = {"stick2-up", "stick2-down", "stick2-left", "stick2-right"};
+    for (int i = 0; i < 4; i++) if (!strcmp(name, names[i])) return i;
+    return -1;
+}
+
+int game_key_known(const char *name) {
+    if (!strncmp(name, "gp-", 3) && key_button_of(name + 3) >= 0) return 1;  /* "gp-b": the button as a gamepad press (not a script / keyboard one) */
+    return stick2_dir(name) >= 0 || key_button_of(name) >= 0 || !strcmp(name, "back") || !strcmp(name, "ff") || !strcmp(name, "run") || (game_key_host && game_key_host(name, -1));
+}
+
+void game_key(const char *name, int down) {
+    if (game_key_host && game_key_host(name, down)) return;
+    if (stick2_dir(name) >= 0) { padui_stick2_key(stick2_dir(name), down); return; }
+    if (!strncmp(name, "gp-", 3) && key_button_of(name + 3) >= 0) { padui_button(KEYS_GAMEPAD, key_button_of(name + 3), down); return; }
+    int b = key_button_of(name);
+    if (b >= 0) padui_button(KEYS_SCRIPT, b, down);
+    else if (!strcmp(name, "ff")) rt_ff_hold(down);  /* fast-forward held (Tab / right trigger in the window host) */
+    else if (!strcmp(name, "run")) run_hold(RUN_SCRIPT, down > 0);  /* hold to run (Shift / left trigger in the window host) */
+    else if (!strcmp(name, "back") && down) game_back();
+}
+
+/* ------------------------------------------------------------------ test script */
+#include "../gfx/gl1.h"
+
+enum { EV_SHOT, EV_TOUCH, EV_BACK, EV_KEY, EV_GOTO, EV_FIELD_MODE, EV_NAME_ENTRY, EV_BATTLE, EV_MAP, EV_FLAG, EV_RESIZE, EV_FPOKE, EV_BTLWIN, EV_BPOKE };
+/* Script times are frame numbers, or `tag+N` = N frames after a debug-hook tag first fired (src/runtime/hooks.c:
+ * map<id> when map <id> loads, op<hh> when an event line with opcode hh runs, name when name entry opens).
+ * Tags follow the game rather than the clock: logic is wall-clock paced, so frame numbers drift between runs. */
+typedef struct { int frame, kind, action, tag; float x, y; char path[256]; } script_ev_t;  /* EV_KEY: path = key name, action = down */
+static script_ev_t g_ev[16384];
+static struct { char name[32]; int fired; } g_tags[64];  /* fired = frame + 1, 0 = not yet */
+static int g_ntags, g_cur_tag = -1;
+typedef struct { int n0, period, n1, start_tag, stop_tag, down; float x, y; } autotap_t;
+static autotap_t g_auto[8];
+static int g_nauto;
+
+/* A tag fires the first time; `name#k` fires the k-th time `name` is marked (scene3#2 = back on the field after
+ * the first battle). */
+static struct { char name[32]; int n; } g_marks[64];
+static int g_nmarks;
+
+static void tag_fired(const char *t) {
+    int k = 0;
+    while (k < g_nmarks && strcmp(g_marks[k].name, t)) k++;
+    if (k == g_nmarks && g_nmarks < 64) snprintf(g_marks[g_nmarks++].name, sizeof g_marks[0].name, "%s", t);
+    int count = k < 64 ? ++g_marks[k].n : 1;
+    size_t tl = strlen(t);
+    for (int i = 0; i < g_ntags; i++) {
+        const char *n = g_tags[i].name;
+        int want = 1;
+        if (strncmp(n, t, tl) || (n[tl] && n[tl] != '#')) continue;
+        if (n[tl] == '#') want = atoi(n + tl + 1);
+        if (!g_tags[i].fired && count == want) {
+            g_tags[i].fired = g_hook_frame + 1;
+            rt_log("script: tag %s at frame %d\n", n, g_hook_frame);
+        }
+    }
+}
+
+/* "tag+N:rest" -> current tag set, returns "N:rest"; a plain number leaves no tag */
+static const char *parse_tag(const char *val) {
+    g_cur_tag = -1;
+    if (!val || !((val[0] >= 'a' && val[0] <= 'z') || (val[0] >= 'A' && val[0] <= 'Z'))) return val;
+    const char *plus = strchr(val, '+');
+    if (!plus || plus - val >= 32) rt_fatal("script time %s: use N or tag+N", val);
+    char name[32];
+    snprintf(name, sizeof name, "%.*s", (int)(plus - val), val);
+    for (int i = 0; i < g_ntags; i++) if (!strcmp(g_tags[i].name, name)) g_cur_tag = i;
+    if (g_cur_tag < 0) {
+        if (g_ntags == 64) rt_fatal("too many script tags");
+        snprintf(g_tags[g_ntags].name, sizeof g_tags[0].name, "%s", name);
+        g_cur_tag = g_ntags++;
+    }
+    g_hook_mark = tag_fired;
+    g_hook_on = 1;
+    return plus + 1;
+}
+static int g_nev, g_last, g_keys_until = -1;
+
+static void add_ev(script_ev_t e) {
+    e.tag = g_cur_tag;
+    if (g_nev < (int)(sizeof g_ev / sizeof g_ev[0])) g_ev[g_nev++] = e;
+    if (e.tag < 0 && e.frame > g_last) g_last = e.frame;
+}
+
+/* --force-rand FRAME:MAXSEQ (test only, TRIGGERS.md B21.9 item 2): from host frame FRAME, force the three consecutive GameClass::Rand calls (0x3ec754; n is read from the
+ * stack of the rand() wrapper it calls) that make enemy 294 / 297 pick magic 450 and then the normal magic attack: Rand(101) in 61..100, then Rand(40) in 31..39, then
+ * Rand(101) in 0..20. Stops after MAXSEQ complete sequences. Recompiled flavour only (the ref flavour's shim has no guest registers). Off by default. */
+extern int (*g_rand_force)(ctx_t *c, uint32_t *out);
+static int g_fr_from = -1, g_fr_max, g_fr_done, g_fr_state;
+static int g_fb_from = -1, g_fb_done;  /* --force-back */
+/* FFD_RAND_FIXED=1 (test only, src/runtime/fixedrand.h): every GameClass::Rand(n) returns the shared fixed sequence (1.1.3: FFD113_RAND_FIXED). */
+static int g_rand_fixed;
+static uint32_t g_rand_fixed_state = 1, g_rand_fixed_calls;
+static int force_rand(ctx_t *c, uint32_t *out);
+static void rand_fixed_setup(void) {
+    if (!rt_rand_fixed_on("FFD_RAND_FIXED")) return;
+    g_rand_fixed = 1;
+    g_rand_force = force_rand;
+    rt_log("rand-fixed: on (GameClass::Rand = fixed LCG)\n");
+}
+static int force_rand(ctx_t *c, uint32_t *out) {
+    if (g_rand_fixed) {  /* n from the rand() wrapper's frame, as below; a rand() not called from GameClass::Rand keeps the BSD value */
+        uint32_t n = 0;
+        for (int off = 0; off < 0x100 && !n; off += 8)
+            if (*(uint64_t *)(uintptr_t)(c->sp + off) == IMG(0x3ec76c)) n = *(uint32_t *)(uintptr_t)(c->sp + off + 8);
+        if (!n) return 0;
+        *out = rt_rand_fixed_next(&g_rand_fixed_state, (int32_t)n);
+        if (getenv("FFD_RAND_LOG")) rt_log("rand-fixed %u: Rand(%u) -> %u frame %d\n", ++g_rand_fixed_calls, n, *out, g_hook_frame);
+        return 1;
+    }
+    if (g_fb_from >= 0 && g_hook_frame >= g_fb_from && g_fb_done < 2) {  /* --force-back: the two Rand(256) of the battle start roll (BattleClass 0x499d0c) -> 255 = back attack */
+        uint32_t n = 0;
+        for (int off = 0; off < 0x100 && !n; off += 8)
+            if (*(uint64_t *)(uintptr_t)(c->sp + off) == IMG(0x3ec76c)) n = *(uint32_t *)(uintptr_t)(c->sp + off + 8);
+        if (n != 256) return 0;
+        *out = 255;
+        g_fb_done++;
+        rt_log("force-back: Rand(256) -> 255 (%d of 2) at frame %d\n", g_fb_done, g_hook_frame);
+        return 1;
+    }
+    if (g_fr_from < 0 || g_hook_frame < g_fr_from || g_fr_done >= g_fr_max) return 0;
+    /* GameClass::Rand(this, n) calls a wrapper (f_380768, 0x40-byte frame) that calls rand(): find Rand's return address (0x3ec76c) in the
+     * wrapper's frame; the wrapper saved Rand's w19 (= n) in the next slot. */
+    uint32_t n = 0;
+    for (int off = 0; off < 0x100 && !n; off += 8)
+        if (*(uint64_t *)(uintptr_t)(c->sp + off) == IMG(0x3ec76c)) n = *(uint32_t *)(uintptr_t)(c->sp + off + 8);
+    if (!n) return 0;
+    static const struct { uint32_t n, lo, hi; } step[3] = {{101, 61, 100}, {40, 31, 39}, {101, 0, 20}};
+    static int last_f;
+    if (g_fr_state && g_hook_frame - last_f > (g_fr_state == 2 ? 600 : 2)) g_fr_state = 0;  /* steps 0 and 1 come within one battle tick (other Rand calls, e.g. Rand(9), between); script 450 runs when the cast starts */
+    if (n != step[g_fr_state].n) return 0;
+    last_f = g_hook_frame;
+    *out = step[g_fr_state].lo + (uint32_t)(g_fr_done * 3 + g_fr_state) % (step[g_fr_state].hi - step[g_fr_state].lo + 1);
+    rt_log("force-rand: Rand(%u) -> %u (step %d, sequence %d) at frame %d\n", n, *out, g_fr_state, g_fr_done, g_hook_frame);
+    if (++g_fr_state == 3) { g_fr_state = 0; g_fr_done++; }
+    return 1;
+}
+
+static int g_glyph_sheet;   /* --glyph-sheet N:file.png: draw the controller glyph sheet as a host overlay and shoot it at frame N */
+static int g_overlay_test;  /* --overlay-test N: draw N host overlay images every frame (default 0 = off) */
+
+int game_script_option(const char *opt, const char *val) {
+    if (!val) return 0;
+    script_ev_t e = {0};
+    if (!strcmp(opt, "--overlay-test")) {
+        g_overlay_test = atoi(val);
+        return 1;
+    }
+    if (!strcmp(opt, "--glyph-sheet")) {
+        if (sscanf(val, "%d:%255s", &e.frame, e.path) != 2) rt_fatal("--glyph-sheet N:file.png");
+        e.kind = EV_SHOT;
+        add_ev(e);
+        g_glyph_sheet = 1;
+        return 1;
+    }
+    if (!strcmp(opt, "--pad-style")) {  /* xbox|playstation|nintendo|keyboard: the pad type scripted keys look like (controller UI glyphs, auto) */
+        static const char *const n[4] = {"xbox", "playstation", "nintendo", "keyboard"};
+        int i = 0;
+        while (i < 4 && strcmp(val, n[i])) i++;
+        if (i == 4) rt_fatal("--pad-style xbox|playstation|nintendo|keyboard");
+        ctrlui_set_pad_type(i);
+        return 1;
+    }
+    if (!strcmp(opt, "--save")) {
+        snprintf(g_save_src, sizeof g_save_src, "%s", val);
+        return 1;
+    }
+    if (!strcmp(opt, "--keys-until")) {  /* TAG: once it fires, key events timed from frames or earlier tags are dropped */
+        char tmp[40];
+        snprintf(tmp, sizeof tmp, "%s+0", val);
+        parse_tag(tmp);
+        g_keys_until = g_cur_tag;
+        return 1;
+    }
+    if (strcmp(opt, "--wav")) val = parse_tag(val);
+    if (!strcmp(opt, "--wav")) {
+        if (!(g_wav = fopen(val, "wb"))) rt_fatal("--wav: cannot write %s", val);
+        wav_header(g_wav, 0);
+        return 1;
+    }
+    if (!strcmp(opt, "--resize")) {  /* N:WxH = TEST: change the surface size at frame N (headless; what the window host does on a resize) */
+        int w = 0, h = 0;
+        if (sscanf(val, "%d:%dx%d", &e.frame, &w, &h) != 3 || w < 16 || h < 16) rt_fatal("--resize N:WxH");
+        e.kind = EV_RESIZE;
+        e.x = (float)w;
+        e.y = (float)h;
+        add_ev(e);
+        return 1;
+    }
+    if (!strcmp(opt, "--shot")) {
+        if (sscanf(val, "%d:%255s", &e.frame, e.path) != 2) rt_fatal("--shot N:file.png");
+        e.kind = EV_SHOT;
+        add_ev(e);
+        return 1;
+    }
+    if (!strcmp(opt, "--tap")) {
+        if (sscanf(val, "%d:%f:%f", &e.frame, &e.x, &e.y) != 3) rt_fatal("--tap N:x:y");
+        e.kind = EV_TOUCH;
+        e.action = 0;
+        add_ev(e);
+        e.frame += 4;
+        e.action = 2;
+        add_ev(e);
+        return 1;
+    }
+    if (!strcmp(opt, "--back")) {
+        e.frame = atoi(val);
+        e.kind = EV_BACK;
+        add_ev(e);
+        return 1;
+    }
+    if (!strcmp(opt, "--key")) {  /* N:name:len = hold key `name` for len frames */
+        int len = 0;
+        if (sscanf(val, "%d:%63[^:]:%d", &e.frame, e.path, &len) != 3 || len < 1) rt_fatal("--key N:name:len (len >= 1)");
+        if (!game_key_known(e.path)) rt_fatal("--key: unknown key %s (up, down, left, right, a/confirm, b, x, l, r, start, back%s)", e.path,
+                                              game_key_host ? ", or the host's pad-* names" : "");
+        e.kind = EV_KEY;
+        e.action = 1;
+        add_ev(e);
+        e.frame += len;
+        e.action = 0;
+        add_ev(e);
+        return 1;
+    }
+    if (!strcmp(opt, "--goto")) {  /* N:x:y = walk to field tile (x, y) with the script's d-pad (needs the player hook) */
+        if (sscanf(val, "%d:%f:%f", &e.frame, &e.x, &e.y) != 3) rt_fatal("--goto N:x:y");
+        e.kind = EV_GOTO;
+        add_ev(e);
+        return 1;
+    }
+    if (!strcmp(opt, "--field-mode")) {  /* N:mode = FieldClass::SetNextMode(mode), a TEST shortcut (STATE.md: 0x30007 world
+                                            map viewer, 0x30000 menu, 0x30005 save) */
+        if (sscanf(val, "%d:%i", &e.frame, &e.action) != 2) rt_fatal("--field-mode N:mode");
+        e.kind = EV_FIELD_MODE;
+        add_ev(e);
+        return 1;
+    }
+    if (!strcmp(opt, "--name-entry")) {  /* N:member = the event's NAME_INPUT: SetMenuNameInput(60, 20, member, 0) and field
+                                            mode 0x30003, a TEST shortcut to the name entry screen */
+        if (sscanf(val, "%d:%i", &e.frame, &e.action) != 2) rt_fatal("--name-entry N:member");
+        e.kind = EV_NAME_ENTRY;
+        add_ev(e);
+        return 1;
+    }
+    if (!strcmp(opt, "--battle")) {  /* N:formation = TEST shortcut: start a battle with this formation id from the field (STATE.md "Battle (from the field)";
+                                        the same four calls ScriptEncount makes, so it works in the ref flavour too) */
+        if (sscanf(val, "%d:%i", &e.frame, &e.action) != 2) rt_fatal("--battle N:formation");
+        e.kind = EV_BATTLE;
+        add_ev(e);
+        return 1;
+    }
+    if (!strcmp(opt, "--map")) {  /* N:id:x:y:dir = TEST shortcut (fixtures only): FieldClass::SetMapChange(map id, x, y, dir) from the field */
+        int v[5] = {0, 0, 0, 0, -1};
+        if (sscanf(val, "%d:%i:%i:%i:%i:%i", &e.frame, &v[0], &v[1], &v[2], &v[3], &v[4]) < 2) rt_fatal("--map N:id[:x:y:dir[:scenario]]");
+        e.kind = EV_MAP;
+        e.action = v[0];
+        e.x = (float)v[1]; e.y = (float)v[2]; e.path[0] = (char)v[3];
+        e.path[1] = (char)(v[4] + 1);  /* scenario + 1; 0 = none (B21.4 B: var5[3] = N, then SetMapChangeLoad) */
+        add_ev(e);
+        return 1;
+    }
+    if (!strcmp(opt, "--fpoke")) {  /* N:offset:size:value = TEST: write 1/4 bytes into the FieldClass object (timer / money window / minimap flags for the widescreen checks) */
+        int v[3] = {0, 1, 0};
+        if (sscanf(val, "%d:%i:%i:%i", &e.frame, &v[0], &v[1], &v[2]) != 4) rt_fatal("--fpoke N:offset:size:value");
+        e.kind = EV_FPOKE;
+        e.x = (float)v[0]; e.y = (float)v[1]; e.action = v[2];
+        add_ev(e);
+        return 1;
+    }
+    if (!strcmp(opt, "--bpoke")) {  /* N:offset:size:value = TEST (Fable 2.2): write 1/2/4 bytes into the BattleClass object (GameClass+0x44d80), in a battle */
+        int v[3] = {0, 4, 0};
+        if (sscanf(val, "%d:%i:%i:%i", &e.frame, &v[0], &v[1], &v[2]) != 4) rt_fatal("--bpoke N:offset:size:value");
+        e.kind = EV_BPOKE;
+        e.x = (float)v[0]; e.y = (float)v[1]; e.action = v[2];
+        add_ev(e);
+        return 1;
+    }
+    if (!strcmp(opt, "--bpeek")) {  /* N:offset = TEST (12-12): log the 32-bit word at BattleClass+offset, in a battle (an EV_BPOKE with size 0) */
+        int off = 0;
+        if (sscanf(val, "%d:%i", &e.frame, &off) != 2) rt_fatal("--bpeek N:offset");
+        e.kind = EV_BPOKE;
+        e.x = (float)off; e.y = 0; e.action = 0;
+        add_ev(e);
+        return 1;
+    }
+    if (!strcmp(opt, "--btl-win")) {  /* N (or tag+N) = TEST: B32 Q46's scripted win, status +0xb4 |= 0x40 (K.O.) on every enemy battler slot (BattleClass+0x1a8 + i*0x840, +0x14 != 0) */
+        e.kind = EV_BTLWIN;
+        e.frame = atoi(val);
+        e.action = strchr(val, ':') ? atoi(strchr(val, ':') + 1) : 0;  /* FRAME:1 = the natural variant (HP 1 + Auto), the one that reaches the result screens */
+        add_ev(e);
+        return 1;
+    }
+    if (!strcmp(opt, "--flag") || !strcmp(opt, "--var")) {  /* N:type:index:value = TEST shortcut: FieldClass::SetFlag (one bit) / SetVariable(type, index, value) from
+                                                              the field (flag0[3] = 1 starts common event 265, the debug menu; guest_call only, so the ref flavour has it too) */
+        int v[3] = {0, 0, 0};
+        if (sscanf(val, "%d:%i:%i:%i", &e.frame, &v[0], &v[1], &v[2]) != 4) rt_fatal("--flag/--var N:type:index:value");
+        e.kind = EV_FLAG;
+        e.x = (float)v[0]; e.y = (float)v[1]; e.action = v[2]; e.path[0] = (char)(opt[2] == 'v');
+        add_ev(e);
+        return 1;
+    }
+    if (!strcmp(opt, "--force-back")) {  /* FRAME (test only): the next battle start from FRAME is a back attack (see force_rand) */
+        g_fb_from = atoi(val);
+        g_rand_force = force_rand;
+        return 1;
+    }
+    if (!strcmp(opt, "--force-rand")) {  /* FRAME:MAXSEQ, see force_rand above */
+        if (sscanf(val, "%d:%d", &g_fr_from, &g_fr_max) != 2) rt_fatal("--force-rand FRAME:MAXSEQ");
+        g_rand_force = force_rand;
+        return 1;
+    }
+    if (!strcmp(opt, "--gcdump")) {  /* N:file = TEST (1.1.3 offset probe, docs/V113-PROTO.md): write 0x80000 bytes of GameClass after render N */
+        static char paths[8][512];
+        if (g_ngcdump == 8 || sscanf(val, "%d:%511s", &g_gcdump_f[g_ngcdump], paths[g_ngcdump]) != 2) rt_fatal("--gcdump N:file (up to 8)");
+        g_gcdump_path[g_ngcdump] = paths[g_ngcdump];
+        g_ngcdump++;
+        return 1;
+    }
+    if (!strcmp(opt, "--autotap")) {  /* a held tap every `period` frames from n0 to n1 (paging text) */
+        int n0, period, n1 = 0, start_tag = g_cur_tag;
+        char end[32] = "";
+        if (sscanf(val, "%d:%d:%f:%f:%31s", &n0, &period, &e.x, &e.y, end) != 5 || period < 8)
+            rt_fatal("--autotap N0:period:x:y:END (period >= 8; END = frame, or a tag to stop at)");
+        int stop_tag = -1;
+        if ((end[0] >= 'a' && end[0] <= 'z') || (end[0] >= 'A' && end[0] <= 'Z')) {
+            char tmp[40];
+            snprintf(tmp, sizeof tmp, "%s+0", end);
+            parse_tag(tmp);
+            stop_tag = g_cur_tag;
+            n1 = 1 << 30;
+        } else n1 = atoi(end);
+        if (g_nauto == 8) rt_fatal("too many --autotap");
+        g_auto[g_nauto++] = (autotap_t){n0, period, n1, start_tag, stop_tag, 0, e.x, e.y};
+        return 1;
+    }
+    if (!strcmp(opt, "--drag")) {
+        float x0, y0, x1, y1;
+        int len, hold = 4;  /* optional 7th field: frames to keep the finger at (x1, y1) before the up */
+        int n = sscanf(val, "%d:%f:%f:%f:%f:%d:%d", &e.frame, &x0, &y0, &x1, &y1, &len, &hold);
+        if (n < 6 || len < 1 || hold < 1) rt_fatal("--drag N:x0:y0:x1:y1:len[:hold]");
+        e.kind = EV_TOUCH;
+        int f0 = e.frame;
+        for (int i = 0; i <= len; i++) {
+            e.frame = f0 + i;
+            e.action = i == 0 ? 0 : 1;
+            e.x = x0 + (x1 - x0) * i / len;
+            e.y = y0 + (y1 - y0) * i / len;
+            add_ev(e);
+        }
+        e.frame = f0 + len + hold;
+        e.action = 2;
+        add_ev(e);
+        return 1;
+    }
+    return 0;
+}
+
+/* --goto: hold one direction at a time toward the target tile (x first, then y; the other axis when a step makes
+ * no progress for 45 field frames); paused outside the field (battles). Tags goto, goto#2, ... fire on arrival, and
+ * also when it gives up (both axes blocked). */
+static struct { int on, x, y, dir, axis, still, switched, lx, ly, loads; } g_goto = {.dir = -1};
+static const char *k_dir_name[4] = {"up", "down", "left", "right"};
+
+static void goto_hold(int dir) {
+    if (dir == g_goto.dir) return;
+    if (g_goto.dir >= 0) game_key(k_dir_name[g_goto.dir], 0);
+    if (dir >= 0) game_key(k_dir_name[dir], 1);
+    g_goto.dir = dir;
+}
+
+static void goto_end(const char *what, int f) {
+    goto_hold(-1);
+    g_goto.on = 0;
+    rt_log("script: goto (%d, %d) %s at (%d, %d), frame %d\n", g_goto.x, g_goto.y, what, g_player_pos[1], g_player_pos[2], f);
+    if (g_hook_mark) g_hook_mark("goto");
+}
+
+static void goto_step(int f) {
+    if (!g_goto.on) return;
+    if (padui_scene() != 3 || g_player_pos[1] < 0) { goto_hold(-1); g_goto.still = 0; return; }
+    int x = g_player_pos[1], y = g_player_pos[2];
+    if (g_map_loads != g_goto.loads) { goto_end("ended by a map change", f); return; }
+    if (x == g_goto.x && y == g_goto.y) { goto_end("reached", f); return; }
+    if (x != g_goto.lx || y != g_goto.ly) { g_goto.still = 0; g_goto.switched = 0; g_goto.lx = x; g_goto.ly = y; }
+    else if (++g_goto.still >= 45) {
+        int other = !g_goto.axis;
+        if (g_goto.switched || (other == 0 && x == g_goto.x) || (other == 1 && y == g_goto.y)) { goto_end("blocked", f); return; }
+        g_goto.axis = other;
+        g_goto.still = 0;
+        g_goto.switched = 1;
+    }
+    if (g_goto.axis == 0 && x == g_goto.x) g_goto.axis = 1;
+    if (g_goto.axis == 1 && y == g_goto.y) g_goto.axis = 0;
+    int dir = g_goto.axis == 0 ? (g_goto.x < x ? 2 : 3) : (g_goto.y < y ? 0 : 1);
+    goto_hold(dir);
+}
+
+void game_script_before(int f) {
+    goto_step(f);
+    for (int i = 0; i < g_nauto; i++) {
+        autotap_t *a = &g_auto[i];
+        int base = 0;
+        if (a->start_tag >= 0) {
+            if (!g_tags[a->start_tag].fired) continue;
+            base = g_tags[a->start_tag].fired - 1;
+        }
+        int k = f - base - a->n0;
+        if (k < 0 || f - base > a->n1 + 4) continue;
+        int stopped = a->stop_tag >= 0 && g_tags[a->stop_tag].fired;
+        if (k % a->period == 0 && !stopped && f - base <= a->n1) { padui_pointer(); game_touch(0, 0, a->x, a->y); a->down = 1; }
+        else if (k % a->period == 4 && a->down) { game_touch(2, 0, a->x, a->y); a->down = 0; }  /* finish a tap even after a stop */
+        /* (only its own taps: a stray up every period released other scripted holds, e.g. the field pad) */
+    }
+    for (int i = 0; i < g_nev; i++) {
+        script_ev_t *e = &g_ev[i];
+        int at = e->frame;
+        if (e->tag >= 0) {
+            int fired = g_tags[e->tag].fired;
+            if (!fired) continue;
+            at = fired - 1 + (e->frame > 0 ? e->frame : 1);
+        }
+        if (at != f) continue;
+        if (e->kind == EV_GOTO) {
+            g_goto.on = 1;
+            g_goto.x = (int)e->x;
+            g_goto.y = (int)e->y;
+            g_goto.axis = 0;
+            g_goto.still = g_goto.switched = 0;
+            g_goto.lx = g_goto.ly = -1;
+            g_goto.loads = g_map_loads;
+            rt_log("script: goto (%d, %d) from (%d, %d) at frame %d\n", g_goto.x, g_goto.y, g_player_pos[1], g_player_pos[2], f);
+        } else if (e->kind == EV_FIELD_MODE || e->kind == EV_NAME_ENTRY) {
+            uint64_t app = *(uint64_t *)(uintptr_t)IMG(0x465268), gc = app ? *(uint64_t *)(uintptr_t)app : 0;
+            if (!gc) continue;
+            int mode = e->kind == EV_NAME_ENTRY ? 0x30003 : e->action;
+            if (e->kind == EV_NAME_ENTRY) {  /* FieldClass::SetMenuNameInput(title text, default text, member, flag) */
+                uint64_t n[5] = {gc + 0x350d0, 60, 20, (uint64_t)(uint32_t)e->action, 0};
+                guest_call(g_ctx, IMG(0x3be0d0), 5, n);
+            }
+            uint64_t a[2] = {gc + 0x350d0, (uint64_t)(uint32_t)mode};
+            rt_log("script: FieldClass::SetNextMode(%#x) at frame %d\n", mode, f);
+            guest_call(g_ctx, IMG(0x3b1a84), 2, a);
+        } else if (e->kind == EV_BATTLE) {
+            uint64_t app = *(uint64_t *)(uintptr_t)IMG(0x465268), gc = app ? *(uint64_t *)(uintptr_t)app : 0;
+            if (!gc) continue;
+            uint64_t b[2] = {gc + 0x44d80, 0};
+            guest_call(g_ctx, IMG(0x39c920), 1, b);  /* BattleClass::InitDropData */
+            guest_call(g_ctx, IMG(0x382418), 1, b);  /* BattleClass::InitAppearEnemy */
+            b[1] = (uint64_t)(uint32_t)e->action;
+            guest_call(g_ctx, IMG(0x3aba3c), 2, b);  /* BattleClass::LoadFormation(formation) */
+            uint64_t a[2] = {gc + 0x350d0, 0x40000};
+            rt_log("script: battle formation %d (FieldClass::SetNextMode(0x40000)) at frame %d\n", e->action, f);
+            guest_call(g_ctx, IMG(0x3b1a84), 2, a);
+        } else if (e->kind == EV_MAP) {
+            uint64_t app = *(uint64_t *)(uintptr_t)IMG(0x465268), gc = app ? *(uint64_t *)(uintptr_t)app : 0;
+            if (!gc) continue;
+            if (e->path[1]) {  /* scenario switch (TRIGGERS.md B21.4 B): var5[3] = N (FieldClass+0xe464), then SetMapChangeLoad (type 1) */
+                *(uint32_t *)(uintptr_t)(gc + 0x43534) = (uint32_t)(e->path[1] - 1);
+                uint64_t l[6] = {gc + 0x350d0, (uint64_t)(uint32_t)e->action, (uint64_t)(uint32_t)-1, (uint64_t)(uint32_t)(int)e->x,
+                                 (uint64_t)(uint32_t)(int)e->y, (uint64_t)(uint32_t)(int)e->path[0]};
+                rt_log("script: scenario %d, SetMapChangeLoad(map %d, %d, %d, dir %d) at frame %d\n", e->path[1] - 1, e->action, (int)e->x, (int)e->y, (int)e->path[0], f);
+                guest_call(g_ctx, IMG(0x3b19d0), 6, l);
+                continue;
+            }
+            /* SetMapChange(field, 0, mapId, -1, x, y, dir, false, false): the 9th argument is on the guest stack */
+            uint64_t a[8] = {gc + 0x350d0, 0, (uint64_t)(uint32_t)e->action, (uint64_t)(uint32_t)-1, (uint64_t)(uint32_t)(int)e->x,
+                             (uint64_t)(uint32_t)(int)e->y, (uint64_t)(uint32_t)(int)e->path[0], 0};
+            g_ctx->sp -= 16;
+            *(uint64_t *)(uintptr_t)g_ctx->sp = 0;
+            rt_log("script: SetMapChange(map %d, %d, %d, dir %d) at frame %d\n", e->action, (int)e->x, (int)e->y, (int)e->path[0], f);
+            guest_call(g_ctx, IMG(0x3afde4), 8, a);
+            g_ctx->sp += 16;
+        } else if (e->kind == EV_FLAG) {
+            uint64_t app = *(uint64_t *)(uintptr_t)IMG(0x465268), gc = app ? *(uint64_t *)(uintptr_t)app : 0;
+            if (!gc) continue;
+            uint64_t a[4] = {gc + 0x350d0, (uint64_t)(uint32_t)(int)e->x, (uint64_t)(uint32_t)(int)e->y, (uint64_t)(uint32_t)e->action};
+            rt_log("script: %s[%d][%d] = %d at frame %d\n", e->path[0] ? "var" : "flag", (int)e->x, (int)e->y, e->action, f);
+            guest_call(g_ctx, IMG(e->path[0] ? 0x3cc524 : 0x3cc284), 4, a);  /* SetVariable / SetFlag (a bit) */
+        } else if (e->kind == EV_BTLWIN) {
+            uint64_t app = *(uint64_t *)(uintptr_t)IMG(0x465268), gc = app ? *(uint64_t *)(uintptr_t)app : 0;
+            if (!gc || *(int32_t *)(uintptr_t)(gc + 0x175f8) != 4) continue;
+            int n = 0;
+            for (int i = 0; i < 13; i++) {
+                uint64_t a = gc + 0x44d80 + 0x1a8 + (uint64_t)i * 0x840;
+                if (*(uint8_t *)(uintptr_t)a && *(int32_t *)(uintptr_t)(a + 0x14) != 0) {
+                    if (e->action) *(int32_t *)(uintptr_t)(a + 0x30) = 1;  /* natural: HP 1, the party attacks (Auto below) */
+                    else *(uint16_t *)(uintptr_t)(a + 0xb4) |= 0x40;
+                    n++;
+                }
+            }
+            if (e->action) {  /* child[1]+0x12 = AUTO (BattleClass+0x6e40 -> +0xb0 array, entry 1) */
+                uint64_t dr = *(uint64_t *)(uintptr_t)(gc + 0x44d80 + 0x6e40), arr = dr ? *(uint64_t *)(uintptr_t)(dr + 0xb0) : 0, ch = arr ? *(uint64_t *)(uintptr_t)(arr + 8) : 0;
+                if (ch) *(uint8_t *)(uintptr_t)(ch + 0x12) = 1;
+            }
+            rt_log("script: btl-win%s, %d enemy slots at frame %d\n", e->action ? " (HP 1 + Auto)" : " (status K.O.)", n, f);
+        } else if (e->kind == EV_BPOKE) {
+            uint64_t app = *(uint64_t *)(uintptr_t)IMG(0x465268), gc = app ? *(uint64_t *)(uintptr_t)app : 0;
+            if (!gc || *(int32_t *)(uintptr_t)(gc + 0x175f8) != 4) { rt_log("script: bpoke at frame %d: not in a battle\n", f); continue; }
+            uint64_t a = gc + 0x44d80 + (uint64_t)(int)e->x;
+            if ((int)e->y == 0) { rt_log("script: battle+%#x = %#x at frame %d\n", (int)e->x, *(uint32_t *)(uintptr_t)a, f); continue; }  /* --bpeek */
+            if ((int)e->y == 1) *(uint8_t *)(uintptr_t)a = (uint8_t)e->action;
+            else if ((int)e->y == 2) *(uint16_t *)(uintptr_t)a = (uint16_t)e->action;
+            else *(int32_t *)(uintptr_t)a = e->action;
+            rt_log("script: battle+%#x (%d) = %#x at frame %d\n", (int)e->x, (int)e->y, (unsigned)e->action, f);
+        } else if (e->kind == EV_FPOKE) {
+            uint64_t app = *(uint64_t *)(uintptr_t)IMG(0x465268), gc = app ? *(uint64_t *)(uintptr_t)app : 0;
+            if (!gc) continue;
+            uint64_t a = gc + 0x350d0 + (uint64_t)(int)e->x;
+            if ((int)e->x == 0x7fffffff) a = *(uint64_t *)(uintptr_t)IMG(0x45cb58);  /* g_FiledMiniMapPosition */
+            if ((int)e->y == 1) *(uint8_t *)(uintptr_t)a = (uint8_t)e->action; else *(int32_t *)(uintptr_t)a = e->action;
+            rt_log("script: field+%#x (%d) = %d at frame %d\n", (int)e->x, (int)e->y, e->action, f);
+        } else if (e->kind == EV_RESIZE) {
+            gl1_gpu_resize((int)e->x, (int)e->y);
+            game_size((int)e->x, (int)e->y);
+        } else if (e->kind == EV_SHOT) gl1_gpu_screenshot(e->path);
+        else if (e->kind == EV_BACK) game_back();
+        else if (e->kind == EV_KEY) {
+            if (g_keys_until >= 0 && g_tags[g_keys_until].fired &&
+                (e->tag < 0 || g_tags[e->tag].fired < g_tags[g_keys_until].fired)) {
+                static int released;
+                if (!released) {  /* lift whatever the older key events still hold */
+                    released = 1;
+                    for (int b = 0; b < PB_COUNT; b++) padui_button(KEYS_SCRIPT, b, 0);
+                    rt_log("script: --keys-until %s fired, older key events dropped, frame %d\n", g_tags[g_keys_until].name, f);
+                }
+                continue;
+            }
+            rt_log("script: key %s %s at frame %d\n", e->path, e->action ? "down" : "up", f);
+            game_key(e->path, e->action);
+        }
+        else {
+            rt_log("script: touch(%d, 0, %.0f, %.0f) at frame %d\n", e->action, e->x, e->y, f);
+            padui_pointer();
+            game_touch(e->action, 0, e->x, e->y);
+        }
+    }
+}
+
+/* After render() (and after the host's own overlays): --overlay-test N draws N 40x40 test images in a row at y 20, image k
+ * at x 20 + 60k, colour (40k+30 mod 256, 255-30k, 128+k) with a 1 px white frame, to check several overlay images per frame */
+void game_script_after(void) {
+    for (int k = 0; k < g_ngcdump; k++)
+        if (g_gcdump_f[k] == g_hook_frame - 1) {  /* gc = *(*g_myApplet) (0x465268) */
+            uint64_t app = *(uint64_t *)(uintptr_t)IMG(0x465268), gc = app ? *(uint64_t *)(uintptr_t)app : 0;
+            FILE *f = gc ? fopen(g_gcdump_path[k], "wb") : NULL;
+            if (f) { fwrite((const void *)(uintptr_t)gc, 1, 0x80000, f); fclose(f); }
+            rt_log("--gcdump frame %d: GameClass %#llx -> %s\n", g_gcdump_f[k], (unsigned long long)(gc ? gc - IMG(0) : 0), f ? g_gcdump_path[k] : "FAILED");
+        }
+    if (g_glyph_sheet) {  /* every button in every style at h = 24 and 40, one row per style and size, on mid grey (1280x720) */
+        static ov_canvas cv;
+        ov_begin(&cv, 1280, 720, 0xff808080u);
+        for (int row = 0; row < 8; row++) {
+            int style = row / 2, h = row % 2 ? 40 : 24, x = 16, y = 16 + row * 86 - (row % 2 ? 0 : 0);
+            for (int b = 0; b < OVG_COUNT; b++) x += ov_glyph(&cv, x, y + (row % 2 ? 0 : 6), h, style, b) + (row % 2 ? 14 : 10);
+        }
+        gl1_overlay_rgba(cv.px, cv.w, cv.h, 0, 0);
+    }
+    enum { SZ = 40 };
+    static uint8_t img[SZ * SZ * 4];
+    for (int k = 0; k < g_overlay_test; k++) {
+        for (int j = 0; j < SZ; j++)
+            for (int i = 0; i < SZ; i++) {
+                uint8_t *p = img + (j * SZ + i) * 4;
+                int edge = i == 0 || j == 0 || i == SZ - 1 || j == SZ - 1;
+                p[0] = edge ? 255 : (uint8_t)(40 * k + 30); p[1] = edge ? 255 : (uint8_t)(255 - 30 * k); p[2] = edge ? 255 : (uint8_t)(128 + k); p[3] = 255;
+            }
+        gl1_overlay_rgba(img, SZ, SZ, 20 + 60 * k, 20);
+    }
+}
+
+int game_script_last_frame(void) {
+    int last = g_last;
+    for (int i = 0; i < g_nauto; i++) if (g_auto[i].start_tag < 0 && g_auto[i].stop_tag < 0 && g_auto[i].n1 + 4 > last) last = g_auto[i].n1 + 4;
+    return (g_nev || g_nauto) && !g_ntags ? last : -1;  /* tagged: run until --frames */
+}  /* tagged: run until --frames */
