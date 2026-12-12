@@ -1,12 +1,15 @@
 # FFDimensions-Recomp
 
 A native port of **Final Fantasy Dimensions** (the Android release) for **Windows, Linux, macOS and Android**. One app plays both
-Android versions of the game and keeps one save shared by both:
+Android versions of the game:
 
-- **1.2.0** (64-bit ARM): statically recompiled to C and built as a native program.
-- **1.1.3** (the older 32-bit ARM build): its code runs through a built-in recompiler (dynarmic).
+- **1.2.0** (the current version): its 64-bit ARM code is translated ahead of time into native code.
+- **1.1.3** (the older 32-bit version): now runs as a 64-bit program, through a built-in recompiler (dynarmic).
 
-**No game files are included.** You need your own copy of the game from Google Play; the app checks and imports it on first start.
+**Both versions share one save and every feature below**, so you can switch between them anytime.
+
+**No game files are included.** You need your own copy of the game from Google Play; the app checks your files and imports them on
+first start.
 
 This is an unofficial fan project. It is not affiliated with or endorsed by Square Enix or Matrix Software. Final Fantasy Dimensions,
 its code, art, text and music belong to Square Enix; names and trademarks belong to their owners.
