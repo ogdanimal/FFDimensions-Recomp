@@ -63,7 +63,12 @@ if [ $SIGRC -ne 0 ]; then
   fail "not signed / signature does not verify ($(echo "$SIG" | grep -m1 -i 'error\|does not' | cut -c1-120))"
 else
   echo "$SIG" | grep -qE 'Verified using v(2|3) scheme.*: true' || fail "not signed with APK Signature Scheme v2 or v3"
-  GOT=$(echo "$SIG" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)
+  # every signer line: "Signer #1 certificate SHA-256 digest: ..." (v1 / v2) and, with newer apksigner on a v3-only signature,
+  # "Signer (minSdkVersion=.., maxSdkVersion=..) certificate SHA-256 digest: ..." (CI run 49037334110, build-tools 37)
+  GOTS=$(echo "$SIG" | sed -n 's/^Signer.* certificate SHA-256 digest: //p' | sort -u)
+  GOT=$(echo "$GOTS" | head -1)
+  [ -n "$GOT" ] || fail "no signer certificate digest in apksigner's output"
+  [ "$(echo "$GOTS" | grep -c .)" -le 1 ] || fail "more than one signer certificate: $(echo $GOTS)"
   if [ -n "$CERT" ]; then
     want=$(echo "$CERT" | tr -d ': ' | tr 'A-F' 'a-f')
     [ "$GOT" = "$want" ] || fail "signer certificate SHA-256 $GOT, expected $want"

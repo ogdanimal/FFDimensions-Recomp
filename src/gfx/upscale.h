@@ -27,7 +27,8 @@ constexpr int kMaxW = 256, kMaxH = 512, kMaxPixels = 256 * 512;
 bool size_candidate(int w, int h);
 bool scan_eligible(const uint8_t *rgba, int w, int h);
 // Cell mode (graphics B2, docs/NOTES.md): field map tile sheets are scaled per 32x32 cell, each cell on its own with its own edge
-// pixels repeated outside, so no colour crosses a cell border. The hash of a cell-mode copy is the pixel hash xor kCellMix
+// pixels repeated outside, so no colour crosses a cell border. xBRZ (which blends) gets each cell padded by 4 px with itself wrapped
+// around instead (12-12): the repeated edge gave it a seam per cell edge and a dark dot per corner. The hash of a cell-mode copy is the pixel hash xor kCellMix
 // (cache / verdict / inflight keys never meet those of the whole-image scale of the same pixels).
 constexpr uint64_t kCellMix = 0xCE11CE11CE11CE11ull;
 constexpr int kCellSize = 32;

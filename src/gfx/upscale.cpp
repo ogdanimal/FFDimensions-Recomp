@@ -232,10 +232,25 @@ void run_job(const Job &j, Done &d) {
     else {  // each cell alone: its edges clamp to its own pixels, then the result is copied into the cell grid
         const int C = kCellSize, K = j.k, ow = j.w * K;
         std::vector<uint32_t> cin((size_t)C * C), cout_((size_t)C * K * C * K);
+        const int CPx = j.algo == 1 ? C + 8 : 0;  // xBRZ: the wrap-padded cell (P = 4 on each side)
+        std::vector<uint32_t> pin((size_t)CPx * CPx), pout((size_t)CPx * K * CPx * K);
         for (int cy = 0; cy < j.h / C; cy++)
             for (int cx = 0; cx < j.w / C; cx++) {
                 for (int y = 0; y < C; y++)
                     std::memcpy(&cin[(size_t)y * C], (const uint32_t *)rgba + (size_t)(cy * C + y) * j.w + cx * C, C * 4);
+                if (j.algo == 1) {
+                    // xBRZ blends, so a clamped (repeated) cell edge shows: a seam along every cell edge and a dark dot at every corner
+                    // (12-12, ORCH from the showcase). Pad the cell by P px with ITSELF wrapped around (terrain cells tile with
+                    // themselves), scale the (C+2P)^2 block and keep the centre. Mirror padding still left faint seams. Cost ~1.56x.
+                    const int P = 4, CP = C + 2 * P;
+                    for (int y = 0; y < CP; y++)
+                        for (int x = 0; x < CP; x++) pin[(size_t)y * CP + x] = cin[(size_t)((y - P + C) % C) * C + (x - P + C) % C];
+                    scale(pin.data(), CP, CP, pout.data());
+                    for (int y = 0; y < C * K; y++)
+                        std::memcpy(out.get() + (size_t)(cy * C * K + y) * ow + (size_t)cx * C * K,
+                                    &pout[(size_t)(y + P * K) * CP * K + P * K], (size_t)C * K * 4);
+                    continue;
+                }
                 scale(cin.data(), C, C, cout_.data());
                 for (int y = 0; y < C * K; y++)
                     std::memcpy(out.get() + (size_t)(cy * C * K + y) * ow + (size_t)cx * C * K, &cout_[(size_t)y * C * K], (size_t)C * K * 4);
