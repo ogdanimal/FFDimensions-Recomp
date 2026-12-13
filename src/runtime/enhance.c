@@ -419,6 +419,30 @@ void rt_enhance_pre(ctx_t *c, uint64_t addr) {
         if (g_enh_log) rt_log("enh: card x touch %g card %g\n", c->v[8].f[0], c->v[0].f[0] * c->v[1].f[0]);
         return;
     }
+    /* FieldClass::GetScrollPosX / Y (ORCH 12-13, W: a strip of out-of-map tiles on the right of the card table): the camera's scroll limit
+     * is (map tiles - trunc(view / 32)) * 32, i.e. the view counted in WHOLE tiles. 640 x 384 are whole tiles (20 x 12); a wide or zoomed
+     * view is not (16:9: 684 = 21.375 tiles), so a map no wider than the view sat (view mod 32) / 2 units left of centre with the rest of
+     * the view beyond its right edge, and a wider map scrolled up to that much past its right / bottom edge. At `cmp w9, #1` the limit w19
+     * becomes map px - view (exact) and w9 picks the same branch the game would for it: >= 0 = clamp to [0, limit], < 0 = centred at
+     * limit / 2. A whole-tile view gives the original values. x21 = FieldClass + 0xdc18 (x) / 0xdc1c (y), w23 = the map's tiles. */
+    if (addr == 0x3c8b84 || addr == 0x3c8d00) {
+        int y = addr == 0x3c8d00;
+        float v = rdf(c->x[21] - (y ? 0xdc1c : 0xdc18) + (y ? 0x10 : 0xc));
+        int32_t lim = (int32_t)c->x[23] * 32 - (int32_t)ceilf(v - 0.001f);
+        if (g_enh_log && lim != (int32_t)c->x[19]) rt_log("enh: scroll %c limit %d -> %d (map %d tiles, view %g)\n", y ? 'y' : 'x', (int32_t)c->x[19], lim, (int32_t)c->x[23], v);
+        c->x[19] = (uint32_t)lim;
+        c->x[9] = lim >= 0 ? 1 : 0;
+        return;
+    }
+    if (addr == 0x3c8ba8 || addr == 0x3c8d24) {  /* the same functions, a fixed layer (rate w20 = 0, the card table): w0 = slack tiles * 16 = the
+                                                * whole-tile slack halved (centred); w0 = half the exact slack instead */
+        int y = addr == 0x3c8d24;
+        float v = rdf(c->x[21] - (y ? 0xdc1c : 0xdc18) + (y ? 0x10 : 0xc));
+        int32_t lim = (int32_t)c->x[23] * 32 - (int32_t)ceilf(v - 0.001f), half = lim / 2;
+        if (g_enh_log && half != (int32_t)c->x[0]) rt_log("enh: scroll %c fixed %d -> %d (map %d tiles, view %g)\n", y ? 'y' : 'x', (int32_t)c->x[0], half, (int32_t)c->x[23], v);
+        c->x[0] = (uint32_t)half;
+        return;
+    }
     if (addr == 0x3e8334) {  /* DrawLayoutData builds the record x from two ldrb (unsigned): a record patched below 0 (Use at the left edge) needs the sign */
         if ((c->x[15] & 0xffff) >= 0x8000) c->x[15] = (uint64_t)(uint32_t)(int32_t)(int16_t)c->x[15];
         return;
@@ -586,6 +610,12 @@ void rt_enhance_pre(ctx_t *c, uint64_t addr) {
         /* owner decision 12-08: the gap between the moved panes (384 - dx .. 388 + dx) gets the flat menu edge colour, the colour
          * DrawMenuBG has at its edges (0xff382018 as color4b = ToRGBA 0x182038ff) and the other menus show in their margins */
         fill_flat(c, c->x[19], 384 - dx, 0, 4 + 2 * dx, 384, 0x182038ffu);
+        if (ws_dx() > dx) {  /* ORCH 12-13 (W, 3818x2032): wider than 16:9 the panes stop at the 16:9 box; the margins beyond it get the same flat
+                              * colour (black left of the map before). The panel frame's own bleed is stopped in DrawWindow (case 0x3e1998) */
+            int fdx = ws_dx(), dy = ws_dy();
+            fill_flat(c, c->x[19], -fdx, -dy, fdx - dx, 384 + 2 * dy, 0x182038ffu);
+            fill_flat(c, c->x[19], 640 + dx, -dy, fdx - dx, 384 + 2 * dy, 0x182038ffu);
+        }
         c->x[2] = (uint32_t)((int32_t)c->x[2] + dx);
         break;
     case 0x40fda8:  /* DrawPlayerIconList: the strip starts at 640 - 44 n (w26, +44 per icon): right-anchored */
@@ -737,6 +767,12 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         if (off == 0x372c4c && !(ws_touch_l(x) && ws_touch_r(x, w)) && dx > ws_ui_dx()) dx = ws_ui_dx();  /* owner 12-11: a plain fill on one edge is part of a window
                                                                                          * (16:9 box); a full-width one is a background */
         if (!ws_fill_hit(x, y, w, h, dx, dy)) return 0;
+        uint64_t from = c->x[30] - IMG(0);
+        if (g_enh_log) rt_log("enh: fill%s %d %d %d %d from %#llx\n", off == 0x372c4c ? "" : "4", x, y, w, h, (unsigned long long)from);
+        /* ORCH 12-13 (W, owner settings): DrawMagic's (0, 140, 640, 196) and DrawJob's (0, 160, 640, 176) dark fills sit behind the list
+         * windows inside the box; grown to the edges they showed as dark side strips beside the panels. They stay in the box (1.1.3 twin:
+         * enhance113.c hk_fill5) */
+        if (off == 0x372c4c && (from == 0x40d674 || from == 0x40b584)) return 0;
         if (off == 0x372c4c) {
             int gx = x, gy = y, gw = w, gh = h;
             ws_fill_grow(&gx, &gy, &gw, &gh, dx, dy);
@@ -838,6 +874,15 @@ int rt_enhance(ctx_t *c, uint64_t off) {
     case 0x3e1998: {  /* GameClass::DrawWindow(gfx, x, y, w, h, a): a battle window touching a screen edge bleeds to the wide edge
                        * (the nine-piece frame stretches, its corners keep their size) */
         int dx = ws_ui_dx();  /* owner 12-11: battle windows stop at the centred 16:9 box (supersedes the 12-08 controller-mode 22 cap) */
+        static int in_dw;
+        if (!in_dw && c->x[30] - IMG(0) == 0x40fc7c && ws_dx() > dx) {  /* DrawWorldMap's right panel frame, already moved +dx (0x40fc64): its
+                              * gradient fills would get the FillRect edge bleed out to the full margin (a light strip beside the panel, ORCH 12-13) */
+            int sv = g_band_nobleed;
+            g_band_nobleed = 1;
+            call_body(c, off, &in_dw);
+            g_band_nobleed = sv;
+            return 1;
+        }
         if (!dx || !g_in_battle || g_band_nobleed) return 0;
         /* owner 12-08 night (controller mode): battle windows (skill / item lists, their description, the title bar) stop at the 16:9 width on
          * wider screens, centred: the bleed is capped at the 16:9 dx (ceil((384 * 16 / 9 - 640) / 2) = 22); 4:3 / 16:9 unchanged */
@@ -993,14 +1038,15 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         g_in_money = 0;
         return 1;
     }
-    case 0x3c97dc: {  /* FieldClass::DrawFar(field, gfx): the far background fills the whole wide / tall view (wsaxis.h ws_far_copy) */
+    case 0x3c97dc: {  /* FieldClass::DrawFar(field, gfx): the far background fills the whole wide / tall view, centred (wsaxis.h ws_far_cell) */
         static int in_far;
         uint64_t field = c->x[0], gfx = c->x[1];
         float W = rdf(field + 0xc), H = rdf(field + 0x10);
-        int n = ws_far_cells(W, H);
         /* field zoom: the backdrop is drawn at unit scale about the view's top-left (DrawFar places it at -fc14 = -W/2, -H/2), so the sky
          * meets the 3D ground's fog as at zoom off (zoomed, a band of clear colour showed between them); the copies below still cover W x H */
         const float fsx = g_far_sx, fsy = g_far_sy;
+        const float V = fsx != 0 ? W / fsx : W;  /* the view width the copies must cover, in the body's units */
+        int n = ws_far_cols(V) * ws_far_rows(H);
         if (in_far || (n <= 1 && fsx == 0)) return 0;
         if (g_enh_log) rt_log("enh: far background %gx%g, %d cells%s\n", W, H, n, fsx != 0 ? ", unit scale (field zoom)" : "");
         if (fsx != 0) {
@@ -1010,11 +1056,11 @@ int rt_enhance(ctx_t *c, uint64_t off) {
             gfx_matrix_gy(c, gfx, 1, W * 0.5f, H * 0.5f);
             c->x[0] = field; c->x[1] = gfx;
         }
-        call_body(c, off, &in_far);
-        for (int i = 1; i < n; i++) {
+        for (int i = 0; i < n; i++) {
             float tx, ty, sx, sy;
-            ws_far_copy(W, H, i, &tx, &ty, &sx, &sy);
+            ws_far_cell(V, W, H, i, &tx, &ty, &sx, &sy);
             c->x[0] = field; c->x[1] = gfx;
+            if (tx == 0 && ty == 0 && sx == 1.0f && sy == 1.0f) { call_body(c, off, &in_far); continue; }  /* the game's own place */
             gfx_matrix_g(c, gfx, 0, 0);
             gfx_matrix_gy(c, gfx, 1, tx, ty);
             gfx_scale(c, gfx, sx, sy);

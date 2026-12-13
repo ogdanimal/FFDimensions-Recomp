@@ -46,6 +46,7 @@
     X(CUI_BATTLE_6E60, 0x6e60, 0x6420)  /* 1 */ \
     X(CUI_BATTLE_7C4C, 0x7c4c, 0x7200)  /* 1 */ \
     X(CUI_BATTLE_7C54, 0x7c54, 0x7208)  /* 1: the target group InitTargetCursor was called with (1.1.3: its literal pool, 12-11) */ \
+    X(CUI_BATTLE_7D78, 0x7d78, 0x7328)  /* 1: bottom message u8 up / u8 done (Start / EndBottomMessage; 1.1.3: Ghidra literal pool DAT_0008e8dc = file 0x7e8dc, issue #2) */ \
     X(CUI_BATTLE_7DE8, 0x7de8, 0x7390)  /* 2 */ \
     X(CUI_BATTLE_7E84, 0x7e84, 0x742c)  /* 1 */ \
     X(CUI_BATTLE_7E88, 0x7e88, 0x7430)  /* 1 */ \

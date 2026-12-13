@@ -269,7 +269,124 @@ int rewards113_helper(int kind) {
     return 1;
 }
 
+/* ---- level cap (src/runtime/rewards.h, owner v0.1.1; 1.2.0: rewards.c + the generator's LEVEL_PATCH / LEVEL_PRE). 1.1.3: MEMBER_STATUS at
+ * GameClass+0x19208 (stride 0x4c4), level index byte +0x114, EXP +0x38; the level table pointer GameClass+0x20474 (same 9-byte records).
+ * The level loops count r = 1.. while EXP >= threshold(r) up to 0x63 (Thumb-1 imm8), level index = r - 1. */
+#define LV_MEMBERS 0x19208u
+#define LV_TABLE 0x20474u
+
+static uint32_t lv_thr(gaddr gc, int r) {  /* threshold(r) = the EXP of level r + 1 (big-endian at record r + 7) */
+    gaddr t = gld32(gc + LV_TABLE) + 9u * (uint32_t)r + 7u;
+    return gld8(t) << 24 | gld8(t + 1) << 16 | gld8(t + 2) << 8 | gld8(t + 3);
+}
+
+/* the signed byte loads of the level index (ldrsb rt, [rn, rm]) and the SetLV / ReadStartData sxtb tail (asrs rd, rm, #24): done unsigned,
+ * the same for LV1..128 (so always on) */
+static int hk_lv_unsigned(g32 *c, gaddr pc, void *u) {
+    (void)u;
+    uint32_t h = gld16(pc);
+    if ((h & 0xfe00u) == 0x5600u) c->r[h & 7] = gld8(c->r[(h >> 3) & 7] + c->r[(h >> 6) & 7]);
+    else if ((h & 0xf800u) == 0x1000u) c->r[h & 7] = c->r[(h >> 3) & 7] >> ((h >> 6) & 31);
+    else return G32_HOOK_CONTINUE;
+    c->r[15] = (uint32_t)pc + 2;
+    return G32_HOOK_JUMP;
+}
+
+/* the loop exits of SetJobStatus 0xc2532 (r5 = index + 1, r4 = EXP, r6 = game), GetLevel(MEMBER_STATUS&) 0xc44ca (r4, r6, r5),
+ * GetLevel(int) 0xc6080 (r5, r6, r4): with a raised cap the count goes on to the cap */
+static int hk_lv_loop(g32 *c, gaddr pc, void *u) {
+    (void)u;
+    if (g_level_cap == 99) return G32_HOOK_CONTINUE;
+    uint32_t off = (uint32_t)(pc - IMG32(0));
+    int ri = off == 0xc2532 ? 5 : off == 0xc44ca ? 4 : 5, re = off == 0xc2532 ? 4 : 6, rg = off == 0xc2532 ? 6 : off == 0xc44ca ? 5 : 4;
+    int exp = (int)c->r[re], r = 1;
+    while (r < g_level_cap && exp >= (int)lv_thr(c->r[rg], r)) r++;
+    c->r[ri] = (uint32_t)r;
+    return G32_HOOK_CONTINUE;
+}
+
+static int hk_lv_misc(g32 *c, gaddr pc, void *u) {
+    static int tlog = -1;
+    (void)u;
+    if (tlog < 0) { const char *e = getenv("FFD_LEVEL_LOG"); tlog = e && *e == '1'; }
+    uint32_t off = (uint32_t)(pc - IMG32(0));
+    if (off == 0xbf5d2) {  /* LoadBootData: after the level table copy (r6 = game): the extended copy */
+        static gaddr ext;
+        gaddr old = gld32(c->r[6] + LV_TABLE);
+        if (!old) return G32_HOOK_CONTINUE;
+        if (!ext) ext = g_data_alloc(LEVELCAP_TABLE_BYTES, 4);
+        uint8_t src[9 * 98 + 11];
+        for (uint32_t i = 0; i < sizeof src; i++) src[i] = (uint8_t)gld8(old + i);
+        levelcap_extend((uint8_t *)G2H(ext), src);
+        gst32(c->r[6] + LV_TABLE, ext);
+        g32_log("level: table extended to LV%d (LV%d: EXP %u), cap LV%d\n", LEVELCAP_MAX, LEVELCAP_MAX, lv_thr(c->r[6], LEVELCAP_MAX - 1), g_level_cap);
+    } else if (off == 0xc614a) {  /* AddExp, after movs r0, #0x62 (the clamp index) */
+        if (g_level_cap != 99) c->r[0] = (uint32_t)(g_level_cap - 1);
+    } else if (off == 0xc6178) {  /* AddExp: r1 = threshold(clamp), r5 = EXP + n, then min(): raised to the EXP before (r4 = game) */
+        gaddr gc = c->r[4];
+        int idx = (int)gld32(gc + (gld32(gc + 0x2049cu) << 5) + gld32(c->r[13] + 8) + 0x204a0u);
+        int before = (int)gld32(gc + LV_MEMBERS + 0x4c4u * (uint32_t)idx + 0x38), thr = (int)c->r[1];
+        if (tlog) g32_log("level: AddExp member %d exp %d -> %d (threshold LV%d %d)\n", idx, before, (int)c->r[5], g_level_cap, thr);
+        if (before > thr) c->r[1] = (uint32_t)before;
+    } else if (off == 0xc6e14) {  /* GetUserMemberString: cmp r1 (level), #0x62; ble = EXP to next 0xc6e1a, else the at-cap text 0xc7024 */
+        if (g_level_cap == 99) return G32_HOOK_CONTINUE;
+        c->r[15] = (int)c->r[1] <= g_level_cap - 1 ? IMG32(0xc6e1a) : IMG32(0xc7024);
+        return G32_HOOK_JUMP;
+    } else if (off == 0xc40e0) {  /* SetLV after max(0, n - 1): no upper clamp in the game; with a raised cap clamped to it */
+        if (g_level_cap > 99 && (int)c->r[0] > g_level_cap - 1) c->r[0] = (uint32_t)(g_level_cap - 1);
+    }
+    return G32_HOOK_CONTINUE;
+}
+
+/* party max HP / MP ceiling (rewards.h, HPCAP-B52.md; the literal pool words are at the objdump vaddrs, B52's 1.1.3 column + 0x10000):
+ * each `ldr rt, [pc, #imm]` of a 9999 / 999 / 9998 / 998 literal loads the ceiling instead while the cap is above 99. The battle full-heal
+ * specials (SetMagicDamage 0x958d6.., target BTLACT at [sp, #0x14]) load the target's max when that is higher. */
+static int hk_hp_literal(g32 *c, gaddr pc, void *u) {
+    (void)u;
+    if (g_level_cap == 99) return G32_HOOK_CONTINUE;
+    uint32_t h = gld16(pc), rt = (h >> 8) & 7, lit = ((pc + 4u) & ~3u) + (h & 0xffu) * 4u, v = gld32(lit), off = (uint32_t)(pc - IMG32(0));
+    int n = v == 9999 ? g_hp_ceiling : v == 999 ? g_mp_ceiling : v == 9998 ? g_hp_ceiling - 1 : v == 998 ? g_mp_ceiling - 1 : (int)v;
+    if (off >= 0x958d6 && off <= 0x958fe) {  /* a full heal fills to the target's max (1.1.3 BTLACT max HP +0x28, max MP +0x30) */
+        int max = (int)gld32(gld32(c->r[13] + 0x14) + (v == 999 ? 0x30u : 0x28u));
+        n = max > (int)v ? max : (int)v;
+    }
+    c->r[rt] = (uint32_t)n;
+    c->r[15] = (uint32_t)pc + 2;
+    return G32_HOOK_JUMP;
+}
+
+static void levelcap113_install(void) {
+    static const uint32_t sx[] = {0x8dd16, 0xb3aca, 0xb4a1c, 0xb989c, 0xb9c08, 0xba1ba, 0xc40d0, 0xc40e4, 0xc481e, 0xc5fc8, 0xc60d0,
+                                  0xc6dc0, 0xc6e10, 0xc6fac, 0xdd280, 0xc1b66};
+    for (size_t i = 0; i < sizeof sx / sizeof sx[0]; i++) {
+        uint32_t h = gld16(IMG32(sx[i]));
+        if ((h & 0xfe00u) != 0x5600u && (h & 0xffc0u) != 0x1600u) { g32_log("level: %#x is not ldrsb / asrs #24 (%04x), not hooked\n", sx[i], h); continue; }
+        g32_hook_call(IMG32(sx[i]), hk_lv_unsigned, NULL, "level index (unsigned)");
+    }
+    static const uint32_t lp[] = {0xc2532, 0xc44ca, 0xc6080};
+    for (size_t i = 0; i < 3; i++) g32_hook_call(IMG32(lp[i]), hk_lv_loop, NULL, "level loop (cap)");
+    static const uint32_t mi[] = {0xbf5d2, 0xc614a, 0xc6178, 0xc6e14, 0xc40e0};
+    for (size_t i = 0; i < 5; i++) g32_hook_call(IMG32(mi[i]), hk_lv_misc, NULL, "level cap");
+    /* SetMagicDamage full heals, MoveScript RECOVER (one member / the party), SetJobStatus, SetMemberEquipStatus, ItemEffect (max-up refusal),
+     * UseMagic / item full heals */
+    static const uint32_t hl[] = {0x958d6, 0x958e6, 0x958f6, 0x958fe, 0xb7dee, 0xb7e00, 0xb98f0, 0xb9902, 0xc26cc, 0xc26dc, 0xc4fd0, 0xc4fdc,
+                                  0xdd0c2, 0xdd11c, 0xdd826, 0xdd86a, 0xdd88a};
+    for (size_t i = 0; i < sizeof hl / sizeof hl[0]; i++) {
+        uint32_t h = gld16(IMG32(hl[i]));
+        if ((h & 0xf800u) != 0x4800u) { g32_log("hp cap: %#x is not ldr rt, [pc] (%04x), not hooked\n", hl[i], h); continue; }
+        g32_hook_call(IMG32(hl[i]), hk_hp_literal, NULL, "HP / MP ceiling");
+    }
+    /* ReadMemberData: the current HP / MP high byte loaded unsigned (B52 section 1) */
+    static const uint32_t rm[] = {0xccfc0, 0xccfd4};
+    for (size_t i = 0; i < 2; i++) {
+        uint32_t h = gld16(IMG32(rm[i]));
+        if ((h & 0xfe00u) != 0x5600u) { g32_log("hp cap: %#x is not ldrsb (%04x), not hooked\n", rm[i], h); continue; }
+        g32_hook_call(IMG32(rm[i]), hk_lv_unsigned, NULL, "HP / MP load (unsigned)");
+    }
+}
+
 void rewards113_install(void) {
+    levelcap113_install();
     g32_hook_call(IMG32(0x90691), hk_battle_init, NULL, "BattleClass::InitBtlStatus(difficulty)");
     g32_hook_call(IMG32(0x94071), hk_hit, NULL, "BattleClass::SetNormalPhysicAttack(difficulty)");
     g32_hook_call(IMG32(0x947d3), hk_hit, NULL, "BattleClass::SetNormalMagicAttack(difficulty)");

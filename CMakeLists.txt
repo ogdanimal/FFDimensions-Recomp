@@ -107,6 +107,12 @@ if(FFD_GENERATE)
             "${CMAKE_SOURCE_DIR}/tools/mkhashes.sh"
     COMMENT "import_hashes.h" VERBATIM)  # (mkhashes.sh writes into FFD_GEN_DIR)
   add_custom_target(ffd_gen DEPENDS "${FFD_GEN_DIR}/funcs.h" "${FFD_GEN_DIR}/import_hashes.h")
+elseif(ANDROID AND NOT FFD_REF AND NOT DEFINED ENV{CI})
+  # Android compiles the C generated on the host: fail loudly when it is older than the generator inputs (ORCH 12-13: a cov APK
+  # built from a stale build/gen-cov lacked new hooks). Runs every build (a configure-time check would not: Gradle keeps its configure).
+  # CI decrypts its build/gen from the codegen job and is skipped; FFD_SKIP_GEN_CHECK=1 skips it too.
+  add_custom_target(ffd_gen COMMAND ${CMAKE_COMMAND} "-DGEN=${FFD_GEN_DIR}" "-DSRC=${CMAKE_SOURCE_DIR}" "-DCOV=${FFD_COVERAGE}"
+    -P "${CMAKE_SOURCE_DIR}/tools/check-gen-fresh.cmake" VERBATIM)
 else()
   add_custom_target(ffd_gen)
 endif()
@@ -327,7 +333,7 @@ if(WIN32)
     if(EXISTS "${FFD_WIN_RES}/version.txt")
       file(STRINGS "${FFD_WIN_RES}/version.txt" FFD_VERSION LIMIT_COUNT 1)
     endif()
-    set(FFD_RELEASE_VERSION "0.1.0")  # owner 12-11: the first public release (Android versionName / macOS bundle use the same number)
+    set(FFD_RELEASE_VERSION "0.1.1")  # owner 12-11: the first public release was 0.1.0; 0.1.1 = 12-13 fixes (Android versionName / macOS bundle use the same number)
     string(REPLACE "." "," FFD_VER_NUM "${FFD_RELEASE_VERSION},0")
     configure_file("${FFD_WIN_RES}/ffd.ico" "${CMAKE_BINARY_DIR}/res/ffd.ico" COPYONLY)
     configure_file("${CMAKE_SOURCE_DIR}/tools/win/ffd.rc.in" "${CMAKE_BINARY_DIR}/res/ffd.rc" @ONLY)

@@ -239,6 +239,12 @@ static int hk_fill5(g32 *c, gaddr pc, void *u) {
     if (!(ws_touch_l(x) && ws_touch_r(x, w))) dx = ws_dx();  /* owner 12-11: a plain fill on one edge is part of a window (16:9 box) */
     int32_t h = dy ? (int32_t)gld32(c->r[13]) : 0;
     if (!ws_fill_hit(x, y, w, h, dx, dy)) return G32_HOOK_CONTINUE;
+    uint32_t from = (c->r[14] & ~1u) - IMG32(0);
+    if (g_log) g32_log("enh: fill %d %d %d %d from %#x\n", x, y, w, h, (unsigned)from);
+    /* ORCH 12-13: DrawMagic's (0, 140, 640, 196) and DrawJob's (0, 160, 640, 176) dark fills stay in the box (no dark side strips); both reach
+     * FillRect through the helper returning to 0x9ec7c, so the whole rect (h from the stack) tells them apart (1.2.0: their call sites, enhance.c) */
+    if (from == 0x9ec7c && x == 0 && w == 640 && ((y == 140 && (int32_t)gld32(c->r[13]) == 196) || (y == 160 && (int32_t)gld32(c->r[13]) == 176)))
+        return G32_HOOK_CONTINUE;
     int gx = x, gy = y, gw = w, gh = h;
     ws_fill_grow(&gx, &gy, &gw, &gh, dx, dy);
     if (!dy) { c->r[1] = (uint32_t)gx; c->r[3] = (uint32_t)gw; return G32_HOOK_CONTINUE; }
@@ -431,13 +437,14 @@ static int hk_script_button(g32 *c, gaddr pc, void *u) {  /* AddScriptButton(thi
     return G32_HOOK_CONTINUE;
 }
 
-static int hk_far(g32 *c, gaddr pc, void *u) {  /* DrawFar(this, gfx): the far background as a grid of mirrored copies over W x H (wsaxis.h ws_far_copy, 1.2.0 0x3c97dc) */
+static int hk_far(g32 *c, gaddr pc, void *u) {  /* DrawFar(this, gfx): the far background as a grid of mirrored copies over the view, centred (wsaxis.h ws_far_cell, 1.2.0 0x3c97dc) */
     static int in;
     (void)pc; (void)u;
     gaddr field = c->r[0], gfx = c->r[1];
     float W = gldf(field + 0xc), H = gldf(field + 0x10);
-    int n = ws_far_cells(W, H);
     const float fsx = g_far_sx, fsy = g_far_sy;  /* field zoom: unit scale about the view's top-left (1.2.0 enhance.c case 0x3c97dc) */
+    const float V = fsx != 0 ? W / fsx : W;  /* the columns are centred on the view (wsaxis.h ws_far_cell) */
+    int n = ws_far_cols(V) * ws_far_rows(H);
     if (in || (n <= 1 && fsx == 0)) return G32_HOOK_CONTINUE;
     if (g_log) g32_log("enh: far background %gx%g, %d cells%s\n", W, H, n, fsx != 0 ? ", unit scale (field zoom)" : "");
     if (fsx != 0) {
@@ -449,10 +456,10 @@ static int hk_far(g32 *c, gaddr pc, void *u) {  /* DrawFar(this, gfx): the far b
         g32_call(c, IMG32(0x72679), 4, t1);
         c->r[0] = field; c->r[1] = gfx;
     }
-    call_body(c, IMG32(0xb1661), 2, &in);
-    for (int i = 1; i < n; i++) {
+    for (int i = 0; i < n; i++) {
         float tx, ty, sx, sy;
-        ws_far_copy(W, H, i, &tx, &ty, &sx, &sy);
+        ws_far_cell(V, W, H, i, &tx, &ty, &sx, &sy);
+        if (tx == 0 && ty == 0 && sx == 1.0f && sy == 1.0f) { c->r[0] = field; c->r[1] = gfx; call_body(c, IMG32(0xb1661), 2, &in); continue; }
         uint32_t t[4] = {gfx, fbits(tx), fbits(ty), 0}, sc[5] = {gfx, fbits(sx), fbits(sy), fbits(1.0f), fbits(1.0f)};
         matrix(c, IMG32(0x725a1), gfx, 0);
         g32_call(c, IMG32(0x72679), 4, t);
@@ -665,6 +672,20 @@ static int hk_drawwindow(g32 *c, gaddr pc, void *u) {
     gst32(c->r[13], (uint32_t)w);
     return G32_HOOK_CONTINUE;
 }
+
+/* FieldClass::GetScrollPosX / Y (0xb0dec / 0xb0ed0) call GetScrollPosition(this, rate, ?, limit r3, [sp] pos, [sp+4] view / 2) with the
+ * limit (map tiles - trunc(view / 32)) * 32: the view in whole tiles (1.2.0 enhance.c 0x3c8b84 has the why). At the call the limit becomes
+ * map px - view; GetScrollPosition clamps to [0, limit] for >= 1 and centres at limit / 2 below, as 1.2.0. r4 = FieldClass, map tiles at
+ * +0xbf08 / +0xbf0c, view at +0xc / +0x10. */
+static int scroll_limit(g32 *c, int y) {
+    gaddr f = c->r[4];
+    int32_t tiles = (int32_t)gld32(f + (y ? 0xbf0c : 0xbf08)), lim = tiles * 32 - (int32_t)ceilf(bitsf(gld32(f + (y ? 0x10 : 0xc))) - 0.001f);
+    if (g_log && lim != (int32_t)c->r[3]) g32_log("enh: scroll %c limit %d -> %d (map %d tiles)\n", y ? 'y' : 'x', (int32_t)c->r[3], lim, tiles);
+    c->r[3] = (uint32_t)lim;
+    return G32_HOOK_CONTINUE;
+}
+static int hk_scroll_x(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; return scroll_limit(c, 0); }
+static int hk_scroll_y(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; return scroll_limit(c, 1); }
 
 /* BattleMain: the bottom-right panel x 586.0 (closed) / 480.0 (open), 4 store sites: the value sits in r0 (0x7f00e, 0x7efb8) or r3 (0x7f09c, 0x7effa) */
 static int hk_panel_r0(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; int dx = ws_dx(); if (dx) c->r[0] = fbits(bitsf(c->r[0]) + (float)dx); return G32_HOOK_CONTINUE; }
@@ -918,6 +939,7 @@ static int hk_wm_pop(g32 *c, gaddr pc, void *u) {  /* 0xe66a2: the ResetScissor 
     if (ws_dx()) matrix(c, POPMATRIX, c->r[6], 0);
     return G32_HOOK_CONTINUE;
 }
+static int g_wm_nobleed;  /* the panel frame is being drawn without the edge bleed (set here, cleared at hk_wm_panel_end) */
 static int hk_wm_panel(g32 *c, gaddr pc, void *u) {  /* 0xe66cc: DrawWindow(this, gfx = r1, x = r2 388, y = r3 44, ..) */
     (void)pc; (void)u;
     int dx = ws_dx();
@@ -932,7 +954,22 @@ static int hk_wm_panel(g32 *c, gaddr pc, void *u) {  /* 0xe66cc: DrawWindow(this
     if (!dx) return G32_HOOK_CONTINUE;
     uint32_t col = 0x182038ffu, a[9] = {c->r[1], (uint32_t)(384 - dx), 0, (uint32_t)(4 + 2 * dx), 384, col, col, col, col};
     g32_call(c, IMG32(0x73945), 9, a);
+    int fdx = ws_full_dx();
+    if (fdx > dx) {  /* ORCH 12-13 (W, 3818x2032): wider than 16:9 the panes stop at the 16:9 box; the margins beyond it get the same flat colour
+                      * (black left of the map before) and the panel frame draws without the edge bleed (hk_wm_panel_end clears it): its right
+                      * edge is at 640 + dx after the move, so the fill rule added a light strip out to 640 + the full margin (1.2.0: enhance.c) */
+        uint32_t m[9] = {c->r[1], (uint32_t)-fdx, (uint32_t)-dy, (uint32_t)(fdx - dx), (uint32_t)(384 + 2 * dy), col, col, col, col};
+        g32_call(c, IMG32(0x73945), 9, m);
+        m[1] = (uint32_t)(640 + dx);
+        g32_call(c, IMG32(0x73945), 9, m);
+        g_band_nobleed = 1; g_wm_nobleed = 1;
+    }
     c->r[2] = (uint32_t)((int32_t)c->r[2] + dx);
+    return G32_HOOK_CONTINUE;
+}
+static int hk_wm_panel_end(g32 *c, gaddr pc, void *u) {  /* 0xe66d0: right after the panel's DrawWindow */
+    (void)c; (void)pc; (void)u;
+    if (g_wm_nobleed) { g_wm_nobleed = 0; g_band_nobleed = 0; }
     return G32_HOOK_CONTINUE;
 }
 static int hk_wm_icons(g32 *c, gaddr pc, void *u) {  /* 0xe678a: r4 = 640 - 44 n (strip x) */
@@ -982,7 +1019,29 @@ static int hk_testparty(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; if (c->r
 
 static float g_cfg_aspect;  /* settings.ini widescreen (settings113.c): 0 off, -1 fit, else a ratio; FFD113_WIDESCREEN overrides */
 
+/* Backlog #2 (B53, 12-13; addresses checked in the disassembly): the save / load confirm page's member-list down arrow 8 units lower
+ * (cmdlay_saveinfo_arrow_y), only inside DrawSaveSlotInfo's bl MenuWidget::Draw (0xcbc9e, return 0xcbca2). The arrow: bl DrawIcon at 0xd190a
+ * in JobsMenuItemListControl::Draw, x in r3, y = the first stack word (float bits). */
+static int hk_saveinfo(g32 *c, gaddr pc, void *u) {
+    (void)u;
+    uint32_t off = (uint32_t)(pc - IMG32(0));
+    if (off == 0xcbc9e) cmdlay_saveinfo_list(1);
+    else if (off == 0xcbca2) cmdlay_saveinfo_list(0);
+    else {
+        uint32_t b = gld32(c->r[13]);
+        float y;
+        memcpy(&y, &b, 4);
+        y = cmdlay_saveinfo_arrow_y(y);
+        memcpy(&b, &y, 4);
+        gst32(c->r[13], b);
+    }
+    return G32_HOOK_CONTINUE;
+}
+
 static void install_menu_hooks(void) {  /* installed with widescreen off too: cmdlay serves the controller UI as well */
+    g32_hook_call(IMG32(0xcbc9e), hk_saveinfo, NULL, "DrawSaveSlotInfo: member list draw (backlog #2)");
+    g32_hook_call(IMG32(0xcbca2), hk_saveinfo, NULL, "DrawSaveSlotInfo: after the member list");
+    g32_hook_call(IMG32(0xd190a), hk_saveinfo, NULL, "JobsMenuItemListControl::Draw: down arrow (backlog #2)");
     g32_hook_call(IMG32(0xe9439), hk_additem, NULL, "MenuWidget::AddItem(ws)");
     g32_hook_call(IMG32(0xe1bcc), hk_dmm, NULL, "MenuClass::DrawMainMenu(ws)");
     g32_hook_call(IMG32(0xd2a64), hk_imic, NULL, "MenuClass::InitMenuItemCtrl(ws)");
@@ -1051,6 +1110,8 @@ void enhance113_install(void) {
     ws_hook(IMG32(0xb1661), hk_far, "FieldClass::DrawFar(ws)");
     ws_hook(IMG32(0xba1d5), hk_script_button, "FieldClass::AddScriptButton(ws)");
     ws_hook(IMG32(0xef635), hk_boxfset, "SpriteClass::BoxFSet(ws)");
+    ws_hook(IMG32(0xb0e66), hk_scroll_x, "GetScrollPosX+GetScrollPosition(ws)");
+    ws_hook(IMG32(0xb0f4a), hk_scroll_y, "GetScrollPosY+GetScrollPosition(ws)");
     ws_hook(IMG32(0xacf2e), hk_card_div, "SetTriggerKeyPush+fdiv(ws)");
     ws_hook(IMG32(0xacf34), hk_card_mul, "SetTriggerKeyPush+fmul(ws)");
     ws_hook(IMG32(0xacf88), hk_card_ydiv, "SetTriggerKeyPush+fdiv y(ws)");
@@ -1098,6 +1159,7 @@ void enhance113_install(void) {
     ws_hook(IMG32(0xe5f76), hk_wm_push, "DrawWorldMap+PushMatrix(ws)");
     ws_hook(IMG32(0xe66a2), hk_wm_pop, "DrawWorldMap+ResetScissor(ws)");
     ws_hook(IMG32(0xe66cc), hk_wm_panel, "DrawWorldMap+DrawWindow(ws)");
+    ws_hook(IMG32(0xe66d0), hk_wm_panel_end, "DrawWorldMap+after DrawWindow(ws)");
     ws_hook(IMG32(0xe678a), hk_wm_icons, "DrawPlayerIconList(ws)");
     ws_hook(IMG32(0xdc844), hk_wm_icontap, "CalcPlayerIconTapIndex+SetTouchRect(ws)");
     {

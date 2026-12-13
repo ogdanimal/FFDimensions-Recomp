@@ -577,6 +577,11 @@ int main(int argc, char **argv) {
     }
     sh.game_helper = rewards_helper;  /* owner 12-12: Refill HP / MP and Add Gil (rewards.c), in app and test mode */
     settings_ui_init(&sh, boot_lang);
+#ifdef __ANDROID__
+    const int fit_first = 0;
+#else  /* windowed: created hidden, shown once it fits the usable area (no flash at the old place) */
+    const int fit_first = g_settings.window_mode == WM_WINDOWED;
+#endif
     SDL_Window *win = SDL_CreateWindow("Final Fantasy Dimensions (recomp)", w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
 #ifdef __APPLE__
                                        | SDL_WINDOW_METAL
@@ -584,13 +589,19 @@ int main(int argc, char **argv) {
 #ifdef __ANDROID__
                                        | SDL_WINDOW_FULLSCREEN  /* immersive: no status/navigation bars, the surface is the whole display */
 #endif
-                                       | (getenv("FFD_HIDDEN_WINDOW") ? SDL_WINDOW_HIDDEN : 0)  /* test runs: no window on screen */
+                                       | (getenv("FFD_HIDDEN_WINDOW") || fit_first ? SDL_WINDOW_HIDDEN : 0)  /* test runs: no window on screen */
                                        );
     if (!win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
     g_win = win;
     winopts_init(win);
     SDL_StopTextInput(win);  /* only while the name entry box is open */
     if (g_settings.window_mode != WM_WINDOWED) winopts_apply_window();
+    else winopts_fit_window("start");  /* a saved size larger than the usable area (winfit.h) */
+    if (fit_first && !getenv("FFD_HIDDEN_WINDOW")) {
+        SDL_ShowWindow(win);
+        SDL_SyncWindow(win);
+        winopts_fit_window("shown");  /* macOS reads no borders on a hidden window (M 12-13): fit again with the title bar counted */
+    }
     int pw, ph;
     SDL_GetWindowSizeInPixels(win, &pw, &ph);
 
@@ -725,6 +736,10 @@ int main(int argc, char **argv) {
                 winopts_system_fullscreen(0);
                 break;
 #endif
+            case SDL_EVENT_WINDOW_DISPLAY_CHANGED:  /* another display, or its scale changed (the borders follow the DPI): fit again */
+            case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+                winopts_fit_window(ev.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ? "display" : "scale");
+                break;
             case SDL_EVENT_WINDOW_FOCUS_LOST: focused = 0; break;
             case SDL_EVENT_WINDOW_FOCUS_GAINED: focused = 1; break;
             case SDL_EVENT_WINDOW_MINIMIZED: minimized = 1; break;
@@ -777,6 +792,7 @@ int main(int argc, char **argv) {
             default: break;
             }
         }
+        winopts_fit_poll();  /* a display / scale fit held back during a drag */
         {
             float lx, ly;
             if (longpress_poll(SDL_GetTicks(), settings_ui_active() || textbox_active(), &lx, &ly)) { settings_toggle(); if (down) { down = 0; queue_touch(2, lx, ly); } }

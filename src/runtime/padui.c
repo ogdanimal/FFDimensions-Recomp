@@ -966,6 +966,17 @@ static void log_targets(void) {
     }
 }
 
+/* Issue #2 (12-13, final boss "Elgo: Such power the Crystals display!"): a battle-script message (op 0x0f -> StartBottomMessage, the full-width
+ * box at the bottom with the down arrow) pages ONLY on a touch: BattleClass::BottomMsgExec (1.2.0 0x38614c, 1.1.3 0x80500) reads
+ * GetTouchInfo +0x10 / +0x14 and no key bit, so the KB_OK that A writes in battle never reached it (pad, keyboard Enter / Z alike).
+ * Up = BattleClass +0x7d78 (u8) == 1 and +0x7d79 (done) == 0 (StartBottomMessage writes 1, EndBottomMessage 0x100). */
+static int battle_bottom_msg(void) {
+    uint64_t g = game_ptr();
+    if (!g || cui_rd32(g + cui_off(CUI_GAME_175F8)) != 4) return 0;
+    uint64_t b = g + cui_off(CUI_GAME_BATTLE) + cui_off(CUI_BATTLE_7D78);
+    return cui_rd8(b) == 1 && cui_rd8(b + 1) == 0;
+}
+
 /* BattleClass (GameClass+0x44d80) state +0x6de8 = 5 while the panel's PAUSE box is up (BattleMain sets it from the
  * pause button); BattleScene (0x383b08) resumes (state 2) on any touch release */
 static int battle_paused(void) {
@@ -1522,6 +1533,15 @@ void padui_frame(void) {
         if (cx == CX_FALLBACK) cui_sync();
         if (cx == CX_FALLBACK) select_sync();
         return;
+    }
+    if (p[PB_A] && battle_bottom_msg()) {  /* issue #2: A = a tap on the battle message box (any screen padui thinks it is on), as a touch pages it */
+        if (cui_touch_ok() && g_tap_up_tick < 0) {
+            to_surface(320.0f, 356.0f, &g_tap_x, &g_tap_y);
+            rt_log("padui: A = tap (%.0f, %.0f) on the battle message, frame %d\n", g_tap_x, g_tap_y, g_hook_frame);
+            cui_touch(0, g_tap_x, g_tap_y);
+            g_tap_up_tick = g_tick + 2;
+        }
+        p[PB_A] = 0;
     }
     if (cx != CX_FALLBACK) g_show = 1;
     static const uint32_t dirbits[4] = {KB_UP, KB_DOWN, KB_LEFT, KB_RIGHT};

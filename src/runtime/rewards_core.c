@@ -1,6 +1,8 @@
 /* Battle reward rates: the state shared by both engines (rewards.h). The engine hooks: rewards.c (1.2.0), src/v113/rewards113.c. */
 #include "rewards.h"
 
+#include <string.h>
+
 int g_reward_pct[3] = {100, 100, 100};
 
 static int clamp_rate(int v) { return v < 50 ? 50 : v > 400 ? 400 : v; }
@@ -63,4 +65,36 @@ int run_scale_frames(int frames) {  /* half; an odd count alternates the roundin
     if (!(frames & 1)) return frames / 2;
     odd ^= 1;
     return frames / 2 + odd;
+}
+
+/* level cap (rewards.h) */
+int g_level_cap = 99;
+int g_hp_ceiling = 9999, g_mp_ceiling = 999;  /* party max HP / MP: 32767 / 9999 with a raised cap (both engines) */
+int g_lv_bound = 0x62;  /* 1.2.0 generated code (ffd_rt.h) */
+void levelcap_set(int cap) { g_level_cap = cap == 150 || cap == 255 ? cap : 99; g_lv_bound = g_level_cap - 1;
+    g_hp_ceiling = g_level_cap > 99 ? LEVELCAP_HP_MAX : 9999; g_mp_ceiling = g_level_cap > 99 ? LEVELCAP_MP_MAX : 999; }
+int levelcap_bound(void) { return g_level_cap - 1; }
+
+static int be16s(const uint8_t *p) { return (int16_t)(uint16_t)(p[0] << 8 | p[1]); }
+static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+static void put16(uint8_t *p, int v) { p[0] = (uint8_t)((unsigned)v >> 8); p[1] = (uint8_t)v; }
+static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+void levelcap_extend(uint8_t *dst, const uint8_t *src) {
+    enum { N = 99, A = 89, B = 98 };  /* records 0..98; the slope from LV90 (index 89) to LV99 (index 98) */
+    memset(dst, 0, LEVELCAP_TABLE_BYTES);
+    memcpy(dst, src, 9 * (N - 1) + 11);  /* the 99 records as the game has them (record 98's threshold ends at byte 893) */
+    const uint8_t *a = src + 9 * A, *b = src + 9 * B;
+    /* integer slopes in 1/9 steps so both engines compute the same numbers */
+    int64_t dA = (int64_t)be32(a + 7) - be32(a - 2), dB = (int64_t)be32(b + 7) - be32(b - 2);  /* the EXP deltas into LV90 / LV99 */
+    for (int i = N; i < LEVELCAP_MAX; i++) {
+        uint8_t *r = dst + 9 * i;
+        int k = i - B;  /* levels past LV99 */
+        put16(r + 2, clampi(be16s(b + 2) + (be16s(b + 2) - be16s(a + 2)) * k / (B - A), 1, 32767));
+        put16(r + 4, clampi(be16s(b + 4) + (be16s(b + 4) - be16s(a + 4)) * k / (B - A), 1, 32767));
+        r[6] = (uint8_t)clampi(b[6] + (b[6] - a[6]) * k / (B - A), 1, 255);
+        int64_t d = dB + (dB - dA) * k / (B - A), prev = be32(r - 2);
+        put32(r + 7, (uint32_t)(prev + d > 0x7fffffff ? 0x7fffffff : prev + d));
+    }
 }

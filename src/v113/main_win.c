@@ -201,11 +201,22 @@ int main(int argc, char **argv) {
 #ifdef __ANDROID__
     fl |= SDL_WINDOW_FULLSCREEN;  /* immersive, as the 1.2.0 host */
 #endif
-    if (getenv("FFD_HIDDEN_WINDOW")) fl |= SDL_WINDOW_HIDDEN;
+#ifdef __ANDROID__
+    const int fit_first = 0;
+#else  /* windowed: created hidden, shown once it fits the usable area (as the 1.2.0 host) */
+    const int fit_first = g_settings.window_mode == WM_WINDOWED;
+#endif
+    if (getenv("FFD_HIDDEN_WINDOW") || fit_first) fl |= SDL_WINDOW_HIDDEN;
     SDL_Window *win = SDL_CreateWindow(getenv("FFD_LAUNCHER") ? "Final Fantasy Dimensions 1.1.3 (recomp)" : "Final Fantasy Dimensions 1.1.3 (dynarmic prototype)", w, h, fl);
     if (!win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
     winopts_init(win);
     if (g_settings.window_mode != WM_WINDOWED) winopts_apply_window();
+    else winopts_fit_window("start");  /* a saved size larger than the usable area (src/host/winfit.h) */
+    if (fit_first && !getenv("FFD_HIDDEN_WINDOW")) {
+        SDL_ShowWindow(win);
+        SDL_SyncWindow(win);
+        winopts_fit_window("shown");  /* macOS reads no borders on a hidden window (M 12-13): fit again with the title bar counted */
+    }
     if (gpu_surface_init(win, lifecycle_background, NULL) != 0) return 1;  /* src/host/gpu_surface.c, shared with the 1.2.0 host */
     int pw, ph;
     SDL_GetWindowSizeInPixels(win, &pw, &ph);
@@ -261,6 +272,15 @@ int main(int argc, char **argv) {
                 e.button.button = SDL_BUTTON_LEFT;
                 e.button.down = d != 0;
                 e.button.x = cx / dn; e.button.y = cy / dn;
+                SDL_PushEvent(&e);
+            } else if (sscanf(n, "sc-%d", &cx) == 1) {  /* sc-N: a key (SDL scancode N) through SDL's queue, as 1.2.0 main_sdl.c (issue #2 Enter test) */
+                SDL_Event e = {0};
+                e.type = d ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP; e.key.scancode = (SDL_Scancode)cx;
+                e.key.key = SDL_GetKeyFromScancode((SDL_Scancode)cx, 0, false); e.key.down = d != 0;
+                SDL_PushEvent(&e);
+            } else if (sscanf(n, "pad-%d", &cx) == 1) {  /* pad-N: gamepad button N through SDL's queue (the pad path: remap + KEYS_GAMEPAD) */
+                SDL_Event e = {0};
+                e.type = d ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP; e.gbutton.button = (Uint8)cx; e.gbutton.down = d != 0;
                 SDL_PushEvent(&e);
             } else g32_log("--key: unknown key %s\n", n);
         }
@@ -363,6 +383,10 @@ int main(int argc, char **argv) {
             case SDL_EVENT_WINDOW_ENTER_FULLSCREEN: winopts_system_fullscreen(1); break;
             case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: winopts_system_fullscreen(0); break;
 #endif
+            case SDL_EVENT_WINDOW_DISPLAY_CHANGED:  /* another display, or its scale changed: fit again (winopts.c) */
+            case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+                winopts_fit_window(ev.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ? "display" : "scale");
+                break;
             case SDL_EVENT_WINDOW_FOCUS_LOST: focused = 0; pad113_release_all(); break;
             case SDL_EVENT_WINDOW_FOCUS_GAINED: focused = 1; break;
             case SDL_EVENT_WINDOW_MINIMIZED: minimized = 1; break;
@@ -418,6 +442,7 @@ int main(int argc, char **argv) {
                 if (down) { down = 0; touchq_push(2, lx, ly); }
             }
         }
+        winopts_fit_poll();  /* a display / scale fit held back during a drag (winopts.c) */
         int menu = settings_ui_active();
         int want_pause = minimized || gpu_surface_background() || (!focused && g_settings.pause_unfocused);
         if (want_pause || menu) {

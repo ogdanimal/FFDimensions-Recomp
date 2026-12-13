@@ -5,6 +5,8 @@
 
 void winopts_init(SDL_Window *win);        /* after settings_load: remembers the window and the last fullscreen mode */
 void winopts_apply_window(void);           /* g_settings.window_mode / width / height changed */
+int winopts_fit_window(const char *why);   /* windowed: shrink / move the window inside the usable area (winfit.h); 1 = moved */
+void winopts_fit_poll(void);               /* every frame: runs a fit held back while a mouse button was down (a drag) */
 void winopts_apply_vsync(void);            /* FFD_NO_VSYNC=1 wins */
 int winopts_sizes(int out[][2], int max);  /* settings_host_t.sizes */
 void winopts_note_size(void);              /* remember a size the user dragged the window to (windowed, not maximised) */

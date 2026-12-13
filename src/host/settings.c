@@ -25,7 +25,7 @@
 settings_t g_settings = {.language = -1, .window_mode = WM_WINDOWED, .width = 1280, .height = 720, .vsync = 1, .volume = 100,
                          .pause_unfocused = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
                          .ff_speed = 2, .controller_ui = 0, .button_glyphs = BG_AUTO, .upscale = UP_OFF,
-                         .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .always_run = 0, .field_zoom = FZ_OFF, .low_latency = LOW_LATENCY_DEFAULT};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
+                         .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .low_latency = LOW_LATENCY_DEFAULT};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
 
 const int k_lang_codes[LANG_COUNT] = {0, 1, 2, 6, 7, 8};
 
@@ -109,6 +109,8 @@ static void settings_env_overrides(void) {
     if (e && *e) { g_settings.field_zoom = tag_index(e, k_fzoom_tags, FZ_COUNT, FZ_OFF); rt_log("settings: FFD_FIELD_ZOOM=%s\n", e); }
     e = getenv("FFD_CONTROLLER_UI");
     if (e && *e) { g_settings.controller_ui = tag_index(e, k_cui_tags, 3, 0); rt_log("settings: FFD_CONTROLLER_UI=%s\n", e); }
+    e = getenv("FFD_LEVEL_CAP");  /* 99 | 150 | 255 (level cap tests) */
+    if (e && *e) { int p = atoi(e); g_settings.level_cap = p == 150 || p == 255 ? p : 99; rt_log("settings: FFD_LEVEL_CAP=%s\n", e); }
 }
 
 void settings_load(const char *path) {
@@ -171,6 +173,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "invincible")) s->invincible = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "encounter_rate")) s->encounter_rate = !ci_cmp(v, "off") ? 0 : parse_rate_any(v);
         else if (!strcmp(k, "difficulty")) s->difficulty = tag_index(v, k_difficulty_tags, 3, 1);
+        else if (!strcmp(k, "level_cap")) { int p = atoi(v); s->level_cap = p == 150 || p == 255 ? p : 99; }
         else if (!strcmp(k, "always_run")) s->always_run = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "field_zoom")) s->field_zoom = tag_index(v, k_fzoom_tags, FZ_COUNT, FZ_OFF);
         else if (!strcmp(k, "low_latency")) s->low_latency = tag_index(v, k_onoff_tags, 2, LOW_LATENCY_DEFAULT);
@@ -191,6 +194,7 @@ void settings_load(const char *path) {
            k_onoff_tags[g_settings.motion_smoothing], k_cui_tags[g_settings.controller_ui], k_glyph_tags[g_settings.button_glyphs], k_upscale_tags[g_settings.upscale],
            g_settings.exp_rate, g_settings.gil_rate, g_settings.jp_rate, g_settings.encounter_rate, g_settings.battle_speed,
            k_onoff_tags[g_settings.invincible]);  /* Fable 2.5 */
+    rt_log("settings: level_cap %d\n", g_settings.level_cap);
     rt_log("settings: difficulty %s, always_run %s, field_zoom %s, low_latency %s\n", k_difficulty_tags[g_settings.difficulty],
            k_onoff_tags[g_settings.always_run], k_fzoom_tags[g_settings.field_zoom], k_onoff_tags[g_settings.low_latency]);  /* owner 12-12 */
 }
@@ -271,13 +275,16 @@ int settings_save(void) {
     fprintf(f, "# difficulty: easy (enemy HP x0.75, damage to the party x0.5), normal (default, the original), hard (x1.5 / x1.5);\n"
                "# not in battles that are meant to be lost\n"
                "difficulty=%s\n"
+               "# level_cap: 99 (default, the original), 150, 255 (levels past 99 keep growing; max HP / MP up to 32767 / 9999; past about\n"
+               "# 200 the 255 stat cap limits the gain)\n"
+               "level_cap=%d\n"
                "# always_run: off (default: hold the left trigger or Shift to run on the field and the world map), on (always run)\n"
                "always_run=%s\n"
                "# field_zoom: off (default), 1.25, 1.5 (towns, dungeons and the world map show more around the player; menus, battles and the\n"
                "# on-screen buttons keep their size)\n"
                "field_zoom=%s\n"
                "# low_latency: on, off (with vsync, each picture is shown sooner where the display offers it; default on, Android off)\n"
-               "low_latency=%s\n", k_difficulty_tags[s->difficulty], k_onoff_tags[s->always_run], k_fzoom_tags[s->field_zoom],
+               "low_latency=%s\n", k_difficulty_tags[s->difficulty], s->level_cap, k_onoff_tags[s->always_run], k_fzoom_tags[s->field_zoom],
             k_onoff_tags[s->low_latency]);
     remap_write(f);
     if (fflush(f) != 0) { fclose(f); remove(tmp); return -1; }
@@ -312,6 +319,7 @@ void settings_apply_enhancements(void) {
     encounter_set(s->encounter_rate);
     invincible_set(s->invincible);
     difficulty_set(s->difficulty);
+    levelcap_set(s->level_cap);
     run_always_set(s->always_run);
     keys_set_deadzone(remap_deadzone_pct / 100.0f);
     rt_battle_speed_set(s->battle_speed);

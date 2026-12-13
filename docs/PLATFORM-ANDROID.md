@@ -38,7 +38,10 @@ cd android && ./gradlew assembleRecompDebug
 
 How it fits together:
 - `android/app/build.gradle` points CMake at the repo's **root** `CMakeLists.txt` (ANDROID branch) with `-DFFD_DEPS_DIR=build/deps-android -DFFD_GEN_DIR=build/gen`.
-  `FFD_GENERATE` is forced OFF, so build/gen must exist (`make` first).
+  `FFD_GENERATE` is forced OFF, so build/gen must exist (`make` first). The cov flavour reads build/gen-cov (`make cov` first).
+  Every local Android build checks that the generated C is not older than the generator inputs (tools/recomp/ffdrecomp.py,
+  analysis/functions.tsv, analysis/jumptables.txt; `tools/check-gen-fresh.cmake`) and stops with "run `make` / `make cov`" if it is
+  (12-13: a cov APK built after a hook-list change lacked the new hooks). Skipped on CI (it decrypts build/gen) and with FFD_SKIP_GEN_CHECK=1.
 - The ANDROID branch builds SDL3 from source as `libSDL3.so` (add_subdirectory), the `ffdcore` static lib, and `libmain.so` = `src/host/main_sdl.c` + ffdcore + Dawn.
   SDLActivity loads `SDL3` then `main` and calls `SDL_main`.
 - SDL's Java classes (`SDLActivity` etc.) are compiled from `build/deps-android/sdl-src/android-project/...`, not copied into git.

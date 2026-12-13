@@ -14,4 +14,6 @@ void cmdlay_name(void);             /* every frame before render: the name entry
 void cmdlay_save(int on);            /* every frame: the compact save list's slot records 0x120..0x138 (on = rt_save_compact()) */
 void cmdlay_cfgbody(void);           /* every frame: config page 0's body record 0x19a one row shorter in controller mode */
 int cmdlay_dx(void);               /* the dx the records were last synced to */
+void cmdlay_saveinfo_list(int on);   /* 1.1.3 hooks: on around DrawSaveSlotInfo's member list draw (backlog #2) */
+float cmdlay_saveinfo_arrow_y(float y);  /* the list's down arrow y: SAVEINFO_ARROW_DY lower inside that draw, else y */
 #endif

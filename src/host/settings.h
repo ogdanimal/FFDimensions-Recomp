@@ -34,6 +34,7 @@ typedef struct {
     int battle_speed;    /* percent: 100 (default), 150, 200, 300, 400; battles only (src/runtime/battle_speed.c, worker W) */
     int invincible;      /* 0 off (default), 1 on: party members take no HP damage (rewards.h) */  /* random battles in percent: 100 (default, the original), 50, 25, 0 = off (rewards.h) */  /* battle reward rates in percent: 50..400 in steps of 50, 100 = the original (owner 12-11, rewards.c) */
     int difficulty;      /* owner 12-12: 0 easy, 1 normal (default, the original), 2 hard (rewards.h) */
+    int level_cap;       /* owner v0.1.1: 99 (default, the original), 150, 255 (rewards.h levelcap_*) */
     int always_run;      /* owner 12-12: 1 = walk at run speed without holding the run button (rewards.h run_*) */
     int field_zoom;      /* FZ_*: field zoom-out off / 1.25x / 1.5x (owner 12-12, docs/FIELD-ZOOM.md) */
     int low_latency;     /* 1 / 0: with vsync, the Mailbox present mode where the display offers it (owner 12-12, gl1.h); default

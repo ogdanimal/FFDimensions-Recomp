@@ -25,7 +25,7 @@
 
 enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_VOLUME, R_PAUSE, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE,
        R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE,  /* battle reward rates, encounter rate (owner 12-11) */
-       R_DIFF, R_RUN, R_DEADZONE,  /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
+       R_DIFF, R_LVCAP, R_RUN, R_DEADZONE,  /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
        R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_REFILL, R_ADDGIL, R_REMAP, R_BACK, R_QUIT, R_COUNT };  /* R_IMPORT on: action rows */
 
 static settings_host_t g_host;
@@ -54,7 +54,7 @@ static float g_last_x = -1, g_last_y = -1;  /* pointer: hover selects only when 
 static int g_tab, g_tab_set;
 static const struct { const char *name; int rows[12]; } k_groups[] = {  /* rows + the -1 end mark */
     {"Game", {R_VER, R_LANG, R_DATADIR, R_IMPORT, R_REMOVE, R_RESTORE, -1}},
-    {"Gameplay", {R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE, R_DIFF, R_RUN, R_REFILL, R_ADDGIL, -1}},
+    {"Gameplay", {R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE, R_DIFF, R_LVCAP, R_RUN, R_REFILL, R_ADDGIL, -1}},
     {"Display", {R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_WS, R_SCALING, R_FZOOM, -1}},
     {"Picture", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_MOTION, -1}},
     {"Controls", {R_CUI, R_GLYPH, R_FF, R_DEADZONE, R_REMAP, -1}},
@@ -306,6 +306,8 @@ static void change(int d) {
         } else { g_remove_armed = 1; g_remove_failed = 0; }
         break;
     case R_DIFF: g_settings.difficulty = (g_settings.difficulty + d + 3) % 3; settings_apply_enhancements(); break;
+    case R_LVCAP: { static const int v[3] = {99, 150, 255}; int i = g_settings.level_cap == 150 ? 1 : g_settings.level_cap == 255 ? 2 : 0;
+        g_settings.level_cap = v[(i + d + 3) % 3]; settings_apply_enhancements(); break; }
     case R_RUN: g_settings.always_run = !g_settings.always_run; settings_apply_enhancements(); break;
     case R_DEADZONE: remap_deadzone_pct = remap_deadzone_pct + 5 * d < 10 ? 10 : remap_deadzone_pct + 5 * d > 50 ? 50 : remap_deadzone_pct + 5 * d;
         settings_apply_enhancements(); break;
@@ -476,6 +478,7 @@ static const char *row_label(int r) {
     case R_BSPEED: return "Battle speed";
     case R_INVINCIBLE: return "Invincible";
     case R_DIFF: return "Difficulty";
+    case R_LVCAP: return "Level cap";
     case R_RUN: return "Always run";
     case R_DEADZONE: return "Stick dead zone";
     case R_REMAP: return "Remap buttons...";
@@ -562,6 +565,7 @@ static void row_value(int r, char *out, size_t n) {
     case R_BSPEED: settings_rate_text(g_settings.battle_speed, out, (int)n); break;
     case R_INVINCIBLE: snprintf(out, n, "%s", g_settings.invincible ? "On" : "Off"); break;
     case R_DIFF: { static const char *const v[3] = {"Easy", "Normal", "Hard"}; snprintf(out, n, "%s", v[g_settings.difficulty]); break; }
+    case R_LVCAP: snprintf(out, n, "LV %d", g_settings.level_cap); break;
     case R_RUN: snprintf(out, n, "%s", g_settings.always_run ? "On" : "Off"); break;
     case R_DEADZONE: snprintf(out, n, "%d %%", remap_deadzone_pct); break;
 
@@ -614,6 +618,11 @@ static const char *row_help(int r) {
     case R_INVINCIBLE: return "The party takes no HP damage. Not in battles where losing continues the story.";
     case R_DIFF: return "Easy: enemies have 0.75x HP and deal half damage. Hard: 1.5x HP, 1.5x damage. Normal = the original game. "
                         "From the next battle; not in battles where losing continues the story.";
+    case R_LVCAP: return g_settings.level_cap == 255
+        ? "Party members can level up to 255 and max HP / MP rise past 9999 / 999; past about 200 the 255 stat cap limits the gain. "
+          "99 = the original game. A lower cap keeps the EXP."
+        : "Party members can level up to this level, with the LV90-99 growth past 99; max HP / MP can pass 9999 / 999. 99 = the original game. "
+          "A lower cap keeps the EXP.";
     case R_DEADZONE: return "How far the stick must move before it counts (walking, and the stick as a d-pad in menus). 25 % is the default.";
     case R_REMAP: return "Choose the gamepad button and the keyboard keys of every action. F1 and the gamepad's Back button always open this menu.";
     case R_RUN: return "Off: hold the left trigger or Shift to walk twice as fast on the field and the world map (not on the chocobo "

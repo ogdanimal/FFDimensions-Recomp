@@ -723,15 +723,18 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
     // wide canvas: same mapping, the clip rectangle reaches the margins. Only for the game's own letterbox box (the
     // viewport MainScene::SetViewPort sets, +-2 px); another viewport keeps its clip.
     if ((g_canvas > 1.0f || g_canvas_y > 1.0f) && game && !wide_pass && in_box) {
+        // the clip from the exact widened extents, outward to whole pixels (ORCH 12-13, W: at 3818x2032 fit the box is 3386 wide at x 216;
+        // lround(3386 * 1.1273) = 3817 centred with integer halves gave x 1 .. 3818 and left column 0 black on every menu / battle screen).
+        // Only the clip: the vertices were mapped through the box above.
         if (g_canvas > 1.0f) {
-            int w = (int)std::lround(S.vp.w * (double)g_canvas);
-            S.vp.x = S.vp.x + S.vp.w / 2 - w / 2;
-            S.vp.w = w;
+            double c = S.vp.x + S.vp.w * 0.5, half = S.vp.w * (double)g_canvas * 0.5;
+            int x0 = (int)std::floor(c - half + 1e-6), x1 = (int)std::ceil(c + half - 1e-6);
+            S.vp.x = x0; S.vp.w = x1 - x0;
         }
         if (g_canvas_y > 1.0f) {
-            int h = (int)std::lround(S.vp.h * (double)g_canvas_y);
-            S.vp.y = S.vp.y + S.vp.h / 2 - h / 2;
-            S.vp.h = h;
+            double c = S.vp.y + S.vp.h * 0.5, half = S.vp.h * (double)g_canvas_y * 0.5;
+            int y0 = (int)std::floor(c - half + 1e-6), y1 = (int)std::ceil(c + half - 1e-6);
+            S.vp.y = y0; S.vp.h = y1 - y0;
         }
         vp_restore.on = true;
     }

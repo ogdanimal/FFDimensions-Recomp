@@ -207,6 +207,22 @@ static inline void ws_far_copy(float W, float H, int i, float *tx, float *ty, fl
     *sy = (j & 1) ? -1.0f : 1.0f; *ty = (j & 1) ? 2.0f * b + 384.0f * (float)(j + 1) : 384.0f * (float)j;
 }
 
+/* ORCH 12-13 (W: the card table, s7 map 350, showed a strip of its mirrored copy on the right only): the columns are centred on the view
+ * instead of starting at its left edge. V = the view width in the body's units (W, or W / zoom scale under field zoom); the body (640 wide,
+ * drawn by the game from x = -W/2) goes to the middle, mirrored copies on both sides (odd columns mirrored: the art continues at each seam).
+ * Rows stay as ws_far_copy (from the top: the sky meets the 3D ground as before). Cell i: x' = tx + sx * x, y' = ty + sy * y; identity =
+ * the game's own draw. */
+static inline int ws_far_cols(float V) { return V > 640.5f ? 2 * (int)ceilf((V * 0.5f - 320.0f) / 640.0f) + 1 : 1; }
+static inline int ws_far_rows(float H) { return H > 384.5f ? (int)ceilf(H / 384.0f) : 1; }
+static inline void ws_far_cell(float V, float W, float H, int i, float *tx, float *ty, float *sx, float *sy) {
+    int cols = ws_far_cols(V), k = i % cols - cols / 2, j = i / cols;
+    float left = -W * 0.5f, b = -H * 0.5f;
+    if (cols == 1) { *tx = 0; *sx = 1.0f; }
+    else if (k & 1) { *sx = -1.0f; *tx = 2.0f * left + V * 0.5f + 320.0f + 640.0f * (float)k; }
+    else { *sx = 1.0f; *tx = V * 0.5f - 320.0f + 640.0f * (float)k; }
+    *sy = (j & 1) ? -1.0f : 1.0f; *ty = (j & 1) ? 2.0f * b + 384.0f * (float)(j + 1) : 384.0f * (float)j;
+}
+
 /* field zoom-out: the zoomed view size, z x v rounded up to an even number of units (as the canvas widths: an odd width puts the map grid
  * half a unit off, which showed as seams between tile rows at 1.25: 684 x 1.25 = 855) */
 static inline float ws_zoom_view(int v, float z) { int n = (int)ceilf((float)v * z - 0.001f); return (float)(n + (n & 1)); }

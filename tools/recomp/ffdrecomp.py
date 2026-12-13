@@ -247,6 +247,63 @@ ENHANCE_PRE = {
     0x38c790,  # BattleScriptExec opcode 0x53 mode 2 (absolute base): enemy battler x (w22) - s
     0x397934,  # DrawTargetCursor: after mov w0,#6 (the hand's left clamp): 6 - s
     0x3c297c,  # ... and the card x measured in the touch space (- (W - 640) / 2)
+    0x3c8b84,  # FieldClass::GetScrollPosX: cmp w9, #1: the scroll limit from the exact view width (w19 = map px - W), not whole tiles (ORCH 12-13)
+    0x3c8d00,  # FieldClass::GetScrollPosY: the same for the view height
+    0x3c8ba8,  # FieldClass::GetScrollPosX: a fixed layer (rate 0) returns slack * 16 (w0): half the exact slack instead
+    0x3c8d24,  # FieldClass::GetScrollPosY: the same
+}
+
+# Level cap (src/runtime/rewards.h, owner v0.1.1): text patches of single instructions, always on. The member's level index byte
+# (MEMBER_STATUS+0x114 = GameClass+0x1a294 + 0x4c4 * i) is read unsigned instead of signed (the same for LV1..128), and the level loops'
+# last index 0x62 (LV99) is g_lv_bound (0x62 unless the cap is raised). Each (old, new) must occur in the instruction's C.
+_U = [("(int8_t)", "(uint8_t)")]
+_B = [("0x62ull", "(uint64_t)g_lv_bound")]
+_H = [("0x270full", "(uint32_t)g_hp_ceiling")]
+_M = [("0x3e7ull", "(uint32_t)g_mp_ceiling")]
+LEVEL_PATCH = {
+    0x396080: _U,  # BattleClass::SetMemberStatus: level + 1 into the battler (BTLACT+0x28, int)
+    0x3cc840: _U,  # FieldClass::GetCharaData: level + 1 (script value)
+    0x3ce4b8: _U,  # FieldClass::GetReferenceChara: the same
+    0x3d5154: _U,  # FieldClass::MoveScript: SetLV(member, level + 1 + n) (script level up)
+    0x3d5c44: _U,  # FieldClass::SetMemberLevel: the same
+    0x3e34f8: _U,  # GameClass::SetLV: the current index
+    0x3e3510: _U,  # GameClass::SetLV: sxtb of the new index (table offset)
+    0x3e4074: _U,  # GameClass::SetMemberEquipStatus
+    0x3e672c: _U,  # GameClass::CalcViewAtc
+    0x3e68f0: _U,  # GameClass::LevelUp: the index before
+    0x3e7c30: _U,  # GameClass::GetUserMemberString: the level shown
+    0x3e7cc0: _U,  # GameClass::GetUserMemberString: the EXP-to-next test
+    0x3e7ee0: _U,  # GameClass::GetUserMemberString
+    0x4044f4: _U,  # MenuClass::UseMagic
+    0x3e1014: _B,  # GameClass::SetJobStatus: the level from EXP (loop end)
+    0x3e3bbc: _B,  # GameClass::GetLevel(member)
+    0x3e6814: _B,  # GameClass::GetLevel(index)
+    0x3e68cc: [("0x62ull", "(uint64_t)g_lv_bound")],  # GameClass::LevelUp: the level from EXP
+    0x3e6990: [("0x62ull", "(uint32_t)g_lv_bound")],  # GameClass::AddExp: the clamp index (threshold(bound) = the cap's EXP)
+    0x3e7cc4: [("0x61ull", "(uint32_t)(g_lv_bound - 1)")],  # GameClass::GetUserMemberString: below the cap: EXP to next, else the at-cap text
+    # party max HP / MP ceiling (rewards.h, owner v0.1.1; docs/decomp/HPCAP-B52.md section 3): 9999 / 999 unless the level cap is raised
+    0x3f033c: _U,  # GameClass::ReadMemberData: current HP high byte (save u16 BE), unsigned (the same below 32768)
+    0x3f0358: _U,  # GameClass::ReadMemberData: current MP high byte
+    0x3e12f8: _M, 0x3e1304: _H,  # GameClass::SetJobStatus: max MP 999 / max HP 9999 clamps
+    0x3e4a00: _H, 0x3e4a10: _M,  # GameClass::SetMemberEquipStatus: the final max HP / MP clamps
+    0x4040d8: [("0x270eull", "(uint32_t)(g_hp_ceiling - 1)")],  # MenuClass::ItemEffect: a max-up item is refused at max HP >= 9999
+    0x404140: [("0x3e6ull", "(uint32_t)(g_mp_ceiling - 1)")],   # ... and at max MP >= 999
+    0x404664: _H, 0x404678: _M, 0x404724: _H,  # MenuClass::ItemEffect / UseMagic full heals: AddHitPoint(9999) / AddMagicPoint(999)
+    0x3d30e8: _H, 0x3d30f8: _M, 0x3d5218: _H, 0x3d5264: _M,  # FieldClass::MoveScript RECOVER op 0x13: one member / the whole party
+}
+# Always-on instruction hooks: `rt_level_pre(c, addr);` just before the instruction (src/runtime/rewards.c).
+LEVEL_PRE = {
+    0x3dd240,  # GameClass::LoadBootData: after the level table copy (x25 + 0x7420 = GameClass+0x213f8) and Java setupLevelTbl: the extended copy
+    0x3e350c,  # GameClass::SetLV: after max(0, n - 1): with a raised cap the new index is clamped to the cap (script level-ups past it)
+    0x3a1470, 0x3a1480, 0x3a1494, 0x3a1498,  # BattleClass::SetMagicDamage full-heal specials (+0xc8 = 9999 / +0xd0 = 999): the target's max when above
+    0x3e69e8,  # GameClass::AddExp: bl min(exp + n, threshold): the threshold w1 raised to the EXP before, so a lower cap never lowers it
+}
+# Backlog #2 (B53, 12-13): always-on instruction hooks `rt_saveui_pre(c, addr);` (src/runtime/cmdlay.c): the save / load confirm page's
+# member-list down arrow is drawn 8 units lower, only inside DrawSaveSlotInfo's list draw.
+SAVEUI_PRE = {
+    0x3ee8bc,  # GameClass::DrawSaveSlotInfo: bl MenuWidget::Draw (the member list): the flag on
+    0x3ee8c0,  # the instruction after it: the flag off
+    0x3f6460,  # JobsMenuItemListControl::Draw: bl DrawIcon of the down arrow (flags 0x22), y in s1
 }
 
 # Controller-UI hooks (src/runtime/ctrlui_hooks.c, docs/NOTES.md "Controller UI step 2a"): gated by g_cui_on (controller_ui != off), not by
@@ -599,7 +656,16 @@ class Gen:
                 self.unimpl[key] += 1
                 self.unimpl_where.setdefault(key, f"{a:x}: {ins.mnemonic} {ins.op_str} ({e})")
                 stmts, term = [f"UNIMPL({a:#x}); /* {ins.mnemonic} {ins.op_str} */"], True
+            if a in LEVEL_PATCH:
+                for o, n in LEVEL_PATCH[a]:
+                    if not any(o in x for x in stmts):
+                        raise SystemExit(f"LEVEL_PATCH {a:#x}: {o!r} not in {stmts}")
+                    stmts = [x.replace(o, n) for x in stmts]
             out.append(f"    /* {a:x}: {ins.mnemonic} {ins.op_str} */")
+            if a in LEVEL_PRE:
+                out.append(f"    rt_level_pre(c, {a:#x});")
+            if a in SAVEUI_PRE:
+                out.append(f"    rt_saveui_pre(c, {a:#x});")
             if a in ENHANCE_PRE:
                 out.append(f"    if (g_enh_on) rt_enhance_pre(c, {a:#x});")
             if a in CTRLUI_PRE:

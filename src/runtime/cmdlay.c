@@ -30,12 +30,17 @@ static uint64_t game_class(void) {
     uint64_t app = rd64(cui_img(CUI_IMG_MYAPPLET));
     return app ? rd64(app) : 0;
 }
+/* side: -1 = moved -dx (left edge), 1 = +dx (right edge), 0 = stays in the centred 640 box. ORCH 12-13 (owner report "the menu isn't centred",
+ * v0.1.0): the main menu (command window 0x2b..0x31, Time / Gil 0x24..0x29, command rows 0x33..0x3c), its member-pick pages and the Job page's
+ * Change-jobs popup (0x43, 0x45, 0x46) stay in the box with the party list (0x2a), like every submenu; before, they went +dx to the right edge
+ * while the party list stayed, so the menu sat right of centre (1920x1080 pixel: 320 px left, 0 px right). The records are still listed: the
+ * controller look rewrites them (base / width) and AddWidget leaves patched ids alone. */
 static const struct { int id, side, scoped; } g_lay[] = {
-    {0x93, -1, 0}, {0x33, 1, 0}, {0x34, 1, 0}, {0x35, 1, 0}, {0x36, 1, 0}, {0x37, 1, 0}, {0x38, 1, 0}, {0x39, 1, 0}, {0x3a, 1, 0}, {0x3b, 1, 0}, {0x3c, 1, 0},
-    {0x43, 1, 0}, {0x45, 1, 0}, {0x46, 1, 0},
+    {0x93, -1, 0}, {0x33, 0, 0}, {0x34, 0, 0}, {0x35, 0, 0}, {0x36, 0, 0}, {0x37, 0, 0}, {0x38, 0, 0}, {0x39, 0, 0}, {0x3a, 0, 0}, {0x3b, 0, 0}, {0x3c, 0, 0},
+    {0x43, 0, 0}, {0x45, 0, 0}, {0x46, 0, 0},
     {0x2a, 0, 1}, {0x1, 0, 2}, {0x3, 0, 2}, {0x4, 0, 2}, {0x2, 0, 2}, {0x5, 0, 2}, {0x9, 0, 2}, {0xd, 0, 2}, {0x12, 0, 2}, {0x6, 0, 2}, {0x7, 0, 2}, {0x8, 0, 2}, {0xa, 0, 2}, {0xb, 0, 2}, {0xc, 0, 2},
     {0xe, 0, 2}, {0xf, 0, 2}, {0x10, 0, 2}, {0x11, 0, 2}, {0x13, 0, 2}, {0x14, 0, 2}, {0x15, 0, 2},
-    {0x2b, 1, 1}, {0x2c, 1, 1}, {0x2d, 1, 1}, {0x2e, 1, 1}, {0x2f, 1, 1}, {0x30, 1, 1}, {0x31, 1, 1}, {0x24, 1, 1}, {0x25, 1, 1}, {0x26, 1, 1}, {0x27, 1, 1}, {0x28, 1, 1}, {0x29, 1, 1},
+    {0x2b, 0, 1}, {0x2c, 0, 1}, {0x2d, 0, 1}, {0x2e, 0, 1}, {0x2f, 0, 1}, {0x30, 0, 1}, {0x31, 0, 1}, {0x24, 0, 1}, {0x25, 0, 1}, {0x26, 0, 1}, {0x27, 0, 1}, {0x28, 0, 1}, {0x29, 0, 1},
 };
 #define LAY_N ((int)(sizeof g_lay / sizeof g_lay[0]))
 static int16_t g_lay_pristine[LAY_N], g_lay_applied[LAY_N], g_lay_py[LAY_N];  /* g_lay_py: pristine y (member rows only) */
@@ -325,7 +330,7 @@ void cmdlay_name(void) {
 }
 
 /* moved here from enhance.c (12-10) for 1.1.3 parity: the compact save list rows and the config page-0 body */
-/* the compact row: line 1 (y 72) File / place / 0x137 / Time label + value, line 2 (y 90) name, LV, job, HP block (x 330), MP block (x 470);
+/* the compact row: line 1 (y 72) File / chapter / place 0x137 / Time label + value, line 2 (y 90) name, LV, job, HP block (x 330), MP block (x 470);
  * the JLV (0x133-0x135) and the portrait (0x136) are dropped. p = rec + 5: x at p[0..1], y at p[2..3] (BE s16) */
 #define SAVE_ROW_H 44
 #define SAVE_DY 3  /* the two lines (and the hand, which follows 0x120) centred in the 44-high row */
@@ -334,9 +339,9 @@ static void save_rec(int id, uint8_t *p) {
     switch (id) {
     case 0x120: x = 32; y = 72 + SAVE_DY; break;
     case 0x123: x = 132; y = 72 + SAVE_DY; break;
-    case 0x137: x = 304; y = 72 + SAVE_DY; break;
-    case 0x129: x = 410; y = 72 + SAVE_DY; break;
-    case 0x138: x = 526; y = 72 + SAVE_DY; break;
+    case 0x137: x = 280; y = 72 + SAVE_DY; break;  /* backlog #2 (B53): was 304 / 410 / 526, the longest place names (en 200 units, */
+    case 0x129: x = 488; y = 72 + SAVE_DY; break;  /* fr 196, ja 191) ran into "Time"; now they end by 480, "Temps" by 531, the */
+    case 0x138: x = 580; y = 72 + SAVE_DY; break;  /* value is right-aligned at 580 (the row frame ends near 592), the chapter by 269 */
     case 0x12a: x = 36; y = 90 + SAVE_DY; break;
     case 0x126: x = 140; y = 90 + SAVE_DY; break;
     case 0x12c: x = 204; y = 90 + SAVE_DY; break;
@@ -373,6 +378,28 @@ void cmdlay_save(int on) {
         memcpy(g_sv_ap[k], w, 14);
     }
 }
+
+/* Backlog #2 (B53, 12-13): the save / load confirm page's member list (a JobsMenuItemListControl drawn by DrawSaveSlotInfo's MenuWidget::Draw)
+ * draws its down arrow bottom-centre at y = the list height, over the last row's "MP"; SAVEINFO_ARROW_DY lower it sits on the window frame.
+ * The list class is used elsewhere, so only while DrawSaveSlotInfo draws that list (both looks, both engines). One log line the first time. */
+#define SAVEINFO_ARROW_DY 8.0f
+static int g_saveinfo_list;
+void cmdlay_saveinfo_list(int on) { g_saveinfo_list = on; }
+float cmdlay_saveinfo_arrow_y(float y) {
+    if (!g_saveinfo_list) return y;
+    static int logged;
+    if (!logged) { logged = 1; rt_log("saveinfo: confirm-page down arrow y %.0f -> %.0f\n", y, y + SAVEINFO_ARROW_DY); }
+    return y + SAVEINFO_ARROW_DY;
+}
+#ifndef FFD_V113
+/* the generator's SAVEUI_PRE: around DrawSaveSlotInfo's bl MenuWidget::Draw (0x3ee8bc, return at 0x3ee8c0) and the down arrow's
+ * bl DrawIcon in JobsMenuItemListControl::Draw (0x3f6460, flags 0x22; y in s1) */
+void rt_saveui_pre(ctx_t *c, uint64_t addr) {
+    if (addr == 0x3ee8bc) g_saveinfo_list = 1;
+    else if (addr == 0x3ee8c0) g_saveinfo_list = 0;
+    else if (addr == 0x3f6460) c->v[1].f[0] = cmdlay_saveinfo_arrow_y(c->v[1].f[0]);
+}
+#endif
 
 /* Config page 1 in controller mode (B41): the Control row is dropped (6d), so the page body (record 0x19a, (0, 72, 640, 264), shared by the three
  * pages) ends one row (65) earlier while MenuClass (GameClass + 0x34460) shows the config (+0x10 == 8) on page 0 (+0x28); restored otherwise */

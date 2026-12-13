@@ -110,6 +110,8 @@ static int hit_hook(ctx_t *c, uint64_t off) {
     static int tlog = -1;
     if (tlog < 0) { const char *e = getenv("FFD_DIFF_LOG"); tlog = e && *e == '1'; }
     if (off == 0x399ac8) { g_diff_done = 0; return 0; }  /* InitBtlStatus: a new battle; the body runs */
+    if (tlog && !g_hit_depth)  /* tests: which damage path hit whom (physical 0x39f1fc, magic 0x39fd44, ability / item 0x3a1314) */
+        rt_log("hit: %s on +%#llx\n", off == 0x39f1fc ? "physical" : off == 0x39fd44 ? "magic" : "ability", (unsigned long long)(c->x[2] - c->x[0]));
     if (g_difficulty == 1 || g_hit_depth) return 0;  /* off, or nested in an outer hit (that one measures) */
     uint64_t b = c->x[0], a = c->x[1], t = c->x[2];
     diff_battle_start(b);
@@ -218,6 +220,49 @@ static int guard_hook(ctx_t *c, uint64_t off) {
         if (a) rec[2] = 0;
     }
     return 1;
+}
+
+/* Level cap (rewards.h). GameClass::LoadBootData 0x3dd110 copies the boot data's level table to a new buffer at GameClass+0x213f8 (inlined
+ * ReadLevelData; 99 records used) and hands it to Java setupLevelTbl (a no-op here). At 0x3dd240, after both, that pointer is swapped
+ * for the extended copy (the old buffer is left alone). Below the cap the game reads the same bytes as before. */
+static void level_table(ctx_t *c) {
+    uint64_t at = c->x[25] + 0x7420;
+    if (at != c->x[19] + 0x213f8) { rt_log("level: table pointer not at GameClass+0x213f8 (%#llx), not extended\n", (unsigned long long)(at - c->x[19])); return; }
+    uint64_t old = rd64(at);
+    uint8_t *t = old ? malloc(LEVELCAP_TABLE_BYTES) : NULL;
+    if (!t) return;
+    levelcap_extend(t, (const uint8_t *)(uintptr_t)old);
+    uint64_t v = (uint64_t)(uintptr_t)t;
+    memcpy((void *)(uintptr_t)at, &v, 8);
+    const uint8_t *r = t + 9 * (LEVELCAP_MAX - 1);
+    rt_log("level: table extended to LV%d (LV%d: EXP %u, HP %d MP %d stat %d), cap LV%d\n", LEVELCAP_MAX, LEVELCAP_MAX,
+           (unsigned)r[7] << 24 | (unsigned)r[8] << 16 | (unsigned)r[9] << 8 | r[10], (int16_t)(r[2] << 8 | r[3]), (int16_t)(r[4] << 8 | r[5]), r[6], g_level_cap);
+}
+
+/* GameClass::AddExp(game, slot, n) 0x3e6930, at its `bl min(exp + n, threshold(bound))` 0x3e69e8: the threshold w1 is raised to the
+ * member's EXP before the call, so a cap lower than the save's level keeps its EXP (the level is clamped instead). The member: party slot
+ * x25 of the current party (x22 = game + 0x213f8, its +0x2c), MEMBER_STATUS x24 + index * 0x4c4. */
+void rt_level_pre(ctx_t *c, uint64_t addr) {
+    static int tlog = -1;
+    if (tlog < 0) { const char *e = getenv("FFD_LEVEL_LOG"); tlog = e && *e == '1'; }
+    if (addr == 0x3dd240) { level_table(c); return; }
+    if (addr == 0x3a1470 || addr == 0x3a1480 || addr == 0x3a1494 || addr == 0x3a1498) {  /* SetMagicDamage full heal (x19 = target BTLACT) */
+        if (g_level_cap == 99) return;
+        int mp = addr == 0x3a1480 || addr == 0x3a1498, r = addr == 0x3a1498 ? 10 : 9, max = rd32(c->x[19] + (mp ? 0x34 : 0x2c));
+        if (max > (int)(uint32_t)c->x[r]) c->x[r] = (uint64_t)(uint32_t)max;
+        return;
+    }
+    if (addr == 0x3e350c) {  /* SetLV: no upper clamp in the game; at cap 99 left as it was */
+        if (g_level_cap > 99 && (int)(uint32_t)c->x[0] > g_lv_bound) c->x[0] = (uint64_t)(uint32_t)g_lv_bound;
+        return;
+    }
+    if (addr != 0x3e69e8) return;
+    uint64_t g = c->x[19];
+    int64_t party = rd32(c->x[22] + 0x2c);
+    int idx = rd32(g + (uint64_t)(party << 5) + c->x[25] * 4 + 0x21428);
+    int before = rd32(c->x[24] + (uint64_t)((int64_t)idx * 0x4c4) + 0x38), thr = (int)(uint32_t)c->x[1];
+    if (tlog) rt_log("level: AddExp member %d exp %d -> %d (threshold LV%d %d)\n", idx, before, (int)(uint32_t)c->x[0], g_lv_bound + 1, thr);
+    if (before > thr) c->x[1] = (uint64_t)(uint32_t)before;
 }
 
 int rewards_hook(ctx_t *c, uint64_t off) {

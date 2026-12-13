@@ -5,6 +5,7 @@
  * (floor, but >= 1 when it was > 0); battle totals capped at 9,999,999 (EXP, Gil), 999 per enemy for AP; the results screen
  * shows the scaled numbers. At 100 / 100 / 100 the hooks return at once (the original, byte-identical). */
 #pragma once
+#include <stdint.h>
 
 void rewards_set(int exp_pct, int gil_pct, int jp_pct);  /* settings_apply_enhancements; 50..400 */
 extern int g_reward_pct[3];  /* exp, gil, jp in percent */
@@ -56,3 +57,23 @@ void run_hold(int src, int on);
 void run_always_set(int on);
 int run_active(void);
 int run_scale_frames(int frames);  /* halved (odd counts alternate down / up), at least 1 */
+
+/* Level cap (owner, v0.1.1): 99 (default: the original), 150 or 255. The game's level table (GameClass+0x213f8 in 1.2.0) holds 99
+ * 9-byte records (HP s16 BE at +2, MP s16 BE at +4, stat u8 at +6, threshold u32 BE at +7 = the total EXP of level i + 1); it is
+ * extended to LEVELCAP_MAX records once, at load: EXP deltas keep growing by the mean LV90-99 step, HP / MP / stat by the mean LV90-99
+ * slope (the job rates and the 9999 / 999 / 255 caps of SetJobStatus then apply). The level is the number of thresholds below the
+ * EXP, counted up to levelcap_bound() (98 = LV99, as the game). A member's level index byte is read unsigned (the same below LV128).
+ * AddExp never lowers the stored EXP: it clamps to max(threshold(bound), the EXP before), so a lower cap only lowers the level. */
+#define LEVELCAP_MAX 255
+#define LEVELCAP_TABLE_BYTES (9 * LEVELCAP_MAX + 16)
+/* Party max HP / MP ceiling (owner v0.1.1, docs/decomp/HPCAP-B52.md): with the cap above 99 the game's 9999 / 999 clamps and full-heal
+ * amounts become 32767 / 9999 (the save keeps current HP / MP as u16, the loader reads them unsigned; 32767 keeps the game's int32
+ * fixed-point and percent-of-HP formulas clear of overflow). Per-hit damage / heal caps stay 9999 / 999, except the battle full-heal
+ * specials (Elixir type), which fill to the target's max. */
+#define LEVELCAP_HP_MAX 32767
+#define LEVELCAP_MP_MAX 9999
+extern int g_hp_ceiling, g_mp_ceiling;
+extern int g_level_cap;
+void levelcap_set(int cap);               /* 99 / 150 / 255; anything else = 99 */
+int levelcap_bound(void);                 /* the last level index: cap - 1 */
+void levelcap_extend(uint8_t *dst, const uint8_t *src);  /* dst: LEVELCAP_TABLE_BYTES; src: the game's 99 records (893 bytes) */
