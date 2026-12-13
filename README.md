@@ -69,7 +69,7 @@ Everything is off or at the original value unless marked *(default)*.
 - Controller look: button prompts and no touch buttons *(Auto by default)*
 - A gamepad plays the whole game
 - Rebind every button and key, and set the stick dead zone
-- Use either of two gamepads
+- Several gamepads can be connected at once: whichever one you pick up plays, and the button prompts match it
 - Hold to run: twice the walking speed
 
 ### Gameplay
