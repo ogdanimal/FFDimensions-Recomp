@@ -92,10 +92,23 @@ Some battles are meant to be lost, and the story continues after them. Invincibl
 
 ## Android: before you uninstall
 
-Uninstalling the Android app deletes its data, saves included. To keep your save: choose Settings (two-finger hold) > Game > Data
-folder > "Shared (Android/data)" and restart the app (by default the data is in the app's private storage, which a computer can't
-read), then copy `Android/data/com.ffdimensions.recomp/files/saves` to a computer over USB. After reinstalling, start the app once,
-create the folder `Android/data/com.ffdimensions.recomp/files/import/`, put `save.bin` into it and start the app again.
+**Uninstalling the app deletes its data, your save included.** By default the data is in the app's private storage, which a computer
+can't read, so move it first. You need a computer and a USB cable, and the game must have saved at least once.
+
+### Copy your save out
+
+1. Open the settings (two-finger hold, or the gamepad's Back button) > **Game** > **Data folder**.
+2. Select **Shared (Android/data)**. The app moves its data there and asks you to close it.
+3. Start the app again, then close it.
+4. Connect the device to the computer by USB (file transfer).
+5. Copy the folder `Android/data/com.ffdimensions.recomp/files/saves` to the computer.
+
+### Bring it back after reinstalling
+
+1. Start the app once, then close it.
+2. Create the folder `Android/data/com.ffdimensions.recomp/files/import/`.
+3. Put your `save.bin` (from the copied `saves` folder) into it.
+4. Start the app: it imports the save.
 
 ## Building from source
 
