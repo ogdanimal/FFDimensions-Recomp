@@ -243,6 +243,36 @@ float rt_battle_tap_y(float y) {
     return y < band_top ? y + (float)g_field_shift * sc : y;
 }
 
+/* issue #6: scroll the target pick's member list (the JobsMenuItemListControl in widget w; +0x54 = its y scroll, 0 at the top, negative
+ * further down, as padui.c itemlist_show) so the row of the pad's cursor is in view; once per cursor move, so a touch drag still scrolls */
+static uint64_t tgt_show(uint64_t w, int cur) {  /* returns the cursor's row */
+    static uint64_t last_w;
+    static int last_cur = -1;
+    int moved = w != last_w || cur != last_cur;
+    last_w = w;
+    last_cur = cur;
+    for (uint64_t node = cui_rd_ptr(w + O(CUI_WIDGET_20)); node; node = cui_rd_ptr(node)) {
+        uint64_t it = cui_rd_ptr(node + O(CUI_NODE_ITEM)), vt = it ? cui_rd_ptr(it) : 0;
+        if (!vt || cui_rd_ptr(vt + O(CUI_VT_TOUCHDOWN)) != cui_img(CUI_IMG_TD_ITEMLIST)) continue;
+        uint64_t arr = cui_rd_ptr(it + O(CUI_ITEM_B0)), row = 0;  /* the rows (as padui.c itemlist_children): a row out of view is not drawn */
+        if (arr && cur >= 0 && cur < cui_rd32(it + O(CUI_ITEM_AC))) row = cui_rd_ptr(arr + cui_ptr_size * (uint64_t)cur);
+        if (!row || !moved) return row;
+        float vh = cui_rdf(it + O(CUI_ITEM_34)), s = cui_rdf(it + O(CUI_ITEM_54)), ns = s;
+        float ry = cui_rdf(row + O(CUI_ITEM_2C)), rh = cui_rdf(row + O(CUI_ITEM_34));  /* list-local, before the scroll */
+        if (ry + s < 0) ns = -ry;
+        else if (ry + rh + s > vh) ns = vh - ry - rh;
+        if (ns > 0) ns = 0;
+        if (ns != s) {
+            uint32_t v;
+            memcpy(&v, &ns, 4);
+            cui_wr32(it + O(CUI_ITEM_54), (int32_t)v);
+            rt_log("ctrlui: target pick scroll %.0f -> %.0f for member %d\n", s, ns, cur);
+        }
+        return row;
+    }
+    return 0;
+}
+
 int rt_ctrlui(cui_hook_t c, uint64_t off) {
     if (!ctrlui_active()) return 0;
     uint64_t item = cui_hook_arg(c, 0), f = field_class();
@@ -293,12 +323,18 @@ int rt_ctrlui(cui_hook_t c, uint64_t off) {
         int pick = cui_rd32(m + O(CUI_MENU_10)) == 0 && cui_rd32(m + O(CUI_MENU_40)) == 1;
         /* walk W9: the field target pick in All mode (+0x2b4, X / Left / Right) showed no mark at all in controller mode: every member row gets the hand */
         int all = !pick && cui_rd32(m + O(CUI_MENU_2B4)) == 1 && g_draw_widget && g_draw_widget == cui_rd_ptr(m + O(CUI_MENU_C18)) && cui_rd_ptr(item + O(CUI_ITEM_A8));
-        if (!pick && !all) return 0;
+        /* issue #6 (12-13): the Magic target pick (mode 4, +0x40 == 2; widget +0xc18). The pad moves the game's cursor +0x30 (A casts on that
+         * member) but the row hand stood on the touch selection and the list never scrolled: the hand goes on the row of +0x30, scrolled into view */
+        int tgt = !pick && !all && cui_rd32(m + O(CUI_MENU_10)) == 4 && cui_rd32(m + O(CUI_MENU_40)) == 2 && g_draw_widget &&
+                  g_draw_widget == cui_rd_ptr(m + O(CUI_MENU_C18)) && cui_rd32(m + O(CUI_MENU_2B4)) != 1;
+        if (!pick && !all && !tgt) return 0;
         uint8_t b8 = cui_rd8(item + O(CUI_ITEM_MB8)), b9 = cui_rd8(item + O(CUI_ITEM_B9));
         uint64_t lr64 = cui_hook_lr(c);
         if (all) cui_wr8(item + O(CUI_ITEM_MB8), 1);
         else { float y = cui_rdf(item + O(CUI_ITEM_2C)), h = cui_rdf(item + O(CUI_ITEM_34));  /* rows have id 0; row index = list-local y / row height */
-          cui_wr8(item + O(CUI_ITEM_MB8), (uint8_t)(h > 0 && (int)(y / h + 0.5f) == (int)cui_rd32(m + O(CUI_MENU_38)))); }
+          int row = h > 0 ? (int)(y / h + 0.5f) : -1, cur = (int)cui_rd32(m + O(CUI_MENU_30));
+          if (tgt) cui_wr8(item + O(CUI_ITEM_MB8), (uint8_t)(item == tgt_show(g_draw_widget, cur)));  /* the row itself (y / h rounding put the hand one row off) */
+          else cui_wr8(item + O(CUI_ITEM_MB8), (uint8_t)(h > 0 && row == (int)cui_rd32(m + O(CUI_MENU_38)))); }
         cui_wr8(item + O(CUI_ITEM_B9), 0);
         inside = 1;
         cui_hook_call_orig(c, off);

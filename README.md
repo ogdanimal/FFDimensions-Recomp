@@ -8,8 +8,10 @@ Android versions of the game:
 
 **Both versions share one save and every feature below.**
 
-**No game files are included.** You need your own copy of the game from Google Play; the app checks your files and imports them on
-first start.
+**No game files are included.** You need your own copy of the game: **[buy Final Fantasy Dimensions on Google Play](https://play.google.com/store/apps/details?id=com.square_enix.android_googleplay.ffl_gp)**, for
+about **$12** (US $11.99 at the time of writing; prices vary by country). The app checks your files and imports them
+on first start. It's a great game, worth far more than its price, and this project only enhances the experience: buying it supports
+the people who made it, and tells Square Enix there are players who want more retro pixel-art Final Fantasy like FFD.
 
 This is an unofficial fan project. It is not affiliated with or endorsed by Square Enix or Matrix Software. Final Fantasy Dimensions,
 its code, art, text and music belong to Square Enix; names and trademarks belong to their owners.
@@ -97,6 +99,31 @@ Everything is off or at the original value unless marked *(default)*.
 - Fast-forward mode: Hold *(default)*, or Toggle (each press of Tab, the right trigger or the touch FF button turns it on or off;
   opening the settings turns it off)
 - On-screen controls (Android): see below
+
+#### Default controls
+
+Every button and key can be changed in the settings > Controls > Remap buttons.
+
+| Action | Keyboard | Gamepad (Xbox names) |
+|---|---|---|
+| Move, menu cursor | Arrows / WASD | D-pad / left stick |
+| Confirm | Enter / Z | A |
+| Cancel, back | Esc / X | B |
+| Open the menu (field) | V or Backspace | Y or Start |
+| Secondary action | C | X |
+| Previous / next character | Q / E | LB / RB |
+| Run (hold) | Shift | Left trigger |
+| Fast-forward (hold or toggle) | Tab | Right trigger |
+| Settings | F1 | Back / View |
+| Fullscreen | F11 or Alt+Enter (macOS: Alt+Enter, Cmd+Ctrl+F) | |
+| Screenshot | F12 | |
+| Quit | Shift+Esc twice | |
+| **In battle:** Auto on / off | V | Y |
+| **In battle:** Pause | Backspace | Start |
+| **In battle:** Escape (hold) | Q + E | LB + RB |
+
+On Android, the Back button or a two-finger hold opens the settings; with the touch look, tap the game's own buttons. Bosses and story
+battles can't be escaped, as in the original. On screens the game made for touch only, a light frame shows what Confirm will press.
 
 ### On-screen controls
 

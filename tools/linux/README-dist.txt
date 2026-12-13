@@ -147,6 +147,11 @@ Controls
                 secondary, L1 / R1 previous / next character (shops: Buy /
                 Sell; Item menu: Use / Discard), Start = menu / cancel
                 (shops: Equipment; Item menu: Organize), Back = settings.
+  Battle        Y (keyboard V) = Auto on / off, Start (Backspace) = pause,
+                hold L + R (keyboard Q + E) = escape (not from bosses or
+                story battles). Run: hold Shift / the left trigger.
+                Fast-forward: Tab / the right trigger (hold, or toggle in
+                the settings).
   On screens the game made for touch only (battle commands, title, dialogs,
   config ...) a light frame shows what A will press; move it with the d-pad.
   Name entry: move the frame onto the name and press A. Type on the keyboard,

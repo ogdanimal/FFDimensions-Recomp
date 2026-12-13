@@ -863,8 +863,14 @@ static void focus_to(int i) {
 }
 
 static void tap_focus(void);
-/* issue #5: a JobsMenuItemListControl (TouchDown class, as itemlist_children) */
-static int is_itemlist(uint64_t it) { return it && cui_rd_ptr(cui_rd_ptr(it) + cui_off(CUI_VT_TOUCHDOWN)) == cui_img(CUI_IMG_TD_ITEMLIST); }
+/* issue #5: a JobsMenuItemListControl (TouchDown class, as itemlist_children). Issue #6 (crash, v0.1.2): on the game's Config page a
+ * target's owner is its MenuWidget (walk W3, widget_targets), which has no vtable: reading one there crashed on Up / Down. Only item
+ * owners (panel / item-list children) are asked. */
+static int is_itemlist(uint64_t it) {
+    if (!it || g_config) return 0;
+    for (int i = 0; i < g_nobs[g_cur]; i++) if (g_obs[g_cur][i].widget == it) return 0;  /* a MenuWidget of this tick (no vtable), whatever the page */
+    return cui_rd_ptr(cui_rd_ptr(it) + cui_off(CUI_VT_TOUCHDOWN)) == cui_img(CUI_IMG_TD_ITEMLIST);
+}
 /* issue #5: scroll the list (+0x54, the y offset itemlist_children adds; 0 at the top, negative further down) so the row t (rect as built
  * this tick) lies inside the list's view; the targets are rebuilt next tick with the new offset */
 static void itemlist_show(uint64_t it, const target_t *t) {

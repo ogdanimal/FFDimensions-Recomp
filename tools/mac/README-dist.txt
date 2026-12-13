@@ -73,8 +73,9 @@ Settings
   files to a folder you pick (copied, checked, then removed from the old place).
   F1 (or a gamepad's Back / View button) opens the settings over the paused
   game: language, window or fullscreen, window size, VSync, master volume,
-  pausing in the background. F11 switches between window and fullscreen at
-  any time (the green window button works too). The menu also has: Game
+  pausing in the background. Alt+Enter or Cmd+Ctrl+F switches between window
+  and fullscreen at any time (the green window button works too; F11 belongs
+  to macOS). The menu also has: Game
   version (which version starts next time), Import game files (add the other
   version), Remove the other
   version's game files (never the save). The
@@ -146,7 +147,8 @@ Controls
                 C                 secondary action (X)
                 Q / E             previous / next character (L / R)
                 F1                settings
-                F11               fullscreen
+                Alt+Enter, Cmd+Ctrl+F or the green window button: fullscreen
+                (F11 belongs to macOS: Show Desktop)
                 F12               screenshot into the data folder (screenshots/)
                 Shift+Esc         quit (press twice within 2 seconds)
   Gamepad       d-pad / left stick move, A confirm, B cancel, Y menu (Y or B
@@ -154,6 +156,11 @@ Controls
                 secondary, L1 / R1 previous / next character (shops: Buy /
                 Sell; Item menu: Use / Discard), Start = menu / cancel
                 (shops: Equipment; Item menu: Organize), Back = settings.
+  Battle        Y (keyboard V) = Auto on / off, Start (Backspace) = pause,
+                hold L + R (keyboard Q + E) = escape (not from bosses or
+                story battles). Run: hold Shift / the left trigger.
+                Fast-forward: Tab / the right trigger (hold, or toggle in
+                the settings).
   On screens the game made for touch only (battle commands, title, dialogs,
   config ...) a light frame shows what A will press; move it with the d-pad.
   Name entry: move the frame onto the name and press A. Type on the keyboard,

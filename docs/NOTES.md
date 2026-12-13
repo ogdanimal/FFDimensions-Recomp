@@ -1906,3 +1906,15 @@ TEMPORARY env option `FFD_BATTLE_SIDES` (unset = `mirror` = today's look, cmp-id
 - **widescreen=32:9** is not a value: allowed off, 16:9, 21:9, fit (settings.c k_ws_tags, ini header). An unknown value silently became the
   default (off), not 21:9 as first reported. Now settings.c tag_index logs `settings: unknown value "..." ..., default "..." used`
   (all tag settings; log only). For 32:9 use widescreen=fit at a 32:9 window. oncheck 13/13, autocheck 6/6.
+
+## Issue #6 (2): the field Magic target pick with a pad (2026-12-13 evening, worker M)
+- The pad's Up / Down in Magic > a spell > the member list moved the game's own cursor (MenuClass+0x30; A casts on that member) but the row hand
+  (+0xb8, the touch selection) stayed on the first member and the list (a JobsMenuItemListControl, +0x54 scroll) never scrolled: with 5+
+  members the lower ones were picked blind. Old gap (v0.1.2 and 12-12 builds the same), both engines. The Item use-on-member list was already
+  padui's (ItemFunc is C_FB, issue #5).
+- ctrlui_hooks.c 0x3ae7fc (controller look): in the Magic target pick (mode 4, +0x40 == 2, widget +0xc18, not All) the hand is drawn on the row
+  that is the list's row +0x30 (by pointer), and on each cursor move the list scrolls it into view (tgt_show). 1.1.3: the same +0x30;
+  CUI_MENU_C18 was 0xb74 on 1.1.3 and read 0 (the widget is at 0xb7c), so W9 (frameless rows, All mark) never applied there either: fixed.
+- Checked: Mac 1.2.0 + 1.1.3, 8-member save (scratch i5/party8.bin): Down x7 (scrolls 0 -> -150), Up x7, a cast lands on the marked member
+  (1.1.3: Dusk 60 -> 119); RP5 1.2.0 at 2400x1080 with the built-in pad and the on-screen stick. Battle target picks are padui's own
+  (SelectTargetExec is C_FB): not affected.

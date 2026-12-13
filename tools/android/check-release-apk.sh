@@ -115,7 +115,7 @@ while i>=0:
 sys.stdout.buffer.write(d)' "$TMP/x/$so" | strings -a)
   [ -n "$S" ] || { fail "$so: could not read its strings (python3 / strings failed)"; continue; }  # fail closed (Fable R2 12-13)
   grep -qE 'ffd-cov\.txt|gen-cov' <<<"$S" && fail "$so is a coverage build (cov / gen-cov markers)"
-  P=$(echo "$S" | grep -E '/Users/|/home/[A-Za-z0-9_.-]+/|[A-Za-z]:\\|/private/tmp/|/private/var/folders/|/var/folders/' | grep -v '^/home/runner/work/\|[^A-Za-z]/home/runner/work/' | sort -u)
+  P=$(echo "$S" | grep -E '/Users/|/home/[A-Za-z0-9_.-]+/|(^|[^A-Za-z0-9])[A-Za-z]:\\|/private/tmp/|/private/var/folders/|/var/folders/' | grep -v '^/home/runner/work/\|[^A-Za-z]/home/runner/work/' | sort -u)
   [ -n "$P" ] && fail "$so has build-machine path(s): $(echo "$P" | head -2 | tr '\n' ' ')($(echo "$P" | wc -l | tr -d ' ') distinct)"
   CI=$(echo "$S" | grep -o '/home/runner/work/[^/]*' | sort -u | sed 's|/home/runner/work/||' | tr '\n' ' ')
   [ -n "$CI" ] && NOTES+=("$so: third-party CI paths of prebuilt $CI(allowed)")

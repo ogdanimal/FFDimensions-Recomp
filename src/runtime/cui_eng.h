@@ -127,6 +127,7 @@
     X(CUI_MENU_10, 0x10, 0x10)  /* 21 */ \
     X(CUI_MENU_14, 0x14, 0x14)  /* 2 */ \
     X(CUI_MENU_28, 0x28, 0x28)  /* 1 */ \
+    X(CUI_MENU_30, 0x30, 0x30)  /* issue #6: the field target pick's keypad cursor (member index; checked on both engines) */ \
     X(CUI_MENU_38, 0x38, 0x38)  /* 1 */ \
     X(CUI_MENU_44, 0x44, 0x44)  /* 1 */ \
     X(CUI_MENU_40, 0x40, 0x40)  /* 7 */ \
@@ -140,7 +141,7 @@
     X(CUI_MENU_BF4, 0xbf4, 0xb60)  /* 3 */ \
     X(CUI_MENU_BF8, 0xbf8, 0xb64)  /* 2 */ \
     X(CUI_MENU_C10, 0xc10, 0xb78)  /* 1 */ \
-    X(CUI_MENU_C18, 0xc18, 0xb74)  /* 1 */ \
+    X(CUI_MENU_C18, 0xc18, 0xb7c)  /* 1; 1.1.3 0xb7c (issue #6, 12-13: the drawn widget found there; 0xb74 read 0, W9 never applied on 1.1.3) */ \
     X(CUI_MENU_C48, 0xc48, 0xb94)  /* 4 */ \
     X(CUI_MENU_C58, 0xc58, 0xba4)  /* 2 */ \
     X(CUI_MENU_C5C, 0xc5c, 0xba8)  /* 2 */ \
