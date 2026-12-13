@@ -6,7 +6,7 @@ Android versions of the game:
 - **1.2.0** (the current version): its 64-bit ARM code is translated ahead of time into native code.
 - **1.1.3** (the older 32-bit version): now runs as a 64-bit program, through a built-in recompiler (dynarmic).
 
-**Both versions share one save and every feature below**, so you can switch between them anytime.
+**Both versions share one save and every feature below.**
 
 **No game files are included.** You need your own copy of the game from Google Play; the app checks your files and imports them on
 first start.
