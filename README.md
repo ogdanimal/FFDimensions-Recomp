@@ -48,8 +48,10 @@ off or at the original value by default unless noted.
 
 ## Android: before you uninstall
 
-Uninstalling the Android app deletes its data, saves included (also in the "Shared (Android/data)" data folder). Copy
-`Android/data/com.ffdimensions.recomp/files/saves` to a computer first.
+Uninstalling the Android app deletes its data, saves included. To keep your save: choose Settings (two-finger hold) > Game > Data
+folder > "Shared (Android/data)" and restart the app (by default the data is in the app's private storage, which a computer can't
+read), then copy `Android/data/com.ffdimensions.recomp/files/saves` to a computer over USB. After reinstalling, start the app once,
+create the folder `Android/data/com.ffdimensions.recomp/files/import/`, put `save.bin` into it and start the app again.
 
 ## Building from source
 

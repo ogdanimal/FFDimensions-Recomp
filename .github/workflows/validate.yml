@@ -515,7 +515,7 @@ jobs:
           cd android
           ./gradlew --no-daemon assembleRecompRelease -PffdPrebuiltLibs=build/android-libs
           cd ..
-          if [ -z "$VNAME" ]; then VERSION=dev-${GITHUB_SHA::7}; else VERSION=$VNAME; fi
+          if [ -z "$VNAME" ]; then VERSION=dev-${GITHUB_SHA::7}; else VERSION=v$VNAME; fi  # v0.1.0 shipped without the v (kept for that tag); from the next release the APK name matches the other packages
           mkdir -p apk
           cp android/app/build/outputs/apk/recomp/release/app-recomp-release-unsigned.apk "apk/FFDimensions-android-arm64-$VERSION-unsigned.apk"
 
