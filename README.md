@@ -35,6 +35,18 @@ platform: which game files it needs, where your data and saves live, and the con
 
 You can bring one version or both.
 
+**Getting the 1.2.0 files from your device.** Buy and install Final Fantasy Dimensions from Google Play on an Android phone or tablet. Google Play installs it in several parts (APK splits); copy the three listed above off the device, either way:
+
+- **With a computer:** install Google's [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) (it includes `adb`), turn on USB debugging on the device (Settings > Developer options; if that menu is missing, tap "Build number" in About phone seven times first), connect it by USB, then run:
+  ```bash
+  adb shell pm path com.square_enix.android_googleplay.ffl_gp
+  ```
+  It prints one line per split, like `package:/data/app/.../base.apk`. Copy the three you need, using each path without the `package:` prefix:
+  ```bash
+  adb pull /data/app/.../base.apk
+  ```
+- **On the device:** an APK backup app that can save split APKs (all the parts, not only `base.apk`).
+
 **To import them:**
 
 1. Put the files in one folder.
