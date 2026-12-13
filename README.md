@@ -117,7 +117,7 @@ which is never part of this repository.
 
 ## Reporting a problem
 
-Open an issue with your platform, the game version (1.2.0 or 1.1.3), what happened, and the log (the package README says where it is).
+[Open an issue](https://github.com/ogdanimal/FFDimensions-Recomp/issues) with your platform, the game version (1.2.0 or 1.1.3), what happened, and the log (the package README says where it is).
 
 ## Licence
 
