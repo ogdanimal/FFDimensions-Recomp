@@ -26,9 +26,23 @@ platform: which game files it needs, where your data and saves live, and the con
 | macOS (Apple silicon) | macOS 13 or newer |
 | Android (arm64) | Android 10 or newer; Vulkan 1.1 |
 
-The game files: 1.2.0 = three of its Google Play APK splits (`base.apk`, `split_config.arm64_v8a.apk`, `split_asset_pack.apk`);
-1.1.3 = the game APK and its `.obb` data file. Put them in one folder and choose that folder (desktop) or select them all (Android).
-Every file is checked against the known release hashes in [config/](config).
+### The game files you need
+
+| Version | Files |
+|---|---|
+| 1.2.0 | three of its Google Play APK splits: `base.apk`, `split_config.arm64_v8a.apk` and `split_asset_pack.apk` |
+| 1.1.3 | the game APK and its `.obb` data file |
+
+You can bring one version or both.
+
+**To import them:**
+
+1. Put the files in one folder.
+2. Start the app:
+   - **Desktop:** choose that folder.
+   - **Android:** select all the files.
+
+Every file is checked against the known release hashes in [config/](config) before it is used.
 
 ## Features
 
