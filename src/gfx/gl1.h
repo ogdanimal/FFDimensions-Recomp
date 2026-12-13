@@ -102,6 +102,11 @@ void gl1_set_canvas_y(float factor);
 /* scaling=pixel (settings.c): a whole-number scale k, the canvas = window / k in both axes (wsaxis.h ws_pixel_k; docs/PIXEL-PERFECT-PLAN.md) */
 void gl1_set_pixel(int on);
 int gl1_pixel_on(void);
+/* Text fit (src/runtime/textfit.c, ORCH/owner 12-13): while on, the textured triangle draws (one DrawString's glyph quads) are scaled by
+ * sx, sy around an anchor taken from the first such draw's box: its left edge (halign 0), centre (1) or right edge (2), and its vertical
+ * centre. Off again before anything else is drawn. */
+void gl1_text_fit(float sx, float sy, int halign);
+void gl1_text_fit_off(void);
 void gl1_set_field_zoom(float z);  /* field zoom-out: 1 off, 1.25, 1.5 (docs/FIELD-ZOOM.md) */
 float gl1_field_zoom(void);
 /* The mean colour (0xRRGGBBAA) of the opaque texels in the top 4 rows of GL texture `name` at its last upload, 0 if none (order B battle bg). */

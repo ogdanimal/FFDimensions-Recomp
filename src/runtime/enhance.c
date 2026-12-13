@@ -91,7 +91,7 @@ void rt_turnmark_set(int above) { g_turnmark = above != 0; if (above) g_enh_on =
 
 void rt_widescreen_set(float aspect) {
     g_ws_aspect = aspect;
-    g_enh_on = aspect != 0 || gl1_pixel_on() || gl1_field_zoom() > 1.0f || g_turnmark;  /* pixel scaling, the field zoom and the turn marker
+    g_enh_on = aspect != 0 || gl1_pixel_on() || gl1_field_zoom() > 1.0f || g_turnmark || langpack_active();  /* + text fit (textfit.c) */  /* pixel scaling, the field zoom and the turn marker
                                                                                           * need the hooks with widescreen off too */
     g_enh_log = getenv("FFD_ENH_LOG") != NULL;
     rt_log("widescreen: %s\n", aspect == 0 ? "off" : aspect < 0 ? "fit window" : "on");
@@ -552,7 +552,10 @@ static int fm_hook(ctx_t *c, uint64_t addr) {
     return 0;
 }
 
+int textfit_pre(ctx_t *c, uint64_t addr);  /* textfit.c */
+void textfit_layout_entry(ctx_t *c);
 void rt_enhance_pre(ctx_t *c, uint64_t addr) {
+    if (textfit_pre(c, addr)) return;
     if (addr >= 0x3c4000 && addr < 0x3c6000 && fm_hook(c, addr)) return;
     if (addr == 0x397c48) {  /* StartBottomMessage entry */
         static char buf[2048], test[2048];
@@ -900,6 +903,7 @@ static void scr_effects_note(uint64_t field, float sx, float sy) {
 int rt_enhance(ctx_t *c, uint64_t off) {
     static int in_mapfield, in_fill, in_fill8, in_bsd, in_binit, in_bcmd, in_btlbg, in_btgt, in_world, in_wplace, in_finit, in_dmm, in_imic, in_dmi;
     switch (off) {
+    case 0x3e82a0: textfit_layout_entry(c); return 0;  /* GameClass::DrawLayoutData(gfx, id, dx, dy): the record id (textfit.c) */
     case 0x3b0328: {  /* FieldClass::SceneDraw(field, gfx): the field opts in to the wide frame */
         if (g_enh_log) {  /* B28 item 1: FieldClass+0xaf0 (view mode, 1 = 3D) per map */
             static int last_map = -1, last_vm = -1;

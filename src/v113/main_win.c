@@ -153,6 +153,20 @@ static void pad_input(int b, int pressed) {
     if (settings_ui_active()) settings_ui_button(a, pressed, SDL_GetTicks());
     else pad113_button(KEYS_GAMEPAD, a, pressed);
 }
+/* 12-13 (v0.1.2 RP5 check): the first-run import's dialogs drain the event queue (import.c's picker / progress loops), so the
+ * SDL_EVENT_GAMEPAD_ADDED of a pad present at start was lost and the pad stayed unopened (no stick / hat) until the next start. Once the
+ * main loop starts, every connected gamepad not open yet is opened (ADDED skips one already open). */
+static void pads_open_all(void) {
+    int n = 0;
+    SDL_JoystickID *ids = SDL_GetGamepads(&n);
+    for (int i = 0; ids && i < n; i++) {
+        if (SDL_GetGamepadFromID(ids[i])) continue;
+        SDL_Gamepad *gp = SDL_OpenGamepad(ids[i]);
+        g32_log("gamepad: %s %s (present at start)\n", gp ? "opened" : "cannot open", gp ? SDL_GetGamepadName(gp) : SDL_GetError());
+    }
+    SDL_free(ids);
+}
+
 int main(int argc, char **argv) {
     const char *pos[3] = {0};
     enum { MAX_SHOTS = 256 };  /* test shots (12-12: was 8, and a 9th --shot was dropped without a word) */
@@ -296,7 +310,11 @@ int main(int argc, char **argv) {
             } else g32_log("--key: unknown key %s\n", n);
         }
         SDL_Event ev;
+        { static int pads_done; if (!pads_done) { pads_done = 1; pads_open_all(); } }
         while (SDL_PollEvent(&ev)) {
+            /* Fable R1 (12-13): window events of other windows (the import progress window, message boxes) are not the game's: a
+             * minimised progress window must not leave the game paused */
+            if (ev.type >= SDL_EVENT_WINDOW_FIRST && ev.type <= SDL_EVENT_WINDOW_LAST && ev.window.windowID != SDL_GetWindowID(g_win)) continue;
             switch (ev.type) {
             case SDL_EVENT_QUIT:  /* Fable 1.2: a window close while the data folder is being moved waits for the move (asked again after) */
                 if (datadir_moving()) { SDL_Log("datadir: move in progress: the window stays open until it is done"); break; }
@@ -353,6 +371,7 @@ int main(int argc, char **argv) {
                 }
                 break;
             case SDL_EVENT_GAMEPAD_ADDED: {
+                if (SDL_GetGamepadFromID(ev.gdevice.which)) break;  /* already opened by pads_open_all */
                 SDL_Gamepad *gp = SDL_OpenGamepad(ev.gdevice.which);
                 g32_log("gamepad: %s %s\n", gp ? "opened" : "cannot open", gp ? SDL_GetGamepadName(gp) : SDL_GetError());
                 break;

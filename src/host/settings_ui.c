@@ -674,7 +674,11 @@ static const char *row_help(int r) {
     case R_SAVEIMP: return g_save_msg[0] ? g_save_msg : "Choose a save.bin (or a .zip with one inside), e.g. from an older install or another device. It replaces the "
                                                           "save at the next start; the current save is kept as a backup.";
     case R_SAVEEXP: return g_save_msg[0] ? g_save_msg : "Write a copy of your save (save.bin) to a place you choose, e.g. before uninstalling or to move it to another device.";
+#ifdef __ANDROID__
+    case R_IMPORT: return "Add the other version of the game from your Google Play files (choose all its files at once).";
+#else
     case R_IMPORT: return "Add the other version of the game from your Google Play files (a folder picker opens).";
+#endif
     case R_DATADIR: {
         static char h[1600];
         char msg[1400];

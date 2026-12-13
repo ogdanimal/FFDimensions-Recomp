@@ -1368,8 +1368,10 @@ static int hk_langpack(g32 *c, gaddr pc, void *u) {
     return G32_HOOK_CONTINUE;
 }
 
+void textfit113_install(void);  /* textfit113.c: long labels drawn smaller to fit (owner 12-13) */
 void enhance113_install(void) {
     rewards113_install();
+    textfit113_install();
     g32_hook_call(IMG32(0xbfbad), hk_langpack, NULL, "GameClass::LoadMessageData_UTF8(langpack)");
     install_menu_hooks();
     g_log = getenv("FFD113_ENH_LOG") != NULL;

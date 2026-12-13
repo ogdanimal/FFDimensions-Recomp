@@ -104,9 +104,18 @@ else
   NOTES+=("no config/ffd-*.sha256 found: hash check skipped")
 fi
 for so in $(echo "$LIST" | grep '\.so$'); do
-  S=$(strings -a "$TMP/x/$so")
+  # The language packs (src/runtime/lang_*.c: one NUL-terminated block that starts "# ffd-langpack ") are the translators' text, not
+  # build paths: cut them out before the search, so "Vata:\n" style text can't trip the strict drive-letter pattern (Fable S4 12-13).
+  S=$(python3 -c 'import sys
+d=open(sys.argv[1],"rb").read()
+i=d.find(b"# ffd-langpack ")
+while i>=0:
+    e=d.find(b"\0",i); e=len(d) if e<0 else e
+    d=d[:i]+d[e:]; i=d.find(b"# ffd-langpack ")
+sys.stdout.buffer.write(d)' "$TMP/x/$so" | strings -a)
+  [ -n "$S" ] || { fail "$so: could not read its strings (python3 / strings failed)"; continue; }  # fail closed (Fable R2 12-13)
   grep -qE 'ffd-cov\.txt|gen-cov' <<<"$S" && fail "$so is a coverage build (cov / gen-cov markers)"
-  P=$(echo "$S" | sed 's/\\[nt]/ /g' | grep -E '/Users/|/home/[A-Za-z0-9_.-]+/|(^|[^A-Za-z0-9])[A-Za-z]:\\[A-Za-z0-9_.$ -]{2,}|/private/tmp/|/private/var/folders/|/var/folders/' | grep -v '^/home/runner/work/\|[^A-Za-z]/home/runner/work/' | sort -u)
+  P=$(echo "$S" | grep -E '/Users/|/home/[A-Za-z0-9_.-]+/|[A-Za-z]:\\|/private/tmp/|/private/var/folders/|/var/folders/' | grep -v '^/home/runner/work/\|[^A-Za-z]/home/runner/work/' | sort -u)
   [ -n "$P" ] && fail "$so has build-machine path(s): $(echo "$P" | head -2 | tr '\n' ' ')($(echo "$P" | wc -l | tr -d ' ') distinct)"
   CI=$(echo "$S" | grep -o '/home/runner/work/[^/]*' | sort -u | sed 's|/home/runner/work/||' | tr '\n' ' ')
   [ -n "$CI" ] && NOTES+=("$so: third-party CI paths of prebuilt $CI(allowed)")

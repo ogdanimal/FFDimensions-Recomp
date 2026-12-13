@@ -21,7 +21,8 @@ import bz2, gzip, hashlib, io, lzma, os, re, sys, tarfile, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BAD_NAME = re.compile(
-    r"(^|/)(libjniproxy\.so|base\.apk|split_[^/]*\.apk|[^/]*\.obb|funcs_\d+\.c|functable\.c|funcs\.h|cov\.c)$|(^|/)gen/|(^|/)res/raw/",
+    r"(^|/)(libjniproxy\.so|base\.apk|split_[^/]*\.apk|[^/]*\.obb|funcs_\d+\.c|functable\.c|funcs\.h|cov\.c)$|(^|/)gen/|(^|/)res/raw/"
+    r"|\.(jks|keystore|p12|pfx)$",  # signing keys (Fable S7 12-13)
     re.I)
 ZIPS = (".zip", ".apk", ".aab", ".jar", ".aar", ".apks")
 TARS = (".tar", ".tar.gz", ".tgz", ".tar.xz", ".txz", ".tar.bz2")

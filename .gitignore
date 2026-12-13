@@ -4,6 +4,11 @@ orig/*
 *.apk
 *.so
 *.obb
+# Signing keys: never commit (Fable S7 12-13; tools/set-release-secrets.sh and sign-release-apk.sh default to release.jks here)
+*.jks
+*.keystore
+*.p12
+*.pfx
 # Ghidra project (large, rebuilt by tools/ghidra-analyze.sh)
 ghidra-project/
 *.gpr

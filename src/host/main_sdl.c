@@ -377,6 +377,20 @@ static void resume_game(void) {
 
 #define g_background gpu_surface_background()  /* Android lifecycle (gpu_surface.c) */
 
+/* 12-13 (v0.1.2 RP5 check): the first-run import's dialogs drain the event queue (import.c's picker / progress loops), so the
+ * SDL_EVENT_GAMEPAD_ADDED of a pad present at start was lost and the pad stayed unopened (no stick / hat) until the next start. Once the
+ * main loop starts, every connected gamepad not open yet is opened (ADDED skips one already open). */
+static void pads_open_all(void) {
+    int n = 0;
+    SDL_JoystickID *ids = SDL_GetGamepads(&n);
+    for (int i = 0; ids && i < n; i++) {
+        if (SDL_GetGamepadFromID(ids[i])) continue;
+        SDL_Gamepad *gp = SDL_OpenGamepad(ids[i]);
+        rt_log("gamepad: %s %s (present at start)\n", gp ? "opened" : "cannot open", gp ? SDL_GetGamepadName(gp) : SDL_GetError());
+    }
+    SDL_free(ids);
+}
+
 #ifdef __ANDROID__
 /* Android has no command line: <files dir>/args.txt (one argument per line; `ENV NAME=VALUE` lines set an environment
  * variable; `${FILES}` = the app's files dir) is read if it exists. Used by the reference diff runs (tools/refdiff). */
@@ -477,6 +491,7 @@ static int ffd_run(int argc, char **argv) {  /* see main() at the end */
     if (test_getenv("FFD_V113_SPIKE")) return v113_spike();  /* debug-only spike (docs/LAUNCHER.md section 6): off unless args.txt sets it */
 #endif
 #else
+
 int main(int argc, char **argv) {
 #ifdef __ANDROID__
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");  /* v0.1.2 (#4): Back is a key for us (remap: the settings), not "leave the app";
@@ -639,7 +654,11 @@ int main(int argc, char **argv) {
     int down = 0, box_down = 0, focused = 1, minimized = 0;
     for (int f = 0; g_running && (frames < 0 || f < frames); f++) {
         SDL_Event ev;
+        { static int pads_done; if (!pads_done) { pads_done = 1; pads_open_all(); } }
         while (SDL_PollEvent(&ev)) {
+            /* Fable R1 (12-13): window events of other windows (the import progress window, message boxes) are not the game's: a
+             * minimised progress window must not leave the game paused */
+            if (ev.type >= SDL_EVENT_WINDOW_FIRST && ev.type <= SDL_EVENT_WINDOW_LAST && ev.window.windowID != SDL_GetWindowID(g_win)) continue;
             switch (ev.type) {
             case SDL_EVENT_QUIT:  /* Fable 1.2: a window close while the data folder is being moved waits for the move (asked again after) */
                 if (datadir_moving()) { SDL_Log("datadir: move in progress: the window stays open until it is done"); break; }
@@ -695,6 +714,7 @@ int main(int argc, char **argv) {
                 }
                 break;
             case SDL_EVENT_GAMEPAD_ADDED: {
+                if (SDL_GetGamepadFromID(ev.gdevice.which)) break;  /* already opened by pads_open_all */
                 SDL_Gamepad *gp = SDL_OpenGamepad(ev.gdevice.which);
                 rt_log("gamepad: %s %s\n", gp ? "opened" : "cannot open", gp ? SDL_GetGamepadName(gp) : SDL_GetError());
                 break;

@@ -195,6 +195,7 @@ ENHANCE_HOOKS = {
     0x392344,  # BattleClass::StartBattleMenuSkill(bool, bool): order B, its lists sit dy lower (battle UI flush with the bottom edge)
     0x392f60,  # BattleClass::StartBattleMenuEquipChange(int, bool): the same
     0x4138e4,  # MenuWidget::Draw(gfx): order B, undoes BattleDraw's dy translate for widgets (their items moved at AddItem)
+    0x3e82a0,  # GameClass::DrawLayoutData(gfx, id, dx, dy): the record id for the text fit (textfit.c)
 }
 
 # Motion smoothing (src/runtime/interp.c, docs/decomp/ENHANCE.md section 3): `if (g_interp_on) rt_interp(c, off);` at entry, observe only.
@@ -209,6 +210,13 @@ INTERP_HOOKS = {
 
 # Instruction-level hooks: `if (g_enh_on) rt_enhance_pre(c, addr);` just before the instruction (registers may be edited).
 ENHANCE_PRE = {
+    0x3ac788, 0x3ac7ec,  # JobsMenuButton::Draw: bl DrawString / DrawStringMultiLine (the label): text fit (textfit.c, owner 12-13)
+    0x3ac78c, 0x3ac7f0,  # JobsMenuButton::Draw: after them: fit off
+    0x3e8500, 0x3e8504, 0x3e8728, 0x3e872c,  # DrawLayoutData: the other record string calls (types 5 / 12; multi-line), and after them
+    0x3e8600, 0x3e8604,  # DrawLayoutData: bl DrawString of a type 1 / 4 record (the Save / Load place name), and after it
+    0x3f4ed0, 0x3f4edc, 0x3f4ed4, 0x3f4ee0,  # JobsMenuListControl::Draw: bl DrawStringMultiLine / DrawString of a cell's label, and after them
+    0x40a5d8, 0x40a5dc,  # MenuClass::DrawMainMenu: bl MtxGraphics3D::DrawString of the location box's place name, and after it
+    0x40d8a4, 0x40d8a8,  # MenuClass::DrawMagic: bl DrawString of the command-ability (category) list, and after it
     0x3c46a4,  # FieldClass::SetMessage: the wrap width (396, or -1 for ja / ko) and the text for CalcStrLineCount: the wide box (BACKLOG #1 field)
     0x3c46f0,  # SetMessage: after GetMessageName (x0): TEST FFD_TEST_FMSG_FILE speaker
     0x3c4718,  # SetMessage: bl CreateStrParseMessage: the same reflowed text

@@ -23,7 +23,7 @@ extern const size_t k_lang_es_len;
 typedef struct { uint32_t crc; int32_t entry, slot; const char *s; uint16_t n; uint8_t exact_only; } lp_rec_t;
 static lp_rec_t *g_rec;
 static int g_nrec, g_on, g_parsed;
-static int32_t *g_exact, *g_bycrc;  /* open-addressed indexes into g_rec (-1 empty); g_bycrc: -2 = several translations */
+static int32_t *g_exact, *g_bycrc;  /* open-addressed indexes into g_rec (-1 empty); g_bycrc: -3 - k = several translations (k = the first) */
 static uint32_t g_mask;
 
 void langpack_set(int on) { g_on = on; }
@@ -56,11 +56,30 @@ static void parse(void) {
     while (p < end) {
         const char *nl = memchr(p, '\n', (size_t)(end - p));
         if (!nl) nl = end;
-        unsigned crc; int e, s, used = 0, eo = *p == '=';  /* "=": exact only (1.1.3 place names, tools/lang/mkpack.py --v113) */
-        if (*p != '#' && sscanf(p + eo, "%8x %d %d %n", &crc, &e, &s, &used) == 3 && used > 0 && p + eo + used <= nl) {
+        /* "<crc hex> <entry> <slot> <text>", one space before the text (its own leading spaces are kept); "=" first: exact only (1.1.3
+         * place names, tools/lang/mkpack.py --v113). strtoul / strtol stop at the field's end (Fable N3: sscanf measured the whole pack
+         * on every line, a 0.3-1 s stall on bionic / UCRT / macOS) */
+        int eo = *p == '=';
+        const char *f = p + eo, *t = NULL;
+        char *x;
+        unsigned long crc = 0;
+        long e = 0, s = 0;
+        if (*p != '#' && f < nl && *f != ' ' && *f != '-') {
+            crc = strtoul(f, &x, 16);
+            if (x > f && x - f <= 8 && x < nl && *x == ' ') {
+                f = x + 1;
+                e = strtol(f, &x, 10);
+                if (x > f && x < nl && *x == ' ') {
+                    f = x + 1;
+                    s = strtol(f, &x, 10);
+                    if (x > f && x <= nl && (x == nl || *x == ' ')) t = x < nl ? x + 1 : nl;
+                }
+            }
+        }
+        if (t) {
             lp_rec_t *r = &g_rec[g_nrec++];
-            r->crc = crc; r->entry = e; r->slot = s; r->s = w; r->exact_only = (uint8_t)eo;
-            for (const char *q = p + eo + used; q < nl; q++) {
+            r->crc = (uint32_t)crc; r->entry = (int32_t)e; r->slot = (int32_t)s; r->s = w; r->exact_only = (uint8_t)eo;
+            for (const char *q = t; q < nl; q++) {
                 char c = *q;
                 if (c == '\\' && q + 1 < nl) { c = *++q; c = c == 'n' ? '\n' : c == 't' ? '\t' : c == 'r' ? '\r' : c; }
                 *w++ = c;

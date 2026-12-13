@@ -36,6 +36,7 @@
 
 extern "C" int g_fixed_clock;  // runtime: deterministic runs (imports_libc.c)
 extern "C" int padui_menu_off_px(int win_w, int win_h);  // BACKLOG #9: the controller look's menu pages move down (wsaxis.h ws_menu_off_px)
+static struct { bool on, anchored; float sx, sy, ax, ay; int halign; } g_fit;  // text fit (gl1_text_fit)
 static int g_moff_scissor;  // that move for the draw being recorded: the game's own scissor boxes follow it (current_scissor)
 
 namespace {
@@ -659,10 +660,23 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
     float sy = (float)S.vp.h / g_th, oy = (2.0f * S.vp.y + S.vp.h) / g_th - 1.0f;
     g_mxf = {mvp.m[0], mvp.m[12], mvp.m[5], mvp.m[13], sx, ox, sy, oy};
     std::vector<Vtx> tv((size_t)count);
+    bool fit = g_fit.on && mode == GL_TRIANGLES && S.enabled_tex2d && count > 0;
+    if (fit && !g_fit.anchored) {  // the first glyph draw of the string (the shadow, when it has one): its box gives the anchor
+        float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
+        for (int i = 0; i < count; i++) {
+            float p[4] = {0, 0, 0, 1};
+            fetch(S.vtx, index(i), p, false);
+            x0 = std::min(x0, p[0]); x1 = std::max(x1, p[0]); y0 = std::min(y0, p[1]); y1 = std::max(y1, p[1]);
+        }
+        g_fit.ax = g_fit.halign == 1 ? (x0 + x1) * 0.5f : g_fit.halign == 2 ? x1 : x0;
+        g_fit.ay = (y0 + y1) * 0.5f;
+        g_fit.anchored = true;
+    }
     for (int i = 0; i < count; i++) {
         int k = index(i);
         float p[4] = {0, 0, 0, 1}, c[4], t[4] = {0, 0, 0, 1}, clip[4];
         fetch(S.vtx, k, p, false);
+        if (fit) { p[0] = g_fit.ax + (p[0] - g_fit.ax) * g_fit.sx; p[1] = g_fit.ay + (p[1] - g_fit.ay) * g_fit.sy; }
         xform(mvp, p, clip);
         Vtx &v = tv[i];
         v.pos[0] = clip[0] * sx + clip[3] * ox;
@@ -1665,6 +1679,8 @@ void gl1_discard_frame(void) {
     g_canvas_y = 0;
 }
 
+void gl1_text_fit(float sx, float sy, int halign) { g_fit = {true, false, sx, sy, 0, 0, halign}; }
+void gl1_text_fit_off(void) { g_fit.on = false; }
 void gl1_set_wide(float factor) { g_wide = factor > 1.0f ? factor : 0.0f; }
 void gl1_set_canvas(float factor) { g_canvas = factor > 1.0f ? factor : 0.0f; }
 void gl1_set_wide_y(float factor) { g_wide_y = factor > 1.0f ? factor : 0.0f; }
