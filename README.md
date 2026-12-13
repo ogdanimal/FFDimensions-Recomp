@@ -46,19 +46,49 @@ Every file is checked against the known release hashes in [config/](config) befo
 
 ## Features
 
-All of them are in the settings menu: **F1**, the gamepad's **Back / View / Select** button, or a two-finger hold on Android. Everything is
-off or at the original value by default unless noted.
+Everything is in the settings menu:
 
-- **Picture:** widescreen without border art at any window shape (on by default), Pixel-perfect scaling, **field zoom-out** (1.25x /
-  1.5x: more of the map around you, with the menus and text at full size), motion smoothing (60 fps walking and scrolling; on by
-  default), art upscalers (Scale2x, Scale3x, xBR, xBRZ), pixel filters, CRT-lite and sharp-pixels post-processing.
-- **Controls:** a controller look with button prompts and no touch buttons (Auto by default); a gamepad plays the whole game.
-  Rebind every button and key, set the stick dead zone, and use either of two gamepads. Hold to run (twice the walking speed).
-- **Gameplay:** EXP / Gil / JP rates (0.5x to 4x), encounter rate (down to off; story battles and bosses always happen), battle speed
-  (up to 4x), fast-forward (hold Tab or the right trigger), difficulty (Easy / Normal / Hard), and Invincible mode. Cheats: refill
-  HP / MP and add Gil. Battles where losing continues the story are never changed.
-- **Saves:** one save for both versions, an automatic backup at every start (the last 10 are kept), and a restore from the menu.
-- **Data folder:** move all the app's data (game files, saves, settings) to another folder from the menu.
+- **Desktop:** F1
+- **Gamepad:** the Back / View / Select button
+- **Android:** a two-finger hold
+
+Everything is off or at the original value unless marked *(default)*.
+
+### Picture
+
+- Widescreen without border art, at any window shape *(default)*
+- Pixel-perfect scaling
+- **Field zoom-out** (1.25x / 1.5x): more of the map around you, with menus and text at full size
+- Motion smoothing: 60 fps walking and scrolling *(default)*
+- Art upscalers: Scale2x, Scale3x, xBR, xBRZ
+- Pixel filters, CRT-lite and sharp-pixels post-processing
+- Low latency display mode *(default on desktop)*
+
+### Controls
+
+- Controller look: button prompts and no touch buttons *(Auto by default)*
+- A gamepad plays the whole game
+- Rebind every button and key, and set the stick dead zone
+- Use either of two gamepads
+- Hold to run: twice the walking speed
+
+### Gameplay
+
+- EXP / Gil / JP rates: 0.5x to 4x
+- Encounter rate: down to off (story battles and bosses always happen)
+- Battle speed: up to 4x
+- Fast-forward: hold Tab or the right trigger
+- Difficulty: Easy / Normal / Hard
+- Invincible mode
+- Cheats: refill HP / MP, add Gil
+
+Battles where losing continues the story are never changed.
+
+### Saves and data
+
+- One save for both versions
+- An automatic backup at every start (the last 10 are kept), restored from the menu
+- Data folder: move all the app's data (game files, saves, settings) to another folder from the menu
 
 ## Android: before you uninstall
 
