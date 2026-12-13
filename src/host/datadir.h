@@ -69,3 +69,7 @@ void datadir_drop_jit_list(void);  /* delete v113/jit-warm.blocks (D5b): on 1.1.
 typedef struct { char name[64], when[32]; int play_s; } datadir_backup_t;  /* play_s: the play time in seconds, -1 unknown */
 int datadir_backup_list(datadir_backup_t *out, int max);
 int datadir_backup_restore(const char *name);
+/* v0.1.2 (#4) Import save: check a save (260000 bytes, at least one slot with a good checksum, the start-up import's rules) and stage it as
+ * <root>/import/save.bin; the next start makes it the save and keeps the current one as save.bin.before-import. 0 ok, -1 (msg = why). */
+int datadir_save_stage(const unsigned char *b, size_t n, char *msg, size_t mn);
+const char *datadir_save_path(void);  /* <root>/saves/files/save.bin (Export save) */

@@ -96,6 +96,19 @@ jobs:
           # the signed APK only (android-sign); never the unsigned one
           if compgen -G 'out/*-unsigned.apk' > /dev/null; then echo "::error::an unsigned APK among the packages"; exit 1; fi
 
+      # RecompLauncher reads recomplauncher.json from the top of each desktop package: there, byte-identical to the repo's (the APK has none)
+      - name: recomplauncher.json in the packages
+        env:
+          RL_SCHEMA_URL: https://raw.githubusercontent.com/elripalda/RecompLauncher/afdc0a040bc68972926d82bcc14b354b4441b34d/docs/recomplauncher.schema.json
+          RL_SCHEMA_SHA256: 475d28c99bf72580c8cd6d4904d338587fea9cce3f8d2ef1670e4e02ce47916f
+        run: |
+          python3 -m venv "$RUNNER_TEMP/rlv"
+          "$RUNNER_TEMP/rlv/bin/pip" install --quiet --require-hashes --only-binary :all: -r tools/ci/requirements-launcher.txt
+          curl -sSfL -o "$RUNNER_TEMP/rl-schema.json" "$RL_SCHEMA_URL"
+          echo "$RL_SCHEMA_SHA256  $RUNNER_TEMP/rl-schema.json" | sha256sum -c -
+          "$RUNNER_TEMP/rlv/bin/python" -I tools/ci/check-recomplauncher.py "$RUNNER_TEMP/rl-schema.json" recomplauncher.json \
+            out/FFDimensions-windows-x64-*.zip out/FFDimensions-linux-x64-*.tar.gz out/FFDimensions-macos-arm64-*.zip
+
       # Every package unpacked, nested archives too; refused by name (the game library, .obb, APK splits, generated C) and by the
       # SHA-256 of every file against config/*.sha256; an archive it can't open is refused as well
       - name: Refuse anything game-shaped

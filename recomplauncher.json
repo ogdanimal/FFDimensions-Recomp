@@ -1,0 +1,35 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Final Fantasy Dimensions: Recompiled",
+  "repo": "ogdanimal/FFDimensions-Recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Final Fantasy Dimensions 1.2.0 (your Google Play files)",
+      "help": "The folder with base.apk, split_asset_pack.apk and split_config.arm64_v8a.apk (and split_config.en.apk, split_config.xhdpi.apk) from your own copy of the game.",
+      "role": "game",
+      "formats": [{ "type": "folder" }]
+    },
+    {
+      "id": "v113",
+      "label": "Version 1.1.3 (optional)",
+      "help": "The folder with the 1.1.3 APK and its .obb, to play the older version too.",
+      "role": "other",
+      "optional": true,
+      "formats": [{ "type": "folder" }]
+    }
+  ],
+  "prepare": {
+    "label": "Importing your game files",
+    "program": ["ffd.exe", "ffd", "FFDimensions.app"],
+    "args": ["--rl-import", "{input:game}", "{input:v113}"],
+    "env": { "FFD_DATA_DIR": "{data}" },
+    "done": ["{data}/v120/game/assets/main.obb"]
+  },
+  "start": {
+    "program": ["ffd.exe", "ffd", "FFDimensions.app"],
+    "env": { "FFD_DATA_DIR": "{data}" }
+  },
+  "saves": ["{data}/saves", "{data}/settings.ini"]
+}

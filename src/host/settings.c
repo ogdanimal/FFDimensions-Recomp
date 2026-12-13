@@ -25,9 +25,9 @@
 settings_t g_settings = {.language = -1, .window_mode = WM_WINDOWED, .width = 1280, .height = 720, .vsync = 1, .volume = 100,
                          .pause_unfocused = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
                          .ff_speed = 2, .controller_ui = 0, .button_glyphs = BG_AUTO, .upscale = UP_OFF,
-                         .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .low_latency = LOW_LATENCY_DEFAULT};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
+                         .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 0, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
 
-const int k_lang_codes[LANG_COUNT] = {0, 1, 2, 6, 7, 8};
+const int k_lang_codes[LANG_COUNT] = {0, 1, 2, LANG_ES, 6, 7, 8};
 
 /* reward rates (owner 12-11): "0.5x" / "1.5" / "2x" -> percent, snapped to 50..400 in steps of 50; anything else = 100 */
 static int parse_rate(const char *v) {
@@ -47,11 +47,11 @@ void settings_rate_text(int pct, char *out, int n) {
     if (pct % 100) snprintf(out, (size_t)n, "%d.%dx", pct / 100, pct % 100 / 10);
     else snprintf(out, (size_t)n, "%dx", pct / 100);
 }
-const char *const k_lang_names[LANG_COUNT] = {"\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e", "English", "Fran\xc3\xa7" "ais",
+const char *const k_lang_names[LANG_COUNT] = {"\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e", "English", "Fran\xc3\xa7" "ais", "Espa\xc3\xb1ol",
                                               "\xe7\xae\x80\xe4\xbd\x93\xe4\xb8\xad\xe6\x96\x87",
                                               "\xe7\xb9\x81\xe9\xab\x94\xe4\xb8\xad\xe6\x96\x87",
                                               "\xed\x95\x9c\xea\xb5\xad\xec\x96\xb4"};
-const char *const k_lang_tags[LANG_COUNT] = {"ja", "en", "fr", "zh-Hans", "zh-Hant", "ko"};
+const char *const k_lang_tags[LANG_COUNT] = {"ja", "en", "fr", "es", "zh-Hans", "zh-Hant", "ko"};
 static const char *const k_mode_tags[WM_COUNT] = {"windowed", "borderless", "exclusive"};
 const char *const k_filter_tags[3] = {"original", "sharp", "nearest"};
 const char *const k_post_tags[3] = {"off", "crt", "sharp"};
@@ -168,7 +168,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "upscale")) s->upscale = tag_index(v, k_upscale_tags, UP_COUNT, UP_OFF);
         else if (!strcmp(k, "exp_rate")) s->exp_rate = parse_rate(v);
         else if (!strcmp(k, "gil_rate")) s->gil_rate = parse_rate(v);
-        else if (!strcmp(k, "jp_rate")) s->jp_rate = parse_rate(v);
+        else if (!strcmp(k, "ap_rate") || !strcmp(k, "jp_rate")) s->jp_rate = parse_rate(v);  /* BACKLOG #8: jp_rate = the old name (v0.1.1) */
         else if (!strcmp(k, "battle_speed")) { int p = parse_rate(v); s->battle_speed = p == 150 || p == 200 || p == 300 || p == 400 ? p : 100; }
         else if (!strcmp(k, "invincible")) s->invincible = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "encounter_rate")) s->encounter_rate = !ci_cmp(v, "off") ? 0 : parse_rate_any(v);
@@ -176,6 +176,10 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "level_cap")) { int p = atoi(v); s->level_cap = p == 150 || p == 255 ? p : 99; }
         else if (!strcmp(k, "always_run")) s->always_run = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "field_zoom")) s->field_zoom = tag_index(v, k_fzoom_tags, FZ_COUNT, FZ_OFF);
+        else if (!strcmp(k, "turn_marker")) s->turn_marker = !ci_cmp(v, "above");
+        else if (!strcmp(k, "ff_mode")) s->ff_mode = !ci_cmp(v, "toggle");
+        else if (!strcmp(k, "touch_controls")) s->touch_controls = tag_index(v, k_cui_tags, 3, 1);  /* off / auto / on */
+        else if (!strcmp(k, "touch_size")) { int p = atoi(v); s->touch_size = p == 70 || p == 85 || p == 115 || p == 130 || p == 150 ? p : 100; }
         else if (!strcmp(k, "low_latency")) s->low_latency = tag_index(v, k_onoff_tags, 2, LOW_LATENCY_DEFAULT);
     }
     fclose(f);
@@ -187,7 +191,7 @@ void settings_load(const char *path) {
     settings_env_overrides();
     rt_log("settings: %s: language %d, window %s %dx%d, vsync %d, volume %d, pause_unfocused %d, filter %s, supersample %d, "
            "post %s, widescreen %s, scaling %s, fast_forward_speed %d, motion_smoothing %s, controller_ui %s, button_glyphs %s, upscale %s, "
-           "rates exp %d%% gil %d%% jp %d%%, encounter %d%%, battle_speed %d%%, invincible %s\n", path,
+           "rates exp %d%% gil %d%% ap %d%%, encounter %d%%, battle_speed %d%%, invincible %s\n", path,
            g_settings.language, k_mode_tags[g_settings.window_mode], g_settings.width, g_settings.height, g_settings.vsync,
            g_settings.volume, g_settings.pause_unfocused, k_filter_tags[g_settings.filter], g_settings.supersample,
            k_post_tags[g_settings.post], k_ws_tags[g_settings.widescreen], k_scaling_tags[g_settings.scaling], g_settings.ff_speed,
@@ -228,7 +232,7 @@ int settings_save(void) {
     settings_rate_text(s->battle_speed, rt_bs, 8);
     fprintf(f, "# Final Fantasy Dimensions (recomp) settings. F1 or the gamepad's Back button opens them in the game.\n"
                "settings_version=%d\n"
-               "# language: auto (the system's), ja, en, fr, zh-Hans, zh-Hant, ko. Read at start-up only.\n"
+               "# language: auto (the system's), ja, en, fr, es, zh-Hans, zh-Hant, ko. Read at start-up only.\n"
                "language=%s\n"
                "# window_mode: windowed, borderless (fullscreen window), exclusive (fullscreen display mode)\n"
                "window_mode=%s\n"
@@ -258,10 +262,10 @@ int settings_save(void) {
                "button_glyphs=%s\n"
                "# upscale: off, scale2x, scale3x, xbr4x (pixel-art smoothing of the sprites, icons, map tiles and the title art; not text, panels or painted backgrounds)\n"
                "upscale=%s\n"
-               "# battle rewards (EXP, Gil, JP per battle): 0.5x, 1x (default, the original), 1.5x, 2x, 2.5x, 3x, 3.5x, 4x\n"
+               "# battle rewards (EXP, Gil, AP = job level progress, per battle): 0.5x, 1x (default, the original), 1.5x, 2x, 2.5x, 3x, 3.5x, 4x\n"
                "exp_rate=%s\n"
                "gil_rate=%s\n"
-               "jp_rate=%s\n"
+               "ap_rate=%s\n"
                "# encounter_rate (random battles; scripted battles and bosses stay): 1x (default, the original), 0.5x, 0.25x, off\n"
                "encounter_rate=%s\n"
                "# battle_speed (battles only): 1x (default), 1.5x, 2x, 3x, 4x\n"
@@ -284,8 +288,16 @@ int settings_save(void) {
                "# on-screen buttons keep their size)\n"
                "field_zoom=%s\n"
                "# low_latency: on, off (with vsync, each picture is shown sooner where the display offers it; default on, Android off)\n"
-               "low_latency=%s\n", k_difficulty_tags[s->difficulty], s->level_cap, k_onoff_tags[s->always_run], k_fzoom_tags[s->field_zoom],
-            k_onoff_tags[s->low_latency]);
+               "low_latency=%s\n"
+               "# turn_marker: side (default, the original: the triangle left of the member whose turn it is), above (above the head, pointing down)\n"
+               "turn_marker=%s\n"
+               "# ff_mode: hold (default: fast-forward while Tab / the right trigger / the touch FF button is held), toggle (each press turns it on or off)\n"
+               "ff_mode=%s\n"
+               "# touch_controls (Android): off, auto (default: the on-screen gamepad until a gamepad is used, back at the next touch), on\n"
+               "touch_controls=%s\n"
+               "# touch_size (Android): the on-screen gamepad's size in percent: 70, 85, 100 (default), 115, 130, 150\n"
+               "touch_size=%d\n", k_difficulty_tags[s->difficulty], s->level_cap, k_onoff_tags[s->always_run], k_fzoom_tags[s->field_zoom],
+            k_onoff_tags[s->low_latency], s->turn_marker ? "above" : "side", s->ff_mode ? "toggle" : "hold", k_cui_tags[s->touch_controls], s->touch_size);
     remap_write(f);
     if (fflush(f) != 0) { fclose(f); remove(tmp); return -1; }
 #ifdef _WIN32
@@ -311,9 +323,11 @@ void settings_apply_enhancements(void) {
     static const float aspect[WS_COUNT] = {0, 16.0f / 9, 21.0f / 9, -1};  /* -1 = the window's */
     gl1_set_field_zoom(k_fzoom_factor[s->field_zoom]);
     gl1_set_low_latency(s->low_latency);  /* before the aspect too: the zoom needs the hooks with widescreen off */
+    rt_turnmark_set(s->turn_marker);  /* before the aspect: rt_widescreen_set turns the hooks on for it too */
     gl1_set_pixel(s->scaling == SC_PIXEL);  /* before the aspect: rt_widescreen_set turns the hooks on for pixel too */
     rt_widescreen_set(aspect[s->widescreen]);
     rt_ff_set_speed(s->ff_speed);
+    rt_ff_set_mode(s->ff_mode);
     interp_core_set(s->motion_smoothing);
     rewards_set(s->exp_rate, s->gil_rate, s->jp_rate);
     encounter_set(s->encounter_rate);

@@ -30,6 +30,10 @@ void pad113_release_all(void);        /* focus lost, pad removed */
 void settings113_init(void);          /* settings113.c: load settings.ini (FFD_SETTINGS, else $FFD113_DATA/settings.ini) and apply it */
 /* src/runtime/ff.c: fast-forward (shared with 1.2.0, engine side in settings113.c) */
 void rt_ff_set_speed(int k);        /* 2..4 (settings.c) */
+void rt_ff_set_mode(int toggle);      /* owner 12-13: 0 hold (default), 1 toggle (ff.c) */
+void rt_turnmark_set(int above);     /* owner 12-13 (BACKLOG #10): the battle turn marker above the head (enhance.c / enhance113.c) */
+void rt_ff_press(int on);            /* a fast-forward input went down / up: holds, or flips in toggle mode */
+int rt_ff_active(void);              /* fast-forward is on now */
 void rt_ff_hold(int on);            /* the fast-forward key is held / released */
 int rt_ff_factor(void);
 int64_t rt_ff_offset_ns(void);      /* added to every clock the game reads */

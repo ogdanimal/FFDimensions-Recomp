@@ -252,11 +252,14 @@ static void apply_volume(void) {
 
 static void host_quit(void) { g_running = 0; }
 
+static int g_ff_src;  /* the fast-forward inputs held now (FF_KEY / FF_TRIGGER, below) */
 static void settings_toggle(void) {
     if (settings_ui_active()) { settings_ui_close(); return; }
     if (textbox_active()) return;  /* the name entry box is modal */
     winopts_note_size();
     memset(g_stick_dir, 0, sizeof g_stick_dir);
+    g_ff_src = 0;
+    rt_ff_hold(0);  /* owner 12-13: F1 ends fast-forward (a toggled one too) */
     settings_ui_open();
 }
 
@@ -326,10 +329,10 @@ static int host_key(const char *name, int down) {
 
 /* fast-forward hold: Tab, the gamepad's right trigger, script key "ff" (game.c); speed from settings (2x..4x) */
 enum { FF_KEY = 1, FF_TRIGGER = 2 };
-static int g_ff_src;
 static void ff_input(int src, int on) {
+    int was = g_ff_src != 0;
     g_ff_src = on ? g_ff_src | src : g_ff_src & ~src;
-    rt_ff_hold(g_ff_src != 0);
+    if ((g_ff_src != 0) != was) rt_ff_press(g_ff_src != 0);  /* hold mode: as before; toggle mode: a press flips it (ff.c) */
 }
 
 /* one gamepad button (SDL_GAMEPAD_BUTTON_* or a trigger, remap.h RM_PAD_*) through the remap (owner 12-12): game buttons, the menu,
@@ -475,10 +478,19 @@ static int ffd_run(int argc, char **argv) {  /* see main() at the end */
 #endif
 #else
 int main(int argc, char **argv) {
+#ifdef __ANDROID__
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");  /* v0.1.2 (#4): Back is a key for us (remap: the settings), not "leave the app";
+                                                           * first, so the 1.1.3 host (launcher_app below, same SDL) has it too */
+#endif
     {   /* all-in-one launcher (launcher.c): `--v113 ...` / `--v113-headless ...` / started as ffd113-win or ffd113-proto = the 1.1.3 engine */
         int rc = launcher_cli(argc, argv);
         if (rc >= 0) return rc;
     }
+#endif
+#ifndef __ANDROID__
+    /* RecompLauncher's prepare step (docs/orch/RECOMPLAUNCHER-PLAN.md): `ffd --rl-import GAME_DIR [V113_DIR]` imports the player's files into
+     * the data folder (FFD_DATA_DIR = the launcher's {data}) with no window and exits; any other start is unchanged */
+    if (argc >= 2 && !strcmp(argv[1], "--rl-import")) return import_rl(argc > 2 ? argv[2] : NULL, argc > 3 ? argv[3] : NULL);
 #endif
     game_key_host = host_key;
     const char *pos[3] = {0};
@@ -562,7 +574,8 @@ int main(int argc, char **argv) {
     else { w = g_settings.width; h = g_settings.height; }
     float volume = g_cli_volume >= 0 ? g_cli_volume : g_settings.volume / 100.0f;
     int boot_lang = cli_lang >= 0 ? cli_lang : settings_language();
-    jni_set_language(boot_lang);  /* before game_load: FFD_LANG still wins there */
+    jni_set_language(settings_engine_language(boot_lang));  /* before game_load: FFD_LANG still wins there */
+    langpack_set(boot_lang == LANG_ES);  /* Spanish: English in the engine, the pack's text (langpack.c) */
     if (getenv("FFD_LANG")) boot_lang = atoi(getenv("FFD_LANG"));
     settings_apply_enhancements();  /* image options, widescreen, fast-forward speed */
     settings_host_t sh = {winopts_apply_window, winopts_apply_vsync, apply_volume, host_quit, winopts_sizes, 0};
@@ -571,6 +584,8 @@ int main(int argc, char **argv) {
         sh.choose_version = choose_version;
         sh.version_count = datadir_count_ready;
         sh.remove_version = remove_version;
+        sh.save_import = import_save_file;  /* v0.1.2 (#4) */
+        sh.save_export = export_save_file;
 #ifdef FFD_WITH_V113
         sh.import_files = import_files;
 #endif
@@ -706,7 +721,12 @@ int main(int argc, char **argv) {
                 if (ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
                     /* the triggers act as buttons (defaults: left = run, right = fast-forward; remap.c), on at 0.6, off below 0.3 */
                     int t = ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, on = g_trig[t] ? ev.gaxis.value > 9830 : ev.gaxis.value > 19660;
-                    if (on != g_trig[t]) { g_trig[t] = on; if (on) note_pad_type(ev.gaxis.which); pad_input(t ? RM_PAD_RT : RM_PAD_LT, on); }
+                    if (on != g_trig[t]) {
+                        g_trig[t] = on;
+                        if (getenv("FFD_LOG_PAD")) rt_log("gamepad: %s trigger %s\n", t ? "right" : "left", on ? "down" : "up");
+                        if (on) note_pad_type(ev.gaxis.which);
+                        pad_input(t ? RM_PAD_RT : RM_PAD_LT, on);
+                    }
                     break;
                 }
                 if (ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTX || ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTY) {  /* step 6h: world-map pan */

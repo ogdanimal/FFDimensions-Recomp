@@ -1,6 +1,7 @@
 /* See touchq.h. */
 #include "touchq.h"
 #include <string.h>
+#include "../runtime/runtime.h"
 
 typedef struct { int action; float x, y; } touch_ev_t;
 static touch_ev_t g_q[256];
@@ -19,7 +20,7 @@ void touchq_flush(uint64_t now, void (*deliver)(int action, float x, float y)) {
         if (e->action == 2 && now - g_down_ms < 60) break;  /* keep the rest queued */
         if (e->action == 0) { g_down_ms = now; g_game_down = 1; }
         if (e->action == 2) g_game_down = 0;
-        deliver(e->action, e->x, e->y);
+        deliver(e->action, e->x, e->y - (float)padui_menu_off_touch());  /* BACKLOG #9: the menu page is drawn that much lower */
     }
     memmove(g_q, g_q + i, (size_t)(g_qn - i) * sizeof g_q[0]);
     g_qn -= i;

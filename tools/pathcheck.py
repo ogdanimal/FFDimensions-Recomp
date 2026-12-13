@@ -11,6 +11,10 @@ Exit 1 with one line per hit (file, offset, text); exit 0 with a one-line summar
 import io, os, re, subprocess, sys, tarfile, zipfile
 
 ALLOWED_USERS = {"runner", "runneradmin"}
+# The public repository's own address is public by design (ORCH 12-13): the RecompLauncher "repo" value and the credit links. Allowed only
+# right after "github.com/" or a quote, and never followed by more name characters: the private "...-Recomp-draft" and a local path such as
+# /home/<login>/FFDimensions-Recomp/ are still reported. The bare login anywhere else is still a personal word.
+PUBLIC_REPO = re.compile(r'(?:github\.com/|(?<="))ogdanimal/FFDimensions-Recomp(?![A-Za-z0-9_-])(?:/(?:issues|releases)(?:/[A-Za-z0-9._-]+)*)?', re.I)
 
 
 def words():
@@ -69,6 +73,7 @@ def scan(name, data, rx, hits):
     texts = [(0, data.decode("latin-1"))]
     texts += [(m.start(), m.group().decode("utf-16-le")) for m in UTF16.finditer(data)]
     for base, t in texts:
+        t = PUBLIC_REPO.sub(lambda m: " " * len(m.group()), t)  # same length: offsets stay right
         for m in rx.finditer(t):
             user = next((g for g in m.groups() if g), None)
             if user and user.strip().lower() in ALLOWED_USERS:

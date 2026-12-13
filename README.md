@@ -35,6 +35,10 @@ platform: which game files it needs, where your data and saves live, and the con
 
 You can bring one version or both.
 
+**Playing on the same Android device as the Google Play game?** Nothing to copy: on the first start the app finds the installed game
+and offers **Import from the installed game**. One tap; the files are checked and unpacked, and the installed game is only read, never
+changed. (1.1.3 is not part of the current Google Play release, so it always comes from your own files, below.)
+
 **Getting the 1.2.0 files from your device.** Buy and install Final Fantasy Dimensions from Google Play on an Android phone or tablet. Google Play installs it in several parts (APK splits); copy the three listed above off the device, either way:
 
 - **With a computer:** install Google's [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) (it includes `adb`), turn on USB debugging on the device (Settings > Developer options; if that menu is missing, tap "Build number" in About phone seven times first), connect it by USB, then run:
@@ -62,13 +66,20 @@ Everything is in the settings menu:
 
 - **Desktop:** F1
 - **Gamepad:** the Back / View / Select button
-- **Android:** a two-finger hold
+- **Android:** the Back button, or a two-finger hold
 
 Everything is off or at the original value unless marked *(default)*.
+
+### Language
+
+- The game's own languages, plus **Spanish** (Español, translation by **joseas**, [#3](https://github.com/ogdanimal/FFDimensions-Recomp/issues/3)):
+  settings > Game > Language (picked automatically on a Spanish system). Text inside pictures stays in English
 
 ### Picture
 
 - Widescreen without border art, at any window shape *(default)*
+- Battle messages and field dialogue use the wide box: the text runs the full width of the message box instead of the 4:3 line breaks
+- Turn marker: Side (as in the original) or Above head (a smaller arrow over the active member, as in the older Final Fantasy games)
 - Pixel-perfect scaling
 - **Field zoom-out** (1.25x / 1.5x): more of the map around you, with menus and text at full size
 - Motion smoothing: 60 fps walking and scrolling *(default)*
@@ -83,10 +94,28 @@ Everything is off or at the original value unless marked *(default)*.
 - Rebind every button and key, and set the stick dead zone
 - Several gamepads can be connected at once: whichever one you pick up plays, and the button prompts match it
 - Hold to run: twice the walking speed
+- Fast-forward mode: Hold *(default)*, or Toggle (each press of Tab, the right trigger or the touch FF button turns it on or off;
+  opening the settings turns it off)
+- On-screen controls (Android): see below
+
+### On-screen controls
+
+<a id="on-screen-controls"></a>
+
+*Android only. Contributed to [Goemon64Recomp-Android](https://github.com/ogdanimal/Goemon64Recomp-Android) by [@epic-ship-it](https://github.com/epic-ship-it) in [#25](https://github.com/ogdanimal/Goemon64Recomp-Android/pull/25), and ported here.*
+
+A gamepad drawn over the game: a stick under the left thumb, A / B / X / Y under the right, L and R in the top corners with **Run**
+and **FF** (fast-forward) beside them, and Start and a menu button (three lines) at the bottom. Run and FF act while held, like a
+gamepad's triggers; FF lights up while fast-forward is on. It acts like a real gamepad, so your button remapping applies to it. The game's own
+touch controls keep working: a touch that starts away from the on-screen buttons goes to the game.
+
+- **Settings > Controls > Touch controls:** Auto *(default)* hides it while a gamepad is connected or in use (handhelds with built-in
+  controls start without it) and brings it back at the next touch; Always; Off. **Touch controls size:** 70 % to 150 %.
+- Tap the menu button for the settings; hold it for opacity, vibration and **Edit layout** (drag the buttons where your thumbs want them).
 
 ### Gameplay
 
-- EXP / Gil / JP rates: 0.5x to 4x
+- EXP / Gil / AP rates: 0.5x to 4x
 - Encounter rate: down to off (story battles and bosses always happen)
 - Battle speed: up to 4x
 - Fast-forward: hold Tab or the right trigger
@@ -100,28 +129,20 @@ Some battles are meant to be lost, and the story continues after them. Invincibl
 ### Saves and data
 
 - One save for both versions
+- Export save / Import save from the menu ([below](#moving-or-keeping-your-save-export-save--import-save))
 - An automatic backup at every start (the last 10 are kept), restored from the menu
 - Data folder: move all the app's data (game files, saves, settings) to another folder from the menu
 
-## Android: before you uninstall
+## Moving or keeping your save (Export save / Import save)
 
-**Uninstalling the app deletes its data, your save included.** By default the data is in the app's private storage, which a computer
-can't read, so move it first. You need a computer and a USB cable, and the game must have saved at least once.
+**Uninstalling the Android app deletes its data, your save included**, so export it first. On every platform:
 
-### Copy your save out
+- **Export save:** settings (F1; on Android the Back button or a two-finger hold) > **Game** > **Export save...**, then choose
+  where to write it (on Android the system file screen: Downloads, a cloud drive, an SD card). You get a copy of `save.bin`.
+- **Import save:** settings > **Game** > **Import save...**, then pick a `save.bin`, or a `.zip` with a `save.bin` inside (only that file
+  is read). It is checked, then it becomes your save at the next start; the save you had is kept as a backup.
 
-1. Open the settings (two-finger hold, or the gamepad's Back button) > **Game** > **Data folder**.
-2. Select **Shared (Android/data)**. The app moves its data there and asks you to close it.
-3. Start the app again, then close it.
-4. Connect the device to the computer by USB (file transfer).
-5. Copy the folder `Android/data/com.ffdimensions.recomp/files/saves` to the computer.
-
-### Bring it back after reinstalling
-
-1. Start the app once, then close it.
-2. Create the folder `Android/data/com.ffdimensions.recomp/files/import/`.
-3. Put your `save.bin` (from the copied `saves` folder) into it.
-4. Start the app: it imports the save.
+No computer is needed. The older way still works: a `save.bin` placed in the data folder's `import/` folder is imported at the next start.
 
 ## Building from source
 
@@ -136,6 +157,11 @@ which is never part of this repository.
 
 GPL-3.0, see [COPYING](COPYING). The licence covers this project's own code only. Third-party components and their licences are listed
 in [THIRD-PARTY.txt](THIRD-PARTY.txt).
+
+## Credits
+
+- **joseas** — the Spanish translation ([#3](https://github.com/ogdanimal/FFDimensions-Recomp/issues/3))
+- [@epic-ship-it](https://github.com/epic-ship-it) — the [on-screen touch controls](#on-screen-controls), written for Goemon64Recomp-Android ([#25](https://github.com/ogdanimal/Goemon64Recomp-Android/pull/25))
 
 ## Related
 

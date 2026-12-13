@@ -86,6 +86,7 @@ for d in $VCRT_DLLS; do cp "$VCRT/$d" "$STAGE/"; done
 cp -r "$ROOT/out/deps/fonts" "$STAGE/deps/"
 for f in OFL.txt OFL-CJK.txt; do sed 's/$/\r/' "tools/fonts/$f" > "$STAGE/deps/fonts/$f"; done   # the fonts' licences ship with them (OFL)
 sed 's/$/\r/' tools/win/README-dist.txt > "$STAGE/README.txt"        # CRLF for Notepad
+cp recomplauncher.json "$STAGE/recomplauncher.json"                    # RecompLauncher reads it from the top of the zip (docs/orch/RECOMPLAUNCHER-PLAN.md)
 { cat tools/win/THIRD-PARTY.txt
   if [ $V113 = 1 ]; then for t in tools/v113/THIRD-PARTY-v113.txt tools/v113/THIRD-PARTY-v113-x86_64.txt; do printf '\n'; cat "$t"; done; fi
 } | sed 's/$/\r/' > "$STAGE/THIRD-PARTY.txt"
@@ -105,12 +106,13 @@ import sys, zipfile
 names = zipfile.ZipFile(sys.argv[1]).namelist()
 bad = [n for n in names if n.lower().endswith((".so", ".obb", ".apk", ".dat", ".bin", ".ogg", ".png"))
        or "/raw/" in n or "/game/" in n or "ffd-data" in n]
-allowed = {"ffd.exe", "ffd113.dll", "SDL3.dll", "webgpu_dawn.dll", "dxcompiler.dll", "dxil.dll", "README.txt", "THIRD-PARTY.txt",
+allowed = {"ffd.exe", "ffd113.dll", "SDL3.dll", "webgpu_dawn.dll", "dxcompiler.dll", "dxil.dll", "README.txt", "THIRD-PARTY.txt", "recomplauncher.json",
            "deps/fonts/OFL.txt", "deps/fonts/OFL-CJK.txt",
            "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140_atomic_wait.dll"}
 extra = [n for n in names if n.split("/", 1)[1] not in allowed and not n.split("/", 1)[1].startswith("deps/fonts/Noto")]
 for n in names: print("  " + n)
-if bad or extra: sys.exit("unexpected files in the zip: %s" % (bad + extra))
+missing = [a for a in ("ffd.exe", "recomplauncher.json") if not any(n.split("/", 1)[1] == a for n in names if "/" in n)]
+if bad or extra or missing: sys.exit("unexpected files in the zip: %s, missing: %s" % (bad + extra, missing))
 print("zip ok: %d files, no game files" % len(names))
 PY
 # no build-machine paths in our binaries (__FILE__, clang's lambda names; CMake -fmacro-prefix-map). Dawn's own CI paths (D:\a\dawn) are not ours.

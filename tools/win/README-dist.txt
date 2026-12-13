@@ -63,7 +63,7 @@ Where things live
 
 Settings
   The settings have six tabs: Game (version, language, data folder, import,
-  remove, restore a save backup), Gameplay (EXP, Gil and JP rates, encounter rate, battle speed, invincible), Display (window mode, window size, VSync, widescreen, picture
+  remove, restore a save backup), Gameplay (EXP, Gil and AP rates, encounter rate, battle speed, invincible), Display (window mode, window size, VSync, widescreen, picture
   size), Picture (pixel filter, supersampling, post-process, art upscaler,
   motion smoothing), Controls (controller look, button icons, fast-forward
   speed, stick dead zone, remap buttons) and Sound (master volume, pausing in the background). Q / E, a
@@ -76,7 +76,7 @@ Settings
   between window and fullscreen at any time. The menu also has: Game version
   (which version starts next time), Import game files (add the other version),
   Remove the other version's game files (never the save). The language
-  defaults to your system's (Japanese, English, French, Chinese simplified or
+  defaults to your system's (Japanese, English, French, Spanish (translation by joseas), Chinese simplified or
   traditional, Korean; else English) and changes after a restart. Music and
   sound effect volumes are in the game's own Config menu. Saved in
   settings.ini (above).
@@ -105,8 +105,8 @@ Picture and play options (F1; saved in settings.ini)
   Pixel filter      Original (the game's), Sharp, Nearest.
   Supersampling, Post-process (CRT-lite scanlines, Sharp pixels): more
                     picture options.
-  EXP / Gil / JP rate  0.5x to 4x (default 1x = the original): the EXP, Gil and
-                    JP each battle gives. Battle rewards only; a change
+  EXP / Gil / AP rate  0.5x to 4x (default 1x = the original): the EXP, Gil and
+                    AP each battle gives. Battle rewards only; a change
                     applies from the next battle.
   Encounter rate    1x (default), 0.5x, 0.25x, Off: how often random battles
                     happen. Story battles and bosses always happen.

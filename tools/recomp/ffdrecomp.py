@@ -122,6 +122,7 @@ HOST_OVERRIDES = {
 # (x0/x1 set), 0 to let the game's own body run. loadSaveFile's failure path throws a C++ int, which the runtime can't
 # unwind; the host reports it the way the game's only catch (in render) and Java's ErrorDialog do.
 HOST_REPLACE = {
+    0x3dd804,  # GameClass::LoadMessageData_UTF8: a language pack's strings replace the English column (src/runtime/langpack.c, saves_rt.c)
     # battle reward rates (src/runtime/rewards.c, owner 12-11): the game's reward percentages scaled for one call, then restored
     0x39c4f8,  # BattleClass::AddEnemyDropData(BTLACT&): EXP, Gil, AP of one defeated enemy
     0x39c950,  # BattleClass::AddDropExp(int)
@@ -173,6 +174,7 @@ ENHANCE_HOOKS = {
     0x403140,  # MenuClass::MoveSlide(): the party-member page swipe travels one wide-canvas page (multiple of 160) instead of 640
     0x386d64,  # BattleClass::DrawBtlBg(): the background gets one mirrored copy beside each edge (gen 14 step 3)
     0x384fd8,  # BattleClass::BattleSceneDraw(): marks "in battle" for the window bleed
+    0x3f3a04,  # GameClass::DrawBtlIconAnime(gfx, anim, frame, x, y, flip, a): anim 1 = the turn marker, drawn above the head (BACKLOG #10)
     0x3e1998,  # GameClass::DrawWindow(gfx, x, y, w, h, a): battle windows touching a screen edge bleed to the wide edge
     0x41b244,  # SpriteClass::BoxFSet(x, y, w, h, ...): the battle transition bars / error box bleed the same way
     0x382470,  # BattleClass::BattleSceneInit(): its command widget (bottom-right panel, menu button) is anchored to the right edge
@@ -207,6 +209,33 @@ INTERP_HOOKS = {
 
 # Instruction-level hooks: `if (g_enh_on) rt_enhance_pre(c, addr);` just before the instruction (registers may be edited).
 ENHANCE_PRE = {
+    0x3c46a4,  # FieldClass::SetMessage: the wrap width (396, or -1 for ja / ko) and the text for CalcStrLineCount: the wide box (BACKLOG #1 field)
+    0x3c46f0,  # SetMessage: after GetMessageName (x0): TEST FFD_TEST_FMSG_FILE speaker
+    0x3c4718,  # SetMessage: bl CreateStrParseMessage: the same reflowed text
+    0x3c471c,  # SetMessage: the lines made: CJK line starts
+    0x3c5434,  # DrawMessageText: DrawWindow(x + 80, w 480): the wide box
+    0x3c548c,  # DrawMessageText: the clip (x + 82, w 476)
+    0x3c556c,  # DrawMessageText: centred / right lines: the width 396 / 397
+    0x3c5614,  # DrawMessageText: the same for the typing line
+    0x3c5590,  # DrawMessageText: DrawString x (122 + align): from the wide box's left
+    0x3c563c,  # DrawMessageText: the typing line's x
+    0x3c5680,  # DrawMessageText: strncpy_chk into the 128-byte buffer: into a 1 KiB one (a long CJK line on a wide box)
+    0x3c568c,  # DrawMessageText: DrawString(the typed part): the same 1 KiB buffer
+    0x3c535c,  # DrawMessageName: DrawWindow x (x + 80): the wide box's left
+    0x3c5398,  # DrawMessageName: DrawString x
+    0x3c527c,  # DrawMessage: DrawIcon(down arrow) x 544.0: the wide box's right
+    0x3c57d4,  # DrawMessageIcon: the same arrow (x + 544)
+    0x3c4abc,  # StartMessageSelect: the Yes / No list x (max(8, 600 - w)): + dx, beside the wide box's right end
+    0x3c5818,  # DrawMessageWindow: DrawWindow(x + 80, w 480): the wide box
+    0x397c48,  # StartBottomMessage(battle, str) entry: wide text (BACKLOG #1, textwrap.c): x1 = the reflowed copy of the hand-broken string
+    0x397d24,  # StartBottomMessage: bl CalcStrLineCount(font, .., str, w3 = -1): w3 = the box's text width
+    0x397d50,  # StartBottomMessage: bl CreateStrParseMessage(font, .., str, w3 = -1, x4 = lines): the same width (they must agree)
+    0x397d54,  # StartBottomMessage: after CreateStrParseMessage: CJK line-start rules on the lines (textwrap.c tw_kinsoku)
+    0x38757c,  # BottomMsgDraw: the 4 line draws at x w3 = 120: x from the wide box's left edge
+    0x3875b4,
+    0x3875ec,
+    0x387624,
+    0x3876b8,  # BottomMsgDraw: DrawIcon(0x95 = the down arrow, s0 = 580.0): + dx, to the wide box's right corner
     0x38540c,  # BattleDraw: before BottomMsgDraw: order B, push + translate by dy (the battle UI flush with the bottom edge)
     0x385548,  # BattleDraw: before the window block (party / enemy / target mode / skill info / BattleMenuDraw): the same
     0x385418,  # BattleDraw: the paths join before MenuWidget::Draw: pop

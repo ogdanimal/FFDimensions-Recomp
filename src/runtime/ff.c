@@ -37,6 +37,7 @@ static void set_rate(void) {
 
 void rt_ff_set_speed(int k) { g_ff_speed = k < 2 ? 2 : k > 4 ? 4 : k; }
 
+
 void rt_ff_hold(int on) {
     on = on != 0;
     if (on == g_hold) return;
@@ -47,6 +48,17 @@ void rt_ff_hold(int on) {
     rt_log("fast-forward %s (x%d, clock x%d.%02d), play time %d ms\n", on ? "on" : "off", on ? g_ff_speed : 1, g_rate / 100, g_rate % 100,
            ff_eng_playtime(&pt) ? (int)pt : -1);
 }
+
+/* owner 12-13 (issue #4): Settings > Controls > Fast-forward mode. Hold (default): the input holds it, as before. Toggle: each press
+ * (Tab, the right trigger, the touch FF button) turns it on or off; the release does nothing. A pause (focus loss, F1, background) still
+ * calls rt_ff_hold(0), so a toggled fast-forward ends there too. */
+static int g_ff_toggle;
+void rt_ff_set_mode(int toggle) { g_ff_toggle = toggle != 0; }
+void rt_ff_press(int on) {
+    if (!g_ff_toggle) { rt_ff_hold(on); return; }
+    if (on) rt_ff_hold(!g_hold);
+}
+int rt_ff_active(void) { return g_hold; }
 
 /* battle speed: pct while a battle is on, 100 otherwise (battle_speed.c, once per host frame) */
 void rt_ff_battle(int pct) {

@@ -43,7 +43,7 @@ int remap_action_of_key(int sc) {
     if (sc <= 0) return -1;
     for (int a = 0; a < RM_COUNT; a++)
         if (remap_key[a][0] == sc || remap_key[a][1] == sc) return a;
-    if (sc == SDL_SCANCODE_AC_BACK) return RM_B;  /* fixed: Android back */
+    if (sc == SDL_SCANCODE_AC_BACK) return RM_MENU;  /* fixed: the Android Back button opens / closes the settings (v0.1.2, issue #4) */
     if (sc == SDL_SCANCODE_KP_ENTER) return RM_A;
     if (sc == SDL_SCANCODE_F1) return RM_MENU;    /* fixed: F1 always opens the menu */
     return -1;

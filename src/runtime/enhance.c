@@ -14,6 +14,8 @@
  * Everything else (menus, windows, battle, touch rects, the slide pad) stays in the centred 640x384 box.
  * The generator emits `if (g_enh_on && rt_enhance(c, off)) return;` at the entry of the ENHANCE_HOOKS functions;
  * g_enh_on is 0 while widescreen is off, so the game then runs exactly as before, except that the border art is not drawn. */
+#include "textwrap.h"
+#include "testhooks.h"
 #include "win32.h"  /* clock_gettime on Windows; before runtime.h */
 #include "runtime.h"
 #include "font.h"
@@ -70,9 +72,27 @@ static int g_ws_frame_h;   /* order B: this frame's field view height when narro
 static float g_wide_now_y; /* the factor last given to gl1_set_wide_y */
 #define FIELD_PRIM_CAP 0x3330  /* tile batch capacity in vertices while wide (the game's 0xccc = 546 tiles; 4x) */
 
+/* ---- the battle turn marker above the head (owner 12-13, BACKLOG #10; docs/decomp/TURNMARK-B55.md, docs/TURNMARK.md) ----
+ * sysanm block 1 anim 1, drawn only by GameClass::DrawBtlIconAnime(gfx, 1, frame, x, y, flip, 0xa0) at the acting member's sprite centre;
+ * its part sits at (-26, +12) rotated 270 (pointing right). The art points down: around the call, PushMatrix; Translate(x, y - 24 - gap);
+ * Scale(s); RotateRad(z, pi/2); Translate(12, 0); the original at (0, 0), no flip; PopMatrix. */
+static int g_turnmark;
+static float tm_scale(void) {
+    static float s = -1;  /* TEST FFD_TURNMARK_SCALE: the scale (owner's pick between 0.75 and 1.0) */
+    if (s < 0) { const char *e = test_getenv("FFD_TURNMARK_SCALE"); s = e && *e ? (float)atof(e) : 0.75f; if (!(s > 0.2f && s < 3.0f)) s = 0.75f; }
+    return s;
+}
+static float tm_gap(void) {
+    static float g = -1;  /* TEST FFD_TURNMARK_GAP: px between the head (sprite top, centre - 24) and the tip */
+    if (g < 0) { const char *e = test_getenv("FFD_TURNMARK_GAP"); g = e && *e ? (float)atof(e) : 4.0f; if (!(g >= 0 && g < 60)) g = 4.0f; }
+    return g;
+}
+void rt_turnmark_set(int above) { g_turnmark = above != 0; if (above) g_enh_on = 1; }
+
 void rt_widescreen_set(float aspect) {
     g_ws_aspect = aspect;
-    g_enh_on = aspect != 0 || gl1_pixel_on() || gl1_field_zoom() > 1.0f;  /* pixel scaling and the field zoom need the hooks with widescreen off too */
+    g_enh_on = aspect != 0 || gl1_pixel_on() || gl1_field_zoom() > 1.0f || g_turnmark;  /* pixel scaling, the field zoom and the turn marker
+                                                                                          * need the hooks with widescreen off too */
     g_enh_log = getenv("FFD_ENH_LOG") != NULL;
     rt_log("widescreen: %s\n", aspect == 0 ? "off" : aspect < 0 ? "fit window" : "on");
 }
@@ -95,7 +115,6 @@ static int ws_dx(void);
 /* side: +1 / -1 = the record moves for the whole frame; scoped = only while DrawMainMenu / InitMenuItemCtrl run (ids 0x24..0x31 are also
  * DrawSaveSlotInfo's 0x2a, so they are patched on entry to those two and restored on exit). 0x43 is DrawJob only (global). */
 #include "cmdlay.h"
-#include "testhooks.h"  /* test_getenv: compiled out of release builds (Fable 6.3) */
 /* Items anchored by the AddItem hook (field menu buttons, slide pad, world-map panel, battle pane) are positioned once, when they are
  * built; a window resize / Picture size change while they live changes dx / dy, so they move by the CHANGE since they were placed (adx /
  * ady: the offset this hook gave them). The game itself moves some after AddItem (the battle command window grows open, the drawer slides,
@@ -397,7 +416,216 @@ int rt_str_width(ctx_t *c, uint64_t str) {
 }
 
 /* instruction-level hooks (generator ENHANCE_PRE): registers may be edited before the instruction runs */
+/* Wide message text (v0.1.2, BACKLOG #1; docs/TEXTWRAP.md). The battle bottom message box (0, 275, 640, 109) bleeds to the capped wide
+ * edges (DrawWindow, ws_ui_dx); its text is hand-broken for the 4:3 box and laid out with width -1. With a wide box, StartBottomMessage gets
+ * a reflowed copy (textwrap.c) and a real width, and the lines are drawn from the box's left edge. Widescreen off: nothing changes. */
+enum { BM_MARGIN = 40, BM_RIGHT = 70 };  /* text from box left + 40 to the arrow's left (580 + dx) - 10; the arrow keeps 60 from the box's right */
+static int g_bm_dx = -1;  /* the dx the open message was laid out for; -1 = laid out as the original (draws at x 120) */
+static int bm_wide_on(void) {
+    static int off = -1;  /* TEST FFD_NO_WIDETEXT=1: the original layout (before / after shots) */
+    if (off < 0) off = test_getenv("FFD_NO_WIDETEXT") != NULL;
+    return !off && ws_ui_dx() > 0;
+}
+
+/* a longer copy of a message line from the game's _MALLOC (0x376514; the memory list StartBottomMessage chose is still set) and the old
+ * line to _FREE (0x376508): the game frees its lines with _FREE */
+static uint64_t bm_malloc(ctx_t *c, uint64_t n) { ctx_t saved = *c; uint64_t p = guest_call(c, IMG(0x376514), 1, &n); *c = saved; return p; }
+static void bm_free(ctx_t *c, uint64_t p) { ctx_t saved = *c; guest_call(c, IMG(0x376508), 1, &p); *c = saved; }
+static char *bm_grow(char *old, size_t size, void *ud) {
+    ctx_t *c = ud, saved = *c;
+    uint64_t a = (uint64_t)size;
+    char *p = (char *)(uintptr_t)guest_call(c, IMG(0x376514), 1, &a);
+    if (p) {
+        memcpy(p, old, strlen(old) + 1);
+        uint64_t o = (uint64_t)(uintptr_t)old;
+        guest_call(c, IMG(0x376508), 1, &o);
+    }
+    *c = saved;
+    return p;
+}
+
+/* Field / town / event dialogue (owner 12-13 "it all should match", BACKLOG #1): with a wide box the message window (80, 480) becomes the battle
+ * box's width (-dx .. 640 + dx), the text wraps to it in every language (ja / ko had no width), reflowed and CJK line starts fixed, the name box,
+ * the text and the arrow move with it. The dx is latched when SetMessage lays the text out (g_fm_dx; -1 = the original layout). */
+enum { FM_MARGIN = 42 };  /* the original text x 122 - box x 80 */
+static int g_fm_dx = -1;
+static unsigned char g_fm_pad[64];  /* the original text's blank runs: page pads (tw_blank_runs) */
+static int g_fm_npad;
+static char *g_fm_tb;
+static char *g_fm_test_name;  /* TEST FFD_TEST_FMSG_FILE "@Name" */  /* the 1 KiB typing buffer (0x3c5680) */
+static int fm_shift(void) { return -(80 + g_fm_dx); }  /* old box left 80 -> new box left -dx */
+static int fm_text_w(void) { return 640 + 2 * g_fm_dx - 2 * FM_MARGIN; }
+static int fm_hook(ctx_t *c, uint64_t addr) {
+    static char buf[4096];
+    switch (addr) {
+    case 0x3c46a4: {  /* SetMessage: w22 = the width (396 or -1), x2 = x19 = the text */
+        static char test[4096], *test_text;
+        static int test_n = -1;  /* TEST FFD_TEST_FMSG_FILE=path: every field message shows that file's text; a first line "@Name" = the speaker */
+        if (test_n < 0) {
+            const char *f = test_getenv("FFD_TEST_FMSG_FILE");
+            FILE *t = f && *f ? fopen(f, "rb") : NULL;
+            test_n = t ? (int)fread(test, 1, sizeof test - 1, t) : 0;
+            if (t) fclose(t);
+            while (test_n > 0 && (test[test_n - 1] == '\n' || test[test_n - 1] == '\r')) test_n--;
+            test[test_n] = 0;
+            test_text = test;
+            if (test[0] == '@') { char *nl = strchr(test, '\n'); if (nl) { *nl = 0; g_fm_test_name = test + 1; test_text = nl + 1; } }
+        }
+        if (test_n > 0) c->x[2] = c->x[19] = (uint64_t)(uintptr_t)test_text;
+        g_fm_dx = bm_wide_on() && !(test_getenv("FFD_TEST_FIELD_NARROW") && atoi(test_getenv("FFD_TEST_FIELD_NARROW")) > 0) ? ws_ui_dx() : -1;  /* TEST: the old box, for before shots */
+        if (g_fm_dx < 0) return 1;
+        c->x[22] = (uint64_t)(uint32_t)fm_text_w();
+        {
+            uint64_t gd = rd64(rd64(rd64(c->x[23])) + 0x44c90);
+            int per = gd ? (int)*(uint8_t *)(uintptr_t)(gd + 0x70) : 3;
+            g_fm_npad = c->x[2] ? tw_blank_runs((const char *)(uintptr_t)c->x[2], per, g_fm_pad, 64) : 0;
+        }
+        if (c->x[2] && tw_reflow((const char *)(uintptr_t)c->x[2], buf, sizeof buf)) c->x[2] = (uint64_t)(uintptr_t)buf;
+        return 1;
+    }
+    case 0x3c46f0: if (g_fm_test_name) c->x[0] = (uint64_t)(uintptr_t)g_fm_test_name; return 1;
+    case 0x3c4718:  /* CreateStrParseMessage: the same text (x19 stays the game's own) */
+        if (g_fm_dx >= 0 && c->x[2] == c->x[19] && tw_reflow((const char *)(uintptr_t)c->x[2], buf, sizeof buf)) c->x[2] = (uint64_t)(uintptr_t)buf;
+        return 1;
+    case 0x3c471c: {  /* the lines of this message: field +0x370, count w21 */
+        if (g_fm_dx < 0) return 1;
+        char **ln = (char **)(uintptr_t)rd64(c->x[20] + 0x370);
+        int n = (int)(int32_t)c->x[21];
+        if (!ln || n < 2 || n > 255) return 1;
+        tw_kinsoku(ln, n, bm_grow, c);
+        /* empty lines = page breaks (the data pads its pages with them); only a fresh message (append flag w25 bit 0 clear) */
+        uint64_t gd = rd64(rd64(rd64(c->x[23])) + 0x44c90);
+        int per = gd ? (int)*(uint8_t *)(uintptr_t)(gd + 0x70) : 3;
+        if ((c->x[25] & 1) || per < 1 || per > 8) return 1;
+        static int map[256];
+        int m = tw_blank_pages(ln, n, per, g_fm_pad, g_fm_npad, map, 255), same = m == n;
+        for (int j = 0; same && j < m; j++) same = map[j] == j;
+        if (same || m < 1) return 1;
+        uint64_t na = bm_malloc(c, (uint64_t)m * 8);
+        if (!na) return 1;
+        for (int j = 0; j < m; j++) {
+            uint64_t v = map[j] >= 0 ? (uint64_t)(uintptr_t)ln[map[j]] : bm_malloc(c, 1);
+            if (map[j] < 0 && v) *(char *)(uintptr_t)v = 0;
+            memcpy((void *)(uintptr_t)(na + 8u * (uint64_t)j), &v, 8);
+        }
+        static char used[256];
+        memset(used, 0, sizeof used);
+        for (int j = 0; j < m; j++) if (map[j] >= 0) used[map[j]] = 1;
+        for (int k = 0; k < n; k++) if (ln[k] && !used[k]) bm_free(c, (uint64_t)(uintptr_t)ln[k]);  /* the dropped (blank) lines */
+        bm_free(c, (uint64_t)(uintptr_t)ln);
+        memcpy((void *)(uintptr_t)(c->x[20] + 0x370), &na, 8);
+        c->x[21] = (uint64_t)(uint32_t)m;
+        c->x[28] = (uint64_t)(uint32_t)m;  /* the count SetMessage stores (+0x36c) */
+        if (g_enh_log) rt_log("widetext: field message %d -> %d lines (blank page pads, %d per page)\n", n, m, per);
+        return 1;
+    }
+    }
+    if (g_fm_dx < 0) return addr >= 0x3c4000 && addr < 0x3c6000;
+    switch (addr) {
+    case 0x3c5434: case 0x3c5818:  /* DrawWindow(x2 = x + 80, w4 = 480) */
+        c->x[2] = (uint64_t)(uint32_t)((int32_t)c->x[2] + fm_shift());
+        c->x[4] = (uint64_t)(uint32_t)(640 + 2 * g_fm_dx);
+        return 1;
+    case 0x3c548c:  /* clip (x1 = x + 82, w3 = 476) */
+        c->x[1] = (uint64_t)(uint32_t)((int32_t)c->x[1] + fm_shift());
+        c->x[3] = (uint64_t)(uint32_t)(640 + 2 * g_fm_dx - 4);
+        return 1;
+    case 0x3c556c: c->x[23] = (uint64_t)(uint32_t)fm_text_w(); c->x[22] = (uint64_t)(uint32_t)(fm_text_w() + 1); return 1;
+    case 0x3c5614: c->x[8] = (uint64_t)(uint32_t)fm_text_w(); c->x[9] = (uint64_t)(uint32_t)(fm_text_w() + 1); return 1;
+    case 0x3c5590: c->x[3] = (uint64_t)(uint32_t)((int32_t)c->x[3] + fm_shift()); return 1;
+    case 0x3c563c: c->x[22] = (uint64_t)(uint32_t)((int32_t)c->x[22] + fm_shift()); return 1;
+    case 0x3c5680: {  /* the typed part of the line: the game's stack buffer is 128 bytes, a wide CJK line can be longer */
+        static char tb[1024];
+        memset(tb, 0, sizeof tb);
+        c->x[0] = (uint64_t)(uintptr_t)tb;
+        c->x[3] = sizeof tb;
+        if ((int64_t)c->x[2] > (int64_t)sizeof tb - 1) c->x[2] = sizeof tb - 1;
+        g_fm_tb = tb;
+        return 1;
+    }
+    case 0x3c568c: if (g_fm_tb) c->x[2] = (uint64_t)(uintptr_t)g_fm_tb; return 1;
+    case 0x3c535c: c->x[2] = (uint64_t)(uint32_t)((int32_t)c->x[2] + fm_shift()); return 1;
+    case 0x3c5398: c->x[3] = (uint64_t)(uint32_t)((int32_t)c->x[3] + fm_shift()); return 1;
+    case 0x3c4abc: c->x[23] = (uint64_t)(uint32_t)((int32_t)c->x[23] + g_fm_dx); return 1;  /* the Yes / No list */
+    case 0x3c527c: case 0x3c57d4: c->v[0].f[0] -= (float)fm_shift(); return 1;  /* 544 + 80 + dx: 16 from the wide box's right */
+    }
+    return 0;
+}
+
 void rt_enhance_pre(ctx_t *c, uint64_t addr) {
+    if (addr >= 0x3c4000 && addr < 0x3c6000 && fm_hook(c, addr)) return;
+    if (addr == 0x397c48) {  /* StartBottomMessage entry */
+        static char buf[2048], test[2048];
+        static int test_n = -1;  /* TEST FFD_TEST_BMSG_FILE=path: every battle message shows that file's text (long-text checks, docs/TEXTWRAP.md) */
+        if (test_n < 0) {
+            const char *f = test_getenv("FFD_TEST_BMSG_FILE");
+            FILE *t = f && *f ? fopen(f, "rb") : NULL;
+            test_n = t ? (int)fread(test, 1, sizeof test - 1, t) : 0;
+            if (t) fclose(t);
+            while (test_n > 0 && (test[test_n - 1] == '\n' || test[test_n - 1] == '\r')) test_n--;
+            test[test_n] = 0;
+        }
+        if (test_n > 0) c->x[1] = (uint64_t)(uintptr_t)test;
+        g_bm_dx = -1;
+        if (!bm_wide_on() || !c->x[1]) return;
+        g_bm_dx = ws_ui_dx();
+        const char *s = (const char *)(uintptr_t)c->x[1];
+        if (tw_reflow(s, buf, sizeof buf)) {
+            if (g_enh_log) rt_log("widetext: battle message reflowed, dx %d\n", g_bm_dx);
+            c->x[1] = (uint64_t)(uintptr_t)buf;
+        }
+        return;
+    }
+    if (addr == 0x397d24 || addr == 0x397d50) {  /* the two layout calls: the box's text width instead of -1 */
+        /* The game measures with the font's CURRENT size (MtxFont +0x10, a float; SetSize 0x3701c0), not the 20 that BottomMsgDraw draws
+         * with: the width is given in those units, 2 % short for the rounding of the glyph advances at the other size. */
+        if (g_bm_dx >= 0 && (int32_t)c->x[3] == -1) {
+            float sz = c->x[1] ? rdf(c->x[1] + 0x10) : 20.0f;
+            if (!(sz > 4.0f && sz < 80.0f)) sz = 20.0f;
+            int w = 640 + 2 * g_bm_dx - BM_MARGIN - BM_RIGHT;
+            c->x[3] = (uint64_t)(uint32_t)(int)((float)w * sz / 20.0f * 0.98f);
+            if (g_enh_log && addr == 0x397d24) rt_log("widetext: width %d at size 20 (font size now %.1f)\n", w, sz);
+        }
+        return;
+    }
+    if (addr == 0x38757c || addr == 0x3875b4 || addr == 0x3875ec || addr == 0x387624) {  /* BottomMsgDraw line draws: x 120 -> box left + margin */
+        if (g_bm_dx >= 0 && (int32_t)c->x[3] == 120) c->x[3] = (uint64_t)(uint32_t)(BM_MARGIN - ws_ui_dx());
+        return;
+    }
+    if (addr == 0x397d54) {  /* StartBottomMessage, the lines made (x20 = battle; lines +0x7d80, count +0x7d88) */
+        if (g_bm_dx < 0 || !c->x[20]) return;
+        char **ln = (char **)(uintptr_t)rd64(c->x[20] + 0x7d80);
+        int n = (int)rd32(c->x[20] + 0x7d88);
+        if (ln && n > 1 && n < 256) {
+            int k = tw_kinsoku(ln, n, bm_grow, c);
+            /* a later speaker line starts a page (4 lines): a longer array from _MALLOC, padding lines as their own "" (the game frees
+             * every line), the old array freed, the count updated */
+            static int pad[256];
+            int total = tw_page_pad(ln, n, 4, pad);
+            if (total > n && total < 256) {
+                uint64_t na = bm_malloc(c, (uint64_t)total * 8);
+                if (na) {
+                    int j = 0;
+                    for (int i = 0; i < n; i++) {
+                        for (int q = 0; q < pad[i]; q++) { uint64_t e = bm_malloc(c, 1); if (e) *(char *)(uintptr_t)e = 0; memcpy((void *)(uintptr_t)(na + 8u * (uint64_t)j++), &e, 8); }
+                        uint64_t v = (uint64_t)(uintptr_t)ln[i];
+                        memcpy((void *)(uintptr_t)(na + 8u * (uint64_t)j++), &v, 8);
+                    }
+                    bm_free(c, (uint64_t)(uintptr_t)ln);
+                    uint64_t nav = na;
+                    memcpy((void *)(uintptr_t)(c->x[20] + 0x7d80), &nav, 8);
+                    int32_t tc = total;
+                    memcpy((void *)(uintptr_t)(c->x[20] + 0x7d88), &tc, 4);
+                }
+            }
+            if (g_enh_log) rt_log("widetext: %d lines (%d with page starts), %d line-start fix(es)\n", n, total, k);
+        }
+        return;
+    }
+    if (addr == 0x3876b8) {  /* BottomMsgDraw: the down arrow to the wide box's right corner */
+        if (g_bm_dx >= 0 && c->v[0].f[0] == 580.0f) c->v[0].f[0] = 580.0f + (float)ws_ui_dx();
+        return;
+    }
     if (addr == 0x419368) {  /* JobsMenuSlidePad::Update: the centre clamp literal 658 = item width 640 + 18 (the pad item may be wider) */
         float w = rdf(c->x[19] + 0x30) + 18.0f;
         if (w != 658.0f) { uint32_t b; memcpy(&b, &w, 4); c->x[8] = b; }
@@ -761,7 +989,8 @@ int rt_enhance(ctx_t *c, uint64_t off) {
          * the shared grid (wsaxis.h) makes the strips. The bleed guards stop both axes. */
         int *inside = off == 0x372c4c ? &in_fill : &in_fill8;
         if (*inside || g_in_money || g_band_nobleed || g_raw_fill || g_wide_now > 1.0f || g_wide_now_y > 1.0f) return 0;
-        int32_t dx = g_ws_frame && g_ws_fx > 640.0f ? (int32_t)ceilf((g_ws_fx - 640.0f) * 0.5f) : 0, dy = ws_dy();
+        /* BACKLOG #9: a menu page moved down (padui_menu_off_u) reaches that much further up and down (the strip above the moved box) */
+        int32_t dx = g_ws_frame && g_ws_fx > 640.0f ? (int32_t)ceilf((g_ws_fx - 640.0f) * 0.5f) : 0, dy = ws_dy() + padui_menu_off_u();
         if (!dx && !dy) return 0;
         int32_t x = (int32_t)c->x[1], y = (int32_t)c->x[2], w = (int32_t)c->x[3], h = (int32_t)c->x[4];
         if (off == 0x372c4c && !(ws_touch_l(x) && ws_touch_r(x, w)) && dx > ws_ui_dx()) dx = ws_ui_dx();  /* owner 12-11: a plain fill on one edge is part of a window
@@ -871,6 +1100,31 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         call_body(c, off, &in_bsd);
         g_in_battle--;
         return 1;
+    case 0x3f3a04: {  /* GameClass::DrawBtlIconAnime: anim 1 (the turn marker) above the head, pointing down */
+        static int in_tm;
+        if (in_tm || !g_turnmark || (int32_t)c->x[2] != 1 || !c->x[1]) return 0;
+        uint64_t g3d = c->x[1];
+        float x = c->v[0].f[0], y = c->v[1].f[0], s = tm_scale();
+        static float zaxis[3] = {0.0f, 0.0f, 1.0f};
+        ctx_t saved = *c;
+        guest_call(c, IMG(0x37162c), 1, &g3d);  /* PushMatrix */
+        c->v[0].f[0] = x; c->v[1].f[0] = y - 24.0f - tm_gap(); c->v[2].f[0] = 0.0f;
+        guest_call(c, IMG(0x371740), 1, &g3d);  /* Translate(tip) */
+        c->v[0].f[0] = s; c->v[1].f[0] = s; c->v[2].f[0] = 1.0f; c->v[3].f[0] = 1.0f;
+        guest_call(c, IMG(0x3717c4), 1, &g3d);  /* Scale */
+        uint64_t ra[2] = {g3d, (uint64_t)(uintptr_t)zaxis};
+        c->v[0].f[0] = 1.5707964f;
+        guest_call(c, IMG(0x371848), 2, ra);  /* RotateRad(z, pi/2) */
+        c->v[0].f[0] = 12.0f; c->v[1].f[0] = 0.0f; c->v[2].f[0] = 0.0f;
+        guest_call(c, IMG(0x371740), 1, &g3d);  /* Translate(12, 0): the part's tip (-12, 0) to the origin */
+        *c = saved;
+        c->v[0].f[0] = 0.0f; c->v[1].f[0] = 0.0f; c->x[4] = 0;  /* at the origin, not mirrored */
+        call_body(c, off, &in_tm);
+        ctx_t after = *c;
+        guest_call(c, IMG(0x371688), 1, &g3d);  /* PopMatrix */
+        *c = after;
+        return 1;
+    }
     case 0x3e1998: {  /* GameClass::DrawWindow(gfx, x, y, w, h, a): a battle window touching a screen edge bleeds to the wide edge
                        * (the nine-piece frame stretches, its corners keep their size) */
         int dx = ws_ui_dx();  /* owner 12-11: battle windows stop at the centred 16:9 box (supersedes the 12-08 controller-mode 22 cap) */

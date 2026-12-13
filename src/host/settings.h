@@ -37,6 +37,10 @@ typedef struct {
     int level_cap;       /* owner v0.1.1: 99 (default, the original), 150, 255 (rewards.h levelcap_*) */
     int always_run;      /* owner 12-12: 1 = walk at run speed without holding the run button (rewards.h run_*) */
     int field_zoom;      /* FZ_*: field zoom-out off / 1.25x / 1.5x (owner 12-12, docs/FIELD-ZOOM.md) */
+    int turn_marker;     /* owner 12-13 (BACKLOG #10): 0 side (the original, default), 1 above the head, pointing down */
+    int ff_mode;         /* owner 12-13 (issue #4): 0 hold (default, the original behaviour), 1 toggle */
+    int touch_controls;  /* v0.1.2 (owner): Android on-screen gamepad, 0 off / 1 auto (default: until a pad is used) / 2 on (docs/TOUCH-CONTROLS.md) */
+    int touch_size;      /* its size in percent: 70, 85, 100 (default), 115, 130, 150 */
     int low_latency;     /* 1 / 0: with vsync, the Mailbox present mode where the display offers it (owner 12-12, gl1.h); default
                           * LOW_LATENCY_DEFAULT: on for the desktop, OFF on Android (owner 12-12: Mailbox paced worse on the RP5) */
 } settings_t;
@@ -51,10 +55,14 @@ enum { BG_AUTO, BG_XBOX, BG_PLAYSTATION, BG_NINTENDO, BG_KEYBOARD, BG_COUNT };
 
 extern settings_t g_settings;
 
-#define LANG_COUNT 6
-extern const int k_lang_codes[LANG_COUNT];         /* 0 ja, 1 en, 2 fr, 6 zh-Hans, 7 zh-Hant, 8 ko */
+#define LANG_COUNT 7
+extern const int k_lang_codes[LANG_COUNT];         /* 0 ja, 1 en, 2 fr, 5 es, 6 zh-Hans, 7 zh-Hant, 8 ko */
 extern const char *const k_lang_names[LANG_COUNT]; /* each in its own language */
-extern const char *const k_lang_tags[LANG_COUNT];  /* ja en fr zh-Hans zh-Hant ko (settings.ini values) */
+extern const char *const k_lang_tags[LANG_COUNT];  /* ja en fr es zh-Hans zh-Hant ko (settings.ini values) */
+/* Spanish (GitHub issue #3, translation by joseas): the game's own getLanguage code for Spanish, which has no text in the data. The
+ * engine starts in English (code 1) and the language pack replaces the English text (src/runtime/langpack.c). */
+#define LANG_ES 5
+static inline int settings_engine_language(int code) { return code == LANG_ES ? 1 : code; }
 
 /* Read path (missing file or keys = defaults). Remembers path for settings_save. */
 void settings_load(const char *path);

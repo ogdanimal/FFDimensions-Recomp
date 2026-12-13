@@ -286,7 +286,7 @@ int rewards_hook(ctx_t *c, uint64_t off) {
     int t0[3];
     for (int i = 0; i < 3; i++) t0[i] = rd32(battle + 0x7e04 + 4u * i);  /* BattleClass+0x7e04 / 08 / 0c: the battle's EXP / Gil / AP */
     if (!logged) {
-        rt_log("rewards: %#llx with exp %d%% gil %d%% jp %d%% (the game's own rates %d / %d / %d)\n", (unsigned long long)off,
+        rt_log("rewards: %#llx with exp %d%% gil %d%% ap %d%% (the game's own rates %d / %d / %d)\n", (unsigned long long)off,
                g_reward_pct[0], g_reward_pct[1], g_reward_pct[2], keep[0], keep[1], keep[2]);
         logged = 1;
     }
@@ -300,7 +300,7 @@ int rewards_hook(ctx_t *c, uint64_t off) {
         if (g_reward_pct[i] < 100) wr32(battle + 0x7e04 + 4u * i, t0[i] + rewards_below_increase(rd32(battle + 0x7e04 + 4u * i) - t0[i], g_reward_pct[i]));
     }
     if (tlog)  /* BattleClass+0x7e04 / 08 / 0c = the battle's EXP / Gil / AP totals; GameClass money = [0x21488 + 4 * [0x21730]] */
-        rt_log("rewards: after %#llx: battle exp %d gil %d jp %d, money %d\n", (unsigned long long)off, rd32(battle + 0x7e04),
+        rt_log("rewards: after %#llx: battle exp %d gil %d ap %d, money %d\n", (unsigned long long)off, rd32(battle + 0x7e04),
                rd32(battle + 0x7e08), rd32(battle + 0x7e0c), rd32(gc + 0x21488 + 4u * (uint32_t)rd32(gc + 0x21730)));
     return 1;
 }

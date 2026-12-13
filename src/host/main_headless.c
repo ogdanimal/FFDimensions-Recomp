@@ -59,7 +59,8 @@ int main(int argc, char **argv) {
         settings_load(getenv("FFD_SETTINGS"));
         settings_apply_enhancements();
         /* language=: like the window host, but no system-locale lookup here (no SDL); auto (-1) keeps the default. FFD_LANG still wins. */
-        if (g_settings.language >= 0) jni_set_language(g_settings.language);
+        if (g_settings.language >= 0) jni_set_language(settings_engine_language(g_settings.language));
+        langpack_set(g_settings.language == LANG_ES);
     }
     rt_cov_init();
     if (game_load(pos[0], pos[1], pos[2]) != 0) return 1;

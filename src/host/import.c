@@ -69,10 +69,18 @@ static int g_abort;
 static uint64_t g_last_ui;
 static const char *g_phase = "";
 
+static int g_rl;  /* import_rl: progress lines on stdout, no window, no events */
 static void ui_pump(int pct, int force) {
     uint64_t now = SDL_GetTicks();
     if (!force && now - g_last_ui < 100) return;
     g_last_ui = now;
+    if (g_rl) {  /* RecompLauncher's protocol: "progress <fraction> <text>" */
+        static int last = -1;
+        static const char *last_phase;
+        if (pct != last || g_phase != last_phase) { printf("progress %.2f Importing (%s)\n", pct / 100.0, g_phase); fflush(stdout); }
+        last = pct; last_phase = g_phase;
+        return;
+    }
     SDL_Event ev;
     while (SDL_PollEvent(&ev))
         if (ev.type == SDL_EVENT_QUIT) g_abort = 1;
@@ -686,7 +694,234 @@ static void android_clean(const char *tmp) {
     }
     rmdir(tmp);
 }
+
+/* ---- Android: the one-button import (v0.1.2, owner) ----
+ * The Google Play game installed on the same device: FfdActivity.installedGame() (PackageManager; the manifest's <queries> entry makes
+ * the package visible) returns its versionName, base APK and split APKs. Those files are world-readable; they are linked (symlinks,
+ * no copy) into <files>/import-tmp under their names and imported by import_from() with the same SHA-256 checks. Read only: nothing of
+ * the installed game is changed. 1.1.3 is not in a Play install (its OBB folder is empty), so it stays on the file picker. */
+#include <jni.h>
+#include <unistd.h>
+static int android_installed(char *ver, size_t vn, char path[][1024], int *n) {
+    *n = 0;
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject act = (jobject)SDL_GetAndroidActivity();
+    if (!env || !act) return 0;
+    jclass c = (*env)->GetObjectClass(env, act);
+    jmethodID m = c ? (*env)->GetMethodID(env, c, "installedGame", "()Ljava/lang/String;") : NULL;
+    jstring js = m ? (jstring)(*env)->CallObjectMethod(env, act, m) : NULL;
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (c) (*env)->DeleteLocalRef(env, c);
+    (*env)->DeleteLocalRef(env, act);
+    if (!js) return 0;
+    const char *u = (*env)->GetStringUTFChars(env, js, NULL);
+    const char *q = u;
+    for (int line = 0; q && *q && *n < 8; line++) {
+        const char *e = strchr(q, '\n');
+        size_t len = e ? (size_t)(e - q) : strlen(q);
+        if (line == 0) snprintf(ver, vn, "%.*s", (int)len, q);
+        else snprintf(path[(*n)++], 1024, "%.*s", (int)len, q);
+        q = e ? e + 1 : NULL;
+    }
+    (*env)->ReleaseStringUTFChars(env, js, u);
+    (*env)->DeleteLocalRef(env, js);
+    return *n > 0;
+}
+
+/* link the installed game's required splits into tmp; 0 ok, 1 problem (err: which file is missing or unreadable) */
+static int installed_stage(const char *tmp, char path[][1024], int n, char *err, size_t en) {
+    android_clean(tmp);
+    mkdirs(tmp);
+    size_t used = 0;
+    err[0] = 0;
+    for (int i = 0; i < N_ARR(IMPORT_SPLITS); i++) {
+        if (!split_req(i)) continue;
+        const char *src = NULL;
+        for (int k = 0; k < n; k++) {
+            const char *b = strrchr(path[k], '/');
+            if (!strcmp(b ? b + 1 : path[k], IMPORT_SPLITS[i].name)) src = path[k];
+        }
+        if (!src) { used += (size_t)snprintf(err + used, en - used, "The installed game has no %s.\n", IMPORT_SPLITS[i].name); continue; }
+        FILE *f = fopen(src, "rb");
+        if (!f) { used += (size_t)snprintf(err + used, en - used, "Cannot read %s of the installed game (%s).\n", IMPORT_SPLITS[i].name, strerror(errno)); continue; }
+        fclose(f);
+        char dest[2200];
+        snprintf(dest, sizeof dest, "%s/%s", tmp, IMPORT_SPLITS[i].name);
+        if (symlink(src, dest) != 0) used += (size_t)snprintf(err + used, en - used, "Cannot link %s (%s).\n", dest, strerror(errno));
+    }
+    return used ? 1 : 0;
+}
 #endif
+
+/* ---- v0.1.2 (#4): Import save / Export save (F1 > Game; settings_host_t.save_import / save_export) ----
+ * Import: a file picker (desktop dialog; Android the system picker, content:// read through SDL_IOFromFile); a save.bin, or a .zip (PK
+ * header) whose first entry named save.bin (in any folder of the zip) is read, extracted to a fixed name of ours (zip-slip safe: no
+ * name from the zip is used as a path). Then datadir_save_stage (the start-up import's checks). Export: a save dialog (Android: the
+ * system "create document"), the current save.bin written there. Both block while the picker is open (the game is paused in F1). */
+typedef struct { volatile int done; char path[2048]; } sfd_t;
+static void SDLCALL sfd_cb(void *ud, const char *const *list, int filter) {
+    (void)filter;
+    sfd_t *d = ud;
+    if (list && list[0]) snprintf(d->path, sizeof d->path, "%s", list[0]);
+    d->done = 1;
+}
+static void sfd_wait(sfd_t *d) {
+    while (!d->done) { SDL_Event ev; while (SDL_PollEvent(&ev)) {} SDL_Delay(30); }
+}
+static int sfd_test(sfd_t *d) {  /* tests: FFD_SAVE_PICK = the path the picker / save dialog returns (no dialog) */
+    const char *e = getenv("FFD_SAVE_PICK");
+    if (!e || !*e) return 0;
+    snprintf(d->path, sizeof d->path, "%s", e);
+    d->done = 1;
+    return 1;
+}
+/* RecompLauncher prepare step (import.h). Each folder goes through import_from, as the first-run import does; a folder with a version that
+ * is already imported imports it again over the old copy (.tmp + rename per file). */
+static void rl_line(const char *what, const char *id, const char *text) {
+    printf("%s %s ", what, id);
+    for (const char *c = text; *c; c++) putchar(*c == '\n' || *c == '\r' ? ' ' : *c);  /* one line */
+    putchar('\n');
+    fflush(stdout);
+}
+/* The launcher shows the wrong-input reason in the input's row: one short sentence (ORCH 12-13); the full text goes to stderr */
+static void rl_short(const char *err, char *out, size_t on) {
+    char names[256] = "";
+    const char *kinds[2] = {"Missing: ", "Wrong file: "};
+    for (int k = 0; k < 2; k++) {
+        size_t used = 0;
+        for (const char *p = strstr(err, kinds[k]); p; p = strstr(p + 1, kinds[k])) {
+            if (p != err && p[-1] != '\n') continue;
+            p += strlen(kinds[k]);
+            size_t n = strcspn(p, "\n");
+            if (used + n + 3 < sizeof names) used += (size_t)snprintf(names + used, sizeof names - used, "%s%.*s", used ? ", " : "", (int)n, p);
+        }
+        if (used) {
+            snprintf(out, on, k == 0 ? "Missing from this folder: %s (Google Play version 1.2.0)." : "Not the Google Play version 1.2.0 file: %s.", names);
+            return;
+        }
+    }
+    if (!strncmp(err, "These are the files of Final Fantasy Dimensions version 1.1.3", 60)) {
+        snprintf(out, on, "Version 1.1.3 needs both its APK and its .obb data file in this folder.");
+        return;
+    }
+    size_t n = strcspn(err, "\n");
+    snprintf(out, on, "%.*s%s", (int)(n > 160 ? 157 : n), err, n > 160 ? "..." : "");
+}
+int import_rl(const char *game_dir, const char *v113_dir) {
+    g_rl = 1;
+#ifdef _WIN32
+    _putenv("FFD_NO_DIALOGS=1");  /* no message box from the data folder code: a prepare step has no window */
+#else
+    setenv("FFD_NO_DIALOGS", "1", 1);
+#endif
+    if (datadir_open() != 0) { rl_line("wrong-input", "game", "The data folder cannot be opened."); return 2; }
+    const char *dirs[2] = {game_dir, v113_dir}, *ids[2] = {"game", "v113"};
+    char err[2048];
+    for (int i = 0; i < 2; i++) {
+        if (!dirs[i] || !*dirs[i]) {
+            if (i == 0) { rl_line("wrong-input", "game", "No folder was given."); return 1; }
+            continue;  /* the 1.1.3 input is optional */
+        }
+        memset(g_total, 0, sizeof g_total);
+        memset(g_done, 0, sizeof g_done);
+        g_abort = 0;
+        g_ph = 0;
+        int r = import_from(dirs[i], err, sizeof err);
+        if (r == 0 && i == 0 && !(g_imported & 1 << FFD_V120)) {
+            snprintf(err, sizeof err, "No version 1.2.0 here: it needs base.apk, split_config.arm64_v8a.apk and split_asset_pack.apk from Google Play.");
+            r = 1;
+        }
+        if (r) {
+            char brief[320];
+            fprintf(stderr, "rl-import: %s failed:\n%s\n", ids[i], err);
+            rl_short(err, brief, sizeof brief);
+            rl_line("wrong-input", ids[i], brief);
+            return 1;
+        }
+        fprintf(stderr, "rl-import: %s imported from %s (versions %#x)\n", ids[i], dirs[i], g_imported);
+    }
+    printf("progress 1.00 Done\n");
+    fflush(stdout);
+    return 0;
+}
+
+int import_save_file(char *msg, size_t mn) {
+    sfd_t d = {0};
+    if (!sfd_test(&d)) {
+        if (rt_no_dialogs()) { snprintf(msg, mn, "No file was chosen."); return -1; }
+        static const SDL_DialogFileFilter f[] = {{"Save (save.bin or .zip)", "bin;zip"}, {"All files", "*"}};
+        SDL_ShowOpenFileDialog(sfd_cb, &d, NULL, f, 2, NULL, false);
+        sfd_wait(&d);
+    }
+    if (!d.path[0]) { snprintf(msg, mn, "No file was chosen."); return -1; }
+    SDL_IOStream *io = SDL_IOFromFile(d.path, "rb");
+    if (!io) { snprintf(msg, mn, "Cannot read the chosen file (%s).", SDL_GetError()); return -1; }
+    char tmp[1300], ex[1320];
+    snprintf(tmp, sizeof tmp, "%s/import-save.tmp", datadir_root());
+    snprintf(ex, sizeof ex, "%s.bin", tmp);
+    FILE *o = fopen(tmp, "wb");
+    static uint8_t buf[1 << 16];
+    size_t k, total = 0;
+    int bad = !o;
+    while (!bad && (k = SDL_ReadIO(io, buf, sizeof buf)) > 0) { total += k; if (fwrite(buf, 1, k, o) != k || total > (64u << 20)) bad = 1; }
+    SDL_CloseIO(io);
+    if (o && fclose(o) != 0) bad = 1;
+    if (bad) { remove(tmp); snprintf(msg, mn, total > (64u << 20) ? "The chosen file is too large to be a save." : "Cannot copy the chosen file."); return -1; }
+    const char *src = tmp;
+    FILE *h = fopen(tmp, "rb");
+    uint8_t pk[2] = {0};
+    if (h) { if (fread(pk, 1, 2, h) != 2) pk[0] = 0; fclose(h); }
+    if (pk[0] == 'P' && pk[1] == 'K') {
+        zip_t z;
+        int e = -1;
+        if (zip_open(&z, tmp) == 0) {
+            for (int i = 0; i < z.n && e < 0; i++) {
+                const char *b = strrchr(z.e[i].name, '/');
+                if (!strcmp(b ? b + 1 : z.e[i].name, "save.bin")) e = i;
+            }
+            char err[256] = "";
+            if (e >= 0 && z.e[e].usize > (1u << 20)) e = -2;
+            if (e >= 0 && zip_extract(&z, e, ex, err, sizeof err) != 0) e = -3;
+            zip_close(&z);
+            if (e >= 0) { char t2[1340]; snprintf(t2, sizeof t2, "%s.tmp", ex); rename(t2, ex); src = ex; }
+        }
+        remove(tmp);
+        if (e < 0) { remove(ex); snprintf(msg, mn, e == -1 ? "The zip has no save.bin inside." : "The zip's save.bin cannot be read."); return -1; }
+    }
+    size_t n = 0;
+    FILE *r = fopen(src, "rb");
+    unsigned char *b = malloc(260001);
+    if (r && b) n = fread(b, 1, 260001, r);
+    if (r) fclose(r);
+    remove(src);
+    int rc = b ? datadir_save_stage(b, n, msg, mn) : -1;
+    free(b);
+    return rc;
+}
+int export_save_file(char *msg, size_t mn) {
+    FILE *s = fopen(datadir_save_path(), "rb");
+    if (!s) { snprintf(msg, mn, "There is no save yet."); return -1; }
+    unsigned char *b = malloc(260000);
+    size_t n = b ? fread(b, 1, 260000, s) : 0;
+    fclose(s);
+    if (n != 260000) { free(b); snprintf(msg, mn, "The save could not be read."); return -1; }
+    sfd_t d = {0};
+    if (!sfd_test(&d)) {
+        if (rt_no_dialogs()) { free(b); snprintf(msg, mn, "No place was chosen."); return -1; }
+        static const SDL_DialogFileFilter f[] = {{"Save", "bin"}};
+        SDL_ShowSaveFileDialog(sfd_cb, &d, NULL, f, 1, "save.bin");
+        sfd_wait(&d);
+    }
+    if (!d.path[0]) { free(b); snprintf(msg, mn, "No place was chosen."); return -1; }
+    SDL_IOStream *io = SDL_IOFromFile(d.path, "wb");
+    int ok = io && SDL_WriteIO(io, b, n) == n;
+    if (io && !SDL_CloseIO(io)) ok = 0;
+    free(b);
+    if (!ok) { snprintf(msg, mn, "Could not write the save there (%s).", SDL_GetError()); return -1; }
+    SDL_Log("export: save written to %s", d.path);
+    snprintf(msg, mn, "Save exported.");
+    return 0;
+}
 
 static int data_ready(char *lib, char *obb, char *raw, size_t n) {
     ffd_paths_t p;
@@ -713,6 +948,43 @@ int import_prepare(char *lib, char *obb, char *raw, size_t n) {
     const char *auto_dir = getenv("FFD_IMPORT_DIR");
     char err[4096];
     dlg_t d;
+#ifdef __ANDROID__
+    if (!auto_dir || !*auto_dir) {  /* the one-button import: the Google Play game installed on this device, if any */
+        char ver[64] = "", ipath[8][1024];
+        int in = 0;
+        if (android_installed(ver, sizeof ver, ipath, &in)) {
+            fprintf(stderr, "import: the installed Google Play game is version %s (%d APKs)\n", ver, in);
+            char text[512];
+            snprintf(text, sizeof text, "Final Fantasy Dimensions version %s from Google Play is installed on this device.\n\n"
+                     "Import its files? They are only read (checked and unpacked once, about a minute); the installed game is not changed.", ver);
+            if (msgbox("Final Fantasy Dimensions (recomp)", text, "Import from the installed game", "Choose files instead") == 0) {
+                char stage[1200];
+                snprintf(stage, sizeof stage, "%s/import-tmp", datadir_root());
+                memset(g_total, 0, sizeof g_total);
+                memset(g_done, 0, sizeof g_done);
+                g_abort = 0;
+                int r = installed_stage(stage, ipath, in, err, sizeof err);
+                if (r == 0) {
+                    if (!g_pw) g_pw = SDL_CreateWindow("Importing game files...", 480, 72, 0);
+                    r = import_from(stage, err, sizeof err);
+                    if (g_pw) { SDL_HideWindow(g_pw); SDL_DestroyWindow(g_pw); g_pw = NULL; for (int k = 0; k < 5; k++) { SDL_PumpEvents(); SDL_Delay(20); } }
+                }
+                android_clean(stage);
+                if (r == 0) goto imported;
+                if (r == 2) return 1;
+                char msg[4800];
+                if (strcmp(ver, "1.2.0"))
+                    snprintf(msg, sizeof msg, "The installed game is version %s; this program needs version 1.2.0 from Google Play.\n\n%s\n"
+                             "You can still choose the files of version 1.2.0 (or 1.1.3) yourself on the next screen.", ver, err);
+                else
+                    snprintf(msg, sizeof msg, "The installed game could not be imported:\n%s\nYou can still choose the files yourself on the next screen.", err);
+                fprintf(stderr, "import (installed game) failed:\n%s\n", msg);
+                if (msgbox("Final Fantasy Dimensions (recomp): cannot import", msg, "Choose files...", "Quit") != 0) return 1;
+                goto pick;
+            }
+        }
+    }
+#endif
     if (!auto_dir || !*auto_dir) {
 #if defined(__ANDROID__) && defined(FFD_WITH_V113)
         if (msgbox("Final Fantasy Dimensions (recomp)",
@@ -752,6 +1024,7 @@ int import_prepare(char *lib, char *obb, char *raw, size_t n) {
 #endif
     }
 #ifdef __ANDROID__
+pick:
 #define ANOTHER "Choose files again..."
 #else
 #define ANOTHER "Choose another folder..."
@@ -800,6 +1073,9 @@ int import_prepare(char *lib, char *obb, char *raw, size_t n) {
                    auto_dir && *auto_dir ? NULL : "Quit") != 0 || (auto_dir && *auto_dir))
             return 1;
     }
+#ifdef __ANDROID__
+imported:;
+#endif
     int r120 = data_ready(lib, obb, raw, n);
 #ifdef FFD_WITH_V113
     if (g_imported && datadir_ready(FFD_V113)) {

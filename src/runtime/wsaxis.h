@@ -50,6 +50,25 @@ static inline float ws_box(int dw, int dh, float *ox, float *oy) {
     return s;
 }
 
+/* the controller look's prompt bar height in window pixels (host/promptbar.c draws it at the window bottom) */
+static inline int ws_bar_h(int dh) {
+    int bh = dh * 5 / 100;
+    if (bh < 24) bh = 24;
+    if (bh > dh / 3) bh = dh / 3;
+    return bh;
+}
+/* BACKLOG #9 (owner 12-13): in the controller look a menu page (menu, shop, config, save / load, ...) draws in virtual y 0..336 of the
+ * 640x384 box (336..384 is the touch look's button row, empty there) while the prompt bar covers the window bottom. The box moves down by
+ * (48 s - bar) / 2 window pixels so the 336 rows sit centred between the window top and the bar, on every shape (padui_menu_page; gl1
+ * moves the box and the game's scissors, touchq moves touches back, the FillRect edge rule covers the strip above). Never above the window. */
+static inline int ws_menu_off_px(int dw, int dh) {
+    if (dw <= 0 || dh <= 0) return 0;
+    float oy, s = ws_box(dw, dh, NULL, &oy);
+    int off = (int)lroundf((48.0f * s - (float)ws_bar_h(dh)) * 0.5f);
+    if (off < -(int)oy) off = -(int)oy;
+    return off;
+}
+
 /* a window point in the pixel box -> the same game point in the game's own fit box (the game maps touches through its fit box, so the
  * hosts hand it this; all in-game hit tests then follow the dx / dy anchors as in fit). No change without pixel scaling. */
 static inline void ws_touch_to_fit(int dw, int dh, float *x, float *y) {

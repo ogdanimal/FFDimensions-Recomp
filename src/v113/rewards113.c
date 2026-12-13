@@ -31,7 +31,7 @@ static int hk_reward(g32 *c, gaddr pc, void *u) {
     int t0[3];
     for (int i = 0; i < 3; i++) t0[i] = (int)gld32(battle + 0x73ac + 4u * i);  /* BattleClass+0x73ac / b0 / b4: EXP / Gil / AP */
     if (!logged) {
-        g32_log("rewards: %#x with exp %d%% gil %d%% jp %d%% (the game's own rates %d / %d / %d)\n", (unsigned)pc, g_reward_pct[0],
+        g32_log("rewards: %#x with exp %d%% gil %d%% ap %d%% (the game's own rates %d / %d / %d)\n", (unsigned)pc, g_reward_pct[0],
                 g_reward_pct[1], g_reward_pct[2], keep[0], keep[1], keep[2]);
         logged = 1;
     }
@@ -44,7 +44,7 @@ static int hk_reward(g32 *c, gaddr pc, void *u) {
         if (g_reward_pct[i] < 100)
             gst32(battle + 0x73ac + 4u * i, (uint32_t)(t0[i] + rewards_below_increase((int)gld32(battle + 0x73ac + 4u * i) - t0[i], g_reward_pct[i])));
     }
-    if (tlog) g32_log("rewards: after %#x: battle exp %d gil %d jp %d\n", (unsigned)pc, (int)gld32(battle + 0x73ac), (int)gld32(battle + 0x73b0),
+    if (tlog) g32_log("rewards: after %#x: battle exp %d gil %d ap %d\n", (unsigned)pc, (int)gld32(battle + 0x73ac), (int)gld32(battle + 0x73b0),
                       (int)gld32(battle + 0x73b4));
     return G32_HOOK_RETURN;
 }

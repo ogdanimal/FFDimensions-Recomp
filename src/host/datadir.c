@@ -1035,6 +1035,26 @@ int datadir_backup_list(datadir_backup_t *out, int max) {
     }
     return n;
 }
+int datadir_save_stage(const unsigned char *b, size_t n, char *msg, size_t mn) {
+    if (n != IMPORT_SAVE_SIZE) { snprintf(msg, mn, "Not a Final Fantasy Dimensions save: it has %zu bytes, a save has 260000.", n); return -1; }
+    int slots = import_valid_slots(b);
+    if (!slots) { snprintf(msg, mn, "This save has no readable slot (every slot is empty or damaged)."); return -1; }
+    char dir[1200], dst[1300];
+    snprintf(dir, sizeof dir, "%s/import", g_root);
+    mkdir(dir, 0755);
+    snprintf(dst, sizeof dst, "%s/save.bin", dir);
+    if (!write_crash_safe(dst, b, n)) { snprintf(msg, mn, "Could not write %s.", dst); return -1; }
+    SDL_Log("datadir: save import: %d valid slot%s, staged as import/save.bin: it becomes the save at the next start", slots, slots == 1 ? "" : "s");
+    snprintf(msg, mn, "Imported (%d slot%s): it becomes your save at the next start; the current one is kept as a backup.", slots, slots == 1 ? "" : "s");
+    return 0;
+}
+
+const char *datadir_save_path(void) {
+    static char p[1300];
+    snprintf(p, sizeof p, "%s/saves/files/save.bin", g_root);
+    return p;
+}
+
 int datadir_backup_restore(const char *name) {
     char src[1500], dir[1200], dst[1300];
     snprintf(src, sizeof src, "%s/saves/backups/%s", g_root, name);

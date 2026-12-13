@@ -228,7 +228,7 @@ and add the other platforms' artifacts of platform-specific ones (aapt2 `-linux`
 
 ## Settings menu (12-07, Worker M on A's gen 9 menu)
 
-**12-11: tabs.** The menu is split into tabs Game / Gameplay (EXP / Gil / JP rate, encounter rate, battle speed, invincible, 12-11 late) / Display / Picture / Controls / Sound (L / R, LB / RB or a tap on a tab; Back and Quit on
+**12-11: tabs.** The menu is split into tabs Game / Gameplay (EXP / Gil / AP rate (JP rate before v0.1.2), encounter rate, battle speed, invincible, 12-11 late) / Display / Picture / Controls / Sound (L / R, LB / RB or a tap on a tab; Back and Quit on
 every tab; it opens on Game, then on the last tab of the session). On Android, Game = Language, Data folder (pick-list: Internal / Shared
 (Android/data) / SD card when present), Import game files; Display = Widescreen and Picture size only (the window rows and VSync stay hidden).
 Renamed rows: Picture size (was Scaling), Pixel filter (was Scaling filter), Art upscaler (was Upscale), Window mode (desktop, was Display).

@@ -68,7 +68,10 @@ static void item_tag_draw(int win_w, int win_h) {
     }
     int bl, br;
     ui_box(win_w, win_h, &bl, &br);
-    int right = bl + (int)((br - bl) * 0.967f), top = (int)(win_h * (tall ? 0.006f : 0.010f));
+    /* #9 (owner 12-13): on the header row of the (moved) box: 3.84 units below its top = the old 1 % of the window height at 16:9 and wider,
+     * where the box top is the window top; at 4:3 / 16:10 it sat at the window top, above the page */
+    float oy, s = ws_box(win_w, win_h, NULL, &oy);
+    int right = bl + (int)((br - bl) * 0.967f), top = (int)(oy + 3.84f * s) + padui_menu_off_px(win_w, win_h);
     gl1_overlay_rgba(g_tag.px, g_tag.w, g_tag.h, right - tw, top);
 }
 
@@ -122,9 +125,7 @@ void promptbar_draw(int win_w, int win_h) {
         gl1_overlay_rgba(g_cv.px, g_cv.w, g_cv.h, (int)(tr[0] + tr[2]) - cw0 - bh0 / 6, (int)(tr[1] + (tr[3] - bh0) * 0.5f));
     }
     if (n <= 0) return;
-    int bh = win_h * 5 / 100;
-    if (bh < 24) bh = 24;
-    if (bh > win_h / 3) bh = win_h / 3;
+    int bh = ws_bar_h(win_h);
     int gh = bh * 3 / 4, style = ctrlui_glyph_style();
     float ts = bh * 0.52f;
     int gap = bh / 3, pad = bh / 2, between = bh;

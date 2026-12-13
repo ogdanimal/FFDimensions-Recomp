@@ -27,6 +27,7 @@
 #include "g32.h"
 #include "proto_game.h"
 #include "cmdlay.h"
+#include "../runtime/textwrap.h"
 int ctrlui_active(void);  /* src/runtime/ctrlui.c */
 void ctrlui_battle_relayout(void);  /* src/runtime/ctrlui_hooks.c: rebuild the docked command / target lists (2.4) */
 #include "../gfx/gl1.h"
@@ -226,8 +227,9 @@ static int hk_prim_init(g32 *c, gaddr pc, void *u) {
     return G32_HOOK_CONTINUE;
 }
 
+int padui_menu_off_u(void);  /* padui.c (BACKLOG #9): the menu page's move down, game units */
 extern int g_band_nobleed;  /* cui_eng113.c, set by the shared controller-UI band cases: the window / fill being drawn is a band slot, no bleed (1.2.0 enhance.c) */
-static int edge_rule_ok(void) { return ((g_frame && g_fx > 640.0f) || ws_dy()) && g_wide_now <= 1.0f && g_wide_now_y <= 1.0f && !g_in_money && !g_band_nobleed; }
+static int edge_rule_ok(void) { return ((g_frame && g_fx > 640.0f) || ws_dy() || padui_menu_off_u()) && g_wide_now <= 1.0f && g_wide_now_y <= 1.0f && !g_in_money && !g_band_nobleed; }
 
 /* FillRect(gfx, x, y, w, h): h [sp]. The x rule edits the registers in place (order A); the y rule (order B) calls the body with
  * the grown rect (h is on the caller's stack) and returns. */
@@ -235,7 +237,7 @@ static int hk_fill5(g32 *c, gaddr pc, void *u) {
     static int in;
     (void)pc; (void)u;
     if (in || !edge_rule_ok()) return G32_HOOK_CONTINUE;
-    int32_t x = (int32_t)c->r[1], y = (int32_t)c->r[2], w = (int32_t)c->r[3], dx = ws_full_dx(), dy = ws_dy();
+    int32_t x = (int32_t)c->r[1], y = (int32_t)c->r[2], w = (int32_t)c->r[3], dx = ws_full_dx(), dy = ws_dy() + padui_menu_off_u();  /* #9 */
     if (!(ws_touch_l(x) && ws_touch_r(x, w))) dx = ws_dx();  /* owner 12-11: a plain fill on one edge is part of a window (16:9 box) */
     int32_t h = dy ? (int32_t)gld32(c->r[13]) : 0;
     if (!ws_fill_hit(x, y, w, h, dx, dy)) return G32_HOOK_CONTINUE;
@@ -260,7 +262,7 @@ static int hk_fill8(g32 *c, gaddr pc, void *u) {
     static int in;
     (void)pc; (void)u;
     if (in || !edge_rule_ok()) return G32_HOOK_CONTINUE;
-    int32_t x = (int32_t)c->r[1], y = (int32_t)c->r[2], w = (int32_t)c->r[3], dx = ws_full_dx(), dy = ws_dy();
+    int32_t x = (int32_t)c->r[1], y = (int32_t)c->r[2], w = (int32_t)c->r[3], dx = ws_full_dx(), dy = ws_dy() + padui_menu_off_u();  /* #9 */
     uint32_t sp = c->r[13], h = gld32(sp);
     if (!ws_fill_hit(x, y, w, (int32_t)h, dx, dy)) return G32_HOOK_CONTINUE;
     uint32_t col[4] = {gld32(sp + 4), gld32(sp + 8), gld32(sp + 12), gld32(sp + 16)}, gfx = c->r[0];
@@ -1048,6 +1050,258 @@ static void install_menu_hooks(void) {  /* installed with widescreen off too: cm
     g32_hook_call(IMG32(0xcc554), hk_dmi, NULL, "GameClass::DrawMemberInfo(ws)");
 }
 
+/* ---- Wide message text (v0.1.2, BACKLOG #1; docs/TEXTWRAP.md; 1.2.0 twin in src/runtime/enhance.c) ----
+ * BattleClass::StartBottomMessage 0x8f184 (battle r4; lines +0x732c, count +0x7330), BottomMsgDraw 0x815e4. With a wide box (ws_dx > 0)
+ * the hand-broken text is reflowed (textwrap.c), laid out at the box's width (scaled to the font's current size, MtxFont +0x10, as
+ * 1.2.0), drawn from the box's left edge, the down arrow in the box's right corner, and CJK line starts fixed (tw_kinsoku). */
+enum { BM_MARGIN = 40, BM_RIGHT = 70 };
+static int g_bm_dx = -1;
+static gaddr g_bm_buf, g_bm_test;
+static g32 *g_bm_c;
+static int bm_wide_on(void) {
+    static int off = -1;
+    if (off < 0) off = test_getenv("FFD_NO_WIDETEXT") != NULL;
+    return !off && ws_dx() > 0;
+}
+static char *bm_grow(char *old, size_t size, void *ud) {  /* a longer line from the game's _MALLOC (0x763d0), the old one to _FREE (0x763c0) */
+    (void)ud;
+    uint32_t a = (uint32_t)size;
+    gaddr p = (gaddr)g32_call(g_bm_c, IMG32(0x763d0) | 1u, 1, &a);
+    if (!p) return NULL;
+    memcpy(G2H(p), old, strlen(old) + 1);
+    uint32_t o = H2G(old);
+    g32_call(g_bm_c, IMG32(0x763c0) | 1u, 1, &o);
+    return (char *)G2H(p);
+}
+static int hk_bmsg(g32 *c, gaddr pc, void *u) {
+    (void)u;
+    uint32_t off = (uint32_t)(pc - IMG32(0));
+    if (off == 0x8f18a) {  /* StartBottomMessage: str r1 (the text), [sp, #0x10] */
+        static int test_n = -1;
+        if (test_n < 0) {  /* TEST FFD_TEST_BMSG_FILE: every battle message shows that file's text */
+            const char *f = test_getenv("FFD_TEST_BMSG_FILE");
+            FILE *t = f && *f ? fopen(f, "rb") : NULL;
+            char tmp[2048];
+            test_n = t ? (int)fread(tmp, 1, sizeof tmp - 1, t) : 0;
+            if (t) fclose(t);
+            while (test_n > 0 && (tmp[test_n - 1] == '\n' || tmp[test_n - 1] == '\r')) test_n--;
+            tmp[test_n] = 0;
+            if (test_n > 0) { g_bm_test = g_data_alloc(2048, 4); memcpy(G2H(g_bm_test), tmp, (size_t)test_n + 1); }
+        }
+        if (test_n > 0) c->r[1] = g_bm_test;
+        g_bm_dx = -1;
+        if (!bm_wide_on() || !c->r[1]) return G32_HOOK_CONTINUE;
+        g_bm_dx = ws_dx();
+        if (!g_bm_buf) g_bm_buf = g_data_alloc(2048, 4);
+        if (tw_reflow(gstr(c->r[1]), (char *)G2H(g_bm_buf), 2048)) {
+            c->r[1] = g_bm_buf;
+            g32_log("widetext: battle message reflowed, dx %d\n", g_bm_dx);
+        }
+        return G32_HOOK_CONTINUE;
+    }
+    if (off == 0x8f1e0 || off == 0x8f204) {  /* CalcStrLineCount / CreateStrParseMessage (r1 = the font, r3 = -1) */
+        if (g_bm_dx >= 0 && (int32_t)c->r[3] == -1) {
+            float sz = c->r[1] ? bitsf(gld32(c->r[1] + 0x10)) : 20.0f;
+            if (!(sz > 4.0f && sz < 80.0f)) sz = 20.0f;
+            int w = 640 + 2 * g_bm_dx - BM_MARGIN - BM_RIGHT;
+            c->r[3] = (uint32_t)(int)((float)w * sz / 20.0f * 0.98f);
+        }
+        return G32_HOOK_CONTINUE;
+    }
+    if (off == 0x8f208) {  /* after CreateStrParseMessage: CJK line starts */
+        if (g_bm_dx < 0) return G32_HOOK_CONTINUE;
+        gaddr arr = gld32(c->r[4] + 0x732c);
+        int n = (int)gld32(c->r[4] + 0x7330);
+        if (!arr || n < 2 || n > 255) return G32_HOOK_CONTINUE;
+        char *ln[256];
+        for (int k = 0; k < n; k++) { gaddr a = gld32(arr + 4u * (uint32_t)k); ln[k] = a ? (char *)G2H(a) : NULL; }
+        g_bm_c = c;
+        int fixes = tw_kinsoku(ln, n, bm_grow, NULL);
+        for (int k = 0; k < n; k++) if (ln[k]) gst32(arr + 4u * (uint32_t)k, H2G(ln[k]));
+        static int pad[256];  /* a later speaker line starts a page (as 1.2.0) */
+        int total = tw_page_pad(ln, n, 4, pad);
+        if (total > n && total < 256) {
+            uint32_t sz = (uint32_t)total * 4u;
+            gaddr na = (gaddr)g32_call(c, IMG32(0x763d0) | 1u, 1, &sz);
+            if (na) {
+                int j = 0;
+                for (int i = 0; i < n; i++) {
+                    for (int q = 0; q < pad[i]; q++) {
+                        uint32_t one = 1;
+                        gaddr e = (gaddr)g32_call(c, IMG32(0x763d0) | 1u, 1, &one);
+                        if (e) gst8(e, 0);
+                        gst32(na + 4u * (uint32_t)j++, e);
+                    }
+                    gst32(na + 4u * (uint32_t)j++, ln[i] ? H2G(ln[i]) : 0);
+                }
+                uint32_t o = arr;
+                g32_call(c, IMG32(0x763c0) | 1u, 1, &o);
+                gst32(c->r[4] + 0x732c, na);
+                gst32(c->r[4] + 0x7330, (uint32_t)total);
+            }
+        }
+        if (fixes || total > n) g32_log("widetext: %d lines (%d with page starts), %d line-start fix(es)\n", n, total, fixes);
+        return G32_HOOK_CONTINUE;
+    }
+    if (off == 0x81696) {  /* BottomMsgDraw: DrawString x r3 = 120 */
+        if (g_bm_dx >= 0 && c->r[3] == 120) c->r[3] = (uint32_t)(BM_MARGIN - ws_dx());
+        return G32_HOOK_CONTINUE;
+    }
+    if (off == 0x8174a) {  /* BottomMsgDraw: DrawIcon(0x95 = the down arrow) x r3 = 580.0f */
+        if (g_bm_dx >= 0 && c->r[3] == 0x44110000u) c->r[3] = fbits(580.0f + (float)ws_dx());
+        return G32_HOOK_CONTINUE;
+    }
+    return G32_HOOK_CONTINUE;
+}
+
+/* ---- the battle turn marker above the head (owner 12-13, BACKLOG #10; 1.2.0 twin in enhance.c case 0x3f3a04) ----
+ * BattleClass::DrawMenuActCursor 0x817ac calls GameClass::DrawBtlIconAnime(gfx r1, 1, frame r3, x [sp], y [sp+4], flip [sp+8], 0xa0)
+ * at 0x8183a. Around it: PushMatrix; Translate(x, y - 24 - gap); Scale(s); RotateRad(z, pi/2); Translate(12, 0); the call at (0, 0), no flip;
+ * PopMatrix at 0x8183e. Installed with widescreen off too (the setting is independent). */
+static int g_turnmark, g_tm_pushed;
+static gaddr g_tm_axis, g_tm_g3d;
+void rt_turnmark_set(int above) { g_turnmark = above != 0; }
+static float tm_scale(void) {
+    static float s = -1;
+    if (s < 0) { const char *e = test_getenv("FFD_TURNMARK_SCALE"); s = e && *e ? (float)atof(e) : 0.75f; if (!(s > 0.2f && s < 3.0f)) s = 0.75f; }
+    return s;
+}
+static float tm_gap(void) {
+    static float g = -1;
+    if (g < 0) { const char *e = test_getenv("FFD_TURNMARK_GAP"); g = e && *e ? (float)atof(e) : 4.0f; if (!(g >= 0 && g < 60)) g = 4.0f; }
+    return g;
+}
+static int hk_turnmark(g32 *c, gaddr pc, void *u) {
+    (void)u;
+    uint32_t off = (uint32_t)(pc - IMG32(0));
+    if (off == 0x8183e) {  /* after the call: PopMatrix */
+        if (g_tm_pushed) { uint32_t a0 = g_tm_g3d; g32_call(c, IMG32(0x725dc) | 1u, 1, &a0); g_tm_pushed = 0; }
+        return G32_HOOK_CONTINUE;
+    }
+    if (!g_turnmark || c->r[2] != 1 || !c->r[1]) return G32_HOOK_CONTINUE;
+    gaddr sp = c->r[13], g3d = c->r[1];
+    float x = bitsf(gld32(sp)), y = bitsf(gld32(sp + 4)), s = tm_scale();
+    if (!g_tm_axis) { g_tm_axis = g_data_alloc(12, 4); gst32(g_tm_axis, fbits(0.0f)); gst32(g_tm_axis + 4, fbits(0.0f)); gst32(g_tm_axis + 8, fbits(1.0f)); }
+    uint32_t a[5];
+    a[0] = g3d; g32_call(c, IMG32(0x725a0) | 1u, 1, a);  /* PushMatrix */
+    a[0] = g3d; a[1] = fbits(x); a[2] = fbits(y - 24.0f - tm_gap()); a[3] = fbits(0.0f);
+    g32_call(c, IMG32(0x72678) | 1u, 4, a);  /* Translate(tip) */
+    a[0] = g3d; a[1] = fbits(s); a[2] = fbits(s); a[3] = fbits(1.0f); a[4] = fbits(1.0f);
+    g32_call(c, IMG32(0x72710) | 1u, 5, a);  /* Scale */
+    a[0] = g3d; a[1] = g_tm_axis; a[2] = fbits(1.5707964f);
+    g32_call(c, IMG32(0x727c0) | 1u, 3, a);  /* RotateRad(z, pi/2) */
+    a[0] = g3d; a[1] = fbits(12.0f); a[2] = fbits(0.0f); a[3] = fbits(0.0f);
+    g32_call(c, IMG32(0x72678) | 1u, 4, a);  /* Translate(12, 0) */
+    gst32(sp, fbits(0.0f)); gst32(sp + 4, fbits(0.0f)); gst32(sp + 8, 0);  /* at the origin, not mirrored */
+    g_tm_g3d = g3d;
+    g_tm_pushed = 1;
+    return G32_HOOK_CONTINUE;
+}
+
+/* ---- Field / town / event dialogue on the wide box (owner 12-13 "it all should match"; 1.2.0 twin: enhance.c fm_hook) ----
+ * FieldClass::SetMessage 0xade50: the width (396, -1 for ja / ko) to the wide box's text width, the text reflowed, CJK line starts,
+ * blank lines that padded a page start the next page again. DrawMessage passes x = 0 to Window 0xaee30 / Name 0xae950 / Text 0xaea54:
+ * at their entries x moves to the wide box's left; the window / clip / alignment widths, the absolute text x (122), the typing buffer
+ * (128 bytes -> 1 KiB), the arrow (DrawMessageIcon 0xaed74, x + 544) and the Yes / No list (StartMessageSelect, 0xae27c) follow. */
+enum { FM_MARGIN = 42 };
+static int g_fm_dx = -1, g_fm_per = 3, g_fm_npad;
+static unsigned char g_fm_pad[64];
+static gaddr g_fm_buf, g_fm_tb, g_fm_test, g_fm_test_name;
+static int fm_shift(void) { return -(80 + g_fm_dx); }
+static int fm_text_w(void) { return 640 + 2 * g_fm_dx - 2 * FM_MARGIN; }
+static int hk_fmsg(g32 *c, gaddr pc, void *u) {
+    (void)u;
+    uint32_t off = (uint32_t)(pc - IMG32(0));
+    switch (off) {
+    case 0xade92: g_fm_per = (int)c->r[4]; if (g_fm_per < 1 || g_fm_per > 8) g_fm_per = 3; return G32_HOOK_CONTINUE;  /* per page (+0x70) */
+    case 0xadf12: {  /* bl CalcStrLineCount(font, text r2, width r3); the text again at [sp+0x38], the width at [sp+0x10] */
+        static int test_n = -1;
+        if (test_n < 0) {  /* TEST FFD_TEST_FMSG_FILE: every field message shows that file's text, a first line "@Name" = the speaker */
+            const char *f = test_getenv("FFD_TEST_FMSG_FILE");
+            FILE *t = f && *f ? fopen(f, "rb") : NULL;
+            char tmp[4096];
+            test_n = t ? (int)fread(tmp, 1, sizeof tmp - 1, t) : 0;
+            if (t) fclose(t);
+            while (test_n > 0 && (tmp[test_n - 1] == '\n' || tmp[test_n - 1] == '\r')) test_n--;
+            tmp[test_n] = 0;
+            if (test_n > 0) {
+                g_fm_test = g_data_alloc(4096, 4);
+                memcpy(G2H(g_fm_test), tmp, (size_t)test_n + 1);
+                char *h = (char *)G2H(g_fm_test);
+                if (h[0] == '@') { char *nl = strchr(h, '\n'); if (nl) { *nl = 0; g_fm_test_name = g_fm_test + 1; g_fm_test += (gaddr)(nl + 1 - h); } }
+            }
+        }
+        gaddr sp = c->r[13];
+        if (test_n > 0) { c->r[2] = g_fm_test; gst32(sp + 0x38, g_fm_test); }
+        const char *nar = test_getenv("FFD_TEST_FIELD_NARROW");
+        g_fm_dx = bm_wide_on() && !(nar && atoi(nar) > 0) ? ws_dx() : -1;
+        if (g_fm_dx < 0 || !c->r[2]) return G32_HOOK_CONTINUE;
+        c->r[3] = (uint32_t)fm_text_w();
+        gst32(sp + 0x10, c->r[3]);
+        g_fm_npad = tw_blank_runs(gstr(c->r[2]), g_fm_per, g_fm_pad, 64);
+        if (!g_fm_buf) g_fm_buf = g_data_alloc(4096, 4);
+        if (tw_reflow(gstr(c->r[2]), (char *)G2H(g_fm_buf), 4096)) { c->r[2] = g_fm_buf; gst32(sp + 0x38, g_fm_buf); }
+        return G32_HOOK_CONTINUE;
+    }
+    case 0xadf3e: if (g_fm_test_name) c->r[0] = g_fm_test_name; return G32_HOOK_CONTINUE;  /* TEST: the speaker */
+    case 0xadf70: {  /* after CreateStrParseMessage: the lines at *[sp+0x44] (field +0x338), count [sp+0x48]; [sp+0x14] = append */
+        if (g_fm_dx < 0) return G32_HOOK_CONTINUE;
+        gaddr sp = c->r[13], slot = gld32(sp + 0x44), arr = gld32(slot);
+        int n = (int)gld32(sp + 0x48);
+        if (!arr || n < 2 || n > 255) return G32_HOOK_CONTINUE;
+        char *ln[256];
+        for (int k = 0; k < n; k++) { gaddr a = gld32(arr + 4u * (uint32_t)k); ln[k] = a ? (char *)G2H(a) : NULL; }
+        g_bm_c = c;
+        tw_kinsoku(ln, n, bm_grow, NULL);
+        for (int k = 0; k < n; k++) if (ln[k]) gst32(arr + 4u * (uint32_t)k, H2G(ln[k]));
+        if (gld32(sp + 0x14)) return G32_HOOK_CONTINUE;  /* appended to a message: as it is */
+        static int map[256];
+        int m = tw_blank_pages(ln, n, g_fm_per, g_fm_pad, g_fm_npad, map, 255), same = m == n;
+        for (int j = 0; same && j < m; j++) same = map[j] == j;
+        if (same || m < 1) return G32_HOOK_CONTINUE;
+        uint32_t sz = (uint32_t)m * 4u;
+        gaddr na = (gaddr)g32_call(c, IMG32(0x763d0) | 1u, 1, &sz);
+        if (!na) return G32_HOOK_CONTINUE;
+        static char used[256];
+        memset(used, 0, sizeof used);
+        for (int j = 0; j < m; j++) {
+            gaddr v;
+            if (map[j] >= 0) { v = ln[map[j]] ? H2G(ln[map[j]]) : 0; used[map[j]] = 1; }
+            else { uint32_t one = 1; v = (gaddr)g32_call(c, IMG32(0x763d0) | 1u, 1, &one); if (v) gst8(v, 0); }
+            gst32(na + 4u * (uint32_t)j, v);
+        }
+        for (int k = 0; k < n; k++) if (ln[k] && !used[k]) { uint32_t o = H2G(ln[k]); g32_call(c, IMG32(0x763c0) | 1u, 1, &o); }
+        uint32_t o = arr;
+        g32_call(c, IMG32(0x763c0) | 1u, 1, &o);
+        gst32(slot, na);
+        gst32(sp + 0x48, (uint32_t)m);
+        gst32(sp + 0x3c, (uint32_t)m);  /* the total SetMessage stores (+0x334) */
+        g32_log("widetext: field message %d -> %d lines (blank page pads, %d per page)\n", n, m, g_fm_per);
+        return G32_HOOK_CONTINUE;
+    }
+    }
+    if (g_fm_dx < 0) return G32_HOOK_CONTINUE;
+    switch (off) {
+    case 0xae950: case 0xaea54: case 0xaee30: c->r[2] = (uint32_t)((int32_t)c->r[2] + fm_shift()); break;  /* x: the wide box's left */
+    case 0xaed74: c->r[2] = (uint32_t)((int32_t)c->r[2] + 80 + g_fm_dx); break;  /* the arrow: x + 544 = 16 from the wide box's right */
+    case 0xaea94: case 0xaee60: gst32(c->r[13], (uint32_t)(640 + 2 * g_fm_dx)); break;  /* DrawWindow w [sp] */
+    case 0xaeae8: c->r[3] = (uint32_t)(640 + 2 * g_fm_dx - 4); break;  /* the clip width */
+    case 0xaebf2: case 0xaec92: c->r[1] = (uint32_t)fm_text_w(); break;  /* centred / right lines: 396 -> the text width */
+    case 0xaec32: c->r[3] = (uint32_t)((int32_t)c->r[3] + fm_shift()); break;  /* DrawString x (122 + align) */
+    case 0xaecd6: {  /* strncpy(sp+0x48 (128 bytes), line, n): a 1 KiB buffer */
+        if (!g_fm_tb) g_fm_tb = g_data_alloc(1024, 4);
+        memset(G2H(g_fm_tb), 0, 1024);
+        c->r[0] = g_fm_tb;
+        if (c->r[2] > 1023) c->r[2] = 1023;
+        break;
+    }
+    case 0xaecf6: c->r[2] = g_fm_tb ? g_fm_tb : c->r[2]; c->r[3] = (uint32_t)((int32_t)c->r[3] + fm_shift()); break;  /* the typed part */
+    case 0xaed12: c->r[2] = (uint32_t)((int32_t)c->r[2] + fm_shift()); break;  /* the whole typed line */
+    case 0xae27c: c->r[0] = (uint32_t)((int32_t)c->r[0] + g_fm_dx); break;  /* the Yes / No list x */
+    }
+    return G32_HOOK_CONTINUE;
+}
+
 void rewards113_install(void);  /* rewards113.c: battle reward rates, every setting */
 static int g_installed;  /* the widescreen hooks are in (enhance113_install) */
 
@@ -1088,14 +1342,52 @@ void enhance113_set_aspect(float a) {
     if (g_installed) ws_reconfigure();
 }  /* settings_apply_enhancements: after gl1_set_pixel */
 
+/* language packs (src/runtime/langpack.c, GitHub issue #3): GameClass::LoadMessageData_UTF8 0xbfbac (Thumb; out r0, this r1, buf r2,
+ * offset r3, then language, strings per entry, languages on the stack) reads its table from a guest copy with the English column
+ * replaced. The copy lives until the next call (the loader copies every string out before it returns). Always installed: off, it passes. */
+int langpack_active(void);
+uint8_t *langpack_patch(const uint8_t *t, size_t limit, int per, int nlang, int lang, size_t *out_len);
+static int hk_langpack(g32 *c, gaddr pc, void *u) {
+    static gaddr prev;
+    (void)pc; (void)u;
+    if (prev) { g_free(prev); prev = 0; }
+    if (!langpack_active() || !c->r[2]) return G32_HOOK_CONTINUE;
+    uint32_t sp = c->r[13], src = c->r[2] + c->r[3];
+    size_t n = 0, limit = src < 0xf0000000u ? 0xf0000000u - src : 0;  /* never past the guest heap's end */
+    if (limit > ((size_t)64 << 20)) limit = (size_t)64 << 20;
+    uint8_t *t = langpack_patch((const uint8_t *)G2H(src), limit, (int)gld32(sp + 4), (int)gld32(sp + 8), (int)gld32(sp), &n);
+    if (!t) return G32_HOOK_CONTINUE;
+    gaddr g = n < 0x7fffffffu ? g_malloc((uint32_t)n) : 0;
+    if (g) {
+        memcpy(G2H(g), t, n);
+        prev = g;
+        c->r[2] = g;
+        c->r[3] = 0;
+    }
+    free(t);
+    return G32_HOOK_CONTINUE;
+}
+
 void enhance113_install(void) {
     rewards113_install();
+    g32_hook_call(IMG32(0xbfbad), hk_langpack, NULL, "GameClass::LoadMessageData_UTF8(langpack)");
     install_menu_hooks();
     g_log = getenv("FFD113_ENH_LOG") != NULL;
     /* owner 12-11 (ORCH): the hooks are always installed (g32 hooks cannot be added once the game runs), each behind ws_gate: off (no
      * widescreen, no pixel scaling) they pass straight through, so a Scaling / Widescreen change in F1 applies live as in 1.2.0 */
     g_installed = 1;
     ws_reconfigure();
+    g32_hook_call(IMG32(0x8183a), hk_turnmark, NULL, "DrawMenuActCursor: the turn marker (BACKLOG #10)");
+    g32_hook_call(IMG32(0x8183e), hk_turnmark, NULL, "DrawMenuActCursor: after the turn marker");
+    {   /* field dialogue on the wide box (owner 12-13) */
+        static const uint32_t a[] = {0xade92, 0xadf12, 0xadf3e, 0xadf70, 0xae950, 0xaea54, 0xaee30, 0xaed74, 0xaea94, 0xaee60, 0xaeae8,
+                                     0xaebf2, 0xaec92, 0xaec32, 0xaecd6, 0xaecf6, 0xaed12, 0xae27c};
+        for (unsigned i = 0; i < sizeof a / sizeof a[0]; i++) g32_hook_call(IMG32(a[i]), hk_fmsg, NULL, "FieldClass message (wide box)");
+    }
+    {   /* wide message text (BACKLOG #1) */
+        static const uint32_t a[] = {0x8f18a, 0x8f1e0, 0x8f204, 0x8f208, 0x81696, 0x8174a};
+        for (unsigned i = 0; i < sizeof a / sizeof a[0]; i++) ws_hook(IMG32(a[i]), hk_bmsg, "StartBottomMessage / BottomMsgDraw(wide text)");
+    }
     ws_hook(IMG32(0xa9ffd), hk_mapfield, "FieldClass::DrawMapField(ws)");
     ws_hook(IMG32(0x76f25), hk_prim_init, "MtxPrimitive::Init(ws)");
     ws_hook(IMG32(0x767a9), hk_objdraw, "MtxObjCtrl::Draw(field zoom)");

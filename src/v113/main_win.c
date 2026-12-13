@@ -92,6 +92,14 @@ static void choose_version(int v) { datadir_set_last((ffd_ver_t)v); }  /* F1 Gam
 static void (*g_import_more)(int running);
 void ffd113_set_import(void (*fn)(int running)) { g_import_more = fn; }
 static void import_files(void) { if (g_import_more) g_import_more(FFD_V113); }
+/* v0.1.2 (#4): F1 Import save / Export save, the launcher's src/host/import.c functions (same save, same checks as 1.2.0) */
+static int (*g_save_import)(char *, size_t), (*g_save_export)(char *, size_t);
+void ffd113_set_saveio(int (*imp)(char *, size_t), int (*exp)(char *, size_t)) { g_save_import = imp; g_save_export = exp; }
+/* v0.1.2: the Android on-screen gamepad (src/host/touch_android.c in libmain) asks the engine that is running: this one's settings
+ * (Settings > Controls > Touch controls / size) and whether its F1 menu is open. what: 0 mode (0 off, 1 auto, 2 on), 1 size %, 2 menu. */
+int ffd113_touch_info(int what) {
+    return what == 0 ? g_settings.touch_controls : what == 1 ? g_settings.touch_size : what == 2 ? settings_ui_active() : what == 3 ? rt_ff_active() : -1;
+}
 static int remove_version(int v) { return v != FFD_V113 ? datadir_remove_game((ffd_ver_t)v) : -1; }  /* F1 Remove: never the playing version */
 
 /* test script (--key N:name:len): the 1.2.0 window host's script keys that apply here */
@@ -139,7 +147,7 @@ static void pad_input(int b, int pressed) {
         if (pressed) { if (settings_ui_active()) settings_ui_close(); else { pad113_release_all(); winopts_note_size(); settings_ui_open(); } }
         return;
     }
-    if (a == RM_FF) { if (!settings_ui_active() || !pressed) rt_ff_hold(pressed); return; }
+    if (a == RM_FF) { if (!settings_ui_active() || !pressed) rt_ff_press(pressed); return; }
     if (a == RM_RUN) { run_hold(RUN_TRIGGER, pressed); return; }
     if (a < 0) return;
     if (settings_ui_active()) settings_ui_button(a, pressed, SDL_GetTicks());
@@ -180,7 +188,8 @@ int main(int argc, char **argv) {
     if (w > 0 && h > 0) { g_settings.width = w; g_settings.height = h; }  /* --size: this run */
     else { w = g_settings.width; h = g_settings.height; }
     int boot_lang = settings_language();  /* FFD_LANG still wins in jni32_init */
-    jni32_set_language(boot_lang);
+    jni32_set_language(settings_engine_language(boot_lang));
+    langpack_set(boot_lang == LANG_ES);  /* Spanish: English in the engine, the pack's text (src/runtime/langpack.c) */
     if (getenv("FFD_LANG")) boot_lang = atoi(getenv("FFD_LANG"));
     settings_host_t sh = {winopts_apply_window, winopts_apply_vsync, apply_volume, host_quit, winopts_sizes,
                           SHF_WS_RESTART};
@@ -190,6 +199,8 @@ int main(int argc, char **argv) {
         sh.version_count = datadir_count_ready;
         sh.import_files = g_import_more ? import_files : NULL;
         sh.remove_version = remove_version;
+        sh.save_import = g_save_import;
+        sh.save_export = g_save_export;
     }
     sh.game_helper = rewards113_helper;  /* owner 12-12: Refill HP / MP and Add Gil (rewards113.c) */
     settings_ui_init(&sh, boot_lang);
@@ -327,13 +338,13 @@ int main(int argc, char **argv) {
                     if (!textbox_active()) SDL_StopTextInput(win);
                 }
                 else if (stick2_of_scancode(ev.key.scancode) >= 0) padui_stick2_key(stick2_of_scancode(ev.key.scancode), 1);
-                else if (remap_action_of_key((int)ev.key.scancode) == RM_FF && !ev.key.repeat) rt_ff_hold(1);  /* fast-forward (remap.c) */
+                else if (remap_action_of_key((int)ev.key.scancode) == RM_FF && !ev.key.repeat) rt_ff_press(1);  /* fast-forward (remap.c) */
                 else if (remap_action_of_key((int)ev.key.scancode) == RM_RUN) run_hold(RUN_KEY, 1);  /* hold to run (owner 12-12) */
                 else if (winopts_button_of_scancode(ev.key.scancode) >= 0 && !ev.key.repeat)  /* the game: keys.c walking + A / B pulses */
                     pad113_button(KEYS_KEYBOARD, winopts_button_of_scancode(ev.key.scancode), 1);
                 break;
             case SDL_EVENT_KEY_UP:
-                if (remap_action_of_key((int)ev.key.scancode) == RM_FF) rt_ff_hold(0);
+                if (remap_action_of_key((int)ev.key.scancode) == RM_FF) rt_ff_press(0);
                 if (remap_action_of_key((int)ev.key.scancode) == RM_RUN) run_hold(RUN_KEY, 0);
                 if (stick2_of_scancode(ev.key.scancode) >= 0) padui_stick2_key(stick2_of_scancode(ev.key.scancode), 0);
                 if (winopts_button_of_scancode(ev.key.scancode) >= 0) {

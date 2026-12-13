@@ -4,6 +4,10 @@ import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
@@ -11,11 +15,15 @@ import android.os.Bundle;
 import android.util.SparseArray;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.ViewGroup;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+
+import com.ffdimensions.recomp.touch.TouchOverlayController;
 
 import org.libsdl.app.SDLActivity;
 
@@ -27,6 +35,59 @@ import org.libsdl.app.SDLActivity;
  * on screen. Any exception falls back to SDL's own version. Libraries and entry point are not overridden (SDL3 then main).
  */
 public class FfdActivity extends SDLActivity {
+
+    /**
+     * The on-screen gamepad (v0.1.2, owner): com.ffdimensions.recomp.touch, written by epic-ship-it for
+     * Goemon64Recomp-Android (#25) and ported here from Hybrid Heaven: Recompiled; docs/TOUCH-CONTROLS.md. Null until onCreate has
+     * SDL's layout, and when SDL's onCreate bailed out early.
+     */
+    private TouchOverlayController touchOverlay;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        View content = getContentView();
+        if (content instanceof ViewGroup) {
+            try {
+                touchOverlay = new TouchOverlayController(this);
+                touchOverlay.attachTo((ViewGroup) content);
+            } catch (RuntimeException e) {
+                touchOverlay = null;  /* no overlay rather than no game */
+            }
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (touchOverlay != null) touchOverlay.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        // before super: anything held on the overlay is released while the native side still listens
+        if (touchOverlay != null) touchOverlay.onPause();
+        super.onPause();
+    }
+
+    /* Gamepad sniffing for the overlay's Auto mode (hide once a pad is used): look only, SDL handles the event. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (touchOverlay != null) touchOverlay.noteInputEvent(event);
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (touchOverlay != null) touchOverlay.noteInputEvent(event);
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus && touchOverlay != null) touchOverlay.view().release();  /* a shade or dialog: fingers have left the glass */
+    }
 
     /** A ScrollView that is never taller than max pixels. */
     private static final class CappedScrollView extends ScrollView {
@@ -157,5 +218,34 @@ public class FfdActivity extends SDLActivity {
             }
         });
         dialog.show();
+    }
+
+    /**
+     * The one-button import (src/host/import.c android_installed): the Google Play game on this device, read only. Returns its
+     * versionName, then its base APK and its split APKs, one per line; null when it is not installed (or not visible).
+     */
+    public String installedGame() {
+        try {
+            PackageManager pm = getPackageManager();
+            String pkg = "com.square_enix.android_googleplay.ffl_gp";
+            ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+            PackageInfo pi = pm.getPackageInfo(pkg, 0);
+            StringBuilder sb = new StringBuilder(pi.versionName == null ? "?" : pi.versionName).append('\n').append(ai.sourceDir);
+            if (ai.splitSourceDirs != null) for (String p : ai.splitSourceDirs) sb.append('\n').append(p);
+            return sb.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Export save (src/host/import.c export_save_file): SDL's save dialog starts the system "create document" screen without a file
+     * name. Suggest one, so the user only has to tap Save.
+     */
+    @Override
+    public void startActivityForResult(Intent intent, int requestCode) {
+        if (intent != null && Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction()) && !intent.hasExtra(Intent.EXTRA_TITLE))
+            intent.putExtra(Intent.EXTRA_TITLE, "ffd-save.bin");
+        super.startActivityForResult(intent, requestCode);
     }
 }

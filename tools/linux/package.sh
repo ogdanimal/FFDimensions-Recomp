@@ -38,6 +38,7 @@ for b in "$STAGE/ffd" ${ENGINE:+"$STAGE/libffd113.so"}; do
     fi
 done
 cp tools/linux/README-dist.txt "$STAGE/README.txt"
+cp recomplauncher.json "$STAGE/recomplauncher.json"  # RecompLauncher reads it from the top of the tarball (docs/orch/RECOMPLAUNCHER-PLAN.md)
 cp tools/linux/THIRD-PARTY.txt tools/linux/ffdimensions.desktop tools/linux/install-desktop-entry.sh "$STAGE/"
 # + the 1.1.3 engine's notices only when the package has it (docs/LAUNCHER.md section 8), with the x86_64 back end's (xbyak, Zydis, Zycore)
 if [ -n "$ENGINE" ]; then
@@ -56,11 +57,12 @@ import sys, tarfile
 names = [m.name for m in tarfile.open(sys.argv[1]).getmembers() if m.isfile()]
 bad = [n for n in names if (n.lower().endswith(".so") and not n.endswith("/libffd113.so")) or n.lower().endswith((".obb", ".apk", ".dat", ".bin", ".ogg"))
        or "/raw/" in n or "/game/" in n or "ffd-data" in n]
-allowed = {"ffd", "libffd113.so", "README.txt", "THIRD-PARTY.txt", "ffdimensions.desktop", "ffdimensions.png", "install-desktop-entry.sh",
+allowed = {"ffd", "libffd113.so", "README.txt", "THIRD-PARTY.txt", "recomplauncher.json", "ffdimensions.desktop", "ffdimensions.png", "install-desktop-entry.sh",
            "deps/fonts/OFL.txt", "deps/fonts/OFL-CJK.txt"}
 extra = [n for n in names if n.split("/", 1)[1] not in allowed and not n.split("/", 1)[1].startswith("deps/fonts/Noto")]
 for n in names: print("  " + n)
-if bad or extra: sys.exit("unexpected files in the tarball: %s" % (bad + extra))
+missing = [a for a in ("ffd", "recomplauncher.json") if not any(n.split("/", 1)[1] == a for n in names if "/" in n)]
+if bad or extra or missing: sys.exit("unexpected files in the tarball: %s, missing: %s" % (bad + extra, missing))
 print("tarball ok: %d files, no game files" % len(names))
 PY
 echo "ffd needs $need"

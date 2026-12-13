@@ -3,3 +3,4 @@ EXPORTS
     ffd113_main
     ffd113_proto_main
     ffd113_set_import
+    ffd113_set_saveio

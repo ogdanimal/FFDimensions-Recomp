@@ -332,19 +332,28 @@ static int panel_children(uint64_t panel, float x, float y, float w, float h) {
  * array at +0xb0 (JobsMenuMemberInfoItem; +0xb9 = the cursor it draws after a pick). A tap on a member picks it,
  * a tap on another swaps, a tap on the same one changes its row. Rects relative to the panel. */
 static int g_formation;
+/* ORCH 12-13 (issue #5 follow-up): the Row list we scrolled. The menu keeps that list for its other member picks (main menu, Job,
+ * Ability, ...: the game's own cursor, which never scrolls it), so a scroll left over from Row hid the member the hand was on and A picked
+ * an unseen one. When Row ends with the menu still open the scroll goes back to the top (where the game's hand starts). */
+static uint64_t g_form_list;
 static int g_name_auto;  /* step 6i: the name entry box was already auto-opened for this entry */
 int padui_name_auto(void) { if (g_name_auto) return 0; g_name_auto = 1; return 1; }
 static int formation_members(uint64_t panel, float x, float y) {
     uint64_t arr = cui_rd_ptr(panel + cui_off(CUI_PANEL_B0));
     if (!arr) return 0;
     int n = 0;
+    /* issue #5 (B56): the panel is a scrolling list (+0x50 / +0x54, as itemlist_children); 8 rows, about 5 in view */
+    float vy = y, vh = cui_rdf(panel + cui_off(CUI_ITEM_34));  /* the view, before the scroll */
+    x += cui_rdf(panel + cui_off(CUI_ITEM_50));
+    y += cui_rdf(panel + cui_off(CUI_ITEM_54));
     for (int k = 0; k < 8; k++) {
         uint64_t c = cui_rd_ptr(arr + cui_ptr_size * (uint64_t)k);
         if (!c) continue;
         float cx = x + cui_rdf(c + cui_off(CUI_ITEM_28)), cy = y + cui_rdf(c + cui_off(CUI_ITEM_2C)), cw = cui_rdf(c + cui_off(CUI_ITEM_30)), ch = cui_rdf(c + cui_off(CUI_ITEM_34));
         if (g_log > 2) rt_log("padui:   member %d: %.0f,%.0f %.0fx%.0f active %d/%d vis %d\n", k, cx, cy, cw, ch, cui_rd8(c + cui_off(CUI_ITEM_C)), cui_rd8(c + cui_off(CUI_ITEM_14)), cui_rd8(c + cui_off(CUI_ITEM_D)));
         if (cw <= 0 || ch <= 0 || !cui_rd8(c + cui_off(CUI_ITEM_D))) continue;
-        add_target((target_t){T_ITEM, 0, k, 1, 0, c, cx, cy, cw, ch});
+        int vis = cy >= vy - 1 && cy + ch <= vy + vh + 1;  /* a row outside the view is reached by Up / Down (move_focus scrolls it in) */
+        add_target((target_t){T_ITEM, 0, k, vis, 0, c, cx, cy, cw, ch, panel});  /* owner: move_focus steps and scrolls the rows (issue #5) */
         n++;
     }
     return n;
@@ -495,7 +504,15 @@ static int classify(void) {
     }
     int menu = cui_rd8(g + cui_off(CUI_GAME_MENU)), mode = cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_10));
     int dialog = cui_rd8(g + cui_off(CUI_GAME_4DEF0)), purchase = cui_rd8(g + cui_off(CUI_GAME_4D968)), save = cui_rd8(g + cui_off(CUI_GAME_4E0C8));
+    int was_formation = g_formation;
     g_formation = menu && mode == 7;
+    if (was_formation && !g_formation && g_form_list) {
+        if (menu && cui_rd32(g_form_list + cui_off(CUI_ITEM_54)) != 0) {  /* the menu (and its list) is still there */
+            cui_wr32(g_form_list + cui_off(CUI_ITEM_54), 0);
+            rt_log("padui: Row ended, its list scroll back to the top, frame %d\n", g_hook_frame);
+        }
+        g_form_list = 0;
+    }
     g_config = menu && mode == 8 && !dialog && !save;
     if (!(menu && mode == 0xf)) g_name_auto = 0;  /* step 6i: a new name entry may auto-open its box once again */
     g_battle = scene == 4;
@@ -565,6 +582,23 @@ int padui_ntargets(void) { return g_nt; }  /* 1.1.3 FFD_LOG_PAD probe (cui_eng11
 int padui_scene(void) {
     uint64_t g = game_ptr();
     return g ? cui_rd32(g + cui_off(CUI_GAME_175F8)) : -1;
+}
+
+/* BACKLOG #9 (owner 12-13): the controller look's menu pages (the menu in every mode: items, magic, equipment, status, job, config, shop,
+ * world map, name entry; and the save / load page) sit centred above the prompt bar (wsaxis.h ws_menu_off_px). Not battle (no bar) nor
+ * the title or the field. Read at draw time (gl1), by the FillRect hooks and by touchq for the touch mapping, so all agree in a frame. */
+int padui_menu_page(void) {
+    uint64_t g = game_ptr();
+    if (!g || !ctrlui_active() || cui_rd32(g + cui_off(CUI_GAME_175F8)) == 4) return 0;
+    return cui_rd8(g + cui_off(CUI_GAME_MENU)) || cui_rd8(g + cui_off(CUI_GAME_4E0C8));
+}
+int padui_menu_off_px(int win_w, int win_h) { return padui_menu_page() ? ws_menu_off_px(win_w, win_h) : 0; }
+int padui_menu_off_touch(void) { return padui_menu_off_px(cui_surface_w(), cui_surface_h()); }
+int padui_menu_off_u(void) {
+    int w = cui_surface_w(), h = cui_surface_h(), px = padui_menu_off_px(w, h);
+    if (!px) return 0;
+    float s = ws_box(w, h, NULL, NULL);
+    return (int)ceilf((float)abs(px) / s);
 }
 
 /* owner 12-08 (walk W16): on the name entry screen (menu mode 0xf) the game's "Reset to default" zone 0x162 (16,100 298x40) moves next to
@@ -829,6 +863,23 @@ static void focus_to(int i) {
 }
 
 static void tap_focus(void);
+/* issue #5: a JobsMenuItemListControl (TouchDown class, as itemlist_children) */
+static int is_itemlist(uint64_t it) { return it && cui_rd_ptr(cui_rd_ptr(it) + cui_off(CUI_VT_TOUCHDOWN)) == cui_img(CUI_IMG_TD_ITEMLIST); }
+/* issue #5: scroll the list (+0x54, the y offset itemlist_children adds; 0 at the top, negative further down) so the row t (rect as built
+ * this tick) lies inside the list's view; the targets are rebuilt next tick with the new offset */
+static void itemlist_show(uint64_t it, const target_t *t) {
+    float y = cui_rdf(it + cui_off(CUI_ITEM_2C)), h = cui_rdf(it + cui_off(CUI_ITEM_34)), s = cui_rdf(it + cui_off(CUI_ITEM_54)), ns = s;
+    float cy = y + s + cui_rdf(t->item + cui_off(CUI_ITEM_2C)), ch = cui_rdf(t->item + cui_off(CUI_ITEM_34));  /* the row, unclipped */
+    if (cy < y) ns += y - cy;
+    else if (cy + ch > y + h) ns -= cy + ch - (y + h);
+    if (ns > 0) ns = 0;
+    if (ns == s) return;
+    uint32_t v;
+    memcpy(&v, &ns, 4);
+    cui_wr32(it + cui_off(CUI_ITEM_54), (int32_t)v);
+    if (g_formation) g_form_list = it;  /* reset when the Row screen ends (classify) */
+    rt_log("padui: item list scroll %.0f -> %.0f for row %d, frame %d\n", s, ns, t->id, g_hook_frame);
+}
 static int is_slider(const target_t *t) {
     return t->kind == T_ITEM && cui_rd_ptr(cui_rd_ptr(t->item) + cui_off(CUI_VT_TOUCHDOWN)) == cui_img(CUI_IMG_TD_HBAR);
 }
@@ -864,6 +915,24 @@ static void move_focus(int dir) {
                 }
         }
     }
+    /* issue #5 (asbel12, 12-13): the rows of a JobsMenuItemListControl (the Row screen's 8 members, the Item menu's use-on-member list)
+     * step by index with Up / Down, and a row outside the list's view is scrolled into it (itemlist_show): the game scrolls these lists
+     * only on touch drags, and the spatial move below skips rows that are not visible, so with more than ~5 members the lower ones
+     * could not be reached with a pad (B56). */
+    if (f->kind == T_ITEM && f->owner && (dir == PB_UP || dir == PB_DOWN) && (is_itemlist(f->owner) || g_formation)) {
+        int best_k = -1;
+        for (int k = 0; k < g_nt; k++) {
+            target_t *t = &g_t[k];
+            if (k == fi || t->kind != T_ITEM || t->owner != f->owner) continue;
+            if (dir == PB_DOWN ? t->id > f->id && (best_k < 0 || t->id < g_t[best_k].id) : t->id < f->id && (best_k < 0 || t->id > g_t[best_k].id)) best_k = k;
+        }
+        if (best_k >= 0) {
+            if (!g_t[best_k].vis) itemlist_show(f->owner, &g_t[best_k]);
+            focus_to(best_k);
+        }
+        return;  /* ORCH 12-13: past the first / last row the focus stays on it (the spatial move below found the button bar or a hidden
+                  * Back under the 8th member, and A A then acted elsewhere) */
+    }
     /* spatial: nearest visible target whose centre lies in that direction */
     float fx = f->x + f->w / 2, fy = f->y + f->h / 2, best_score = 1e30f;
     int best = -1;
@@ -898,6 +967,13 @@ static void to_surface(float vx, float vy, float *px, float *py) {
     int ox = (int)(((float)cui_surface_w() - s * 640.0f) * 0.5f), oy = (int)(((float)cui_surface_h() - s * 384.0f) * 0.5f);
     *px = (float)ox + vx * (float)vpw / 640.0f;
     *py = (float)oy + vy * (float)vph / 384.0f;
+}
+
+/* a game point -> window pixels for a host overlay (qty_arrows, the focus frame): to_surface plus the menu page's move (BACKLOG #9). Taps
+ * (cui_touch) stay on to_surface: they go to the game, which never sees the move. */
+static void to_window(float vx, float vy, float *px, float *py) {
+    to_surface(vx, vy, px, py);
+    *py += (float)padui_menu_off_touch();
 }
 
 /* the title's PRESS (A) TO START (ctrlui_hooks.c title_prompt): the glyph slot, set when the game draws the line (it blinks), taken by
@@ -1450,6 +1526,8 @@ static void worldmap_pan(void) {
 }
 
 static int save_yn_up(void);
+static int job_popup(void);
+static int g_reveal;  /* a touch-only screen just opened: its focused row is scrolled into view once */
 static char g_last_log[128];  /* padui_frame's input line: a held direction auto-repeats every 5 ticks, so a line is logged only when it
                                * says something new (cleared when nothing is held: the next press logs again) */
 void padui_frame(void) {
@@ -1496,6 +1574,7 @@ void padui_frame(void) {
              * starts on Yes) made the first A only select No */
             if (cx != g_last_ctx) g_focus.valid = 0;
             log_targets();
+            g_reveal = 1;
             /* script tag = the first touch-only screen's function name (BattleMenuMain, SelectTargetExec, ...) */
             char tag[32];
             snprintf(tag, sizeof tag, "%.*s", (int)strcspn(g_fb_names, "+ :"), g_fb_names);
@@ -1527,6 +1606,14 @@ void padui_frame(void) {
             if (kb) write_bits(0, kb);
         }
     }
+    if (g_reveal && cx == CX_FALLBACK) {  /* ORCH 12-13: a screen that opens with its focused row scrolled out of view shows it (once, so touch
+                                           * drags are not undone): the hand and A on the same, visible member */
+        g_reveal = 0;
+        int fi = focus_index();
+        if (fi < 0) { fi = default_focus(); if (fi >= 0) set_focus(fi); }
+        if (fi >= 0 && g_t[fi].kind == T_ITEM && !g_t[fi].vis && g_t[fi].owner && (is_itemlist(g_t[fi].owner) || g_formation))
+            itemlist_show(g_t[fi].owner, &g_t[fi]);
+    } else if (cx != CX_FALLBACK) g_reveal = 0;
     if (!any) {
         if (!held_all()) g_last_log[0] = 0;
         if (cx == CX_FALLBACK && focus_index() < 0) { int d = default_focus(); if (d >= 0) set_focus(d); }
@@ -1573,6 +1660,11 @@ void padui_frame(void) {
         if (p[PB_L]) trig |= KB_PREV;
         break;
     case CX_KEYPAD:
+        if (job_popup()) {  /* issue #5 (B56): the Job screen's Change jobs / Max JLV up popup is drawn as a column but the game reads only
+                             * Left / Right (0x50050, a toggle): Up / Down send those */
+            if (p[PB_UP]) { p[PB_UP] = 0; trig |= KB_LEFT; }
+            if (p[PB_DOWN]) { p[PB_DOWN] = 0; trig |= KB_RIGHT; }
+        }
         if (save_yn_up()) {  /* owner 12-08 night: the save scene's Yes | No row: Left / Right = the game's own Up / Down (cursor +0x4e0f8).
                               * W 12-11 (M's report): every look, so Left = Yes / Right = No also where Yes sits above No (touch look) */
             if (p[PB_LEFT]) { p[PB_LEFT] = 0; trig |= KB_UP; }
@@ -1702,6 +1794,12 @@ int padui_frame_hidden(int id) {
 }
 /* walk leftover (12-08 night, as W2): the save scene's Yes / No (zones 0x142 / 0x143, mode 10: resume / load / overwrite confirm) without the
  * pill frame and its check / X icon (ctrlui_hooks.c DrawButton 0x40619c, icon 0x405f7c); label, hit rect and the keypad cursor stay */
+static int job_popup(void) {  /* issue #5: the Job screen (MenuClass mode 1, JobFunc) in state 0 (+0x40): its popup */
+    uint64_t g = game_ptr();
+    if (!g || !cui_rd8(g + cui_off(CUI_GAME_MENU))) return 0;
+    uint64_t m = g + cui_off(CUI_GAME_MENU);
+    return cui_rd32(m + cui_off(CUI_MENU_10)) == 1 && cui_rd32(m + cui_off(CUI_MENU_40)) == 0 && !cui_rd8(g + cui_off(CUI_GAME_4DEF0)) && !cui_rd8(g + cui_off(CUI_GAME_4E0C8));
+}
 static int save_yn_up(void) {  /* the save scene's Yes / No (mode 10) is up, any look */
     uint64_t g = game_ptr();
     return g && cui_rd8(g + cui_off(CUI_GAME_4E0C8)) && cui_rd32(g + cui_off(CUI_GAME_4E0EC)) == 10;
@@ -1979,8 +2077,8 @@ static void qty_arrows(void) {
     float cx = (st == 7 || st == 8 ? 0x1a0 : 0x200) - 9.0f;
     for (int dir = -1; dir <= 1; dir += 2) {
         float x0, y0, x1, y1;
-        to_surface(cx - 6, 172 + dir * 17 - 4, &x0, &y0);
-        to_surface(cx + 6, 172 + dir * 17 + 4, &x1, &y1);
+        to_window(cx - 6, 172 + dir * 17 - 4, &x0, &y0);
+        to_window(cx + 6, 172 + dir * 17 + 4, &x1, &y1);
         int w = (int)(x1 - x0), h = (int)(y1 - y0);
         if (w < 4 || h < 3 || w > 512 || h > 512) return;
         static uint8_t buf[512 * 512 * 4];
@@ -2011,8 +2109,8 @@ void padui_draw(void) {
         if (ctrlui_active() && title_item(t)) return;  /* walk W15: the title rows show the game's hand; no outline box around the row */
     }
     float x0, y0, x1, y1;
-    to_surface(t->x, t->y, &x0, &y0);
-    to_surface(t->x + t->w, t->y + t->h, &x1, &y1);
+    to_window(t->x, t->y, &x0, &y0);
+    to_window(t->x + t->w, t->y + t->h, &x1, &y1);
     const int b = 3;  /* 1 px dark edge + 2 px light line */
     int ix = (int)floorf(x0) - b, iy = (int)floorf(y0) - b;
     int w = (int)ceilf(x1) + b - ix, h = (int)ceilf(y1) + b - iy;

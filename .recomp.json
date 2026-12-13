@@ -1,0 +1,20 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Final Fantasy Dimensions",
+  "wikidata": "Q2080522",
+  "system": "Android",
+  "type": "recomp",
+  "status": "playable",
+  "targets": ["Windows", "Linux", "macOS", "Android"],
+  "toolchain": ["ffdrecomp", "dynarmic"],
+  "original": [
+    { "region": "World", "revision": "1.2.0 (Google Play, arm64)", "serial": "com.square_enix.android_googleplay.ffl_gp", "sha1": "0415078dbbea4124eaa9357b82e34f88ab6d63d8" },
+    { "region": "World", "revision": "1.1.3", "serial": "com.square_enix.android_googleplay.ffl_gp", "sha1": "2cd35b85cad341efdd89047356888b39e2d5af9b" }
+  ],
+  "project": "Final Fantasy Dimensions: Recompiled",
+  "approach": "Static recompilation of the 1.2.0 Android arm64 game library to C (the project's own ffdrecomp); version 1.1.3's 32-bit library runs through dynarmic",
+  "maintainers": [{ "name": "ogdanimal", "link": "https://github.com/ogdanimal" }],
+  "links": [{ "label": "Releases", "url": "https://github.com/ogdanimal/FFDimensions-Recomp/releases" }],
+  "tags": ["widescreen", "controller-ui", "60fps-field", "touch-controls", "remapping", "save-import", "spanish"],
+  "notes": "Beta. Native Windows, Linux, macOS (Apple Silicon) and Android (arm64) builds of both 1.2.0 and 1.1.3 with widescreen at any screen shape, a controller look with button prompts, 60 fps field scrolling, battle and reward options, save import and backup, and a Spanish translation (by joseas). Bring your own copy from Google Play; no game data ships in any build."
+}

@@ -302,7 +302,7 @@ void textbox_draw(int win_w, int win_h, uint32_t frame) {
     float s = win_h / 720.0f;
     if (win_w / 1280.0f < s) s = win_w / 1280.0f;
     g_pw = (int)(900 * s); g_ph = (int)((400 + 62 * (kb_maxrows() - 3)) * s);  /* wide enough to hide the game's prompt line */
-    g_px = (win_w - g_pw) / 2; g_py = (win_h - g_ph) / 2;
+    g_px = (win_w - g_pw) / 2; g_py = (win_h - g_ph) / 2 + padui_menu_off_px(win_w, win_h);  /* #9: with the name page, moved down */
     ov_begin(&g_cv, g_pw, g_ph, 0xf0302018u);  /* dark navy */
     fill(0, 0, g_pw, (int)(2 * s), 0xffe0e0e0u);
     fill(0, g_ph - (int)(2 * s), g_pw, (int)(2 * s), 0xffe0e0e0u);

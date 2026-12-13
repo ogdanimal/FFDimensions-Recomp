@@ -1,0 +1,152 @@
+/* touch_android.c: the native half of the on-screen gamepad (v0.1.2, owner; docs/TOUCH-CONTROLS.md).
+ *
+ * The overlay (android/.../recomp/touch/) was written by epic-ship-it (https://github.com/epic-ship-it) for Goemon64Recomp-Android,
+ * ogdanimal/Goemon64Recomp-Android#25, and ported here from Hybrid Heaven: Recompiled. Its Java side draws and hit-tests the pad and
+ * sends the RESULT here: a virtual gamepad state (an SDL button mask and the axes) on every change.
+ *
+ * FFD port: instead of a state that the input poll merges (the N64 recomps' controller_button_state), each change becomes SDL gamepad
+ * events, pushed into SDL's queue (SDL_PushEvent is thread-safe; this runs on Android's UI thread). Both engines' window hosts
+ * (main_sdl.c, and src/v113/main_win.c in libffd113.so, which shares this process's SDL) then read the overlay exactly like a
+ * physical pad: the remap in Settings > Controls applies, the controller look follows it, and a tap shorter than a frame is still
+ * a press (the down and up events are both queued). The events carry their own joystick id (TOUCH_PAD_ID), which matches no real
+ * pad: it is a pad of its own for the per-pad stick (winopts_pad_stick) and reads as Xbox-style glyphs (A/B/X/Y as drawn).
+ *
+ * What the overlay asks back (show it? how big? is a menu up?) comes from the engine that is running: this process's settings and
+ * F1 menu, or, while 1.1.3 plays, libffd113's through touch_set_info (launcher.c, from ffd113_touch_info). */
+#ifdef __ANDROID__
+#include "touch_android.h"
+#include "settings.h"
+#include "settings_ui.h"
+#include "../runtime/runtime.h"
+#include <SDL3/SDL.h>
+#include <jni.h>
+#include <stdatomic.h>
+#include <stdint.h>
+
+/* the numbers TouchControl.Sdl mirrors */
+_Static_assert(SDL_GAMEPAD_BUTTON_SOUTH == 0 && SDL_GAMEPAD_BUTTON_EAST == 1 && SDL_GAMEPAD_BUTTON_WEST == 2 && SDL_GAMEPAD_BUTTON_NORTH == 3 &&
+               SDL_GAMEPAD_BUTTON_BACK == 4 && SDL_GAMEPAD_BUTTON_START == 6 && SDL_GAMEPAD_BUTTON_LEFT_SHOULDER == 9 &&
+               SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER == 10, "update TouchControl.Sdl in android/.../recomp/touch/TouchControl.java");
+_Static_assert(SDL_GAMEPAD_AXIS_LEFTX == 0 && SDL_GAMEPAD_AXIS_LEFTY == 1 && SDL_GAMEPAD_AXIS_LEFT_TRIGGER == 4 &&
+               SDL_GAMEPAD_AXIS_RIGHT_TRIGGER == 5, "update TouchControl.Sdl in android/.../recomp/touch/TouchControl.java");
+
+#define TOUCH_PAD_ID ((SDL_JoystickID)0x7ffff00d)
+enum { N_AXES = 6 };
+
+static uint32_t g_mask;           /* the buttons the overlay holds now (UI thread only) */
+static Sint16 g_axis[N_AXES];
+static int (*g_info)(int what);   /* the running engine's answers; NULL = this process's (local_info) */
+
+void touch_set_info(int (*fn)(int what)) { g_info = fn; }
+
+int touch_info_local(int what) {
+    switch (what) {
+    case TOUCH_INFO_MODE: return g_settings.touch_controls;  /* 0 off, 1 auto, 2 on */
+    case TOUCH_INFO_SIZE: return g_settings.touch_size;
+    case TOUCH_INFO_MENU: return settings_ui_active();
+    case TOUCH_INFO_FF: return rt_ff_active();
+    default: return -1;
+    }
+}
+
+static int info(int what) { return g_info ? g_info(what) : touch_info_local(what); }
+
+static void push_button(int b, int down) {
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = down ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP;
+    e.gbutton.timestamp = SDL_GetTicksNS();
+    e.gbutton.which = TOUCH_PAD_ID;
+    e.gbutton.button = (Uint8)b;
+    e.gbutton.down = down != 0;
+    SDL_PushEvent(&e);
+}
+
+static void push_axis(int a, Sint16 v) {
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_EVENT_GAMEPAD_AXIS_MOTION;
+    e.gaxis.timestamp = SDL_GetTicksNS();
+    e.gaxis.which = TOUCH_PAD_ID;
+    e.gaxis.axis = (Uint8)a;
+    e.gaxis.value = v;
+    SDL_PushEvent(&e);
+}
+
+static void set_state(uint32_t mask, const float *axes, int n) {
+    uint32_t changed = mask ^ g_mask;
+    for (int b = 0; b < SDL_GAMEPAD_BUTTON_COUNT && changed; b++)
+        if (changed & (1u << b)) push_button(b, (mask >> b) & 1);
+    g_mask = mask;
+    for (int a = 0; a < N_AXES; a++) {
+        float f = a < n ? axes[a] : 0.0f;
+        if (!(f == f)) f = 0.0f;  /* NaN */
+        f = f < -1.0f ? -1.0f : f > 1.0f ? 1.0f : f;
+        Sint16 v = (Sint16)(f * 32767.0f);
+        if (v != g_axis[a]) { g_axis[a] = v; push_axis(a, v); }
+    }
+}
+
+static void clear_state(void) {
+    float zero[N_AXES] = {0};
+    set_state(0, zero, N_AXES);  /* every held button gets its up event: nothing stays held when the pad hides or the app pauses */
+}
+
+JNIEXPORT void JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeSetState(JNIEnv *env, jclass cls, jint mask, jfloatArray axes) {
+    (void)cls;
+    float v[N_AXES] = {0};
+    jsize n = 0;
+    if (axes) {
+        n = (*env)->GetArrayLength(env, axes);
+        if (n > N_AXES) n = N_AXES;
+        if (n > 0) (*env)->GetFloatArrayRegion(env, axes, 0, n, v);
+    }
+    set_state((uint32_t)mask, v, (int)n);
+}
+
+JNIEXPORT void JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeSetActive(JNIEnv *env, jclass cls, jboolean active) {
+    (void)env; (void)cls;
+    if (!active) clear_state();
+}
+
+JNIEXPORT void JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeClearState(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    clear_state();
+}
+
+/* the settings handle: a Back press, which opens (or closes) F1 in both engines (remap.c: Back / Select is always the menu) */
+JNIEXPORT void JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeRequestMenuToggle(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    push_button(SDL_GAMEPAD_BUTTON_BACK, 1);
+    push_button(SDL_GAMEPAD_BUTTON_BACK, 0);
+}
+
+/* Java's TouchLayout.Visibility: 0 AUTO, 1 ALWAYS, 2 NEVER */
+JNIEXPORT jint JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeGetMode(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    int m = info(TOUCH_INFO_MODE);
+    return m == 2 ? 1 : m == 0 ? 2 : 0;
+}
+
+JNIEXPORT jint JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeGetSize(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return info(TOUCH_INFO_SIZE);
+}
+
+JNIEXPORT jint JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeGetStickSensitivity(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return 50;  /* the overlay's default response curve; FFD has no setting for it (Settings > Controls > Stick dead zone applies) */
+}
+
+/* fast-forward is on: the FF button is drawn lit (owner 12-13), in hold and toggle mode */
+JNIEXPORT jboolean JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeIsFastForward(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return info(TOUCH_INFO_FF) > 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+/* F1 open: the pad hides and lets every touch through (F1 is touch-driven). Read a few times a second by the overlay. */
+JNIEXPORT jboolean JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeIsMenuOpen(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return info(TOUCH_INFO_MENU) > 0 ? JNI_TRUE : JNI_FALSE;
+}
+#endif

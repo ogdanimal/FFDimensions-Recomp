@@ -35,6 +35,8 @@
 #include "testhooks.h"  /* test_getenv: compiled out of release builds (Fable 6.3) */
 
 extern "C" int g_fixed_clock;  // runtime: deterministic runs (imports_libc.c)
+extern "C" int padui_menu_off_px(int win_w, int win_h);  // BACKLOG #9: the controller look's menu pages move down (wsaxis.h ws_menu_off_px)
+static int g_moff_scissor;  // that move for the draw being recorded: the game's own scissor boxes follow it (current_scissor)
 
 namespace {
 
@@ -365,6 +367,7 @@ void current_scissor(int &x, int &y, int &w, int &h, bool use_viewport) {
             sx = (int)std::lround((sx - fox) * r + pox); sy = (int)std::lround((sy - foy) * r + poy);
             sw = (int)std::lround(sw * r); sh = (int)std::lround(sh * r);
         }
+        sy -= g_moff_scissor;  // #9: GL y is bottom-up, the box moved down
         x0 = std::max(x0, sx); y0 = std::max(y0, sy);
         x1 = std::min(x1, sx + sw); y1 = std::min(y1, sy + sh);
     }
@@ -616,10 +619,13 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
     // fills, the wide pass and the edge-anchored items reach the window edge only when the box sits in the middle. The game truncates
     // its box and its origin separately: at 1024x768 it is y 76, h 614 (exact 76.8, 614.4), 78 px above and 76 below, and dy = 48 units
     // = 76.75 px left the top row black (12-11, W). Re-centre the box on whole pixels (77 / 77): same size and scale, moved by at most 1 px.
-    if ((g_canvas > 1.0f || g_canvas_y > 1.0f) && game && in_box) {
+    // BACKLOG #9 (owner 12-13): the controller look's menu pages move down by moff window pixels, centred above the prompt bar; the clip
+    // below reaches the whole window height so the FillRect edge rule's strips cover the top
+    int moff = game && in_box ? padui_menu_off_px(g_tw, g_th) : 0;
+    if (((g_canvas > 1.0f || g_canvas_y > 1.0f) && game && in_box) || moff) {
         if (int pk = ws_pixel_k(g_tw, g_th)) { S.vp.w = 640 * pk; S.vp.h = 384 * pk; }  // pixel-perfect prototype: whole-scale box (wsaxis.h)
         S.vp.x = (g_tw - S.vp.w) / 2;
-        S.vp.y = (g_th - S.vp.h) / 2;
+        S.vp.y = (g_th - S.vp.h) / 2 - moff;  // GL y is bottom-up
         vp_restore.on = true;
     }
     bool wide_pass = false;
@@ -722,7 +728,7 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
     d.count = n;
     // wide canvas: same mapping, the clip rectangle reaches the margins. Only for the game's own letterbox box (the
     // viewport MainScene::SetViewPort sets, +-2 px); another viewport keeps its clip.
-    if ((g_canvas > 1.0f || g_canvas_y > 1.0f) && game && !wide_pass && in_box) {
+    if ((((g_canvas > 1.0f || g_canvas_y > 1.0f) && game && in_box) || moff) && !wide_pass) {
         // the clip from the exact widened extents, outward to whole pixels (ORCH 12-13, W: at 3818x2032 fit the box is 3386 wide at x 216;
         // lround(3386 * 1.1273) = 3817 centred with integer halves gave x 1 .. 3818 and left column 0 black on every menu / battle screen).
         // Only the clip: the vertices were mapped through the box above.
@@ -736,9 +742,12 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
             int y0 = (int)std::floor(c - half + 1e-6), y1 = (int)std::ceil(c + half - 1e-6);
             S.vp.y = y0; S.vp.h = y1 - y0;
         }
+        if (moff) { S.vp.y = 0; S.vp.h = g_th; }  // #9: the whole window height
         vp_restore.on = true;
     }
+    g_moff_scissor = moff;
     current_scissor(d.sx, d.sy, d.sw, d.sh, true);
+    g_moff_scissor = 0;
     if (g_trace) {
         const Vtx &a = g_verts[start];
         const Tex *t = d.tex != ~0u && g_tex.count(d.tex) ? &g_tex[d.tex] : nullptr;

@@ -16,6 +16,7 @@ int settings_os_language(void) {
         if (!SDL_strcasecmp(l, "ja")) code = 0;
         else if (!SDL_strcasecmp(l, "en")) code = 1;
         else if (!SDL_strcasecmp(l, "fr")) code = 2;
+        else if (!SDL_strcasecmp(l, "es")) code = LANG_ES;  /* the Spanish pack (langpack.c) */
         else if (!SDL_strcasecmp(l, "ko")) code = 8;
         else if (!SDL_strcasecmp(l, "zh"))  /* Traditional for a Hant script (macOS: zh-Hant-TW) or Taiwan, Hong Kong, Macau */
             code = SDL_strcasestr(c, "Hant") || SDL_strcasestr(c, "TW") || SDL_strcasestr(c, "HK") || SDL_strcasestr(c, "MO") ? 7 : 6;

@@ -8,6 +8,11 @@
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- the one-button import (src/host/import.c android_installed): the Google Play game, if installed, read only. No QUERY_ALL_PACKAGES. -->
+    <queries>
+        <package android:name="com.square_enix.android_googleplay.ffl_gp" />
+    </queries>
+
     <application android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"

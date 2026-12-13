@@ -10,6 +10,9 @@ stb_image, stb_truetype, stb_image_write          public domain / MIT  https://g
 Controller button glyphs (Xbox, PlayStation, Nintendo, keyboard styles) are drawn by the project's own code; no third-party art.
 Their lettering uses the Noto Sans font listed above (SIL Open Font License 1.1).
 
+Spanish translation ("Español" language)          by joseas, contributed for this project   https://github.com/ogdanimal/FFDimensions-Recomp/issues/3
+  (the game's text in Spanish, compiled into the program; pictures with text in them stay in English)
+
 xBR-lv2 sprite upscaler ("xBR 4x" setting)      MIT licence          https://github.com/libretro/slang-shaders
   (CPU port of Hyllian's xBR-lv2 shader; notice below)
 xBRZ 1.8 sprite upscaler ("xBRZ 3x" / "xBRZ 4x")  GNU GPL v3 (with the author's linking exception)   https://sourceforge.net/projects/xbrz

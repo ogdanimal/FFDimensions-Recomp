@@ -2,6 +2,7 @@
  * gl1_overlay_rgba; keyboard, gamepad and mouse. SDL-free: main_sdl.c feeds it buttons (PB_*), clicks and the
  * platform callbacks below. docs/NOTES.md "Settings". */
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 typedef struct {
@@ -22,6 +23,8 @@ typedef struct {
     void (*import_files)(void);       /* "Import game files...": add a version (folder picker + import, the game paused) */
     int (*remove_version)(int v);     /* 0 = removed; -1 = not (the row says so, import= kept: Fable 1.8) */
     /* "Remove <other version> game files" (pressed twice; never the playing version, never saves) */
+    int (*save_import)(char *msg, size_t mn);  /* v0.1.2 (#4) "Import save...": picker, checks, staged for the next start (import.c) */
+    int (*save_export)(char *msg, size_t mn);  /* "Export save...": a save dialog, the current save.bin written there */
     int (*game_helper)(int kind);     /* owner 12-12 cheats (HELPER_*): 1 done, 0 not now (only on the field, nothing else running), -1 failed */
 } settings_host_t;
 enum { HELPER_REFILL, HELPER_ADD_GIL };

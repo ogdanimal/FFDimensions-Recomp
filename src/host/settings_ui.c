@@ -25,8 +25,8 @@
 
 enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_VOLUME, R_PAUSE, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE,
        R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE,  /* battle reward rates, encounter rate (owner 12-11) */
-       R_DIFF, R_LVCAP, R_RUN, R_DEADZONE,  /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
-       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_REFILL, R_ADDGIL, R_REMAP, R_BACK, R_QUIT, R_COUNT };  /* R_IMPORT on: action rows */
+       R_DIFF, R_LVCAP, R_RUN, R_DEADZONE, R_TOUCH, R_TSIZE, R_FFMODE, R_TURNMARK,  /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
+       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_REFILL, R_ADDGIL, R_REMAP, R_BACK, R_QUIT, R_COUNT };  /* R_IMPORT on: action rows */
 
 static settings_host_t g_host;
 /* owner 12-12: save backups (datadir.c): the Game-tab row lists them; Left / Right picks one, A twice stages it for the next start */
@@ -35,6 +35,8 @@ static datadir_backup_t g_bk[10];
 static int g_bk_n, g_bk_sel, g_bk_armed, g_bk_staged;
 static int g_boot_lang, g_boot_ws, g_open, g_sel, g_quit_armed, g_remove_armed, g_remove_failed, g_version;  /* g_version: the Game version row's choice */
 static int g_held[PB_COUNT];
+static char g_save_msg[300];  /* v0.1.2 (#4): the last Import / Export save result (shown as the row's help) */
+static int g_save_ok;
 /* the "Remap buttons" page (rm_* below) */
 enum { RMR_RESET = RM_COUNT, RMR_BACK, RMR_ROWS };
 static int g_rm, g_rm_sel, g_rm_col, g_rm_wait;
@@ -53,11 +55,11 @@ static float g_last_x = -1, g_last_y = -1;  /* pointer: hover selects only when 
  * are all hidden (Android: the window rows) is not shown. Every row keeps its behaviour and its settings key. */
 static int g_tab, g_tab_set;
 static const struct { const char *name; int rows[12]; } k_groups[] = {  /* rows + the -1 end mark */
-    {"Game", {R_VER, R_LANG, R_DATADIR, R_IMPORT, R_REMOVE, R_RESTORE, -1}},
+    {"Game", {R_VER, R_LANG, R_DATADIR, R_IMPORT, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, -1}},
     {"Gameplay", {R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE, R_DIFF, R_LVCAP, R_RUN, R_REFILL, R_ADDGIL, -1}},
-    {"Display", {R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_WS, R_SCALING, R_FZOOM, -1}},
+    {"Display", {R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_WS, R_SCALING, R_FZOOM, R_TURNMARK, -1}},
     {"Picture", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_MOTION, -1}},
-    {"Controls", {R_CUI, R_GLYPH, R_FF, R_DEADZONE, R_REMAP, -1}},
+    {"Controls", {R_CUI, R_GLYPH, R_FF, R_FFMODE, R_DEADZONE, R_TOUCH, R_TSIZE, R_REMAP, -1}},
     {"Sound", {R_VOLUME, R_PAUSE, -1}},
 };
 #define NGROUPS (int)(sizeof k_groups / sizeof k_groups[0])
@@ -181,6 +183,11 @@ static int row_visible(int r) {
     if (r == R_IMPORT) return g_host.import_files != NULL;
     if (r == R_DATADIR) return datadir_root()[0] != 0;  /* app mode only (the test hosts run without a data folder) */
     if (r == R_RESTORE) return datadir_root()[0] != 0;
+#ifndef __ANDROID__
+    if (r == R_TOUCH || r == R_TSIZE) return 0;  /* the on-screen gamepad is Android's (FfdActivity) */
+#endif
+    if (r == R_SAVEIMP) return g_host.save_import != NULL && datadir_root()[0] != 0;
+    if (r == R_SAVEEXP) return g_host.save_export != NULL && datadir_root()[0] != 0;
     if (r == R_REFILL || r == R_ADDGIL) return g_host.game_helper != NULL;
     if ((g_host.features & SHF_NO_CONTROLLER) && (r == R_CUI || r == R_GLYPH)) return 0;
 #ifdef __ANDROID__
@@ -262,7 +269,9 @@ static void change(int d) {
     case R_POST: g_settings.post = (g_settings.post + d + 3) % 3; settings_apply_enhancements(); break;
     case R_WS: g_settings.widescreen = (g_settings.widescreen + d + WS_COUNT) % WS_COUNT; settings_apply_enhancements(); break;
     case R_SCALING: g_settings.scaling = (g_settings.scaling + d + SC_COUNT) % SC_COUNT; settings_apply_enhancements(); break;
+    case R_TURNMARK: g_settings.turn_marker = !g_settings.turn_marker; settings_apply_enhancements(); break;
     case R_FZOOM: g_settings.field_zoom = (g_settings.field_zoom + d + FZ_COUNT) % FZ_COUNT; settings_apply_enhancements(); break;
+    case R_FFMODE: g_settings.ff_mode = !g_settings.ff_mode; rt_ff_hold(0); settings_apply_enhancements(); break;
     case R_FF: g_settings.ff_speed = (g_settings.ff_speed - 2 + d + 3) % 3 + 2; settings_apply_enhancements(); break;
     case R_MOTION: g_settings.motion_smoothing = !g_settings.motion_smoothing; settings_apply_enhancements(); break;
     case R_CUI: g_settings.controller_ui = (g_settings.controller_ui + d + 3) % 3; settings_apply_enhancements(); break;
@@ -292,6 +301,8 @@ static void change(int d) {
     }
     case R_INVINCIBLE: g_settings.invincible = !g_settings.invincible; settings_apply_enhancements(); break;
     case R_IMPORT: if (d > 0) { memset(g_held, 0, sizeof g_held); g_host.import_files(); } break;
+    case R_SAVEIMP: if (d > 0) { memset(g_held, 0, sizeof g_held); g_save_ok = g_host.save_import(g_save_msg, sizeof g_save_msg) == 0; } break;
+    case R_SAVEEXP: if (d > 0) { memset(g_held, 0, sizeof g_held); g_save_ok = g_host.save_export(g_save_msg, sizeof g_save_msg) == 0; } break;
     case R_DATADIR:
         if (dd_value_row() && d) g_dd_sel = (g_dd_sel + d + g_dd_n) % g_dd_n;
         else if (d > 0) dd_activate();
@@ -309,6 +320,15 @@ static void change(int d) {
     case R_LVCAP: { static const int v[3] = {99, 150, 255}; int i = g_settings.level_cap == 150 ? 1 : g_settings.level_cap == 255 ? 2 : 0;
         g_settings.level_cap = v[(i + d + 3) % 3]; settings_apply_enhancements(); break; }
     case R_RUN: g_settings.always_run = !g_settings.always_run; settings_apply_enhancements(); break;
+    case R_TOUCH: g_settings.touch_controls = (g_settings.touch_controls + d + 3) % 3; break;  /* FfdActivity polls it (touch_android.c) */
+    case R_TSIZE: {
+        static const int k[6] = {70, 85, 100, 115, 130, 150};
+        int i = 2;
+        for (int j = 0; j < 6; j++) if (k[j] == g_settings.touch_size) i = j;
+        i += d;
+        g_settings.touch_size = k[i < 0 ? 0 : i > 5 ? 5 : i];
+        break;
+    }
     case R_DEADZONE: remap_deadzone_pct = remap_deadzone_pct + 5 * d < 10 ? 10 : remap_deadzone_pct + 5 * d > 50 ? 50 : remap_deadzone_pct + 5 * d;
         settings_apply_enhancements(); break;
     case R_REMAP: if (d > 0) rm_open(); break;
@@ -466,20 +486,24 @@ static const char *row_label(int r) {
     case R_WS: return "Widescreen";
     case R_SCALING: return "Scaling";
     case R_FZOOM: return "Field zoom";
+    case R_TURNMARK: return "Turn marker";
     case R_FF: return "Fast-forward speed";
+    case R_FFMODE: return "Fast-forward mode";
     case R_MOTION: return "Motion smoothing";
     case R_CUI: return "Controller look";
     case R_GLYPH: return "Button icons";
     case R_UPSCALE: return "Upscale";
     case R_EXP: return "EXP rate";
     case R_GIL: return "Gil rate";
-    case R_JP: return "JP rate";
+    case R_JP: return "AP rate";  /* BACKLOG #8 (B54): battles give AP (job levels), not JP */
     case R_ENC: return "Encounter rate";
     case R_BSPEED: return "Battle speed";
     case R_INVINCIBLE: return "Invincible";
     case R_DIFF: return "Difficulty";
     case R_LVCAP: return "Level cap";
     case R_RUN: return "Always run";
+    case R_TOUCH: return "Touch controls";
+    case R_TSIZE: return "Touch controls size";
     case R_DEADZONE: return "Stick dead zone";
     case R_REMAP: return "Remap buttons...";
     case R_REFILL: case R_ADDGIL: {
@@ -494,6 +518,8 @@ static const char *row_label(int r) {
         return l[k];
     }
     case R_IMPORT: return "Import game files...";
+    case R_SAVEIMP: return "Import save...";
+    case R_SAVEEXP: return "Export save...";
     case R_DATADIR: {
         static char l[200];
         int pct = 0, st = datadir_move_status(&pct, NULL, 0);
@@ -555,8 +581,10 @@ static void row_value(int r, char *out, size_t n) {
     case R_POST: { static const char *v[3] = {"Off", "CRT-lite", "Sharp pixels"}; snprintf(out, n, "%s", v[g_settings.post]); break; }
     case R_WS: { static const char *v[WS_COUNT] = {"Off", "16:9", "21:9", "Fit window"}; snprintf(out, n, "%s", v[g_settings.widescreen]); break; }
     case R_SCALING: snprintf(out, n, "%s", g_settings.scaling == SC_PIXEL ? "Pixel-perfect" : "Fit"); break;
+    case R_TURNMARK: snprintf(out, n, "%s", g_settings.turn_marker ? "Above head" : "Side"); break;
     case R_FZOOM: { static const char *v[FZ_COUNT] = {"Off", "1.25x", "1.5x"}; snprintf(out, n, "%s", v[g_settings.field_zoom]); break; }
     case R_FF: snprintf(out, n, "%dx", g_settings.ff_speed); break;
+    case R_FFMODE: snprintf(out, n, "%s", g_settings.ff_mode ? "Toggle" : "Hold"); break;
     case R_MOTION: snprintf(out, n, "%s", g_settings.motion_smoothing ? "On" : "Off"); break;
     case R_EXP: settings_rate_text(g_settings.exp_rate, out, (int)n); break;
     case R_GIL: settings_rate_text(g_settings.gil_rate, out, (int)n); break;
@@ -567,6 +595,8 @@ static void row_value(int r, char *out, size_t n) {
     case R_DIFF: { static const char *const v[3] = {"Easy", "Normal", "Hard"}; snprintf(out, n, "%s", v[g_settings.difficulty]); break; }
     case R_LVCAP: snprintf(out, n, "LV %d", g_settings.level_cap); break;
     case R_RUN: snprintf(out, n, "%s", g_settings.always_run ? "On" : "Off"); break;
+    case R_TOUCH: { static const char *v[3] = {"Off", "Auto", "Always"}; snprintf(out, n, "%s", v[g_settings.touch_controls]); break; }
+    case R_TSIZE: snprintf(out, n, "%d %%", g_settings.touch_size); break;
     case R_DEADZONE: snprintf(out, n, "%d %%", remap_deadzone_pct); break;
 
     case R_CUI: { static const char *v[3] = {"Off", "Auto", "On"}; snprintf(out, n, "%s", v[g_settings.controller_ui]); break; }
@@ -579,7 +609,8 @@ static void row_value(int r, char *out, size_t n) {
 static const char *row_help(int r) {
     switch (r) {
     case R_VER: return "The version chosen here starts next time. One save is shared by both versions.";
-    case R_LANG: return "The game reads the language when it starts: a change applies after a restart.";
+    case R_LANG: return settings_language() == LANG_ES ? "Spanish translation by joseas. The language applies after a restart."
+                                                       : "The game reads the language when it starts: a change applies after a restart.";
     case R_MODE:
 #ifdef __APPLE__
         return "F11 or the green window button also switches between window and fullscreen.";
@@ -604,8 +635,12 @@ static const char *row_help(int r) {
     case R_POST: return "CRT-lite adds scanlines; Sharp pixels draws the game at 640x384 and scales it up crisply.";
     case R_WS: return "A wider picture on the field, world map, menus and battles.";
     case R_SCALING: return "Pixel-perfect: whole-number scale, more of the game around the edges. Needs 1280x768 or larger.";
+    case R_TURNMARK: return "The battle marker on the member whose turn it is: Side (the original, a triangle to their left) or Above head "
+                             "(pointing down, smaller, as in the older Final Fantasy games).";
     case R_FZOOM: return "Shows more of towns, dungeons and the world map around you. Menus, battles and buttons keep their size.";
 #ifdef __ANDROID__
+    case R_FFMODE: return "Hold: fast-forward while the button is held. Toggle: each press turns fast-forward on or off (Tab, the right "
+                           "trigger, the touch FF button). Opening this menu turns it off.";
     case R_FF: return "Hold the gamepad's right trigger to fast-forward; the sound is muted meanwhile.";
 #else
     case R_FF: return "Hold Tab or the gamepad's right trigger to fast-forward; the sound is muted meanwhile.";
@@ -623,6 +658,9 @@ static const char *row_help(int r) {
           "99 = the original game. A lower cap keeps the EXP."
         : "Party members can level up to this level, with the LV90-99 growth past 99; max HP / MP can pass 9999 / 999. 99 = the original game. "
           "A lower cap keeps the EXP.";
+    case R_TOUCH: return "An on-screen gamepad over the game. Auto: shown until a gamepad is used, back at the next touch. Hold its menu button (three lines) "
+                         "button for opacity, vibration and moving the buttons.";
+    case R_TSIZE: return "The size of the on-screen gamepad.";
     case R_DEADZONE: return "How far the stick must move before it counts (walking, and the stick as a d-pad in menus). 25 % is the default.";
     case R_REMAP: return "Choose the gamepad button and the keyboard keys of every action. F1 and the gamepad's Back button always open this menu.";
     case R_RUN: return "Off: hold the left trigger or Shift to walk twice as fast on the field and the world map (not on the chocobo "
@@ -631,7 +669,11 @@ static const char *row_help(int r) {
                           "menu or battle running. Press twice.";
     case R_ADDGIL: return "Cheat: adds 10,000 Gil (up to 9,999,999). Only on the field, with no event, menu or battle running. Press twice.";
     case R_ENC: return "Random battles only (Off = none); story battles and bosses always happen.";
-    case R_EXP: case R_GIL: case R_JP: return "Battle rewards only; applies from the next battle. 1x = the original game.";
+    case R_JP: return "AP: the job level progress each battle gives. Battle rewards only; applies from the next battle. 1x = the original game.";
+    case R_EXP: case R_GIL: return "Battle rewards only; applies from the next battle. 1x = the original game.";
+    case R_SAVEIMP: return g_save_msg[0] ? g_save_msg : "Choose a save.bin (or a .zip with one inside), e.g. from an older install or another device. It replaces the "
+                                                          "save at the next start; the current save is kept as a backup.";
+    case R_SAVEEXP: return g_save_msg[0] ? g_save_msg : "Write a copy of your save (save.bin) to a place you choose, e.g. before uninstalling or to move it to another device.";
     case R_IMPORT: return "Add the other version of the game from your Google Play files (a folder picker opens).";
     case R_DATADIR: {
         static char h[1600];

@@ -45,12 +45,34 @@ concurrency:
 
 env:
   LLVM_VERSION: 20.1.8
+  # RecompLauncher's manifest schema at a pinned commit and its SHA-256 (tools/ci/check-recomplauncher.py, docs/orch/RECOMPLAUNCHER-PLAN.md)
+  RL_SCHEMA_URL: https://raw.githubusercontent.com/elripalda/RecompLauncher/afdc0a040bc68972926d82bcc14b354b4441b34d/docs/recomplauncher.schema.json
+  RL_SCHEMA_SHA256: 475d28c99bf72580c8cd6d4904d338587fea9cce3f8d2ef1670e4e02ce47916f
   # GitHub's published digest of the release asset (the same pin as the owner's Skies recomp)
   LLVM_WINDOWS_SHA256: f229769f11d6a6edc8ada599c0cda964b7dee6ab1a08c6cf9dd7f513e85b107f
   # glibc 2.34 (Rocky Linux 9.4 = the RHEL 9 baseline): the Linux package must load there (docs/PLATFORM-LINUX.md)
   GLIBC_234_IMAGE: rockylinux/rockylinux:9.4@sha256:4b9c7b0285aa68f45ef42308fb7a364ffb63b461645cfb22c53212d85d16bf93
 
 jobs:
+  # ---------------------------------------------------------------------------------------------------------------------------------
+  # recomplauncher.json (shipped at the top of every desktop package) against RecompLauncher's schema + our rules; no secrets
+  launcher-json:
+    name: recomplauncher.json
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Check recomplauncher.json
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet --require-hashes --only-binary :all: -r tools/ci/requirements-launcher.txt
+          curl -sSfL -o "$RUNNER_TEMP/rl-schema.json" "$RL_SCHEMA_URL"
+          echo "$RL_SCHEMA_SHA256  $RUNNER_TEMP/rl-schema.json" | sha256sum -c -
+          .venv/bin/python -I tools/ci/check-recomplauncher.py "$RUNNER_TEMP/rl-schema.json" recomplauncher.json
+
   # ---------------------------------------------------------------------------------------------------------------------------------
   codegen:
     name: codegen

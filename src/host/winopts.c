@@ -160,12 +160,14 @@ void winopts_system_fullscreen(int entered) {
     int fs = (SDL_GetWindowFlags(g_win) & SDL_WINDOW_FULLSCREEN) != 0;
     if (entered && g_settings.window_mode == WM_WINDOWED && fs) {
         winopts_note_size();
-        g_settings.window_mode = g_last_fs;
+        g_settings.window_mode = WM_BORDERLESS;  /* what the system did: Cocoa's fullscreen Space = SDL's desktop fullscreen */
         rt_log("settings: window entered fullscreen on its own (green button)\n");
+        settings_save();  /* v0.1.2 (backlog #3): remembered for the next start, like F11 / Alt+Enter */
     } else if (!entered && g_settings.window_mode != WM_WINDOWED && !fs) {
         g_last_fs = g_settings.window_mode;
         g_settings.window_mode = WM_WINDOWED;
         rt_log("settings: window left fullscreen on its own\n");
+        settings_save();
     }
 }
 

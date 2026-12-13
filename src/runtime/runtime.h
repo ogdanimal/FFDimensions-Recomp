@@ -120,7 +120,15 @@ void padui_hand_draw(ctx_t *c);                          /* controller UI step 3
 #endif
 void padui_select_apply(uint64_t widget);               /* controller UI step 2d: writes the pending B result into the select-list widget (ctrlui_hooks.c) */
 const char *padui_sysmsg(int id);                        /* the game's own string in the running language, or NULL */
+/* language packs (langpack.c, GitHub issue #3): Spanish = the engine in English with the English column of each text table replaced */
+void langpack_set(int on);
+int langpack_active(void);
+uint8_t *langpack_patch(const uint8_t *t, size_t limit, int per, int nlang, int lang, size_t *out_len);
 int padui_scene(void);                        /* GameClass+0x175f8: 1 title, 3 field, 4 battle; -1 before init */
+int padui_menu_page(void);                    /* #9: controller look on a menu / save page (not battle): the box moves down (wsaxis.h) */
+int padui_menu_off_px(int win_w, int win_h);  /* #9: that move in window pixels (0 elsewhere) */
+int padui_menu_off_touch(void);               /* #9: the move at the game's surface size (touchq: a touch moves back up by it) */
+int padui_menu_off_u(void);                   /* #9: the same in game units, rounded up (the FillRect edge rule's extra top / bottom reach) */
 
 /* argument helpers for import shims */
 #define A(i) (c->x[i])
@@ -159,6 +167,10 @@ void gl_frame_end(void);
 extern int g_fixed_clock;
 /* Enhancements (enhance.c; docs/NOTES.md "Fast-forward", "Widescreen") */
 void rt_ff_set_speed(int k);        /* 2..4 */
+void rt_ff_set_mode(int toggle);      /* owner 12-13: 0 hold (default), 1 toggle (ff.c) */
+void rt_turnmark_set(int above);     /* owner 12-13 (BACKLOG #10): the battle turn marker above the head (enhance.c / enhance113.c) */
+void rt_ff_press(int on);            /* a fast-forward input went down / up: holds, or flips in toggle mode */
+int rt_ff_active(void);              /* fast-forward is on now */
 void rt_ff_hold(int on);            /* the fast-forward key is held / released */
 int rt_ff_factor(void);             /* current clock speed (1 = normal) */
 int64_t rt_ff_offset_ns(void);      /* added to every clock the game reads */

@@ -8,6 +8,9 @@
 #include "../runtime/runtime.h"  /* rt_log: logcat on Android */
 #ifdef FFD_WITH_V113
 #include "import.h"
+#ifdef __ANDROID__
+#include "touch_android.h"
+#endif
 #endif
 
 #include <stdio.h>
@@ -19,9 +22,11 @@
 int ffd113_main(int argc, char **argv);        /* src/v113/main_win.c */
 int ffd113_proto_main(int argc, char **argv);  /* src/v113/main_proto.c */
 void ffd113_set_import(void (*fn)(int running));  /* src/v113/main_win.c: the F1 Import row's handler */
+void ffd113_set_saveio(int (*imp)(char *, size_t), int (*exp)(char *, size_t));  /* v0.1.2 (#4) Import / Export save rows */
 static int (*p_main)(int, char **) = ffd113_main;
 static int (*p_proto_main)(int, char **) = ffd113_proto_main;
 static void (*p_set_import)(void (*)(int)) = ffd113_set_import;
+static void (*p_set_saveio)(int (*)(char *, size_t), int (*)(char *, size_t)) = ffd113_set_saveio;
 static int engine_load(void) { return 0; }
 #elif defined(FFD_WITH_V113)
 /* Android: libffd113.so next to libmain.so in the APK (src/v113 target ffd113, built by the app's CMake), found by its name.
@@ -30,6 +35,10 @@ static int engine_load(void) { return 0; }
 static int (*p_main)(int, char **);
 static int (*p_proto_main)(int, char **);
 static void (*p_set_import)(void (*)(int));
+static void (*p_set_saveio)(int (*)(char *, size_t), int (*)(char *, size_t));  /* optional: an older module lacks it (rows hidden) */
+#ifdef __ANDROID__
+static int (*p_touch_info)(int);
+#endif
 #ifdef _WIN32
 static int engine_load(void) {
     if (p_main) return 0;
@@ -43,6 +52,7 @@ static int engine_load(void) {
     p_main = (int (*)(int, char **))(void *)GetProcAddress(h, "ffd113_main");
     p_proto_main = (int (*)(int, char **))(void *)GetProcAddress(h, "ffd113_proto_main");
     p_set_import = (void (*)(void (*)(int)))(void *)GetProcAddress(h, "ffd113_set_import");
+    p_set_saveio = (void (*)(int (*)(char *, size_t), int (*)(char *, size_t)))(void *)GetProcAddress(h, "ffd113_set_saveio");
     if (!p_main || !p_set_import) { rt_log("launcher: %s lacks its entries\n", path); p_main = NULL; return -1; }
     return 0;
 }
@@ -67,6 +77,10 @@ static int engine_load(void) {
     p_main = (int (*)(int, char **))dlsym(h, "ffd113_main");
     p_proto_main = (int (*)(int, char **))dlsym(h, "ffd113_proto_main");
     p_set_import = (void (*)(void (*)(int)))dlsym(h, "ffd113_set_import");
+    p_set_saveio = (void (*)(int (*)(char *, size_t), int (*)(char *, size_t)))dlsym(h, "ffd113_set_saveio");
+#ifdef __ANDROID__
+    p_touch_info = (int (*)(int))dlsym(h, "ffd113_touch_info");  /* optional, like ffd113_set_saveio */
+#endif
     if (!p_main || !p_set_import) { rt_log("launcher: %s lacks its entries\n", path); p_main = NULL; return -1; }
     return 0;
 }
@@ -143,7 +157,14 @@ int launcher_app(int argc, char **argv) {
     av[n++] = p.raw;
     for (int i = 1; i < argc; i++) av[n++] = argv[i];  /* --frames, --mute, --size, --shot ...: the window host reads what it knows */
     p_set_import(import_more);
+#ifdef __ANDROID__
+    touch_set_info(p_touch_info);  /* the on-screen gamepad (touch_android.c) asks 1.1.3's settings and F1 while it plays */
+#endif
+    if (p_set_saveio) p_set_saveio(import_save_file, export_save_file);
     int rc = p_main(n, av);
+#ifdef __ANDROID__
+    touch_set_info(NULL);
+#endif
     free(av);
     return rc;
 #else

@@ -81,6 +81,7 @@ if [ "${1:-}" = "dist" ]; then
   cp -R "$APP" "$DIST/stage/"
   cp build/THIRD-PARTY-mac.txt "$DIST/stage/THIRD-PARTY.txt"
   cp tools/mac/README-dist.txt "$DIST/stage/README.txt"  # both game versions; same layout as tools/win/README-dist.txt
+  cp recomplauncher.json "$DIST/stage/recomplauncher.json"  # RecompLauncher: beside the .app at the top of the zip (docs/orch/RECOMPLAUNCHER-PLAN.md)
   # the zip and dmg hold the app and README.txt side by side in one folder
   mkdir -p "$DIST/$NAME"; mv "$DIST/stage/"* "$DIST/$NAME/"
   ditto -c -k --norsrc --noextattr --keepParent "$DIST/$NAME" "$DIST/$NAME.zip"
@@ -93,12 +94,13 @@ names = [n for n in zipfile.ZipFile(sys.argv[1]).namelist() if not n.endswith("/
 bad = [n for n in names if n.lower().endswith((".so", ".obb", ".apk", ".dat", ".bin", ".ogg", ".png", ".blocks"))
        or "/raw/" in n or "/game/" in n or "ffd-data" in n]
 app = "FFDimensions.app/Contents/"
-allowed = {"README.txt", "THIRD-PARTY.txt", app + "MacOS/ffd", app + "Info.plist", app + "Resources/FFDimensions.icns",
+allowed = {"README.txt", "THIRD-PARTY.txt", "recomplauncher.json", app + "MacOS/ffd", app + "Info.plist", app + "Resources/FFDimensions.icns",
            app + "Resources/THIRD-PARTY.txt", app + "_CodeSignature/CodeResources",
            app + "Resources/fonts/OFL.txt", app + "Resources/fonts/OFL-CJK.txt"}
 extra = [n for n in names if n.split("/", 1)[1] not in allowed and not n.split("/", 1)[1].startswith(app + "Resources/fonts/Noto")]
 for n in names: print("  " + n)
 missing = [a for a in ("OFL.txt", "OFL-CJK.txt") if not any(n.endswith(app + "Resources/fonts/" + a) for n in names)]
+missing += [a for a in ("recomplauncher.json",) if not any(n.split("/", 1)[1] == a for n in names if "/" in n)]
 if bad or extra or missing: sys.exit("unexpected files in the zip: %s, missing: %s" % (bad + extra, missing))
 print("zip ok: %d files, no game files" % len(names))
 PY
