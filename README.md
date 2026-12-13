@@ -82,7 +82,7 @@ Everything is off or at the original value unless marked *(default)*.
 - Invincible mode
 - Cheats: refill HP / MP, add Gil
 
-Battles where losing continues the story are never changed.
+Some battles are meant to be lost, and the story continues after them. Invincible mode and the difficulty setting stay out of those battles, so the story plays out as written.
 
 ### Saves and data
 
