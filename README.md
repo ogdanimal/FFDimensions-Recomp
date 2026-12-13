@@ -91,6 +91,7 @@ Everything is off or at the original value unless marked *(default)*.
 - Battle speed: up to 4x
 - Fast-forward: hold Tab or the right trigger
 - Difficulty: Easy / Normal / Hard
+- Level cap: 99 *(default)* / 150 / 255. Past 99, levels and stats keep growing, max HP goes up to 32,767 and MP up to 9,999
 - Invincible mode
 - Cheats: refill HP / MP, add Gil
 
