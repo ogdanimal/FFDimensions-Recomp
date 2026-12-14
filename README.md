@@ -8,10 +8,14 @@ Android versions of the game:
 
 **Both versions share one save and every feature below.**
 
-**No game files are included.** You need your own copy of the game: **[buy Final Fantasy Dimensions on Google Play](https://play.google.com/store/apps/details?id=com.square_enix.android_googleplay.ffl_gp)**, for
-about **$12** (US $11.99 at the time of writing; prices vary by country). The app checks your files and imports them
-on first start. It's a great game, worth far more than its price, and this project only enhances the experience: buying it supports
-the people who made it, and tells Square Enix there are players who want more retro pixel-art Final Fantasy like FFD.
+## You need your own copy of the game
+
+No game files are included. **[Buy Final Fantasy Dimensions on Google Play](https://play.google.com/store/apps/details?id=com.square_enix.android_googleplay.ffl_gp)**:
+
+- **About $12** (US $11.99 at the time of writing; prices vary by country)
+- On first start, the app checks your files and imports them
+- It's a great game, worth far more than its price; this project only enhances the experience
+- Buying it supports the people who made it, and tells Square Enix that players want more retro pixel-art Final Fantasy like FFD
 
 This is an unofficial fan project. It is not affiliated with or endorsed by Square Enix or Matrix Software. Final Fantasy Dimensions,
 its code, art, text and music belong to Square Enix; names and trademarks belong to their owners.
