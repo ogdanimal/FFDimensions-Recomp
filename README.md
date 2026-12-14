@@ -133,7 +133,7 @@ battles can't be escaped, as in the original. On screens the game made for touch
 
 <a id="on-screen-controls"></a>
 
-*Android only. Contributed to [Goemon64Recomp-Android](https://github.com/ogdanimal/Goemon64Recomp-Android) by [@epic-ship-it](https://github.com/epic-ship-it) in [#25](https://github.com/ogdanimal/Goemon64Recomp-Android/pull/25), and ported here.*
+*Android only. The on-screen controls were written by [@epic-ship-it](https://github.com/epic-ship-it) as a contribution ([#25](https://github.com/ogdanimal/Goemon64Recomp-Android/pull/25)) to ogdanimal's [Goemon64Recomp-Android](https://github.com/ogdanimal/Goemon64Recomp-Android) port, and ported here.*
 
 A gamepad drawn over the game: a stick under the left thumb, A / B / X / Y under the right, L and R in the top corners with **Run**
 and **FF** (fast-forward) beside them, and Start and a menu button (three lines) at the bottom. Run and FF act while held, like a
@@ -192,7 +192,7 @@ in [THIRD-PARTY.txt](THIRD-PARTY.txt).
 ## Credits
 
 - **joseas** — the Spanish translation ([#3](https://github.com/ogdanimal/FFDimensions-Recomp/issues/3))
-- [@epic-ship-it](https://github.com/epic-ship-it) — the [on-screen touch controls](#on-screen-controls), written for Goemon64Recomp-Android ([#25](https://github.com/ogdanimal/Goemon64Recomp-Android/pull/25))
+- [@epic-ship-it](https://github.com/epic-ship-it) — the [on-screen touch controls](#on-screen-controls), contributed to ogdanimal's Goemon64Recomp-Android port ([#25](https://github.com/ogdanimal/Goemon64Recomp-Android/pull/25))
 
 ## Related
 
