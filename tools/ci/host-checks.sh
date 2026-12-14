@@ -25,7 +25,9 @@ no() { echo "FAIL $1: $2"; NF=$((NF + 1)); }
 run() {
     local n=$1; shift
     mkdir -p "$T/d-$n"
-    FFD_DATA_DIR="$(W "$T/d-$n")" FFD_NO_DIALOGS=1 timeout 120 "$EXE" "$@" > "$T/$n.out" 2> "$T/$n.err"; RC=$?
+    # a Linux runner has no display: SDL's dummy video driver lets SDL_Init pass (the checks never draw)
+    local vd=${SDL_VIDEO_DRIVER:-}; [ "$EXE" = "$PKG/ffd" ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ -z "$vd" ] && vd=dummy
+    env ${vd:+SDL_VIDEO_DRIVER=$vd} FFD_DATA_DIR="$(W "$T/d-$n")" FFD_NO_DIALOGS=1 timeout 120 "$EXE" "$@" > "$T/$n.out" 2> "$T/$n.err"; RC=$?
     tr -d '\r' < "$T/$n.out" > "$T/$n.o"; tr -d '\r' < "$T/$n.err" > "$T/$n.e"
 }
 has() { grep -qF -- "$2" "$T/$1"; }
