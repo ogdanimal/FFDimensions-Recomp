@@ -19,6 +19,7 @@ static uint32_t g_gfx, g_test_place, g_test_label;
 static int g_lay_id = -1, g_fit_set, g_log = -1;
 static char g_from[128];
 int ctrlui_active(void);
+int ctrlui_docked_cell(float w);
 int padui_scene(void);
 
 static int fit_log(void) {
@@ -79,6 +80,14 @@ static int hk_list(g32 *c, gaddr pc, void *u) {  /* JobsMenuListControl::Draw: G
     float a = f32(gld32(sp + 0x70)), b = f32(gld32(sp + 0xcc));
     g_gfx = c->r[1];
     if (fit_log()) g32_log("fit: list %#x '%s' x %d anchor %#x sp70 %.1f spcc %.1f\n", (unsigned)(pc - IMG32(0)), gs(str), x, anchor, a, b);
+    if ((anchor & 2) && ctrlui_docked_cell(b)) {  /* owner 12-14: docked battle lists left-aligned after the hand (FF6PR) */
+        x = (int)a + 38; anchor = (anchor & ~7) | 1;
+        c->r[3] = (uint32_t)x; gst32(sp + 4, (uint32_t)anchor);
+        int w = width(c, str), room = (int)(a + b) - 10 - x;
+        if (fit_log()) g32_log("fit: docked label w %d room %d%s\n", w, room, w > room ? " FIT" : "");
+        if (!strchr(gs(str), '\n')) fit_set(w, room, 0);
+        return G32_HOOK_CONTINUE;
+    }
     if (!(anchor & 2) || strchr(gs(str), '\n')) return G32_HOOK_CONTINUE;
     /* [sp+0x70] = the cell's left (+2), [sp+0xcc] = its width (as the count's x = left + width - 32); centred labels keep clear of the
      * controller look's hand in battle (30 units at the cell's left) on both sides, else 8 / 10 units inside the cell */

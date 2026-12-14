@@ -79,6 +79,7 @@ void ctrlui_input(int src);                          /* padui: a button/stick/ke
 void ctrlui_input_pointer(void);                     /* padui: mouse or touch used */
 int rt_cmd_layout(void);                            /* step 4a: the main-menu single-window layout is applied this frame (enhance.c) */
 int rt_save_compact(void);                         /* step 6c: the compact save list is applied (latched at the save scene's widget build) */
+void ctrlui_window_color(int rgb15);                /* #11: the controller look's window colour, r << 10 | g << 5 | b (0..31) */
 int ctrlui_active(void);                             /* 1 = controller presentation now */
 void ctrlui_battle_relayout(void);                   /* Fable 2.4: rebuild the docked battle lists after a resize (ctrlui_hooks.c) */
 float rt_battle_tap_y(float y);                    /* controller UI: a battle tap mapped to the unshifted battlefield (ctrlui_hooks.c) */
@@ -103,12 +104,16 @@ void padui_shop_tabs(float db, float ds, int wb, int ws);   /* padui.c: the shop
 void padui_save_label_w(int id, int w);                    /* padui.c: measured Yes / No label width (save scene) */
 void padui_name_label_w(int id, int w);                    /* padui.c: measured name-entry Reset / Accept label width */
 int padui_side_badge(float r[4]);                          /* padui.c: battle target select side-switch pill (id -5 / -3) window rect for the d-pad badge, 0 = none */
+int padui_target_hint(float *hx, float *hy, int *xl, int *sl);  /* padui.c: FF6PR target-select hint line (X All / Single, Left / Right side), 0 = none */
+int ctrlui_target_hint_pos(float *gx, float *gy);             /* ctrlui_hooks.c: the target window's top-left (game units), 0 = not in the band layout */
 int padui_target_badge(float r[4]);                        /* padui.c: battle target select "all" pill window rect for the X badge, 0 = none */
 extern int (*padui_glyph_width)(int h, int style, int button);  /* padui.c: the host's ov_glyph_width (set by promptbar_draw; NULL in a host without the overlay) */
 void padui_title_glyph_set(float x, float y, float w, float h);  /* padui.c: the title's PRESS (A) TO START glyph slot this frame (game coords) */
 int padui_title_glyph(int win_w, int win_h, int r[4]);         /* padui.c: that slot in window pixels (once per frame), 0 = none */
 int padui_save_yn(int id);                                 /* padui.c: save-scene Yes / No drawn frameless (no pill, no icon) in controller mode */
-int ctrlui_btl_hidden(uint64_t item);                     /* ctrlui_hooks.c: battle Back / group-swipe pill not drawn in controller mode (hit rect kept) */
+int ctrlui_btl_hidden(uint64_t item);
+int ctrlui_docked_cell(float w);
+int ctrlui_actor_head_top(int *top);  /* ctrlui_hooks.c: the acting member's sprite top relative to its anim point (turn marker) */  /* ctrlui_hooks.c: a battle list cell of a docked list (command / target): labels left-aligned after the hand */                     /* ctrlui_hooks.c: battle Back / group-swipe pill not drawn in controller mode (hit rect kept) */
 extern uint64_t g_draw_widget;
 int padui_frameless_button(uint64_t item);
 int padui_frame_hidden(int id);                          /* walk W16: DrawWidget entries drawn without their DrawButton frame (name entry 0x162 / 0x163) */

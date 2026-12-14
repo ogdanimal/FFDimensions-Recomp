@@ -135,6 +135,25 @@ static void diff_battle_start(gaddr b) {
     }
     g32_log("difficulty: %s, %d enemies' HP x%d%%\n", g_difficulty ? "hard" : "easy", n, difficulty_hp_pct());
 }
+/* Fable N20 (B57; 1.2.0 rewards.c setparam_hook): BattleClass::BSC_SetParamValue(battle, param, value) 0x9cb5d. After the first hit, a
+ * battle script's max HP (param 3) for an enemy is scaled like the start (Tobikage, s9 f179); HP (param 5) never. Target battler
+ * [battle + 0x7630 + [battle + 0x7614] * 0x2c]. */
+static int hk_setparam(g32 *c, gaddr pc, void *u) {
+    static int tlog = -1;
+    (void)pc; (void)u;
+    if (tlog < 0) { const char *e = getenv("FFD_DIFF_LOG"); tlog = e && *e == '1'; }
+    if (tlog && ((int32_t)c->r[1] == 3 || (int32_t)c->r[1] == 5))  /* tests: every script write of a max HP / HP */
+        g32_log("bsc: param %d = %d for battler %u (scaled %d)\n", (int32_t)c->r[1], (int32_t)c->r[2], gld32(c->r[0] + 0x7630u + gld32(c->r[0] + 0x7614u) * 0x2cu), g_diff_done);
+    if (g_difficulty == 1 || !g_diff_done || (int32_t)c->r[1] != 3) return G32_HOOK_CONTINUE;
+    gaddr b = c->r[0];
+    if (gld32(b + 0x737c) & 2) return G32_HOOK_CONTINUE;
+    uint32_t i = gld32(b + 0x7630u + gld32(b + 0x7614u) * 0x2cu);
+    if (i >= 13 || gld32(b + 0x180u + 0x780u * i + 0x10) != 1) return G32_HOOK_CONTINUE;  /* enemies only */
+    int v = (int32_t)c->r[2], s = v > 1 ? difficulty_scale_hp(v) : v;
+    if (s != v) g32_log("difficulty: battle script max HP of enemy %u: %d -> %d\n", i, v, s);
+    c->r[2] = (uint32_t)s;
+    return G32_HOOK_CONTINUE;  /* the game's body runs with the scaled value */
+}
 static int hk_hit(g32 *c, gaddr pc, void *u) {
     static int tlog = -1;
     (void)u;
@@ -391,6 +410,7 @@ void rewards113_install(void) {
     g32_hook_call(IMG32(0x94071), hk_hit, NULL, "BattleClass::SetNormalPhysicAttack(difficulty)");
     g32_hook_call(IMG32(0x947d3), hk_hit, NULL, "BattleClass::SetNormalMagicAttack(difficulty)");
     g32_hook_call(IMG32(0x957b9), hk_hit, NULL, "BattleClass::SetMagicDamage(difficulty)");
+    g32_hook_call(IMG32(0x9cb5d), hk_setparam, NULL, "BattleClass::BSC_SetParamValue(difficulty, Fable N20)");
     g32_hook_call(IMG32(0xa5ab9), hk_run_ctrl, NULL, "FieldClass::MoveCharaControl(run)");
     g32_hook_call(IMG32(0xa7d29), hk_guard_mapinfo, NULL, "FieldClass::LoadMapInfo(guard)");
     g32_hook_call(IMG32(0xb74e9), hk_guard_script, NULL, "FieldClass::MoveScript(guard)");

@@ -262,6 +262,15 @@ jobs:
           tools/win/package.sh "$(cygpath -m "$RUNNER_TEMP")/ffd"
           mkdir -p pkg && cp "$RUNNER_TEMP"/ffd/dist/FFDimensions-windows-x64-*.zip pkg/
 
+      # BACKLOG #12 option A (docs/orch/CI-SMOKE-PLAN.md): the package without game data: boot to the first-run text, --rl-import refusals
+      # on dummy files, the packaged recomplauncher.json, refuse-game + pathcheck. No game file is used or uploaded.
+      - name: Host checks (no game data)
+        shell: bash
+        run: |
+          export PATH="$HOME/bin:$PATH"   # python3 = the runner's python (the shim from "objdump and python3")
+          python3 -m zipfile -e pkg/FFDimensions-windows-x64-*.zip "$RUNNER_TEMP/hc"
+          tools/ci/host-checks.sh "$(ls -d "$RUNNER_TEMP"/hc/*/ | head -n 1 | sed 's|/$||')" pkg/FFDimensions-windows-x64-*.zip
+
       - name: Upload the package
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -329,6 +338,11 @@ jobs:
           docker run --rm -v "$PWD/$D:/p:ro" "$GLIBC_234_IMAGE" bash -c \
             'ldd --version | head -1; for f in /p/ffd /p/libffd113.so; do [ -f "$f" ] || continue; out=$(ldd "$f" 2>&1); echo "$out";
              if grep -q "not found" <<< "$out"; then echo "::error::$(basename "$f") does not load with glibc 2.34"; exit 1; fi; done'
+
+      # BACKLOG #12 option A (docs/orch/CI-SMOKE-PLAN.md): the package without game data (no display needed): boot to the first-run text,
+      # --rl-import refusals on dummy files, the packaged recomplauncher.json, the unit tests, refuse-game + pathcheck
+      - name: Host checks (no game data)
+        run: tools/ci/host-checks.sh "$(ls -d t/*/ | head -n 1 | sed 's|/$||')" pkg/FFDimensions-linux-x64-*.tar.gz
 
       - name: Upload the package
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

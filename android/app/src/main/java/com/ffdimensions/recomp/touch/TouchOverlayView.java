@@ -328,9 +328,16 @@ public class TouchOverlayView extends View {
         // back is not itself swallowed.
         if (gamepadUsed && !editing
                 && event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            boolean wasShown = isPadShown();
             gamepadUsed = false;
             syncActive();
             invalidate();
+            // Fable N15 (12-13): when the pad was hidden (Auto), that touch is the game's: the
+            // player aimed at the picture, not at a control that only appears now, so the whole
+            // gesture goes to SDL's surface and the pad only shows. (Always: it never hid.)
+            if (!wasShown) {
+                return false;
+            }
         }
 
         if (!isPadShown()) {
@@ -357,6 +364,50 @@ public class TouchOverlayView extends View {
      * shown there is no menu on screen for SDL's touch-to-mouse emulation to drive,
      * and the moment a menu opens the pad hides and stops consuming entirely.
      */
+    /**
+     * Fable S6 (12-13): while this view owns a gesture (a finger on a control), a later
+     * finger that lands on no control is the game's: it is replayed to SDL's surface as a
+     * one-pointer stream of its own (DOWN, MOVE, UP / CANCEL), so a tap on a battle command
+     * works with FF held or the stick in use. One such finger at a time.
+     */
+    private int fwdId = -1;
+    private long fwdDownTime;
+
+    private View sdlSurface() {
+        if (!(getParent() instanceof android.view.ViewGroup)) {
+            return null;
+        }
+        android.view.ViewGroup p = (android.view.ViewGroup) getParent();
+        for (int i = 0; i < p.getChildCount(); i++) {
+            View c = p.getChildAt(i);
+            if (c != this && c instanceof android.view.SurfaceView) {
+                return c;
+            }
+        }
+        return null;
+    }
+
+    private void forward(MotionEvent src, int action, int index) {
+        View s = sdlSurface();
+        if (s == null) {
+            return;
+        }
+        long now = android.os.SystemClock.uptimeMillis();
+        if (action == MotionEvent.ACTION_DOWN) {
+            fwdDownTime = now;
+        }
+        MotionEvent.PointerProperties[] pp = {new MotionEvent.PointerProperties()};
+        src.getPointerProperties(index, pp[0]);
+        MotionEvent.PointerCoords[] pc = {new MotionEvent.PointerCoords()};
+        src.getPointerCoords(index, pc[0]);
+        pc[0].x += getLeft() - s.getLeft();
+        pc[0].y += getTop() - s.getTop();
+        MotionEvent e = MotionEvent.obtain(fwdDownTime, now, action, 1, pp, pc, src.getMetaState(), src.getButtonState(),
+                src.getXPrecision(), src.getYPrecision(), src.getDeviceId(), 0, src.getSource(), src.getFlags());
+        s.dispatchTouchEvent(e);
+        e.recycle();
+    }
+
     private boolean handlePlayTouch(MotionEvent event) {
         int action = event.getActionMasked();
 
@@ -377,7 +428,10 @@ public class TouchOverlayView extends View {
                 int id = event.getPointerId(index);
                 float x = event.getX(index);
                 float y = event.getY(index);
-                if (pad.controlAt(x, y) == TouchControl.MENU) {
+                if (action == MotionEvent.ACTION_POINTER_DOWN && fwdId == -1 && pad.controlAt(x, y) == null) {
+                    fwdId = id;  // Fable S6: off the controls, the game's finger
+                    forward(event, MotionEvent.ACTION_DOWN, index);
+                } else if (pad.controlAt(x, y) == TouchControl.MENU) {
                     // The handle NEVER reaches the pad -- it is routed through
                     // request_menu_toggle instead. Tested before the menuPointerId
                     // guard so that a second finger landing on the handle is dropped
@@ -394,6 +448,10 @@ public class TouchOverlayView extends View {
             case MotionEvent.ACTION_MOVE: {
                 for (int i = 0; i < event.getPointerCount(); i++) {
                     int id = event.getPointerId(i);
+                    if (id == fwdId) {
+                        forward(event, MotionEvent.ACTION_MOVE, i);
+                        continue;
+                    }
                     pad.pointerMove(id, event.getX(i), event.getY(i));
                     if (id == menuPointerId
                             && (Math.abs(event.getX(i) - menuDownX) > LONG_PRESS_SLOP_PX
@@ -406,6 +464,11 @@ public class TouchOverlayView extends View {
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP: {
                 int id = event.getPointerId(event.getActionIndex());
+                if (id == fwdId) {
+                    forward(event, MotionEvent.ACTION_UP, event.getActionIndex());
+                    fwdId = -1;
+                    break;
+                }
                 if (id == menuPointerId) {
                     // Lifted before the long press completed, so it was a tap.
                     float x = menuDownX;
@@ -417,6 +480,13 @@ public class TouchOverlayView extends View {
                 break;
             }
             case MotionEvent.ACTION_CANCEL: {
+                if (fwdId != -1) {
+                    int fi = event.findPointerIndex(fwdId);
+                    if (fi >= 0) {
+                        forward(event, MotionEvent.ACTION_CANCEL, fi);
+                    }
+                    fwdId = -1;
+                }
                 cancelMenuLongPress();
                 pad.clear();
                 break;
@@ -587,6 +657,7 @@ public class TouchOverlayView extends View {
         float nx = (px - insetLeft) / availW;
         float ny = (py - insetTop) / availH;
 
+        layout.freeze(getWidth(), getHeight(), insetLeft, insetTop, insetRight, insetBottom);  /* v0.1.4: the first move keeps the others in place */
         TouchLayout.Placement p = layout.placement(control);
         p.x = TouchLayout.clamp01(nx);
         p.y = TouchLayout.clamp01(ny);

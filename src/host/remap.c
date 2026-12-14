@@ -49,6 +49,14 @@ int remap_action_of_key(int sc) {
     return -1;
 }
 
+int remap_default_action_of_pad(int b) {
+    if (b < 0) return -1;
+    for (int a = 0; a < RM_COUNT; a++)
+        if (k_def_pad[a] == b) return a;
+    if (b == SDL_GAMEPAD_BUTTON_BACK) return RM_MENU;
+    return -1;
+}
+
 int remap_action_of_pad(int b) {
     if (b < 0) return -1;
     for (int a = 0; a < RM_COUNT; a++)

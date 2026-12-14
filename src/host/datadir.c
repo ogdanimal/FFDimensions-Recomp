@@ -948,9 +948,18 @@ static int write_crash_safe(const char *dst, const unsigned char *b, size_t n) {
     if (!ok) remove(tmp);
     return ok;
 }
-static int backup_cmp(const void *a, const void *b) { return -strcmp((const char *)a, (const char *)b); }  /* newest first */
-/* the backups' file names, newest first (names sort by date); returns the count */
+typedef struct { char name[256]; long long mtime; } backup_ent_t;
+static int backup_cmp(const void *a, const void *b) {  /* newest first: by modification time, then by name */
+    const backup_ent_t *x = a, *y = b;
+    if (x->mtime != y->mtime) return x->mtime > y->mtime ? -1 : 1;
+    return -strcmp(x->name, y->name);
+}
+/* the backups' file names, newest first; returns the count. Fable N19: ordered by modification time, not by name (the names are the local
+ * time of the copy: a clock once set ahead, or a time zone change, made old copies sort as the newest, and pruning then removed each new
+ * copy as soon as it was written) */
 static int backup_names(char (*out)[256], int max) {
+    static backup_ent_t e[64];
+    if (max > 64) max = 64;
     char d[1200];
     snprintf(d, sizeof d, "%s/saves/backups", g_root);
     names_t l;
@@ -959,10 +968,17 @@ static int backup_names(char (*out)[256], int max) {
     for (int i = 0; i < l.n; i++) {
         const char *f = l.name[i];
         size_t L = strlen(f);
-        if (!strncmp(f, "save-", 5) && L > 9 && !strcmp(f + L - 4, ".bin")) { if (n < max) snprintf(out[n++], 256, "%s", f); }
+        if (strncmp(f, "save-", 5) || L <= 9 || strcmp(f + L - 4, ".bin") || n >= max) continue;
+        char p[1500];
+        struct stat st;
+        snprintf(p, sizeof p, "%s/%s", d, f);
+        snprintf(e[n].name, sizeof e[n].name, "%s", f);
+        e[n].mtime = stat(p, &st) == 0 ? (long long)st.st_mtime : 0;
+        n++;
     }
     free(l.name);
-    qsort(out, (size_t)n, 256, backup_cmp);
+    qsort(e, (size_t)n, sizeof e[0], backup_cmp);
+    for (int i = 0; i < n; i++) snprintf(out[i], 256, "%s", e[i].name);
     return n;
 }
 static void datadir_backup_save(void) {
@@ -999,6 +1015,7 @@ static void datadir_backup_save(void) {
     k = backup_names(names, 64);
     int pruned = 0;
     for (int i = BACKUP_KEEP; i < k; i++) {
+        if (!strcmp(names[i], name)) continue;  /* never the copy just written (Fable N19) */
         snprintf(dst, sizeof dst, "%s/%s", dir, names[i]);
         if (remove(dst) == 0) pruned++;
     }

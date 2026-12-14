@@ -5,7 +5,8 @@
 
 #include <stdlib.h>
 
-int g_cui_on;                             /* mode != off: the generator's controller-UI hooks (ctrlui_hooks.c) run */
+int g_cui_on;
+int g_ws_hint_inset;                      /* wsaxis.h: the window's bottom inset under the hint line (host/promptbar.c sets it) */                             /* mode != off: the generator's controller-UI hooks (ctrlui_hooks.c) run */
 static int g_mode = CTRLUI_OFF;
 static int g_glyph_setting;               /* 0 auto, else style + 1 */
 static int g_last_pointer = 1;            /* last input was mouse/touch (start: the touch look) */

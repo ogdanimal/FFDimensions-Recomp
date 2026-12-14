@@ -8,6 +8,8 @@ static touch_ev_t g_q[256];
 static int g_qn;
 static uint64_t g_down_ms;
 static int g_game_down;     /* the game got a press (0) and no release (2) yet */
+static float g_off;         /* BACKLOG #9 offset of the press the game holds (Fable N4: latched at the press, so a menu page that moves
+                             * mid-gesture cannot split one press into two y frames) */
 
 void touchq_push(int action, float x, float y) {
     if (g_qn < 256) g_q[g_qn++] = (touch_ev_t){action, x, y};
@@ -18,9 +20,10 @@ void touchq_flush(uint64_t now, void (*deliver)(int action, float x, float y)) {
     for (; i < g_qn; i++) {
         touch_ev_t *e = &g_q[i];
         if (e->action == 2 && now - g_down_ms < 60) break;  /* keep the rest queued */
-        if (e->action == 0) { g_down_ms = now; g_game_down = 1; }
+        if (e->action == 0) { g_down_ms = now; g_game_down = 1; g_off = (float)padui_menu_off_touch(); }
+        float off = g_game_down ? g_off : (float)padui_menu_off_touch();
         if (e->action == 2) g_game_down = 0;
-        deliver(e->action, e->x, e->y - (float)padui_menu_off_touch());  /* BACKLOG #9: the menu page is drawn that much lower */
+        deliver(e->action, e->x, e->y - off);  /* BACKLOG #9: the menu page is drawn that much lower */
     }
     memmove(g_q, g_q + i, (size_t)(g_qn - i) * sizeof g_q[0]);
     g_qn -= i;

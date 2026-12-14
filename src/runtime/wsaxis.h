@@ -28,9 +28,9 @@ static inline int ws_even_up(float f) { return ((int)ceilf(f - 0.01f) + 1) & ~1;
  * the canvas is window / k in BOTH axes (dx and dy at once); 0 = off, also below k = 2 (owner 12-11: fit there). gl1 sizes the box 640k x 384k.
  * Test-only override: FFD_CANVAS=pixel or pixel@N (from frame N: the test tools' title / Resume taps stay in the fit layout). */
 #ifdef __cplusplus
-extern "C" int g_hook_frame, g_ws_pixel_on;
+extern "C" int g_hook_frame, g_ws_pixel_on, g_ws_hint_inset;
 #else
-extern int g_hook_frame, g_ws_pixel_on;
+extern int g_hook_frame, g_ws_pixel_on, g_ws_hint_inset;
 #endif
 static inline int ws_pixel_k(int dw, int dh) {
     static int env = -1, from;
@@ -50,13 +50,22 @@ static inline float ws_box(int dw, int dh, float *ox, float *oy) {
     return s;
 }
 
-/* the controller look's prompt bar height in window pixels (host/promptbar.c draws it at the window bottom) */
-static inline int ws_bar_h(int dh) {
-    int bh = dh * 5 / 100;
-    if (bh < 24) bh = 24;
-    if (bh > dh / 3) bh = dh / 3;
-    return bh;
+/* owner 12-14 ("drop" the prompt bar's black band): the controller look's hints are one small line at the bottom right, straight over the
+ * picture (host/promptbar.c). ws_hint_h = its height, g_ws_hint_inset = the window's bottom inset it stays above (the host sets it: the safe
+ * area, on Android at least 5 % for the RP5's Game Assistant strip), ws_hint_need = inset + line + margin from the window bottom. */
+static inline int ws_hint_h(int dh) {
+    int h = dh * 4 / 100;
+    return h < 22 ? 22 : h;
 }
+static inline int ws_hint_need(int dh) {
+    int inset = g_ws_hint_inset;
+#ifdef __ANDROID__  /* the 1.1.3 engine library has its own copy of g_ws_hint_inset that the host never sets: the Android minimum here too */
+    if (inset < dh * 5 / 100) inset = dh * 5 / 100;
+#endif
+    return inset + ws_hint_h(dh) + dh / 100 + 2;
+}
+/* the room a menu page keeps free at the window bottom: none when the hint line fits in the page's own empty 48 units (centred: 24 below),
+ * else what makes the space below the page = ws_hint_need */
 /* BACKLOG #9 (owner 12-13): in the controller look a menu page (menu, shop, config, save / load, ...) draws in virtual y 0..336 of the
  * 640x384 box (336..384 is the touch look's button row, empty there) while the prompt bar covers the window bottom. The box moves down by
  * (48 s - bar) / 2 window pixels so the 336 rows sit centred between the window top and the bar, on every shape (padui_menu_page; gl1
@@ -64,7 +73,9 @@ static inline int ws_bar_h(int dh) {
 static inline int ws_menu_off_px(int dw, int dh) {
     if (dw <= 0 || dh <= 0) return 0;
     float oy, s = ws_box(dw, dh, NULL, &oy);
-    int off = (int)lroundf((48.0f * s - (float)ws_bar_h(dh)) * 0.5f);
+    /* the page's 336 rows centred in the window (48 s - B) / 2, B = the extra room the hint line needs beyond the centred gap */
+    float gap = oy + 24.0f * s, need = (float)ws_hint_need(dh), B = need > gap ? 2.0f * (need - gap) : 0.0f;
+    int off = (int)lroundf((48.0f * s - B) * 0.5f);
     if (off < -(int)oy) off = -(int)oy;
     return off;
 }

@@ -83,6 +83,16 @@ public final class TouchLayout {
      * 2.35 leaves a visible gap at the diamond's waist, which is what stops a thumb
      * aimed at C-Up from catching C-Left on the way.
      */
+    /**
+     * Owner 12-14 (v0.1.4, issue #6): whether the player moved controls in the layout editor. While false, the controls sit where
+     * {@link #defaultCentre} puts them for the surface's shape (clear of what the game draws: the stick and the diamond in the side
+     * strips outside the 16:9 picture on wider screens, in the middle band on 16:9; the menu and Start at the top), and the stored
+     * x / y are ignored; per-control and global sizes still apply. The first move in the editor freezes those positions into the
+     * stored ones ({@link #freeze}). A saved layout from before this flag counts as moved when its positions differ from the old
+     * defaults ({@link #defaults}).
+     */
+    public boolean placed;
+
     public float cSpread = 1.75f;  /* FFD port: the face diamond (bigger buttons than the C cluster, so a smaller multiple) */
 
     private TouchLayout() {}
@@ -210,7 +220,12 @@ public final class TouchLayout {
 
         float cx;
         float cy;
-        if (control.isFace() && control != TouchControl.Y) {
+        float[] d = placed ? null : defaultCentre(control, w, h, insetLeft, insetTop, insetRight, insetBottom);
+        if (d != null) {
+            cx = d[0];
+            cy = d[1];
+            r = d[2];
+        } else if (control.isFace() && control != TouchControl.Y) {
             // Derived from the Y anchor so the diamond moves as one piece.
             Placement anchor = placement(TouchControl.Y);
             float anchorR = baseRadius(TouchControl.Y) * unit
@@ -246,6 +261,129 @@ public final class TouchLayout {
         cy = clamp(cy, insetTop + ry, insetTop + availH - ry);
 
         return new Geometry(control, cx, cy, rx, ry);
+    }
+
+    /**
+     * The default position of a control for this surface (owner 12-14, v0.1.4: nothing the game draws that has to be read or tapped
+     * under the default layout): {cx, cy, radius}, or null for the controls that keep their stored default (the shoulders).
+     *
+     * <p>The game keeps its windows, dialogue and pills inside the centred 16:9 box. Wider screens (20:9 phones) leave a strip each
+     * side: the stick fills the left strip (down to 75 % size when the strip is narrow) and the A/B/X/Y diamond sits against the right
+     * edge (down to 80 %). Vertically both sit in the middle band (stick centre 40 %, diamond 19-56 %), above the battle windows, the
+     * target screen's pills and the dialogue box with its name tag (from about 62 % down), below the shoulders. The menu and Start
+     * buttons sit at the top, between Run and FF and clear of the centred banners. Wider than 16:9, every control goes into the
+     * strips: L, Run, the stick and the menu button on the left; R, FF, the diamond and Start on the right.
+     */
+    private float[] defaultCentre(TouchControl control, float w, float h,
+                                  float insetLeft, float insetTop, float insetRight, float insetBottom) {
+        float availW = Math.max(1f, w - insetLeft - insetRight);
+        float availH = Math.max(1f, h - insetTop - insetBottom);
+        float unit = sizingUnit(availW, availH);
+        float g = clamp(globalScale, SCALE_MIN, SCALE_MAX);
+        float strip = Math.max(0f, (w - h * 16f / 9f) / 2f);  /* each side strip outside the game's 16:9 box */
+        float m = 0.05f * availH;                              /* edge margin */
+        Placement p = placement(control);
+        switch (control) {
+            case STICK: {
+                float r = baseRadius(control) * unit * g * p.scale;
+                float cx;
+                if (strip > 0f) {
+                    r = Math.min(r, Math.max(strip * 0.5f, 0.75f * r));
+                    cx = Math.max(insetLeft + r, Math.min(strip - r, insetLeft + m + r));
+                } else {
+                    cx = insetLeft + m + r;
+                }
+                return new float[] {cx, insetTop + 0.40f * availH, r};
+            }
+            case Y: case B: case A: case X: {
+                float ar = baseRadius(TouchControl.Y) * unit * g * placement(TouchControl.Y).scale;
+                float hw = ar * (cSpread + 1f);  /* the diamond's half width */
+                float ds = strip > 0f ? Math.min(1f, Math.max(strip / (2f * hw), 0.8f)) : 1f;
+                ar *= ds;
+                hw *= ds;
+                float spread = ar * cSpread;
+                float mm = strip > 0f ? Math.max(0f, Math.min(m, strip - 2f * hw)) : m;
+                float ax = w - insetRight - mm - hw, ay = insetTop + (strip > 0f ? 0.40f : 0.375f) * availH;
+                float r = baseRadius(control) * unit * g * p.scale * ds;
+                switch (control) {
+                    case Y:  return new float[] {ax, ay - spread, r};
+                    case B:  return new float[] {ax + spread, ay, r};
+                    case A:  return new float[] {ax, ay + spread, r};
+                    default: return new float[] {ax - spread, ay, r};  // X
+                }
+            }
+            case MENU: case START: {
+                float r = baseRadius(control) * unit * g * p.scale;
+                if (strip > 0f) {  /* in the strips, below the stick / the diamond (menus fill the 16:9 box to its top) */
+                    r = Math.min(r, Math.max(strip * 0.45f, 0.75f * r));
+                    return new float[] {control == TouchControl.MENU ? strip / 2f : w - strip / 2f, insetTop + 0.64f * availH, r};
+                }
+                return new float[] {insetLeft + (control == TouchControl.MENU ? 0.31f : 0.69f) * availW, insetTop + 0.075f * availH, r};
+            }
+            case L: case RUN: case R: case FF: {
+                if (strip <= 0f) {
+                    return null;  /* 16:9 and narrower: the stored top-corner defaults */
+                }
+                /* wider than 16:9: a column in each strip above the stick / the diamond (L, Run left; R, FF right), so the menus'
+                 * top line (names, titles) stays clear; narrowed to the strip (to 75 %) */
+                float r = baseRadius(control) * unit * g * p.scale;
+                r = Math.min(r, Math.max((strip - 0.02f * availH) / (2f * 1.55f), 0.75f * r));
+                boolean left = control == TouchControl.L || control == TouchControl.RUN;
+                boolean top = control == TouchControl.L || control == TouchControl.R;
+                return new float[] {left ? strip / 2f : w - strip / 2f, insetTop + (top ? 0.07f : 0.18f) * availH, r};
+            }
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * The first move in the layout editor: store every control where the default layout shows it on this surface (the default sizes
+     * folded into the per-control scale), then mark the layout as placed, so moving one control leaves the others where they are.
+     */
+    public void freeze(float w, float h, float insetLeft, float insetTop, float insetRight, float insetBottom) {
+        if (placed) {
+            return;
+        }
+        float availW = Math.max(1f, w - insetLeft - insetRight);
+        float availH = Math.max(1f, h - insetTop - insetBottom);
+        float unit = sizingUnit(availW, availH);
+        float g = clamp(globalScale, SCALE_MIN, SCALE_MAX);
+        Map<TouchControl, float[]> at = new EnumMap<>(TouchControl.class);
+        for (TouchControl c : TouchControl.values()) {
+            float[] d = defaultCentre(c, w, h, insetLeft, insetTop, insetRight, insetBottom);
+            if (d != null) {
+                at.put(c, d);
+            }
+        }
+        for (Map.Entry<TouchControl, float[]> e : at.entrySet()) {
+            Placement p = placement(e.getKey());
+            float[] d = e.getValue();
+            float base = baseRadius(e.getKey()) * unit * g;
+            if (base > 0f) {
+                p.scale = clamp(d[2] / base, 0.5f, 2.0f);
+            }
+            if (!e.getKey().isFace() || e.getKey() == TouchControl.Y) {
+                p.x = clamp01((d[0] - insetLeft) / availW);
+                p.y = clamp01((d[1] - insetTop) / availH);
+            }
+        }
+        placed = true;
+    }
+
+    /** Whether the stored positions are the old (pre-v0.1.4) defaults: a layout saved before {@link #placed} existed. */
+    private boolean atOldDefaults() {
+        TouchLayout d = defaults();
+        for (TouchControl c : TouchControl.values()) {
+            if (c.isFace() && c != TouchControl.Y) {
+                continue;  /* placed from Y */
+            }
+            Placement a = placement(c), b = d.placement(c);
+            if (Math.abs(a.x - b.x) > 1e-4f || Math.abs(a.y - b.y) > 1e-4f) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -285,8 +423,8 @@ public final class TouchLayout {
         StringBuilder sb = new StringBuilder();
         sb.append("v=").append(VERSION);
         sb.append(";vis=").append(visibility.name());
-        sb.append(String.format(Locale.US, ";scale=%.4f;op=%.4f;spread=%.4f;hap=%d",
-                globalScale, opacity, cSpread, haptics ? 1 : 0));
+        sb.append(String.format(Locale.US, ";scale=%.4f;op=%.4f;spread=%.4f;hap=%d;placed=%d",
+                globalScale, opacity, cSpread, haptics ? 1 : 0, placed ? 1 : 0));
         for (TouchControl c : TouchControl.values()) {
             Placement p = placement(c);
             sb.append(String.format(Locale.US, ";%s=%.5f,%.5f,%.4f,%d",
@@ -301,6 +439,7 @@ public final class TouchLayout {
         if (s == null || s.isEmpty()) {
             return l;
         }
+        boolean sawPlaced = false;
         for (String part : s.split(";")) {
             int eq = part.indexOf('=');
             if (eq <= 0) {
@@ -327,6 +466,10 @@ public final class TouchLayout {
                     case "hap":
                         l.haptics = "1".equals(value);
                         continue;
+                    case "placed":
+                        l.placed = "1".equals(value);
+                        sawPlaced = true;
+                        continue;
                     default:
                         break;
                 }
@@ -344,6 +487,9 @@ public final class TouchLayout {
                 // Unknown enum name or unparseable number: keep the default for that
                 // key. A corrupt preference must never stop the overlay from drawing.
             }
+        }
+        if (!sawPlaced) {
+            l.placed = !l.atOldDefaults();  /* saved before v0.1.4: moved controls stay where the player put them */
         }
         return l;
     }

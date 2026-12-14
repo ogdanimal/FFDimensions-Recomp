@@ -1,0 +1,293 @@
+/* #11 controller-first UI part 2, worker W's slice (docs/orch/ui11/PROPOSAL.md): P7 compact title, P2 menu list density.
+ * Pre-instruction hooks (tools/recomp/ffdrecomp.py CTRLUI_PRE; 1.1.3 sites: src/v113/cui_eng113.c, block "W #11"), called first from
+ * rt_ctrlui_pre (ctrlui_hooks.c). With controller_ui=off these hooks never run (g_cui_on); with auto / on, what is built in the
+ * controller look (ctrlui_active() when the title menu or a menu page is built) stays until the next build, so draw and touch agree.
+ * Return 1 = handled (rt_ctrlui_pre returns). */
+#include "runtime.h"
+#include "cui_eng.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#ifdef FFD_V113
+#define ctrlui_w_pre ctrlui_w_pre113
+#endif
+#define O(id) cui_off(id)
+
+/* ---- P7 compact title (owner 12-13: the logo centred on black, a small New Game / Continue / Help window under it).
+ * GameClass::SetTitleSceneSelectMode builds the menu: JobsMenuButton(4, id, -1, label, x 448, y, w 144, h 40) per entry, 48 units apart,
+ * label colour +0x74 = 0x404040ff (dark grey on the white background). TitleSceneDraw fills the screen with a colour that fades to white
+ * in the menu, draws the logo effect at GameClass+0x169f8 (x, y; x slides left as the menu opens) and the copyright plate at that x.
+ * In the controller look: the entries become rows of TITLE_ROW units in a window under the logo (TITLE_WIN_*), white labels, the
+ * background stays black, the logo stays centred and moves up TITLE_LIFT units to leave room (logo 48..292 -> 18..262; the copyright
+ * plate keeps 358..382). The items' rects are the touch and pad targets, so taps and the hand follow the rows. */
+enum { TITLE_ROW = 22, TITLE_LIFT = 30, TITLE_WIN_Y = 268, TITLE_WIN_W = 168, TITLE_PAD = 6, TITLE_ITEM_W = 120, TITLE_WIN_END = 354 };
+static int g_title_n;        /* the entries of the compact menu built last (0 = the game's own layout) */
+static int g_title_built = -1;  /* the look the title menu was built in (1 controller, 0 touch, -1 not built) */
+static int g_title_saved;    /* TitleSceneDraw is running with the logo position replaced */
+static float g_title_pos[2];
+static uint64_t g_title_p;   /* GameClass+0x169f8 while replaced */
+
+static int title_win_h(int n) { return n * TITLE_ROW + 2 * TITLE_PAD; }
+/* the window's top: 268, or higher when n rows would reach the copyright plate (358..382; 4 entries = Resume / Load Game / New Game /
+ * Help: top 254); the logo lifts by as much more (TITLE_LIFT + 268 - top) */
+static int title_win_y(int n) { int y = TITLE_WIN_END - title_win_h(n); return y < TITLE_WIN_Y ? y : TITLE_WIN_Y; }
+static int title_lift(int n) { return TITLE_LIFT + TITLE_WIN_Y - title_win_y(n); }
+
+/* ---- P2 classic density on the menu lists (owner 12-13: shorter rows, ~62 px at 1080p = ~22 units). B58: one global,
+ * s_ListRowCountAdj g (0 in the game), sets the row pitch of the menu pages' lists: (window h - 4) / (g + 5), the Item page
+ * (h - 4) / (g + 6). MenuClass::ResetWidget lays the touch rects (ids 20000+i) and the scroll pitch (SetScroll) from it, and the
+ * DrawItem / DrawMagic / DrawAbility / DrawEquip draws read it every frame, so taps, the hand and scrolling follow the drawn rows.
+ * The battle lists read it too (M's): g is set only inside those five functions (entry .. every exit), outside a battle, and the
+ * game's own value is back after each. One g per page (MenuClass+0x10), so each list gets its own pitch. */
+enum { ROWS_G_ITEM = 5, ROWS_G_MAGIC = 4, ROWS_G_ABILITY = 3, ROWS_G_EQUIP = 3 };  /* one constant per screen (MenuClass+0x10 page 3 / 4 / 2 / 5) */
+static int g_rows_saved = -1000;  /* the game's g while a menu function runs with ours (-1000 = not replaced) */
+static uint64_t g_rows_menu;  /* the MenuClass of the draw running with our g */
+static int g_rows_page = -1, g_rows_g;  /* the page ResetWidget built last and the g it used: the draws use the same (touch rects and
+                                         * the scroll pitch were laid with it), so a look flip on an open page changes nothing until the next build */
+
+static int rows_g(uint64_t menu) {
+    const char *e = getenv("FFD_UI11_G");  /* test knob: one g for every page */
+    int page = (int)cui_rd32(menu + 0x10);
+    if (getenv("FFD_UI11_LOG")) { static int last = -1; if (page != last) { last = page; rt_log("ui11: menu page %d\n", page); } }
+    if (e) return atoi(e);
+    /* measured at 1080p (16:9): Item 59 px (record 0x8e, 240 / 11 = 21 units), Magic categories 59 px, Ability / Equip lists
+     * (h 180: 176 / 8 = 22 units, 62 px); page 0 (main menu) and the rest keep the game's rows */
+    switch (page) {
+    case 3: return ROWS_G_ITEM;
+    case 4: return ROWS_G_MAGIC;
+    case 2: return ROWS_G_ABILITY;
+    case 5: return ROWS_G_EQUIP;
+    }
+    return 0;
+}
+
+/* ---- P2 second pass, shop buy / sell lists. Their rows are inline (B33): DrawShopItemBuy / DrawShopItemSeal draw 6 rows 44 units
+ * apart (sell: 6 rows x 2 columns), ResetWidget lays the touch widgets 20000+i with the same literals and SetScroll(record 0x153 /
+ * 0x157, pitch 44, columns 1 / 2). In the controller look (as built): after ResetWidget the list gets pitch SHOP_ROW, the view whole
+ * rows (N = h / SHOP_ROW) and N x columns touch widgets; the draw loop runs N rows (a virtual row counter) and each row's draws
+ * move to the new pitch. A look flip relayouts as the pages do. */
+enum { SHOP_ROW = 22, SHOP_ROW0 = 44, SHOP_ROW_MIN = 20 };
+static int g_shop_p = SHOP_ROW; /* dense: the list's pitch (22; Help: a little less when that fits every topic) */
+static uint64_t g_rw_menu;      /* the MenuClass of the ResetWidget running */
+static int g_shop_built = -1;   /* the look the shop list was laid in (1 dense, 0 the game's, -1 none) */
+static int g_shop_n;            /* dense: rows in view */
+static int g_shop_k;            /* the draw loop's row (virtual counter) */
+static uint64_t g_shop_menu;    /* dense: the MenuClass laid out */
+
+static void shop_relayout(uint64_t m) {
+    /* buy 0x153 (6 rows), sell 0x157 (6 x 2), Help's column list 0x179 (8 rows; its page text has pitch 24, left alone) */
+    int rec = (int)cui_rd32(m + O(CUI_MENU_BEC)), cols = rec == 0x153 || rec == 0x179 ? 1 : rec == 0x157 ? 2 : 0, rows0 = rec == 0x179 ? 8 : 6;
+    if (!cols || cui_rd32(m + O(CUI_MENU_BF4)) != SHOP_ROW0) { g_shop_built = -1; g_shop_menu = 0; return; }  /* another list: not the shop's */
+    g_shop_built = ctrlui_active(); g_shop_menu = 0;
+    if (!g_shop_built) return;
+    int top = (int)cui_rd32(m + O(CUI_MENU_BF0)), h = (int)cui_rd32(m + O(CUI_MENU_BF8)), p = SHOP_ROW, cx[2] = {0, 0}, cw = 0, have = 0;
+    /* Help (ORCH 12-14): 14 of 15 topics with a one-row scroll looked like an accident; when every topic fits at >= 20 units (the Item
+     * list's density), the pitch is view / topics and nothing scrolls */
+    int count = (int)cui_rd32(m + O(CUI_MENU_BE8));
+    if (rec == 0x179 && count > h / SHOP_ROW && count > 0 && h / count >= SHOP_ROW_MIN) p = h / count;
+    int n = h / p;
+    uint64_t t = m + O(CUI_MENU_8A4);
+    for (int i = 0; i < 32; i++) {  /* the game's row widgets: the column x / width, then cleared */
+        uint64_t w = t + 0x18 * (uint64_t)i; int id = (int)cui_rd32(w);
+        if (id >= 20000 && id < 20000 + rows0 * cols) { if (id - 20000 < cols) { cx[id - 20000] = (int)cui_rd32(w + 4); cw = (int)cui_rd32(w + 12); have++; } cui_wr32(w, 0); }
+    }
+    if (have != cols || n < 1) return;
+    for (int r = 0, k = 0; r < n * cols; r++) {
+        for (; k < 32 && cui_rd32(t + 0x18 * (uint64_t)k); k++) {}
+        if (k == 32) break;
+        uint64_t w = t + 0x18 * (uint64_t)k;
+        cui_wr32(w, 20000 + r); cui_wr32(w + 4, cx[r % cols]); cui_wr32(w + 8, top + r / cols * p); cui_wr32(w + 12, cw); cui_wr32(w + 16, p); cui_wr32(w + 20, 8);
+    }
+    cui_wr32(m + O(CUI_MENU_BF4), p);
+    cui_wr32(m + O(CUI_MENU_BF8), n * p);
+    g_shop_n = n; g_shop_menu = m; g_shop_p = p;
+}
+static int shop_y(int y) { return y - g_shop_k * (SHOP_ROW0 - g_shop_p) - (SHOP_ROW0 - g_shop_p) / 2; }  /* a row draw's y at the new pitch, the same offset from the row centre */
+
+int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
+    switch (addr) {
+    /* shop buy / sell: DrawShopItemBuy / DrawShopItemSeal entry (x0 = menu): a look flip since the layout -> ResetWidget again; the
+     * buy row counter starts */
+    case 0x408768: case 0x409214: case 0x405abc: {
+        uint64_t m = cui_hook_arg(c, 0);
+        if (g_shop_built >= 0 && ctrlui_active() != g_shop_built) {
+            int op = (int)cui_rd32(m + O(CUI_MENU_BF4)), sc = (int)cui_rd32(m + O(CUI_MENU_BE4));
+            uint64_t a[3] = {m, 0, 0};
+            cui_call_nested(c, CUI_FN_RESET_WIDGET, 3, a);
+            int np = (int)cui_rd32(m + O(CUI_MENU_BF4));
+            if (op > 0 && np > 0) cui_wr32(m + O(CUI_MENU_BE4), sc / op * np);
+        }
+        g_shop_k = 0;
+        return 1;
+    }
+    case 0x4088b0:  /* the text loop's `cmp w19, #6` (x19 = the next row): N rows instead of 6 */
+        if (g_shop_built == 1) { g_shop_k = (int)cui_hook_reg(c, 19); cui_hook_set_reg(c, 19, g_shop_k >= g_shop_n ? 6 : (uint64_t)-1); }  /* -1: on (1.2.0 b.eq, 1.1.3 bge) */
+        return 1;
+    case 0x4088b8:  /* the loop top (also the entry with x19 = 0): the row back in x19 */
+        if (g_shop_built == 1) cui_hook_set_reg(c, 19, (uint64_t)g_shop_k);
+        return 1;
+    case 0x4089b0: case 0x408a00:  /* DrawString / DrawValueString (y w3) */
+        if (g_shop_built == 1) cui_hook_set_arg(c, 3, (uint32_t)shop_y((int)(int32_t)cui_hook_arg(c, 3)));
+        return 1;
+    case 0x4089e0:  /* DrawIcon (y s1) */
+        if (g_shop_built == 1) cui_hook_set_argf(c, 1, (float)shop_y((int)cui_hook_argf(c, 1)));
+        return 1;
+    case 0x408a2c:  /* DrawCursor (y w2) */
+        if (g_shop_built == 1) cui_hook_set_arg(c, 2, (uint32_t)shop_y((int)(int32_t)cui_hook_arg(c, 2)));
+        return 1;
+    /* Help's column list (DrawHelpColumn): `cmp w28, #8` (w28 = the next row) runs min(N, rows left) rows; the loop top puts the row
+     * back; the row text DrawLayoutData(0x17b, 0x20, dy w3) and the row mark DrawLayoutData(0x17c, 0, dy w3) move to the new pitch
+     * (the mark's call is also part 1's hook in ctrlui_hooks.c: return 0 so it runs too) */
+    case 0x405bd4:
+        if (g_shop_built == 1) {
+            int p = (int)cui_rd32(g_shop_menu + O(CUI_MENU_BF4)), first = p > 0 ? (int)cui_rd32(g_shop_menu + O(CUI_MENU_BE4)) / p : 0;
+            g_shop_k = (int)cui_hook_reg(c, 28);
+            int stop = g_shop_k >= g_shop_n || first + g_shop_k >= (int)cui_rd32(g_shop_menu + O(CUI_MENU_BE8));
+            cui_hook_set_reg(c, 28, stop ? 8 : (uint64_t)-1);
+        }
+        return 1;
+    case 0x405bdc:
+        if (g_shop_built == 1) cui_hook_set_reg(c, 28, (uint64_t)g_shop_k);
+        return 1;
+    case 0x405c8c: case 0x405cb0:
+        if (g_shop_built == 1) cui_hook_set_arg(c, 3, (uint32_t)shop_y((int)(int32_t)cui_hook_arg(c, 3)));
+        return addr == 0x405c8c;
+    /* shop sell (DrawShopItemSeal): its rows already follow the list pitch (+0xbf4); the cell loop's `cmp w19, w11, lsl #1` (w11 =
+     * columns x 3: 6 rows) runs N rows, and the row draws move up to the centre of the shorter row */
+    case 0x4092e8:
+#ifdef FFD_V113
+        if (g_shop_built == 1) cui_hook_set_reg(c, 11, (uint64_t)(g_shop_n * (int)cui_rd32(g_shop_menu + O(CUI_MENU_BFC))));  /* 1.1.3 `cmp r3, r2`: r2 = columns x 6 */
+#else
+        if (g_shop_built == 1) cui_hook_set_reg(c, 11, (uint64_t)(g_shop_n * (int)cui_rd32(g_shop_menu + O(CUI_MENU_BFC)) / 2));
+#endif
+        return 1;
+    case 0x4094b0: case 0x4094d4:  /* DrawString / DrawValueString (y w3) */
+        if (g_shop_built == 1) cui_hook_set_arg(c, 3, (uint32_t)((int)(int32_t)cui_hook_arg(c, 3) - (SHOP_ROW0 - g_shop_p) / 2));
+        return 1;
+    case 0x409454:  /* DrawIcon (y s1) */
+        if (g_shop_built == 1) cui_hook_set_argf(c, 1, cui_hook_argf(c, 1) - (float)((SHOP_ROW0 - g_shop_p) / 2));
+        return 1;
+    case 0x40950c:  /* DrawCursor (y w2) */
+        if (g_shop_built == 1) cui_hook_set_arg(c, 2, (uint32_t)((int)(int32_t)cui_hook_arg(c, 2) - (SHOP_ROW0 - g_shop_p) / 2));
+        return 1;
+    /* MenuClass::ResetWidget / DrawAbility / DrawItem / DrawMagic / DrawEquip entry (x0 = MenuClass) */
+    case 0x3fae04: case 0x40b7c4: case 0x40c080: case 0x40cf48: case 0x40db44: {
+        uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET))), menu = cui_hook_arg(c, 0);
+        if (addr == 0x3fae04) g_rw_menu = 0;
+        if (!gc || !menu || cui_rd32(gc + O(CUI_GAME_175F8)) == 4) return 1;  /* in a battle: M's lists */
+        if (addr == 0x3fae04) g_rw_menu = menu;
+        int page = (int)cui_rd32(menu + 0x10), g;
+        if (addr == 0x3fae04) { g_rows_page = page; g_rows_g = g = ctrlui_active() ? rows_g(menu) : 0; }
+        else if (page == g_rows_page && (ctrlui_active() ? rows_g(menu) : 0) != g_rows_g) {
+            /* controller_ui=auto flipped on an open page: the game lays the page again (ResetWidget(menu, false, false): rects + scroll
+             * pitch, no item / scroll state reset) with the new look's g, so the touch look is the game's own page; the scroll keeps its row */
+            int op = (int)cui_rd32(menu + O(CUI_MENU_BF4)), sc = (int)cui_rd32(menu + O(CUI_MENU_BE4));
+            uint64_t a[3] = {menu, 0, 0};
+            cui_call_nested(c, CUI_FN_RESET_WIDGET, 3, a);  /* its entry hook above sets g_rows_g */
+            int np = (int)cui_rd32(menu + O(CUI_MENU_BF4));
+            if (op > 0 && np > 0) cui_wr32(menu + O(CUI_MENU_BE4), sc / op * np);
+            g = g_rows_g;
+        } else g = page == g_rows_page ? g_rows_g : 0;
+        if (!g) return 1;
+        uint64_t ga = cui_img(CUI_IMG_LIST_ROW_ADJ);
+        if (g_rows_saved == -1000) g_rows_saved = cui_rd32(ga);
+        g_rows_menu = menu;
+        cui_wr32(ga, g);
+        return 1;
+    }
+    /* MenuClass::DrawWidget's GameClass::DrawScrollBar(gc, gfx, .., x w6, y w7, h [sp]) call, inside a page draw running with our g (ORCH 12-13,
+     * one style with M's battle lists): the drag bar is not drawn (moved off screen; its touch rect in the widget table stays, so a drag
+     * on it still scrolls) and the menu's own small arrows are drawn instead (MenuClass::DrawScrollCursor: up when scrolled, down when
+     * more rows follow, centred on the list record) */
+    case 0x4062a8: {
+        uint64_t m = g_rows_saved != -1000 ? g_rows_menu : 0;
+        if (!m && g_shop_built == 1 && g_shop_menu) {  /* the dense shop list (still the list laid: its record) */
+            int rec = (int)cui_rd32(g_shop_menu + O(CUI_MENU_BEC));
+            if (rec == 0x153 || rec == 0x157 || rec == 0x179) m = g_shop_menu;
+        }
+        if (!m) return 1;
+        /* DrawScrollBar(gc, gfx, .., .., view, x w5 = record right - 40, y w6 = record y + 8, h w7 = record h - 16, alpha): the bar is
+         * moved off screen (y), the arrows go where it was, as MenuClass::DrawScrollCursor decides them (up when scrolled, down when
+         * rows follow the view); its own place, the list's centre, sat on the left column's numbers */
+        int bx = (int)(int32_t)cui_hook_arg(c, 5), by = (int)(int32_t)cui_hook_arg(c, 6), bh = (int)(int32_t)cui_hook_arg(c, 7);
+        cui_hook_set_arg(c, 6, (uint32_t)-2000);
+        int sc = (int)cui_rd32(m + O(CUI_MENU_BE4)), end = (int)cui_rd32(m + O(CUI_MENU_BF4)) * (int)cui_rd32(m + O(CUI_MENU_BE8)) - (int)cui_rd32(m + O(CUI_MENU_BF8));
+        uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)));
+        uint64_t a[5] = {gc, cui_hook_arg(c, 1), 1, (uint64_t)(uint32_t)(bx - 4), (uint64_t)(uint32_t)(by - 4)};
+        if (gc && sc > 0) cui_call_nested(c, CUI_FN_LAYOUT_CURSOR, 5, a);
+        a[2] = 2; a[4] = (uint64_t)(uint32_t)(by + bh - 4);
+        if (gc && sc < end) cui_call_nested(c, CUI_FN_LAYOUT_CURSOR, 5, a);
+        if (getenv("FFD_UI11_LOG")) { static int n; if (n++ < 3) rt_log("ui11: scroll arrows page %d: rec %d scroll %d pitch %d rows %d view %d\n", (int)cui_rd32(m + 0x10),
+            (int)cui_rd32(m + O(CUI_MENU_BEC)), (int)cui_rd32(m + O(CUI_MENU_BE4)), (int)cui_rd32(m + O(CUI_MENU_BF4)), (int)cui_rd32(m + O(CUI_MENU_BE8)), (int)cui_rd32(m + O(CUI_MENU_BF8))); }
+        return 1;
+    }
+    /* their exits (ret / the tail calls to DrawItemDetail and DrawPlayerIconList): the game's value back */
+    case 0x3fc0cc: case 0x40c078: case 0x40ce10: case 0x40ce34: case 0x40db40: case 0x40e7cc:
+        if (addr == 0x3fc0cc && g_rw_menu) shop_relayout(g_rw_menu);
+        if (addr == 0x3fc0cc && g_rows_saved != -1000 && g_rows_menu) {
+            /* ResetWidget laid the page with our g: the list view height (+0xbf8, from the layout record) is no whole number of rows
+             * (Item 240 / 21, Magic 192 / 21), so a row showed cut at the bottom edge and ScrollTo, which brings the cursor row to the
+             * view's bottom, left one cut at the top (ORCH 12-13). The view ends after the last whole row: the clip (SetScissor reads it),
+             * the scroll limits and ScrollTo all follow. A relayout in the touch look sets the game's value again. */
+            int p = (int)cui_rd32(g_rows_menu + O(CUI_MENU_BF4)), h = (int)cui_rd32(g_rows_menu + O(CUI_MENU_BF8));
+            if (p > 0 && h > p) cui_wr32(g_rows_menu + O(CUI_MENU_BF8), h / p * p);
+        }
+        if (g_rows_saved != -1000) { cui_wr32(cui_img(CUI_IMG_LIST_ROW_ADJ), g_rows_saved); g_rows_saved = -1000; g_rows_menu = 0; }
+        return 1;
+    /* SetTitleSceneSelectMode: JobsMenuButton ctor (this, 4, id, -1, label, x w5, y w6, w w7, h [sp]); y = 0x150 - n * 48 + k * 48 */
+    case 0x3e0ba8: {
+        g_title_built = ctrlui_active();
+        if (!g_title_built) { g_title_n = 0; return 1; }
+        /* the entry count: GameClass+0x17654 (g_myApplet); k from the game's y */
+        uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)));
+        int y = (int)(int32_t)cui_hook_arg(c, 6), n = gc ? (int)cui_rd32(gc + O(CUI_GAME_17654)) : 0, k;
+        if (n < 1 || n > 4) return 1;
+        k = (y - (336 - 48 * n)) / 48;
+        if (k < 0 || k >= n) return 1;
+        g_title_n = n;
+        cui_hook_set_arg(c, 5, (uint32_t)(320 - TITLE_ITEM_W / 2));
+        cui_hook_set_arg(c, 6, (uint32_t)(title_win_y(n) + TITLE_PAD + k * TITLE_ROW));
+        cui_hook_set_arg(c, 7, (uint32_t)TITLE_ITEM_W);
+#ifdef FFD_V113
+        cui_hook_set_arg(c, 8, (uint32_t)TITLE_ROW);
+#else
+        cui_wr32(cui_hook_sp(c), TITLE_ROW);  /* h: the 9th argument, [sp] */
+#endif
+        return 1;
+    }
+    case 0x3e0bbc:  /* after the label colour store (str w24, [x22, #0x74]): white on the window */
+        if (g_title_n) cui_wr32(cui_hook_reg(c, 22) + O(CUI_TBTN_74), (int32_t)0xffffffffu);
+        return 1;
+    /* TitleSceneDraw entry (x0 = GameClass): the logo position held centred and lifted for this draw (restored at the ret) */
+    case 0x3db8f4: {
+        /* controller_ui=auto flipped since the menu was built: the game builds it again (in the new look; the hand index stays), so the
+         * touch look is the game's own title again and the controller look the compact one */
+        if (g_title_built >= 0 && ctrlui_active() != g_title_built && cui_rd_ptr(cui_hook_arg(c, 0) + O(CUI_GAME_169E8))) {
+            uint64_t a[1] = {cui_hook_arg(c, 0)};
+            cui_call_nested(c, CUI_FN_TITLE_SELECT_MODE, 1, a);
+        }
+        if (!g_title_n) return 1;  /* the draw follows the menu as built (a look flip mid-title keeps it until the next build) */
+        uint64_t p = cui_hook_arg(c, 0) + O(CUI_GAME_169F8);
+        g_title_pos[0] = cui_rdf(p); g_title_pos[1] = cui_rdf(p + 4);
+        cui_wrf(p, 0.0f); cui_wrf(p + 4, g_title_pos[1] - (float)title_lift(g_title_n));
+        g_title_p = p; g_title_saved = 1;
+        return 1;
+    }
+    case 0x3dc000:  /* TitleSceneDraw's ret: the game's own logo position back (its animation keeps running) */
+        if (g_title_saved) { cui_wrf(g_title_p, g_title_pos[0]); cui_wrf(g_title_p + 4, g_title_pos[1]); g_title_saved = 0; }
+        return 1;
+    case 0x3db9c4:  /* the full-screen FillRect (gfx x0, 0, 0, 640, 384) with gfx+0x4ac = the fade-to-white colour: black instead */
+        if (g_title_n) cui_wr32(cui_hook_arg(c, 0) + O(CUI_GFX_4AC), 0xff);
+        return 1;
+    case 0x3dbd4c: {  /* MenuWidget::Draw(the title menu x0, gfx x1): the window behind the compact rows first */
+        if (!g_title_n) return 1;
+        uint64_t a[7] = {0, cui_hook_arg(c, 1), (uint64_t)(uint32_t)(320 - TITLE_WIN_W / 2), (uint64_t)(uint32_t)title_win_y(g_title_n), (uint64_t)TITLE_WIN_W,
+                         (uint64_t)(uint32_t)title_win_h(g_title_n), 0xff};
+        a[0] = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)));  /* the GameClass (g_myApplet) */
+        cui_call_nested(c, CUI_FN_DRAW_WINDOW, 7, a);
+        return 1;
+    }
+    }
+    return 0;
+}

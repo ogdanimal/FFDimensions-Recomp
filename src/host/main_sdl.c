@@ -75,6 +75,25 @@ static const char *shot_path(const char *prefix, int frame) {
 #include <string.h>
 #include "testhooks.h"  /* test_getenv: compiled out of release builds (Fable 6.3) */
 
+/* the window's bottom inset in drawing pixels (safe area; on Android at least 5 % of the height: the RP5's Game Assistant overlay covers the
+ * hidden nav bar's 54 of 1080 px and reports no inset), for the hint line and the menu page placement (wsaxis.h) */
+extern int g_ws_hint_inset;  /* runtime/ctrlui.c */
+static int hint_bottom_inset(int win_h) {
+    int bot = 0, n = 0;
+    SDL_Window **ws = SDL_GetWindows(&n);
+    if (ws && n > 0) {
+        SDL_Rect sa;
+        int ww = 0, wh = 0;
+        SDL_GetWindowSize(ws[0], &ww, &wh);
+        if (wh > 0 && SDL_GetWindowSafeArea(ws[0], &sa) && sa.h > 0) bot = (int)((float)(wh - sa.y - sa.h) * (float)win_h / (float)wh);
+    }
+    SDL_free(ws);
+#ifdef __ANDROID__
+    if (bot < win_h * 5 / 100) bot = win_h * 5 / 100;
+#endif
+    return bot < 0 ? 0 : bot;
+}
+
 /* Mouse -> touch: the shared queue (touchq.c) holds each up until 60 ms after its down (the game's 30 Hz tick) */
 #define queue_touch touchq_push
 
@@ -337,12 +356,12 @@ static void ff_input(int src, int on) {
 
 /* one gamepad button (SDL_GAMEPAD_BUTTON_* or a trigger, remap.h RM_PAD_*) through the remap (owner 12-12): game buttons, the menu,
  * fast-forward and run; while the remap page waits, the press is its answer */
-static int g_trig[2];
 static const char *rm_sc_name(int sc) { return SDL_GetScancodeName((SDL_Scancode)sc); }
 static int rm_sc_from(const char *n) { SDL_Scancode s = SDL_GetScancodeFromName(n); return s == SDL_SCANCODE_UNKNOWN ? 0 : (int)s; }
+static int g_touch_src;  /* Fable N14: the event came from the Android on-screen pad: its drawn buttons use the default table */
 static void pad_input(int b, int pressed) {
-    if (pressed && settings_ui_capture_pad(b)) return;
-    int a = remap_action_of_pad(b);
+    if (pressed && !g_touch_src && settings_ui_capture_pad(b)) return;
+    int a = g_touch_src ? remap_default_action_of_pad(b) : remap_action_of_pad(b);
     if (a == RM_MENU) { if (pressed) settings_toggle(); return; }
     if (a == RM_FF) { if (!settings_ui_active() || !pressed) ff_input(FF_TRIGGER, pressed); return; }
     if (a == RM_RUN) { run_hold(RUN_TRIGGER, pressed); return; }
@@ -384,7 +403,7 @@ static void pads_open_all(void) {
     int n = 0;
     SDL_JoystickID *ids = SDL_GetGamepads(&n);
     for (int i = 0; ids && i < n; i++) {
-        if (SDL_GetGamepadFromID(ids[i])) continue;
+        if (SDL_GetGamepadFromID(ids[i]) || !winopts_pad_allowed(ids[i])) continue;
         SDL_Gamepad *gp = SDL_OpenGamepad(ids[i]);
         rt_log("gamepad: %s %s (present at start)\n", gp ? "opened" : "cannot open", gp ? SDL_GetGamepadName(gp) : SDL_GetError());
     }
@@ -492,6 +511,7 @@ static int ffd_run(int argc, char **argv) {  /* see main() at the end */
 #endif
 #else
 
+
 int main(int argc, char **argv) {
 #ifdef __ANDROID__
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");  /* v0.1.2 (#4): Back is a key for us (remap: the settings), not "leave the app";
@@ -562,6 +582,7 @@ int main(int argc, char **argv) {
     rt_error_hook = error_box;
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) rt_log("gamepad: SDL_INIT_GAMEPAD failed (%s)\n", SDL_GetError());
     else if (getenv("FFD_VIRTUAL_PAD")) vpad_attach();
+    winopts_set_scripted(frames > 0 || getenv("FFD_VIRTUAL_PAD") || getenv("FFD_HIDDEN_WINDOW"));  /* test runs ignore real pads */
     char app_paths[3][1200];  /* app mode (no positional arguments): per-user data folder, first-run import (import.c) */
     if (npos == 0) {
         int ir = import_prepare(app_paths[0], app_paths[1], app_paths[2], sizeof app_paths[0]);
@@ -714,7 +735,8 @@ int main(int argc, char **argv) {
                 }
                 break;
             case SDL_EVENT_GAMEPAD_ADDED: {
-                if (SDL_GetGamepadFromID(ev.gdevice.which)) break;  /* already opened by pads_open_all */
+                if (SDL_GetGamepadFromID(ev.gdevice.which) || !winopts_pad_allowed(ev.gdevice.which)) break;  /* already opened by pads_open_all;
+                                                                                    * a real pad in a scripted test run stays closed */
                 SDL_Gamepad *gp = SDL_OpenGamepad(ev.gdevice.which);
                 rt_log("gamepad: %s %s\n", gp ? "opened" : "cannot open", gp ? SDL_GetGamepadName(gp) : SDL_GetError());
                 break;
@@ -723,8 +745,8 @@ int main(int argc, char **argv) {
                 SDL_Gamepad *gp = SDL_GetGamepadFromID(ev.gdevice.which);
                 if (gp) SDL_CloseGamepad(gp);
                 for (int b = 0; b < PB_COUNT; b++) padui_button(KEYS_GAMEPAD, b, 0);
-                winopts_pad_stick((unsigned)ev.gdevice.which, 0, 0, &g_stick_x, &g_stick_y);  /* its stick slot rests */
-                winopts_pad_stick((unsigned)ev.gdevice.which, 1, 0, &g_stick_x, &g_stick_y);
+                int rel = winopts_pad_release((unsigned)ev.gdevice.which);  /* its slot is freed (Fable N17); a trigger only it held is let go (N18) */
+                for (int t = 0; t < 2; t++) if (rel & (1 << t)) pad_input(t ? RM_PAD_RT : RM_PAD_LT, 0);
                 padui_stick(g_stick_x = 0, g_stick_y = 0);
                 rt_log("gamepad: removed\n");
                 break;
@@ -734,18 +756,21 @@ int main(int argc, char **argv) {
                 int pressed = ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN, b = ev.gbutton.button;
                 if (getenv("FFD_LOG_PAD")) rt_log("gamepad: button %d %s\n", b, pressed ? "down" : "up");
                 if (pressed) note_pad_type(ev.gbutton.which);
+                g_touch_src = ev.gbutton.which == (SDL_JoystickID)REMAP_TOUCH_PAD_ID;
                 pad_input(b, pressed);
+                g_touch_src = 0;
                 break;
             }
             case SDL_EVENT_GAMEPAD_AXIS_MOTION:
                 if (ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {
                     /* the triggers act as buttons (defaults: left = run, right = fast-forward; remap.c), on at 0.6, off below 0.3 */
-                    int t = ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, on = g_trig[t] ? ev.gaxis.value > 9830 : ev.gaxis.value > 19660;
-                    if (on != g_trig[t]) {
-                        g_trig[t] = on;
+                    int t = ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, on = winopts_pad_trigger((unsigned)ev.gaxis.which, t, ev.gaxis.value);  /* per pad (Fable N18) */
+                    if (on >= 0) {
                         if (getenv("FFD_LOG_PAD")) rt_log("gamepad: %s trigger %s\n", t ? "right" : "left", on ? "down" : "up");
                         if (on) note_pad_type(ev.gaxis.which);
+                        g_touch_src = ev.gaxis.which == (SDL_JoystickID)REMAP_TOUCH_PAD_ID;
                         pad_input(t ? RM_PAD_RT : RM_PAD_LT, on);
+                        g_touch_src = 0;
                     }
                     break;
                 }
@@ -866,6 +891,7 @@ int main(int argc, char **argv) {
         if (!textbox_active() && SDL_TextInputActive(win)) SDL_StopTextInput(win);  /* closed by the gamepad keyboard */
         flush_touches();
         game_script_before(f);
+        g_ws_hint_inset = hint_bottom_inset(ph);  /* owner 12-14: the hint line / menu page stay above the bottom inset (wsaxis.h) */
         uint64_t t0 = SDL_GetTicksNS();
         game_render();
         g_rendered = 1;

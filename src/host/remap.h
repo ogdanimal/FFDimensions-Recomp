@@ -14,6 +14,10 @@ extern int remap_key[RM_COUNT][2];  /* SDL_Scancode, 0 = none */
 
 void remap_defaults(void);
 int remap_action_of_key(int scancode);  /* RM_* bound to the key (fixed aliases included), -1 none */
+/* Fable N14 (12-13): the Android on-screen pad's events carry this joystick id (touch_android.c); its drawn buttons mean what they say,
+ * so they go through the default table, never the player's gamepad remap */
+#define REMAP_TOUCH_PAD_ID 0x7ffff00du
+int remap_default_action_of_pad(int button);  /* as remap_action_of_pad with the default table */
 int remap_action_of_pad(int button);    /* RM_* bound to the pad button / RM_PAD_LT / RM_PAD_RT, -1 none */
 /* binds: the action's pad button (a clash swaps: the other action gets this one's old button) / key slot (a clash swaps too) */
 void remap_bind_pad(int action, int button);

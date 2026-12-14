@@ -25,8 +25,8 @@
 
 enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_VOLUME, R_PAUSE, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE,
        R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE,  /* battle reward rates, encounter rate (owner 12-11) */
-       R_DIFF, R_LVCAP, R_RUN, R_DEADZONE, R_TOUCH, R_TSIZE, R_FFMODE, R_TURNMARK,  /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
-       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_REFILL, R_ADDGIL, R_REMAP, R_BACK, R_QUIT, R_COUNT };  /* R_IMPORT on: action rows */
+       R_DIFF, R_LVCAP, R_RUN, R_DEADZONE, R_TOUCH, R_TSIZE, R_FFMODE, R_TURNMARK, R_WINR, R_WING, R_WINB,  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
+       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_REFILL, R_ADDGIL, R_REMAP, R_WINRESET, R_BACK, R_QUIT, R_COUNT };  /* R_IMPORT on: action rows */
 
 static settings_host_t g_host;
 /* owner 12-12: save backups (datadir.c): the Game-tab row lists them; Left / Right picks one, A twice stages it for the next start */
@@ -54,10 +54,10 @@ static float g_last_x = -1, g_last_y = -1;  /* pointer: hover selects only when 
  * Back / Quit under every tab. The menu opens on the Game tab the first time, then on the last tab used in this session. A tab whose rows
  * are all hidden (Android: the window rows) is not shown. Every row keeps its behaviour and its settings key. */
 static int g_tab, g_tab_set;
-static const struct { const char *name; int rows[12]; } k_groups[] = {  /* rows + the -1 end mark */
+static const struct { const char *name; int rows[14]; } k_groups[] = {  /* rows + the -1 end mark */
     {"Game", {R_VER, R_LANG, R_DATADIR, R_IMPORT, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, -1}},
     {"Gameplay", {R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE, R_DIFF, R_LVCAP, R_RUN, R_REFILL, R_ADDGIL, -1}},
-    {"Display", {R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_WS, R_SCALING, R_FZOOM, R_TURNMARK, -1}},
+    {"Display", {R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_WS, R_SCALING, R_FZOOM, R_TURNMARK, R_WINR, R_WING, R_WINB, R_WINRESET, -1}},  /* #11 window colour: a look setting (ORCH 12-13) */
     {"Picture", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_MOTION, -1}},
     {"Controls", {R_CUI, R_GLYPH, R_FF, R_FFMODE, R_DEADZONE, R_TOUCH, R_TSIZE, R_REMAP, -1}},
     {"Sound", {R_VOLUME, R_PAUSE, -1}},
@@ -189,7 +189,8 @@ static int row_visible(int r) {
     if (r == R_SAVEIMP) return g_host.save_import != NULL && datadir_root()[0] != 0;
     if (r == R_SAVEEXP) return g_host.save_export != NULL && datadir_root()[0] != 0;
     if (r == R_REFILL || r == R_ADDGIL) return g_host.game_helper != NULL;
-    if ((g_host.features & SHF_NO_CONTROLLER) && (r == R_CUI || r == R_GLYPH)) return 0;
+    if ((g_host.features & SHF_NO_CONTROLLER) && (r == R_CUI || r == R_GLYPH || r == R_WINR || r == R_WING || r == R_WINB || r == R_WINRESET)) return 0;
+    if ((r == R_WINR || r == R_WING || r == R_WINB || r == R_WINRESET) && g_settings.controller_ui == CTRLUI_OFF) return 0;  /* the colour is the controller look's */
 #ifdef __ANDROID__
     return r != R_MODE && r != R_SIZE && r != R_VSYNC;
 #else
@@ -269,7 +270,13 @@ static void change(int d) {
     case R_POST: g_settings.post = (g_settings.post + d + 3) % 3; settings_apply_enhancements(); break;
     case R_WS: g_settings.widescreen = (g_settings.widescreen + d + WS_COUNT) % WS_COUNT; settings_apply_enhancements(); break;
     case R_SCALING: g_settings.scaling = (g_settings.scaling + d + SC_COUNT) % SC_COUNT; settings_apply_enhancements(); break;
-    case R_TURNMARK: g_settings.turn_marker = !g_settings.turn_marker; settings_apply_enhancements(); break;
+    case R_TURNMARK: g_settings.turn_marker = (g_settings.turn_marker + 2) % 3; settings_apply_enhancements(); break;  /* auto -> side -> above -> auto */
+    case R_WINR: case R_WING: case R_WINB: {  /* #11: 0..31 per component, as the classic games' window-colour Config */
+        int sh = g_sel == R_WINR ? 10 : g_sel == R_WING ? 5 : 0, v = (g_settings.window_color >> sh & 31) + d;
+        v = v < 0 ? 0 : v > 31 ? 31 : v;
+        g_settings.window_color = (g_settings.window_color & ~(31 << sh)) | v << sh;
+        settings_apply_enhancements();
+        break; }
     case R_FZOOM: g_settings.field_zoom = (g_settings.field_zoom + d + FZ_COUNT) % FZ_COUNT; settings_apply_enhancements(); break;
     case R_FFMODE: g_settings.ff_mode = !g_settings.ff_mode; rt_ff_hold(0); settings_apply_enhancements(); break;
     case R_FF: g_settings.ff_speed = (g_settings.ff_speed - 2 + d + 3) % 3 + 2; settings_apply_enhancements(); break;
@@ -332,6 +339,7 @@ static void change(int d) {
     case R_DEADZONE: remap_deadzone_pct = remap_deadzone_pct + 5 * d < 10 ? 10 : remap_deadzone_pct + 5 * d > 50 ? 50 : remap_deadzone_pct + 5 * d;
         settings_apply_enhancements(); break;
     case R_REMAP: if (d > 0) rm_open(); break;
+    case R_WINRESET: if (d > 0) { g_settings.window_color = WINDOW_COLOR_DEFAULT; settings_apply_enhancements(); } break;
     case R_REFILL: case R_ADDGIL: {
         int k = g_sel == R_REFILL ? 0 : 1;
         if (d <= 0) break;
@@ -381,6 +389,7 @@ int settings_ui_capture_pad(int b) {
     g_rm_wait = 0;
     if (b == SDL_GAMEPAD_BUTTON_BACK && !(g_rm_col == 0 && g_rm_sel == RM_MENU)) { snprintf(g_rm_msg, sizeof g_rm_msg, "Cancelled."); return 1; }
     if (g_rm_col != 0) { snprintf(g_rm_msg, sizeof g_rm_msg, "That column takes a key: press a key on the keyboard."); return 1; }
+    if (!remap_pad_name(b)[0]) { snprintf(g_rm_msg, sizeof g_rm_msg, "That button cannot be used."); return 1; }  /* Fable N16: Guide, Misc2-6 have no settings.ini name (saved as none) */
     remap_bind_pad(g_rm_sel, b);
     snprintf(g_rm_msg, sizeof g_rm_msg, "%s: %s", remap_action_label(g_rm_sel), remap_pad_name(b));
     memset(g_held, 0, sizeof g_held);
@@ -487,6 +496,9 @@ static const char *row_label(int r) {
     case R_SCALING: return "Scaling";
     case R_FZOOM: return "Field zoom";
     case R_TURNMARK: return "Turn marker";
+    case R_WINR: return "Window colour: red";
+    case R_WING: return "Window colour: green";
+    case R_WINB: return "Window colour: blue";
     case R_FF: return "Fast-forward speed";
     case R_FFMODE: return "Fast-forward mode";
     case R_MOTION: return "Motion smoothing";
@@ -506,6 +518,7 @@ static const char *row_label(int r) {
     case R_TSIZE: return "Touch controls size";
     case R_DEADZONE: return "Stick dead zone";
     case R_REMAP: return "Remap buttons...";
+    case R_WINRESET: return "Reset window colour";
     case R_REFILL: case R_ADDGIL: {
         int k = r == R_REFILL ? 0 : 1;
         static const char *const what[2] = {"Refill HP / MP", "Add 10,000 Gil"};
@@ -581,7 +594,8 @@ static void row_value(int r, char *out, size_t n) {
     case R_POST: { static const char *v[3] = {"Off", "CRT-lite", "Sharp pixels"}; snprintf(out, n, "%s", v[g_settings.post]); break; }
     case R_WS: { static const char *v[WS_COUNT] = {"Off", "16:9", "21:9", "Fit window"}; snprintf(out, n, "%s", v[g_settings.widescreen]); break; }
     case R_SCALING: snprintf(out, n, "%s", g_settings.scaling == SC_PIXEL ? "Pixel-perfect" : "Fit"); break;
-    case R_TURNMARK: snprintf(out, n, "%s", g_settings.turn_marker ? "Above head" : "Side"); break;
+    case R_TURNMARK: snprintf(out, n, "%s", g_settings.turn_marker == 1 ? "Above head" : g_settings.turn_marker == 0 ? "Side" : "Auto"); break;
+    case R_WINR: case R_WING: case R_WINB: snprintf(out, n, "%d", g_settings.window_color >> (r == R_WINR ? 10 : r == R_WING ? 5 : 0) & 31); break;
     case R_FZOOM: { static const char *v[FZ_COUNT] = {"Off", "1.25x", "1.5x"}; snprintf(out, n, "%s", v[g_settings.field_zoom]); break; }
     case R_FF: snprintf(out, n, "%dx", g_settings.ff_speed); break;
     case R_FFMODE: snprintf(out, n, "%s", g_settings.ff_mode ? "Toggle" : "Hold"); break;
@@ -635,8 +649,10 @@ static const char *row_help(int r) {
     case R_POST: return "CRT-lite adds scanlines; Sharp pixels draws the game at 640x384 and scales it up crisply.";
     case R_WS: return "A wider picture on the field, world map, menus and battles.";
     case R_SCALING: return "Pixel-perfect: whole-number scale, more of the game around the edges. Needs 1280x768 or larger.";
-    case R_TURNMARK: return "The battle marker on the member whose turn it is: Side (the original, a triangle to their left) or Above head "
-                             "(pointing down, smaller, as in the older Final Fantasy games).";
+    case R_WINRESET: return "Back to the classic blue (7, 10, 25).";
+    case R_WINR: case R_WING: case R_WINB: return "The colour of the game's windows in the controller look (red, green and blue, 0 to 31 each; 7, 10, 25 is the classic blue).";
+    case R_TURNMARK: return "The battle marker on the member whose turn it is: Auto (above the head with a controller, the original with touch), "
+                             "Side (the original, a triangle to their left) or Above head (pointing down, smaller, as in the older Final Fantasy games).";
     case R_FZOOM: return "Shows more of towns, dungeons and the world map around you. Menus, battles and buttons keep their size.";
 #ifdef __ANDROID__
     case R_FFMODE: return "Hold: fast-forward while the button is held. Toggle: each press turns fast-forward on or off (Tab, the right "
@@ -717,10 +733,12 @@ static void draw_row(int r, int y, int h, float s, int t, float big, int mx, int
     if (!value_row(r)) return;
     char v[96];
     row_value(r, v, sizeof v);
-    if (r == R_VOLUME) {  /* a bar */
+    if (r == R_VOLUME || r == R_WINR || r == R_WING || r == R_WINB) {  /* a bar (window colour: in its component's colour) */
         int bx = vx + aw + (int)(10 * s), bw = vw - 2 * aw - (int)(110 * s), bh = (int)(12 * s), by = y + (h - bh) / 2;
+        int num = r == R_VOLUME ? g_settings.volume : g_settings.window_color >> (r == R_WINR ? 10 : r == R_WING ? 5 : 0) & 31, den = r == R_VOLUME ? 100 : 31;
+        uint32_t fc = r == R_WINR ? 0xff3838e8u : r == R_WING ? 0xff38c848u : r == R_WINB ? 0xffe87038u : 0xffe1f5faU;
         ov_fill(&g_cv, bx, by, bw, bh, 0xff5a3e30u);
-        ov_fill(&g_cv, bx, by, bw * g_settings.volume / 100, bh, 0xffe1f5faU);
+        ov_fill(&g_cv, bx, by, bw * num / den, bh, fc);
         ov_text(&g_cv, bx + bw + (int)(14 * s), ty, big, v, 0xffffff);
     } else {
         int w = ov_text_width(big, v);

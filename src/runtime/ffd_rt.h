@@ -56,6 +56,7 @@ void rt_ctrlui_pre(ctx_t *c, uint64_t addr);  /* generator's CTRLUI_PRE */
 extern int g_hp_ceiling, g_mp_ceiling;           /* party max HP / MP (rewards.h): 9999 / 999 = the original; generator LEVEL_PATCH */
 extern int g_lv_bound;                        /* level cap (rewards.h): the last level index, 0x62 = LV99 (the original); generator LEVEL_PATCH */
 void rt_level_pre(ctx_t *c, uint64_t addr);   /* generator LEVEL_PRE (rewards.c): always, just before the instruction */
+void rt_title_pre(ctx_t *c, uint64_t addr);   /* generator TITLE_PRE (enhance.c, owner 12-14): always, just before the instruction: the cloud icon gone */
 void rt_saveui_pre(ctx_t *c, uint64_t addr);  /* generator SAVEUI_PRE (cmdlay.c, backlog #2): always, just before the instruction */
 extern int g_interp_on;                       /* motion smoothing needs the hooks below (interp.c); 0 = they never run */
 void rt_interp(ctx_t *c, uint64_t off);       /* generator's INTERP_HOOKS: observe only (entry) */

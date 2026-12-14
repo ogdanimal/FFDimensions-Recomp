@@ -46,6 +46,8 @@
     X(CUI_BATTLE_6E60, 0x6e60, 0x6420)  /* 1 */ \
     X(CUI_BATTLE_7C4C, 0x7c4c, 0x7200)  /* 1 */ \
     X(CUI_BATTLE_7C54, 0x7c54, 0x7208)  /* 1: the target group InitTargetCursor was called with (1.1.3: its literal pool, 12-11) */ \
+    X(CUI_BATTLE_7C6D, 0x7c6d, 0x721d)  /* 1: TopMessageDraw's text buffer (B60) */ \
+    X(CUI_BATTLE_7D74, 0x7d74, 0x7324)  /* 1: TopMessageDraw's icon id, -1 = none (B60) */ \
     X(CUI_BATTLE_7D78, 0x7d78, 0x7328)  /* 1: bottom message u8 up / u8 done (Start / EndBottomMessage; 1.1.3: Ghidra literal pool DAT_0008e8dc = file 0x7e8dc, issue #2) */ \
     X(CUI_BATTLE_7DE8, 0x7de8, 0x7390)  /* 2 */ \
     X(CUI_BATTLE_7E84, 0x7e84, 0x742c)  /* 1 */ \
@@ -77,8 +79,20 @@
     X(CUI_GAME_169E8, 0x169e8, 0x15da0)  /* 1 */ \
     X(CUI_GAME_16A0C, 0x16a0c, 0x15dbc)  /* 3 */ \
     X(CUI_GAME_172F8, 0x172f8, 0x164dc)  /* 1 */ \
+    /* W #11 (ctrlui_w.c): MenuClass list fields for the shop rows (1.1.3: the 1.2.0 offsets - 0x94, as +0xbf4 -> +0xb60) */ \
+    X(CUI_MENU_BEC, 0xbec, 0xb58)  /* SetScroll's layout record */ \
+    X(CUI_MENU_BF0, 0xbf0, 0xb5c)  /* the list view's top */ \
+    X(CUI_MENU_BFC, 0xbfc, 0xb68)  /* the list's columns */ \
+    X(CUI_MENU_BE8, 0xbe8, 0xb54)  /* the list's rows */ \
+    X(CUI_MENU_8A4, 0x8a4, 0x810)  /* the widget table (32 x 0x18: id, x, y, w, h, flags) */ \
+    /* W #11 (ctrlui_w.c): the title */ \
+    X(CUI_GAME_169F8, 0x169f8, 0x15da8)  /* the title logo position (x, y floats; 1.1.3 TitleSceneDraw literal pool) */ \
+    X(CUI_GAME_17654, 0x17654, 0x16730)  /* the title menu entry count (SetTitleSceneSelectMode) */ \
+    X(CUI_GFX_4AC, 0x4ac, 0x4a0)  /* MtxGraphics3D: the colour FillRect uses */ \
+    X(CUI_TBTN_74, 0x74, 0x68)  /* JobsMenuButton: the label colour */ \
     X(CUI_GAME_17540, 0x17540, 0x16640)  /* 1 */ \
     X(CUI_GAME_175F8, 0x175f8, 0x166dc)  /* 6 */ \
+    X(CUI_GAME_343C0, 0x343c0, 0x31ff8)  /* the magic data table (GetMgcData: table + id * stride; B60 b8da0c0) */ \
     X(CUI_GAME_17634, 0x17634, 0x16710)  /* 1 */ \
     X(CUI_GAME_19FE0, 0x19fe0, 0x190c0)  /* 1 */ \
     X(CUI_GAME_MENU, 0x34460, 0x3204c)  /* 74 */ \
@@ -116,6 +130,7 @@
     X(CUI_ITEM_MB8, 0xb8, 0xa0)  /* 3: the MemberInfoItem row hand (ctrlui_hooks.c 0x3ae7fc), split from B8 on 1.1.3 */ \
     X(CUI_ITEM_B9, 0xb9, 0xa1)  /* 2 */ \
     X(CUI_ITEM_C0, 0xc0, 0xb0)  /* 4 */ \
+    X(CUI_ITEM_C8, 0xc8, 0xb4)  /* the list's row array (B60) */ \
     X(CUI_ITEM_D0, 0xd0, 0xb8)  /* 1 */ \
     X(CUI_ITEM_D4, 0xd4, 0xbc)  /* 1 */ \
     X(CUI_ITEM_D8, 0xd8, 0xc0)  /* 1 */ \
@@ -156,6 +171,15 @@
     X(CUI_OWNER_EC, 0xec, 0xc8)  /* 2 */ \
     /* WHO (the battle character record at BattleClass+0x6e20) */ \
     X(CUI_WHO_8, 0x8, 0x8)  /* 2 */ \
+    X(CUI_WHO_MPMAX, 0x34, 0x30)  /* BTLACT MP max (B60) */ \
+    X(CUI_WHO_MP, 0x38, 0x34)  /* BTLACT MP (B60) */ \
+    X(CUI_WHO_HOME, 0x63c, 0x5ec)  /* BTLACT home x, int (B61) */ \
+    X(CUI_WHO_OBJ, 0x648, 0x5f8)  /* BTLACT sprite object pointer (B61) */ \
+    X(CUI_OBJ_HX, 0x1c, 0x10)  /* object home x, float */ \
+    X(CUI_OBJ_CX, 0x28, 0x1c)  /* object current x, float */ \
+    X(CUI_OBJ_MOV, 0x178, 0x12c)  /* object moving byte */ \
+    X(CUI_OBJ_MS, 0x184, 0x138)  /* object move start x, float */ \
+    X(CUI_OBJ_MT, 0x190, 0x144)  /* object move target x, float */ \
     /* PANEL */ \
     X(CUI_PANEL_50, 0x50, 0x44)  /* 1 */ \
     X(CUI_PANEL_54, 0x54, 0x48)  /* 1 */ \
@@ -200,12 +224,16 @@ static inline uint32_t cui_off(int id) { return cui_off120[id]; }
 
 /* image addresses (offset in the image; 1.2.0 values) */
 /* image ids and guest function ids (both engines) */
-enum { CUI_IMG_MYAPPLET, CUI_IMG_TD_SLIDEPAD, CUI_IMG_TD_SCROLLBAR, CUI_IMG_TD_LIST, CUI_IMG_TD_PANEL, CUI_IMG_TD_ITEMLIST, CUI_IMG_TD_HBAR, CUI_IMG_ACTIVEPARTY_GOT, CUI_IMG_COUNT };
-enum { CUI_FN_HAND_DRAW, CUI_FN_SET_VIEW_ENABLE_ITEM, CUI_FN_RESERVE_SE, CUI_FN_DRAW_STRING, CUI_FN_FONT_SIZE, CUI_FN_COUNT };
+enum { CUI_IMG_MYAPPLET, CUI_IMG_TD_SLIDEPAD, CUI_IMG_TD_SCROLLBAR, CUI_IMG_TD_LIST, CUI_IMG_TD_PANEL, CUI_IMG_TD_ITEMLIST, CUI_IMG_TD_HBAR, CUI_IMG_ACTIVEPARTY_GOT,
+       CUI_IMG_LIST_ROW_ADJ /* W #11: s_ListRowCountAdj (B58) */, CUI_IMG_COUNT };
+enum { CUI_FN_HAND_DRAW, CUI_FN_SET_VIEW_ENABLE_ITEM, CUI_FN_RESERVE_SE, CUI_FN_DRAW_STRING, CUI_FN_FONT_SIZE,
+       CUI_FN_DRAW_WINDOW /* W #11 */, CUI_FN_RESET_WIDGET /* W #11 */, CUI_FN_TITLE_SELECT_MODE /* W #11 */,
+       CUI_FN_MENU_SCROLL_CURSOR /* W #11 */, CUI_FN_LAYOUT_CURSOR /* W #11 */, CUI_FN_COUNT };
 #ifdef FFD_V113
 /* ---- 1.1.3 side (guest = flat 32-bit map at g_base, hooks = g32 *; implementations of the non-inline parts: src/v113/cui_eng113.c) */
 /* TD_*: the vtable slot holds the Thumb function address (bit 0 set; hookmap rows, V) */
-static const uint32_t cui_img113[CUI_IMG_COUNT] = {0x28c808, 0xed995, 0xed069, 0xcf865, 0xe8d15, 0xd0e15, 0xed491, 0x289750 /* g_ActivePartyCount GOT slot (B51: R_ARM_GLOB_DAT -> 0x28c0e0) */};
+static const uint32_t cui_img113[CUI_IMG_COUNT] = {0x28c808, 0xed995, 0xed069, 0xcf865, 0xe8d15, 0xd0e15, 0xed491, 0x289750 /* g_ActivePartyCount GOT slot (B51: R_ARM_GLOB_DAT -> 0x28c0e0) */,
+                                                     0x28c6e4 /* W #11: s_ListRowCountAdj */};
 static inline uint64_t cui_img(int id) { return (uint64_t)IMG32(cui_img113[id]); }
 static inline uint64_t cui_img_off(uint64_t addr) { return addr - G_IMAGE_BASE; }
 typedef g32 *cui_hook_t;
@@ -274,6 +302,7 @@ static const uint32_t cui_img120[CUI_IMG_COUNT] = {
     0x3f583c,  /* JobsMenuItemListControl::TouchDown */
     0x4189b0,  /* JobsMenuHolizontalBar::TouchDown (config volume sliders) */
     0x45ca60,  /* GOT slot of g_ActivePartyCount (ctrlui_hooks.c) */
+    0x465138,  /* W #11: s_ListRowCountAdj (.bss; B58: the menu / battle list row count adjust, 0 in the game) */
 };
 static inline uint64_t cui_img(int id) { return IMG(cui_img120[id]); }
 static inline uint64_t cui_img_off(uint64_t addr) { return addr - g_img; }
@@ -285,6 +314,11 @@ static const uint32_t cui_fn120[CUI_FN_COUNT] = {
     0x41a888,  /* SoundCtrlClass::ReserveSE(GAME+0xb0, 1) */
     0x3ad634,  /* GameClass::drawString(gc, str, x, y): top-left anchored (MtxGraphics3D::DrawString anchor 9), the colour set by setColor */
     0x37144c,  /* MtxGraphics3D::GetFontSize(gfx) */
+    0x3e1998,  /* W #11: GameClass::DrawWindow(gc, gfx, x, y, w, h, alpha) */
+    0x3fae04,  /* W #11: MenuClass::ResetWidget(menu, bool init_items, bool reset_scroll_state) */
+    0x3e098c,  /* W #11: GameClass::SetTitleSceneSelectMode(gc) */
+    0x40ffa4,  /* W #11: MenuClass::DrawScrollCursor(menu, gfx): the menu's small up / down arrows */
+    0x3e8064,  /* W #11: GameClass::DrawLayoutCursor(gc, gfx, kind 1 up / 2 down, x, y): one of those arrows */
 };
 /* call a guest function on the current guest thread; cui_call_nested from inside a hook: the registers are restored afterwards */
 static inline uint64_t cui_call(int fn, int nargs, const uint64_t *args) { return guest_call(ctx_current(), IMG(cui_fn120[fn]), nargs, args); }

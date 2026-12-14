@@ -15,7 +15,14 @@
 #define rt_ctrlui_pre rt_ctrlui_pre113
 #endif
 #define O(id) cui_off(id)  /* struct offset of a named id (cui_eng.h) */
+#ifdef FFD_V113
+int ctrlui_w_pre113(cui_hook_t c, uint64_t addr);
+#define ctrlui_w_pre ctrlui_w_pre113
+#else
+int ctrlui_w_pre(cui_hook_t c, uint64_t addr);
+#endif
 extern int g_band_nobleed;
+static int g_bl_nobleed;  /* the band skill / item list window (0x38886c) set g_band_nobleed: cleared after its list's rows */
 
 /* Fix 5 step 1: the battle bottom band (controller mode). It spans -dx+4 .. 640+dx-4 (game units), three slots 120 : 252 : 140 with 4-unit gaps;
  * enemy names in slot 1, the party window in slot 2 (slot 3 = commands, step 2). All band windows keep the party window's h 109; the band sits band_up()
@@ -23,7 +30,7 @@ extern int g_band_nobleed;
 static const int k_battle_bar = 0;  /* promptbar.c draws no bar in battle (only the Auto / Escape badge at the top) */
 /* the raise is the prompt bar's overlap with the picture (bar = 5% of the window height, at least 24 px, as promptbar.c; the picture is (640 + 2dx) x 384
  * fitted and centred): 20 units at 16:9, 0 when the letterbox below the picture holds the bar (a 4:3 window) */
-static int band_up(void) {
+static int bar_up(void) {
     if (!k_battle_bar) return 0;  /* owner 12-08: no prompt bar in battle, the band keeps the original y 275 (the scene shift / tap mapping are idle) */
     int dw = 0, dh = 0;
     cui_window_size(&dw, &dh);
@@ -37,18 +44,35 @@ static int band_up(void) {
     int up = (int)(over / sc + 0.999f);
     return up > 40 ? 40 : up;
 }
+/* owner 12-13 night (the FF6 Pixel Remaster layout): the band sits BAND_LIFT units off the bottom edge (also clears the RP5's
+ * game-assistant strip, 54 px of 1080); the battlefield itself is not moved (bar_up, 0 with no prompt bar) */
+#define BAND_LIFT 20
+static int band_up(void) { return bar_up() + BAND_LIFT; }
 #define BAND_UP band_up()
 #define BAND_Y (275 - band_up())
 /* order B (owner 12-11): below 5:3 the battle UI sits flush with the bottom edge, dy lower. The window draws (party / enemy / target mode)
  * run inside BattleDraw's translate by dy (enhance.c / enhance113.c), so they keep BAND_Y; widget items (docked list, name tab, L / R
  * arrows) are not translated and take BAND_YI. */
 #define BAND_YI (BAND_Y + cui_ws_dy())
+/* owner 12-13 night (FF6 Pixel Remaster layout): [command][enemy][party] side by side across the band. The command slot (CMD_W, band left) is
+ * empty while waiting; the enemy window takes what the party window (PARTY_W: name .. status columns, 360 + margins) leaves */
+#define CMD_W 124  /* owner 12-14: "Black Magic" at full size: labels left-aligned after the hand (textfit), ~82 units of room */
+#define ENEMY_W 140  /* owner 12-13 night ("even out the spacing"): the enemy window keeps 140, the party window gets the rest (404 .. 440) */
+static int band_left(void) { return -cui_ws_dx() + 4; }
 static void band_rects(int *el, int *ew, int *pl, int *pw) {
     int dx = cui_ws_dx(), avail = 624 + 2 * dx;
-    *ew = avail * 120 / 512;
-    *pw = avail * 252 / 512;
-    *el = -dx + 4;
+    *el = band_left() + CMD_W + 4;
+    *pw = avail - CMD_W - 4 - ENEMY_W - 4;
+    if (*pw < 396) *pw = 396;  /* 4:3: the columns need ~340 + gaps; the enemy window gets ~96 there */
+    if (*pw > 440) *pw = 440;
+    *ew = avail - CMD_W - 4 - *pw - 4;
     *pl = *el + *ew + 4;
+}
+static int cmd_w(void) { return CMD_W; }
+static int party_shift(void) {  /* the translate of DrawPlayerParamWindow's contents: window (168) at pl, so name (x 180) at pl + 12 */
+    int el, ew, pl, pw;
+    band_rects(&el, &ew, &pl, &pw);
+    return pl - 168;
 }
 #ifndef TAB_H
 #define TAB_H 32  /* the battle name tab height (was 24: the button frame's fill kept its inset and poked out of the rounded ends) */
@@ -81,9 +105,7 @@ static void dock_rows(int *n, int *pitch) {
     if (p > 26) p = 26;
     *n = k; *pitch = p;
 }
-static void dock_list(uint64_t list) {
-    int cl, cw;
-    band_slot3(&cl, &cw);
+static void dock_list_at(uint64_t list, int cl, int cw) {
     int n, pitch;
     dock_rows(&n, &pitch);
     cui_wrf(list + O(CUI_ITEM_28), (float)cl); cui_wrf(list + O(CUI_ITEM_2C), (float)BAND_YI);
@@ -93,6 +115,8 @@ static void dock_list(uint64_t list) {
     cui_wr32(list + O(CUI_ITEM_AC), 0);  /* no list frame of its own */
     g_dock_list = list;
 }
+static void dock_list(uint64_t list) { dock_list_at(list, band_left(), CMD_W); }  /* the command list: the band's left slot */
+static void dock_target(uint64_t list) { int el, ew, pl, pw; band_rects(&el, &ew, &pl, &pw); dock_list_at(list, el, ew); }  /* the target list: over the enemy window */
 
 /* FieldClass = GameClass + 0x350d0 (GameClass = *g_myApplet, as enhance.c / padui.c) */
 static uint64_t field_class(void) {
@@ -121,9 +145,73 @@ static int btl_hidden_pill(uint64_t item) {
     float y = cui_rdf(item + O(CUI_ITEM_2C)), w = cui_rdf(item + O(CUI_ITEM_30)), h = cui_rdf(item + O(CUI_ITEM_34)), dy = (float)cui_ws_dy();
     if (y > 8.0f) y -= dy;  /* order B: battle items sit dy lower (AddItem) */
     if (y == 8.0f && w == 136.0f && h == 40.0f) return 1;
+    if (cui_rdf(item + O(CUI_ITEM_28)) < -1000.0f) return 1;  /* #11 P4: the capsule and its arrows, parked off screen */
+    if (ctrlui_active() && y == 233.0f) {  /* FF6PR layout (owner 12-13 night): the target select's all pill (ids -2 / -4) and side pill (-5 / -3) are not drawn
+                                            * either; X / Left / Right still tap them (padui), the hint line above the target window names them */
+        int32_t id = (int32_t)cui_rd32(item + O(CUI_ITEM_8));
+        if (id == -2 || id == -3 || id == -4 || id == -5) return 1;
+    }
     return (cui_rd32(gc + O(CUI_GAME_BATTLE) + O(CUI_BATTLE_7C4C)) & 0xff) && cui_rd32(item + O(CUI_ITEM_A8)) == 0xa3 && y == 233.0f;
 }
-int ctrlui_btl_hidden(uint64_t item) { return btl_hidden_pill(item); }  /* walk W17: padui keeps the hidden pills out of d-pad moves */
+int ctrlui_btl_hidden(uint64_t item) { return btl_hidden_pill(item); }
+/* owner 12-14 (the turn marker at Aigis's gap over every head; B: anim rects are 48x48 at (-24, -24), sprites differ by transparent rows):
+ * the acting member's head top relative to its anim point = min over the parts of frame 0 of its current anim of (part y + the first opaque
+ * row of the part's rect in the paletted sheet). 0 = not found (the caller keeps its fixed offset). */
+int ctrlui_actor_head_top(int *top) {
+    uint64_t f = field_class();
+    if (!f) return 0;
+    uint64_t who = cui_rd_ptr(f - O(CUI_GAME_FIELD) + O(CUI_GAME_BATTLE) + O(CUI_BATTLE_6E20)), obj = who ? cui_rd_ptr(who + O(CUI_WHO_OBJ)) : 0;
+    if (!obj) return 0;
+#ifdef FFD_V113
+    enum { A1 = 0xdc, A0 = 0xd4, ANIMS = 0x108, FRAMES = 0x110, PARTS = 0x114, RECTS = 0x104, TEXP = 0x7c };
+#else
+    enum { A1 = 0xfc, A0 = 0xf4, ANIMS = 0x138, FRAMES = 0x148, PARTS = 0x150, RECTS = 0x130, TEXP = 0x98 };
+#endif
+    int32_t anim = (int32_t)cui_rd32(obj + A1);
+    if (anim < 0) anim = (int32_t)cui_rd32(obj + A0);
+    uint64_t anims = cui_rd_ptr(obj + ANIMS), frames = cui_rd_ptr(obj + FRAMES), parts = cui_rd_ptr(obj + PARTS), rects = cui_rd_ptr(obj + RECTS),
+             texp = cui_rd_ptr(obj + TEXP);
+    if (anim < 0 || anim > 512 || !anims || !frames || !parts || !rects || !texp) return 0;
+    uint64_t fr = frames + (uint64_t)((int32_t)cui_rd32(anims + (uint64_t)anim * 16 + 4)) * 8;
+    int np = (int16_t)cui_rd16(fr + 2), first = (int32_t)cui_rd32(fr + 4), best = 1000;
+    if (np <= 0 || np > 16 || first < 0) return 0;
+    for (int p = 0; p < np; p++) {
+        uint64_t pt = parts + (uint64_t)(first + p) * 20, rc;
+        int ri = (int16_t)cui_rd16(pt), py = (int16_t)cui_rd16(pt + 4);
+        if (ri < 0) continue;
+        rc = rects + (uint64_t)ri * 10;
+        int ti = (int16_t)cui_rd16(rc), sx = (int16_t)cui_rd16(rc + 2), sy = (int16_t)cui_rd16(rc + 4), w = (int16_t)cui_rd16(rc + 6), h = (int16_t)cui_rd16(rc + 8);
+        uint64_t tex = cui_rd_ptr(texp + (uint64_t)(ti < 0 ? 0 : ti) * (uint64_t)cui_ptr_size);
+        if (!tex || cui_rd32(tex + 0x10) != 2 || w <= 0 || h <= 0 || w > 128 || h > 128 || sx < 0 || sy < 0) continue;
+        int tw = (int32_t)cui_rd32(tex + 0x40);
+        uint64_t px = cui_rd_ptr(tex + 0x48);
+        if (!px || tw <= 0 || tw > 4096 || sx + w > tw) continue;
+        for (int r = 0; r < h && py + r < best; r++)
+            for (int x = sx; x < sx + w; x++) {
+                uint8_t i = cui_rd8(px + 0x404 + (uint64_t)(sy + r) * (uint64_t)tw + (uint64_t)x);
+                if (i && cui_rd8(px + 4 + (uint64_t)i * 4 + 3)) { if (py + r < best) best = py + r; break; }
+            }
+    }
+    if (best >= 1000) return 0;
+    *top = best;
+    return 1;
+}
+/* owner 12-14: a battle list cell of this width is a docked list (the command window or the target list over the enemy window): its labels are
+ * drawn left-aligned after the hand (textfit.c / textfit113.c), as FF6PR, so "Black Magic" keeps its full size */
+int ctrlui_docked_cell(float w) {
+    uint64_t f = field_class();
+    if (!ctrlui_active() || !f || cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) != 4) return 0;
+    int el, ew, pl, pw;
+    band_rects(&el, &ew, &pl, &pw);
+    return (w > CMD_W - 1.5f && w < CMD_W + 1.5f) || (w > ew - 1.5f && w < ew + 1.5f);
+}
+int ctrlui_target_hint_pos(float *gx, float *gy) {
+    if (!ctrlui_active()) return 0;
+    int el, ew, pl, pw;
+    band_rects(&el, &ew, &pl, &pw);
+    *gx = (float)el; *gy = (float)BAND_YI;
+    return 1;
+}  /* walk W17: padui keeps the hidden pills out of d-pad moves */
 
 /* owner 12-10 (ORCH): the title's "TOUCH TO START" becomes "PRESS (A) TO START" in the controller look, centred where the original was
  * (320, 332 in game coordinates), in the game's font, size and colour: "PRESS" and "TO START" go through the game's own
@@ -166,7 +254,7 @@ static void title_prompt(cui_hook_t c) {
 /* the name tab in target select: the menu is rebuilt there without the command mode's name button, so add the same button (as
  * SetBtlPlayerCommand 0x393ff0..0x394030 builds it: new 0xc0, ctor(3, 7, -1, [BattleClass+0x6e20]+8, ...), AddItem) at the tab's place. The ctor's 8th
  * argument goes on the stack: a scratch slot below sp, so InitTargetCursor's own frame is untouched */
-static void target_tab(cui_hook_t c) {
+static __attribute__((unused)) void target_tab(cui_hook_t c) {
     uint64_t f = field_class();
     if (!f) return;
     uint64_t gc = f - O(CUI_GAME_FIELD), bc = gc + O(CUI_GAME_BATTLE);
@@ -223,6 +311,91 @@ static void list_sel_bar(cui_hook_t c) {
     cui_regs_restore(c, sv, sizeof sv / sizeof sv[0]);
 }
 
+/* FF6PR layout step 2: target select's small info window above the party window's right end: the acting member's name and "MP cur/max"
+ * (BattleClass+0x6e20 = the BTLACT whose command is being aimed; +8 its name, MP +0x38 / +0x34; B60). GameClass::DrawWindow + drawString
+ * through nested calls; the strings live in a scratch area below sp. Drawn inside BattleDraw's translate, as the band windows (BAND_Y). */
+static void target_info(cui_hook_t c, uint64_t bc, uint64_t gfx) {
+    uint64_t who = cui_rd_ptr(bc + O(CUI_BATTLE_6E20)), name = who ? cui_rd_ptr(who + O(CUI_WHO_8)) : 0;
+    if (!who || !name || !gfx) return;
+    int mp = (int)cui_rd32(who + O(CUI_WHO_MP)), mx = (int)cui_rd32(who + O(CUI_WHO_MPMAX));
+    if (mx <= 0 || mx > 9999 || mp < 0 || mp > 9999) return;
+    char t[32];
+    snprintf(t, sizeof t, "MP %d/%d", mp, mx);
+    uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)));
+    if (!gc) return;
+    uint64_t sp = cui_hook_sp(c), buf = (sp - 0x40) & ~(uint64_t)15;
+    for (int i = 0; ; i++) { cui_wr8(buf + (uint64_t)i, (uint8_t)t[i]); if (!t[i]) break; }
+    cui_hook_set_sp(c, buf - 0x40);
+    int wn = cui_str_width(c, name), wm = cui_str_width(c, buf);
+    if (wn <= 0) wn = 60;
+    if (wm <= 0) wm = 70;
+    /* owner 12-14 ("the bottom character is blocked", 5 members): not above the party window (it covered the lowest battler) but in the band's
+     * command slot, which target select leaves empty: the name, then "MP" and cur/max right-aligned on the next lines */
+    (void)wn;
+    int x = band_left(), y = BAND_Y, w = CMD_W, h = 109;
+    uint64_t a[7] = {gc, gfx, (uint64_t)(uint32_t)x, (uint64_t)(uint32_t)y, (uint64_t)(uint32_t)w, (uint64_t)(uint32_t)h, 0xa0};
+    g_band_nobleed = 1;
+    cui_call_nested(c, CUI_FN_DRAW_WINDOW, 7, a);
+    g_band_nobleed = 0;
+    uint64_t b[4] = {gc, name, (uint64_t)(uint32_t)(x + 12), (uint64_t)(uint32_t)(y + 6)};
+    cui_call_nested(c, CUI_FN_DRAW_STRING, 4, b);
+    snprintf(t, sizeof t, "%d/%d", mp, mx);  /* the value alone, under an "MP" label */
+    for (int i = 0; ; i++) { cui_wr8(buf + (uint64_t)i, (uint8_t)t[i]); if (!t[i]) break; }
+    wm = cui_str_width(c, buf);
+    if (wm <= 0) wm = 60;
+    uint64_t lab = buf + 0x20;
+    cui_wr8(lab, 'M'); cui_wr8(lab + 1, 'P'); cui_wr8(lab + 2, 0);
+    b[1] = lab; b[2] = (uint64_t)(uint32_t)(x + 12); b[3] = (uint64_t)(uint32_t)(y + 34);
+    cui_call_nested(c, CUI_FN_DRAW_STRING, 4, b);
+    b[1] = buf; b[2] = (uint64_t)(uint32_t)(x + w - 12 - wm); b[3] = (uint64_t)(uint32_t)(y + 58);
+    cui_call_nested(c, CUI_FN_DRAW_STRING, 4, b);
+    cui_hook_set_sp(c, sp);
+}
+
+/* owner 12-13 night ("add back in MP next to HP", picked "MP cur/max, labelled"): the party rows read  name  HP cur/max  MP cur/max  gauge.
+ * The game draws each column as its own string (DrawString via the "%d" formatter; anchor 12 = right, 9 = left) at fixed x relative to the
+ * name (normal window: name 180, target mode: name 12); the columns move to PR_* (from the name), and the "HP" / "MP" labels, the MP "/" and
+ * the MP max (member +0x1dc, next to MP +0x1e0, HP max / HP +0x1d4 / +0x1d8) are drawn with GameClass::drawString in the current colour (white:
+ * the game set it just before the "/" and the MP draws). Strings in a scratch area below sp. */
+/* the columns as groups with even gaps g across the party window's content (window - 24): name 80 | "HP" 22 +10 cur 30 +3 "/" 6 +6 max 30 |
+ * "MP" 26 +10 cur 23 +3 "/" 6 +6 max 23 | gauge 49 (340 in all; the HP max +4); positions are from the name's x */
+enum { PR_HPL, PR_HP, PR_SL, PR_HPM, PR_MPL, PR_MP, PR_SL2, PR_MPM, PR_GAUGE, PR_N };
+static void pr_layout(int *o) {
+    int el, ew, pl, pw;
+    band_rects(&el, &ew, &pl, &pw);
+    int g = (pw - 24 - 340) / 3;
+    if (g < 4) g = 4;
+    o[PR_HPL] = 80 + g; o[PR_HP] = o[PR_HPL] + 62; o[PR_SL] = o[PR_HP] + 3; o[PR_HPM] = o[PR_SL] + 46;
+    o[PR_MPL] = o[PR_HPM] + g; o[PR_MP] = o[PR_MPL] + 59; o[PR_SL2] = o[PR_MP] + 3; o[PR_MPM] = o[PR_SL2] + 35;
+    o[PR_GAUGE] = o[PR_MPM] + g;
+}
+static void pr_text(cui_hook_t c, const char *t, int x, int y, int right) {
+    uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)));
+    if (!gc) return;
+    uint64_t sp = cui_hook_sp(c), buf = (sp - 0x40) & ~(uint64_t)15;
+    for (int i = 0; ; i++) { cui_wr8(buf + (uint64_t)i, (uint8_t)t[i]); if (!t[i]) break; }
+    cui_hook_set_sp(c, buf - 0x40);
+    if (right) { int w = cui_str_width(c, buf); x -= w > 0 ? w : 8 * (int)strlen(t); }
+    uint64_t a[4] = {gc, buf, (uint64_t)(uint32_t)x, (uint64_t)(uint32_t)y};
+    cui_call_nested(c, CUI_FN_DRAW_STRING, 4, a);
+    cui_hook_set_sp(c, sp);
+}
+/* one column draw of a party row: k 0 HP, 1 the "/", 2 HP max, 3 MP; n = the name's x in that window, mxa = the MP max's address, y = the row's y */
+static void pr_col(cui_hook_t c, int k, int n, uint64_t mxa) {
+    int y = (int)(int32_t)cui_hook_arg(c, 4), o[PR_N];
+    pr_layout(o);
+    const int xs[4] = {o[PR_HP], o[PR_SL], o[PR_HPM], o[PR_MP]};
+    if (k == 1) { pr_text(c, "HP", n + o[PR_HPL], y, 0); pr_text(c, "MP", n + o[PR_MPL], y, 0); }
+    if (k == 3 && mxa) {
+        char t[16];
+        int mx = (int)cui_rd32(mxa);
+        if (mx >= 0 && mx <= 9999) { pr_text(c, "/", n + o[PR_SL2], y, 0); snprintf(t, sizeof t, "%d", mx); pr_text(c, t, n + o[PR_MPM], y, 1); }
+    }
+    cui_hook_set_arg(c, 3, (uint32_t)(n + xs[k]));
+}
+static int gauge_dx(void) { int o[PR_N]; pr_layout(o); return 180 + o[PR_GAUGE] - 422; }
+#define GAUGE_DX gauge_dx()
+
 /* fix 5 step 3: the 4:3 party gauge (frame + fill) ends 3 units before the narrow party window's edge */
 static int gauge_pad(void) {
     int el, ew, pl, pw;
@@ -278,6 +451,9 @@ int rt_ctrlui(cui_hook_t c, uint64_t off) {
     uint64_t item = cui_hook_arg(c, 0), f = field_class();
     if (!f || !item) return 0;
     switch (off) {
+    case 0x4187e4:  /* #11 P4: JobsMenuScrollBar::Draw (item x0): in a battle the fat drag bar beside the skill / item list is not drawn; the list's own
+                     * small blinking arrows (+0xb0, set where its pitch is halved) show that it scrolls. Touch drags on the bar's rect still work */
+        return cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) == 4;
     case 0x4138e4:  /* MenuWidget::Draw: step 2c, the battle drawer widget (BattleClass = GameClass + 0x44d80, widget at +0x6e38), only in a battle */
         { uint64_t gc = f - O(CUI_GAME_FIELD);
           if ((cui_rd32(gc + O(CUI_GAME_175F8)) == 4 && item == cui_rd_ptr(gc + O(CUI_GAME_BATTLE) + O(CUI_BATTLE_6E38))) || padui_config_tab(item)) return 1;  /* + step 6h config page tabs */
@@ -423,7 +599,244 @@ static void battle_flip_rebuild(cui_hook_t c) {
     }
 }
 
+/* #11 P1 (owner 12-13: style A, colour set by the player): GameClass::DrawWindow 0x3e1998 fills the window with two vertical gradients
+ * (top -> mid, mid -> bottom; colours 0xRRGGBBAA built from literals, alpha = the caller's) before its frame. In the controller look the
+ * three colours come from window_color: top = the colour, mid = 55 %, bottom = 30 % (the classic darker foot). */
+static int g_win_rgb = 7 << 10 | 10 << 5 | 25;
+void ctrlui_window_color(int rgb15) { g_win_rgb = rgb15 & 0x7fff; }
+static uint32_t win_col(int pct, uint32_t alpha_from) {
+    int r = (g_win_rgb >> 10 & 31) * 255 / 31, g = (g_win_rgb >> 5 & 31) * 255 / 31, b = (g_win_rgb & 31) * 255 / 31;
+    r = r * pct / 100; g = g * pct / 100; b = b * pct / 100;
+    return (uint32_t)r << 24 | (uint32_t)g << 16 | (uint32_t)b << 8 | (alpha_from & 0xff);
+}
+static void win_fill(cui_hook_t c, int top_pct, int bot_pct) {  /* FillRect(gfx, x, y, w, h, c0 w5, c1 w6, c2 w7, c3 [sp]): c0 / c1 top, c2 / c3 bottom */
+    uint32_t a = (uint32_t)cui_hook_arg(c, 5) & 0xff;
+    if (a >= 0x40) a = 0xff;  /* P1 solid windows (the battle band passes a see-through alpha); a fade's first frames keep theirs */
+    uint32_t t = win_col(top_pct, a), bo = win_col(bot_pct, a);
+    cui_hook_set_arg(c, 5, t); cui_hook_set_arg(c, 6, t); cui_hook_set_arg(c, 7, bo);
+#ifdef FFD_V113
+    cui_hook_set_arg(c, 8, bo);  /* 1.1.3: c3 = [sp+0x10] (B59) */
+#else
+    cui_wr32(cui_hook_sp(c), (int32_t)bo);
+#endif
+}
+
+/* #11 P2 / owner 12-13 ("the magic menus in the bottom part, like the older games"): a battle skill / item list (StartBattleMenuSkill, rect
+ * (0, 56, 592, 216), pitch 212 / 5 = 42, 2 or 3 columns) moves into the bottom band: the band's full width, the band's 109 units high, half the
+ * pitch (21: 5 rows), the same column count. Draw, scissor, scrolling and CalcTouchIndex read these fields (B58), so touch follows. The fields as
+ * the game built them are kept per list, and the touch look (auto) gets them back. */
+enum { BL_X, BL_Y, BL_W, BL_H, BL_D0, BL_D4, BL_D8, BL_DC, BL_N };
+static const int k_bl_ids[BL_N] = {CUI_ITEM_28, CUI_ITEM_2C, CUI_ITEM_30, CUI_ITEM_34, CUI_ITEM_D0, CUI_ITEM_D4, CUI_ITEM_D8, CUI_ITEM_DC};
+static struct { uint64_t l; float v[BL_N]; uint32_t ac; } g_bl[8];
+static int bl_find(uint64_t l) { for (int i = 0; i < 8; i++) if (g_bl[i].l == l) return i; return -1; }
+static int mp_column(uint64_t l, int on);
+static void bl_to_band(uint64_t l) {
+    int i = bl_find(l);
+    if (i < 0) {
+        for (i = 0; i < 8 && g_bl[i].l; i++) {}
+        if (i == 8) i = 0;
+        g_bl[i].l = l;
+        for (int k = 0; k < BL_N; k++) g_bl[i].v[k] = cui_rdf(l + O(k_bl_ids[k]));
+        g_bl[i].ac = (uint32_t)cui_rd32(l + O(CUI_ITEM_AC));
+    }
+    const float *o = g_bl[i].v;
+    int el, ew, pl, pw, dx = cui_ws_dx();
+    band_rects(&el, &ew, &pl, &pw);
+    float w = (float)(624 + 2 * dx), cols = o[BL_D0] > 1.0f ? (float)(int)(o[BL_W] / o[BL_D0] + 0.5f) : 2.0f, p = o[BL_D4] * 0.5f;
+    if (cols < 1.0f) cols = 1.0f;
+    (void)w; (void)cols;  /* the game's own x / width / cell width stay (wider cells pushed the text away from the hand) */
+    cui_wrf(l + O(CUI_ITEM_28), o[BL_X] + (float)(band_left() + dx)); cui_wrf(l + O(CUI_ITEM_2C), (float)BAND_YI);
+    cui_wrf(l + O(CUI_ITEM_34), 109.0f);
+    cui_wr32(l + O(CUI_ITEM_AC), 0);  /* no inner frame: the band window (0x38886c) is its window */
+    cui_wrf(l + O(CUI_ITEM_D4), p); cui_wrf(l + O(CUI_ITEM_DC), p * 0.5f);
+    cui_wr8(l + O(CUI_ITEM_B0), 1);  /* its own small scroll arrows (the drag bar is not drawn in a battle) */
+    mp_column(l, 1);
+}
+static void bl_restore(uint64_t l) {
+    int i = bl_find(l);
+    if (i < 0) return;
+    for (int k = 0; k < BL_N; k++) cui_wrf(l + O(k_bl_ids[k]), g_bl[i].v[k]);
+    cui_wr32(l + O(CUI_ITEM_AC), (int32_t)g_bl[i].ac);
+    mp_column(l, 0);
+    g_bl[i].l = 0;
+}
+#define HELP_H 30
+/* FF6PR layout (owner 12-13 night, B60): the MP cost column. JobsMenuListControl::Draw draws a row's count right-aligned (x + w - 32) in the
+ * row's colour when it is > 0; skill rows have -1. In the band skill list (BattleClass+0x6e18 == 2) each row with an id gets its base MP cost
+ * (GetMgcData(id): table + id * stride; cost type 1 / 2 = MP, base byte = "MP req."), the touch look gets -1 back. The game greys a row by its own
+ * rule (IsUseMagic, status, MP short), so the number greys with it. */
+#ifdef FFD_V113
+enum { ROW_STRIDE = 0x14, ROW_ID = 0xc, ROW_COUNT = 0x10, MGC_STRIDE = 0x50, MGC_TYPE = 0x10, MGC_BASE = 0x11 };
+#else
+enum { ROW_STRIDE = 0x18, ROW_ID = 0x10, ROW_COUNT = 0x14, MGC_STRIDE = 0x58, MGC_TYPE = 0x18, MGC_BASE = 0x19 };
+#endif
+static int mp_column(uint64_t l, int on) {
+    uint64_t f = field_class();
+    if (!f) return 0;
+    uint64_t gc = f - O(CUI_GAME_FIELD);
+    if (cui_rd32(gc + O(CUI_GAME_BATTLE) + O(CUI_BATTLE_6E18)) != 2) return 0;
+    uint64_t rows = cui_rd_ptr(l + O(CUI_ITEM_C8)), tab = cui_rd_ptr(gc + O(CUI_GAME_343C0));
+    int n = (int)cui_rd32(l + O(CUI_ITEM_C0));
+    if (!rows || !tab || n <= 0 || n > 256) return 0;
+    for (int i = 0; i < n; i++) {
+        uint64_t r = rows + (uint64_t)i * ROW_STRIDE;
+        int32_t id = (int32_t)cui_rd32(r + ROW_ID);
+        if (id <= 0 || id > 2000) continue;
+        int32_t v = -1;
+        if (on) {
+            uint64_t m = tab + (uint64_t)id * MGC_STRIDE;
+            uint8_t t = cui_rd8(m + MGC_TYPE);
+            if (t == 1 || t == 2) v = cui_rd8(m + MGC_BASE);
+            if (v <= 0) v = -1;
+        }
+        cui_wr32(r + ROW_COUNT, v);
+    }
+    return 1;
+}
+/* the party's shift right (game units): the top member's sprite (left edge = home - 12) at 69.3 % of the picture width, as FF6PR (W measured
+ * 1330 of 1920); FFD_PARTY_K overrides (tuning); never past the box's right margin (the 5th slot's sprite, x 460 + ~32, stays inside 640 + dx) */
+static int g_party_k;
+/* the party BTLACTs whose home this file shifted (noted at the home writes; a list older than ~10 s of game frames starts over) */
+static uint64_t g_party_who[6];
+static int g_party_n, g_party_frame;
+static void party_note(uint64_t who) {
+    if (g_hook_frame - g_party_frame > 600) g_party_n = 0;
+    g_party_frame = g_hook_frame;
+    for (int i = 0; i < g_party_n; i++) if (g_party_who[i] == who) return;
+    if (g_party_n < 6) g_party_who[g_party_n++] = who;
+}
+static int party_k(void);
+/* owner 12-14 / B c64e3c5: the auto look flipped mid-battle: move the party by the difference while nobody moves (every object's moving byte
+ * 0); home int, the object's home, current, move start and target x (floats) all get d, so a member standing forward stays forward */
+static void party_flip(void) {
+    int want = ctrlui_active() ? party_k() : 0, d = want - g_party_k;
+    if (!d || !g_party_n) return;
+    for (int i = 0; i < g_party_n; i++) {
+        uint64_t o = cui_rd_ptr(g_party_who[i] + O(CUI_WHO_OBJ));
+        if (!o || cui_rd8(o + O(CUI_OBJ_MOV))) return;
+    }
+    for (int i = 0; i < g_party_n; i++) {
+        uint64_t w = g_party_who[i], o = cui_rd_ptr(w + O(CUI_WHO_OBJ));
+        cui_wr32(w + O(CUI_WHO_HOME), (int32_t)cui_rd32(w + O(CUI_WHO_HOME)) + d);
+        static const int f[4] = {CUI_OBJ_HX, CUI_OBJ_CX, CUI_OBJ_MS, CUI_OBJ_MT};
+        for (int k = 0; k < 4; k++) cui_wrf(o + O(f[k]), cui_rdf(o + O(f[k])) + (float)d);
+    }
+    g_party_k = want;
+}
+static int party_k(void) {
+    const char *e = getenv("FFD_PARTY_K");
+    int dx = cui_ws_dx(), k = e ? atoi(e) : (int)((640.0f + 2.0f * (float)dx) * 0.693f + 0.5f) - dx - 388;
+    int mx = 640 + dx - 4 - (412 + 4 * 12) - 32;
+    if (k > mx) k = mx;
+    return k < 0 ? 0 : k;
+}
+static int g_info_pushed;
+static uint64_t g_info_gfx;
+
 void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
+    if (addr == 0x3e1a8c || addr == 0x3e1ac0) {  /* #11 P1: DrawWindow's two gradient fills */
+        if (ctrlui_active()) win_fill(c, addr == 0x3e1a8c ? 100 : 55, addr == 0x3e1a8c ? 55 : 30);
+        return;
+    }
+    if (addr == 0x3ea19c || addr == 0x3ea1c4) {  /* #11 P1: DrawMenuBG's two halves (320 x 384, a horizontal gradient dark edge -> lighter centre): the window colour, dim */
+        if (ctrlui_active()) {
+            uint32_t a = (uint32_t)cui_hook_arg(c, 5) & 0xff, e = win_col(14, a), m = win_col(26, a), l = addr == 0x3ea19c ? e : m, r = addr == 0x3ea19c ? m : e;
+            cui_hook_set_arg(c, 5, l); cui_hook_set_arg(c, 6, r); cui_hook_set_arg(c, 7, l);
+#ifdef FFD_V113
+            cui_hook_set_arg(c, 8, r);
+#else
+            cui_wr32(cui_hook_sp(c), (int32_t)r);
+#endif
+        }
+        return;
+    }
+    if (addr == 0x3f4980 && !ctrlui_active()) {  /* #11 P2: a battle skill / item list halved in the controller look gets its pitch back in the touch look (auto) */
+        uint64_t l = cui_hook_arg(c, 0), f = field_class();
+        if (l && f && !is_docked(l) && cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) == 4) {
+            bl_restore(l);
+        }
+        return;
+    }
+    /* owner 12-13: with the skill / item list in the band, DrawSkillInfoWindow's two windows (name + MP at y 275, the description at y 300) move to
+     * the top of the picture: a translate around its call in BattleSceneDraw (bl at 0x385580, x1 = gfx; back at 0x385584) */
+    if (addr == 0x385580) {
+        if (ctrlui_active()) {
+            g_info_gfx = cui_hook_arg(c, 1); g_info_pushed = 1;
+            g_band_nobleed = 1;  /* owner 12-14 (W, 20:9): its two windows keep their fill inside the frame (frame only), as the band's */
+            cui_gfx_matrix(c, g_info_gfx, 0, 0);
+            cui_gfx_translate(c, g_info_gfx, 0.0f, (float)(BAND_Y - 2 - (300 + HELP_H)));  /* FF6PR: directly above the band list */
+        }
+        return;
+    }
+    if (addr == 0x38886c) {  /* owner 12-13: the skill / item list's window DrawWindow(gc, gfx, 0, 56, 640, 216, 0xa0) (BattleMenuDraw 0x388740) follows the
+                              * list into the band: the band's left edge, y, full width, 109 high */
+        if (ctrlui_active()) {
+            int el, ew, pl, pw;
+            band_rects(&el, &ew, &pl, &pw);
+            cui_hook_set_arg(c, 2, (uint32_t)band_left()); cui_hook_set_arg(c, 3, (uint32_t)BAND_YI);
+            cui_hook_set_arg(c, 4, (uint32_t)(624 + 2 * cui_ws_dx())); cui_hook_set_arg(c, 5, 109);
+            g_band_nobleed = 1; g_bl_nobleed = 1;  /* owner 12-14 (W, 20:9): no fill past the frame; back on after the list's rows (0x3f4f8c) */
+        }
+        return;
+    }
+    /* FF6PR: DrawSkillInfoWindow (0x387bc0) as a one-line help: the description window DrawWindow(0, 300, 640, 84) at 0x387ec0 gets HELP_H,
+     * its skill-name line (DrawString y 308 at 0x387ef8) goes (the name is in the list), the description (tail call at 0x387f30, y w4 336) moves up */
+    if (addr == 0x387ec0 || addr == 0x387ef8 || addr == 0x387f30) {
+        if (!g_info_pushed) return;
+        if (addr == 0x387ec0) cui_hook_set_arg(c, 5, HELP_H);
+        else if (addr == 0x387ef8) cui_hook_set_arg(c, 3, (uint32_t)-2000);
+        else cui_hook_set_arg(c, 4, 300 + (HELP_H - 18) / 2);
+        return;
+    }
+    /* FF6PR layout: the action-name banner (BattleClass 0x387360: DrawWindow(0, 0, 640, 32) at 0x3873b0, then an optional icon ([this+0x7d74] >= 1)
+     * and the name at this+0x7c6d, centred on x 319) is only as wide as its contents */
+    if (addr == 0x3873b0) {
+        if (!ctrlui_active()) return;
+        uint64_t f = field_class();
+        if (!f) return;
+        uint64_t bc = f - O(CUI_GAME_FIELD) + O(CUI_GAME_BATTLE);
+        int tw = cui_str_width(c, bc + O(CUI_BATTLE_7C6D)) + ((int32_t)cui_rd32(bc + O(CUI_BATTLE_7D74)) >= 1 ? 22 : 0);
+        if (tw <= 0) return;
+        int w = tw + 64;
+        if (w < 160) w = 160;
+        if (w > 640) return;
+        cui_hook_set_arg(c, 2, (uint32_t)(320 - w / 2)); cui_hook_set_arg(c, 3, 4); cui_hook_set_arg(c, 4, (uint32_t)w);
+        return;
+    }
+    /* owner 12-14 ("push the characters further back", FF6PR): the party stands k units further right in the controller look (B61: x is a code
+     * literal, home 400 / 412 + slot * 12, stepped forward 376 / 400 + slot * 12; sprites, numbers, effects, hit rects follow the stored x).
+     * k is latched when a home x is written (battle start, row change, a guest), so a look flip mid-battle never splits home and step.
+     * Home: SetPlayerBasePos 0x39b700 (w8; 1.1.3 0x91b3c r0), AppearBtlCharacter 0x399f8c (w10). Step: the 376 / 400 literals below. */
+    if (addr == 0x39b700 || addr == 0x399f8c) {
+#ifdef FFD_V113  /* str r0, [r1, r2]: the home field's address */
+        party_note(cui_hook_reg(c, 1) + cui_hook_reg(c, 2) - O(CUI_WHO_HOME));
+#else  /* 0x39b700 str w8, [x1, #0x63c]; 0x399f8c str w10, [x9, #0x7e4] (the same field, 0x1a8 past x9) */
+        party_note(addr == 0x39b700 ? cui_hook_reg(c, 1) : cui_hook_reg(c, 9) + 0x7e4 - 0x63c);
+#endif
+        g_party_k = ctrlui_active() ? party_k() : 0;
+        if (g_party_k) { int r = addr == 0x39b700 ? 8 : 10; cui_hook_set_reg(c, r, (uint32_t)((int32_t)cui_hook_reg(c, r) + g_party_k)); }
+        return;
+    }
+    /* the step literal: after its add where nothing else joins (0x39a138 w9, 0x391e08 / 0x3a7b10 / 0x390b64 w8, 0x3a7904 w9); where a join brings
+     * the stored (already shifted) home, on the add itself: `add wN, wN, #376 / #400` (0x3a3c24 / 0x3a3c2c, 0x3a591c / 0x3a5924, 0x3a60a0 /
+     * 0x3a60a8: w9; 0x3a5448: w8) or the add's source (0x3a4fcc `add w9, w10, #376`: w10, not read after). 1.1.3: 0x3a3c30 (MoveActionPos, r0) */
+    if (addr == 0x39a138 || addr == 0x391e08 || addr == 0x3a7904 || addr == 0x3a7b10 || addr == 0x390b64 || addr == 0x3a3c24 || addr == 0x3a3c2c ||
+        addr == 0x3a591c || addr == 0x3a5924 || addr == 0x3a60a0 || addr == 0x3a60a8 || addr == 0x3a5448 || addr == 0x3a4fcc || addr == 0x3a3c30) {
+        if (g_party_k) {
+            int r = (addr == 0x391e08 || addr == 0x3a5448 || addr == 0x3a7b10 || addr == 0x390b64) ? 8 : addr == 0x3a4fcc ? 10 : 9;
+            cui_hook_set_reg(c, r, (uint32_t)((int32_t)cui_hook_reg(c, r) + g_party_k));
+        }
+        return;
+    }
+    if (addr == 0x385584) {
+        if (g_info_pushed) { g_info_pushed = 0; g_band_nobleed = 0; cui_gfx_matrix(c, g_info_gfx, 2, 0); }
+        return;
+    }
+    if (addr == 0x3e9d60) {  /* #11 P3: DrawBorderWindow's mode test (w7: 0 frame only, 1 / 2 / other = gradient or pulsing highlight fill): hand only */
+        if (ctrlui_active()) cui_hook_set_reg(c, 7, 0);
+        return;
+    }
+    if (ctrlui_w_pre(c, addr)) return;  /* W #11 part 2 (ctrlui_w.c) */
     if (addr == 0x394034) g_cmd_stale = 0;  /* the game built the command list: in the current look */
     if (addr == 0x3971e8) { g_tgt_stale = 0; g_tgt_list = cui_hook_reg(c, 21); }
     if (!ctrlui_active() && (addr == 0x418c38 || addr == 0x418c74 || addr == 0x418ca8 || addr == 0x3f84e0 || addr == 0x3f876c ||
@@ -434,17 +847,18 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         return;  /* step 6d hooks: controller presentation only */
     switch (addr) {
     case 0x3f4f8c:  /* JobsMenuListControl::Draw after the rows: the docked list's frame is done, bleed rule back on */
-        if (is_docked(cui_hook_reg(c, 20))) g_band_nobleed = 0;
+        if (is_docked(cui_hook_reg(c, 20)) || g_bl_nobleed) { g_band_nobleed = 0; g_bl_nobleed = 0; }
         break;
     case 0x388648: case 0x387bbc:  /* DrawPlayerParamWindow's / ...TargetMode's epilogue (the ret): pops the translate pushed at its entry (also if the controller UI flipped meanwhile) */
         if (g_band_pushed) { g_band_pushed = 0; g_band_nobleed = 0; cui_gfx_matrix(c, g_band_gfx, 2, 0); }
         break;
     case 0x385278:  /* BattleDraw: `bl DrawBtlBg` (x1 = gfx): the background through a translate up by band_up() (owner 12-08) */
         battle_flip_rebuild(c);
+        party_flip();
         g_bg_gfx = 0;
         g_field_shift = 0;
-        if (ctrlui_active() && band_up()) {
-            g_field_shift = band_up();
+        if (ctrlui_active() && bar_up()) {
+            g_field_shift = bar_up();
             g_bg_gfx = cui_hook_arg(c, 1); cui_gfx_matrix(c, g_bg_gfx, 0, 0); cui_gfx_translate(c, g_bg_gfx, 0, (float)-g_field_shift);
         }
         break;
@@ -457,7 +871,8 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
     case 0x3880c4:  /* step 6j: DrawPlayerParamWindow member rows (x 170, w 466 -> right edge 636) end at the 640 box; the window itself bleeds to the wide edge, and
                      * with the drawer hidden the strip right of the rows was an empty block. Rows follow the bleed (battle only, ctrlui_active, wide only) */
         { int el, ew, pl, pw; band_rects(&el, &ew, &pl, &pw);  /* fix 5 step 1: the rows span the party window (x 170 = window + 2, w = window - 6) only */
-          cui_hook_set_arg(c, 4, (uint32_t)(pw - 6)); }
+          cui_hook_set_arg(c, 4, (uint32_t)(pw - 6));
+          cui_hook_set_arg(c, 2, (uint32_t)-2000); }  /* #11 P3 / P5: no row frames or highlight slab; the acting member's name stays yellow */
         return;
     case 0x40a0bc:  /* step 4a: DrawMainMenu's per-entry DrawBorderWindow (normal loop / mode 7 loop): w2 = x off screen, the rows sit in one window.
                      * Follows the layout (rt_cmd_layout), which outlives ctrlui_active() by a few frames after a tap, not ctrlui_active() itself */
@@ -505,7 +920,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         int el, ew, pl, pw; band_rects(&el, &ew, &pl, &pw);
         g_band_gfx = cui_hook_arg(c, 1); g_band_pushed = 1; g_band_nobleed = 1;
         cui_gfx_matrix(c, g_band_gfx, 0, 0);
-        cui_gfx_translate(c, g_band_gfx, (float)(pl - 168), (float)-BAND_UP);
+        cui_gfx_translate(c, g_band_gfx, (float)party_shift(), (float)-BAND_UP);  /* #11 P5: contents right of the command window (was pl - 168) */
         break; }
     /* DrawPlayerParamWindowTargetMode 0x38778c replaces both windows in target select: window (0,275,640,109), rows x 2 w 634, contents from x 12:
      * the same slot 2 / translate / compact columns, so the band does not jump on Attack */
@@ -513,19 +928,20 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         int el, ew, pl, pw; band_rects(&el, &ew, &pl, &pw);
         g_band_gfx = cui_hook_arg(c, 1); g_band_pushed = 1; g_band_nobleed = 1;
         cui_gfx_matrix(c, g_band_gfx, 0, 0);
-        cui_gfx_translate(c, g_band_gfx, (float)pl, (float)-BAND_UP);
+        cui_gfx_translate(c, g_band_gfx, (float)pl, (float)-BAND_UP);  /* FF6PR layout: the party window at pl, contents from x 12 */
         break; }
     case 0x3877dc: {
         int el, ew, pl, pw; band_rects(&el, &ew, &pl, &pw);
-        cui_hook_set_arg(c, 2, 0); cui_hook_set_arg(c, 4, (uint32_t)pw);
+        cui_hook_set_arg(c, 2, 0); cui_hook_set_arg(c, 4, (uint32_t)pw);  /* the window itself at pl */
         break; }
     case 0x387898: {
         int el, ew, pl, pw; band_rects(&el, &ew, &pl, &pw);
         cui_hook_set_arg(c, 4, (uint32_t)(pw - 6));
+        cui_hook_set_arg(c, 2, (uint32_t)-2000);  /* #11 P3 / P5: no row frames (classic: text rows in one window) */
         break; }
     case 0x387ffc: {  /* the party DrawWindow(x2 168, y, w4 472, h) */
         int el, ew, pl, pw; band_rects(&el, &ew, &pl, &pw);
-        cui_hook_set_arg(c, 2, 168); cui_hook_set_arg(c, 4, (uint32_t)pw);
+        cui_hook_set_arg(c, 2, (uint32_t)(pl - party_shift())); cui_hook_set_arg(c, 4, (uint32_t)pw);  /* #11 P5: drawn at pl under the shifted translate */
         break; }
     case 0x38869c: {  /* the enemy DrawWindow(0, 275, 168, 109) */
         int el, ew, pl, pw; band_rects(&el, &ew, &pl, &pw);
@@ -538,7 +954,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         break; }
     case 0x388724: {  /* the count DrawValueString(gc, value, x w2 = 162, y, anchor 12 = right): left-anchored right after the name */
         int el, ew, pl, pw; band_rects(&el, &ew, &pl, &pw);
-        cui_hook_set_arg(c, 2, (uint32_t)(el + 6 + g_band_name_w + 8)); cui_hook_set_arg(c, 3, (uint32_t)((int32_t)cui_hook_arg(c, 3) - BAND_UP)); cui_hook_set_arg(c, 4, 9);
+        cui_hook_set_arg(c, 2, (uint32_t)(el + ew - 8)); cui_hook_set_arg(c, 3, (uint32_t)((int32_t)cui_hook_arg(c, 3) - BAND_UP));  /* FF6PR: right-aligned (the game's anchor 12) */
         break; }
     /* fix 5 step 2: the command list (SetBtlPlayerCommand after the name pill's AddItem: x19 = BattleClass, x21 = the pill) and the target list
      * (InitTargetCursor after AddItem(list): x21 = list) dock into slot 3; the name pill becomes a small tab on top of the command window */
@@ -548,6 +964,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         dock_list(cui_rd_ptr(cui_hook_reg(c, 19) + O(CUI_BATTLE_6E50)));
         cui_wrf(cui_hook_reg(c, 21) + O(CUI_ITEM_28), (float)(cl + (cw - 100) / 2)); cui_wrf(cui_hook_reg(c, 21) + O(CUI_ITEM_2C), (float)(BAND_YI - 3 - TAB_H));  /* tab centred on the command window, 3 units above it (24 high; owner 12-08) */
         cui_wrf(cui_hook_reg(c, 21) + O(CUI_ITEM_30), 100.0f); cui_wrf(cui_hook_reg(c, 21) + O(CUI_ITEM_34), (float)TAB_H);
+        cui_wrf(cui_hook_reg(c, 21) + O(CUI_ITEM_28), -2000.0f);  /* #11 P4 (owner 12-13): no name capsule; the acting member's name is yellow in the party window, LB / RB switch */
         break; }
     case 0x3940c4: {  /* the tail AddItem of the member L / R arrows (x19 = BattleClass): they flank the tab; the left one is added already (final x), the right one gets + dx at AddItem */
         int cl, cw;
@@ -557,6 +974,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
             int tx = cl + (cw - 100) / 2;  /* the centred tab; arrows keep their offsets around it (-18 / +102: symmetric for 16-wide arrows) */
             cui_wrf(l + O(CUI_ITEM_28), (float)(tx - 18)); cui_wrf(l + O(CUI_ITEM_2C), (float)(BAND_YI - 11 - TAB_H / 2));
             cui_wrf(r + O(CUI_ITEM_28), (float)(tx + 102 - cui_ws_dx())); cui_wrf(r + O(CUI_ITEM_2C), (float)(BAND_Y - 11 - TAB_H / 2));  /* + dy at its AddItem, as x */
+            cui_wrf(l + O(CUI_ITEM_28), -2000.0f); cui_wrf(r + O(CUI_ITEM_28), -2000.0f - (float)cui_ws_dx());  /* #11 P4: the capsule's swipe arrows go with it */
         }
         break; }
     /* fix 5 step 3: target select (DrawPlayerParamWindowTargetMode returned; x20 = BattleClass, x19 = gfx): the game draws no enemy window there, slot 1
@@ -567,33 +985,57 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         cui_hook_set_arg(c, 0, bcv); cui_hook_set_arg(c, 1, gfv); cui_hook_set_lr(c, cui_site(CUI_SITE_ENEMY_WIN));
         cui_hook_invoke(c, CUI_HF_DRAW_ENEMY_PARAM);
         cui_regs_restore(c, sv, sizeof sv / sizeof sv[0]);
+        target_info(c, bcv, gfv);
         break; }
     /* the docked list's blinking scroll arrows (DrawImage(gfx, s0 = x, mtx, y w2, id w3 ...), x20 = list) at the right edge inside the window, up arrow at the
      * first row, down arrow at the last */
     case 0x3f50b8: case 0x3f5118:
         if (is_docked(cui_hook_reg(c, 20))) {
-            int cl, cw;
-            band_slot3(&cl, &cw);
+            int cw = (int)cui_rdf(cui_hook_reg(c, 20) + O(CUI_ITEM_30));  /* the docked list's own width (command slot or enemy window) */
             cui_hook_set_argf(c, 0, (float)(cw - 16));
             int n, pitch;
             dock_rows(&n, &pitch);
             cui_hook_set_arg(c, 2, (uint32_t)(addr == 0x3f50b8 ? 12 + (int32_t)(cui_hook_arg(c, 2) & 1) : n * pitch - 4 + (int32_t)(cui_hook_arg(c, 2) & 1) - 8));
         }
         break;
-    case 0x388368: cui_hook_set_argf(c, 0, cui_hook_argf(c, 0) - (float)gauge_pad()); break;  /* the gauge frame (x 422) */
-    case 0x3884e4: case 0x388520: case 0x3885bc: case 0x388614: cui_hook_set_arg(c, 1, cui_hook_arg(c, 1) - (uint32_t)gauge_pad()); break;  /* the gauge fills */
+    case 0x388368: cui_hook_set_argf(c, 0, cui_hook_argf(c, 0) - (float)gauge_pad() + (float)GAUGE_DX); break;  /* the gauge frame (x 422) */
+    case 0x3884e4: case 0x388520: case 0x3885bc: case 0x388614: cui_hook_set_arg(c, 1, cui_hook_arg(c, 1) - (uint32_t)gauge_pad() + (uint32_t)GAUGE_DX); break;  /* the gauge fills */
+    /* the party row columns (normal window: member x20, name 180; target mode: member x27, name 12) */
+    case 0x38827c: pr_col(c, 0, 180, 0); break;
+    case 0x3882b4: pr_col(c, 1, 180, 0); break;
+    case 0x3882e8: pr_col(c, 2, 180, 0); break;
+#ifdef FFD_V113  /* B ffd0c92: party r4 = BTLACT (MP max +0x30); target [sp+0x5c] = BTLACT + 0xb0 */
+    case 0x388330: pr_col(c, 3, 180, cui_hook_reg(c, 4) ? cui_hook_reg(c, 4) + 0x30 : 0); break;
+#else  /* the member (x20 / x27): MP max +0x1dc */
+    case 0x388330: pr_col(c, 3, 180, cui_hook_reg(c, 20) ? cui_hook_reg(c, 20) + 0x1dc : 0); break;
+#endif
+    case 0x387a64: pr_col(c, 0, 12, 0); break;
+    case 0x387a9c: pr_col(c, 1, 12, 0); break;
+    case 0x387ad0: pr_col(c, 2, 12, 0); break;
+#ifdef FFD_V113
+    case 0x387b18: { uint64_t p = (uint64_t)(uint32_t)cui_rd32(cui_hook_sp(c) + 0x5c); pr_col(c, 3, 12, p ? p - 0x80 : 0); break; }
+#else
+    case 0x387b18: pr_col(c, 3, 12, cui_hook_reg(c, 27) ? cui_hook_reg(c, 27) + 0x1dc : 0); break;
+#endif
     case 0x3971e8:  /* InitTargetCursor after AddItem(list) ([sp+0x20] = the menu) */
-        dock_list(cui_hook_reg(c, 21));
-        target_tab(c);
+        dock_target(cui_hook_reg(c, 21));
+        /* #11 P4: no name capsule in target select either (target_tab kept for a revert) */
         break;
     case 0x4081c4: case 0x4082a8:  /* DrawShopBg `cbz w28` (w28 = this tab is inactive): its dark alpha-0x80 slab sat against the window edge once the tab frames
                                     * were gone (6a); the greyed label alone marks the inactive tab. w28 is not read again (reset / restored after) */
         cui_hook_set_reg(c, 28, 0);
         break;
     case 0x3f4980:  /* JobsMenuListControl::Draw entry: the docked list's DrawWindow must not bleed to the wide edge */
+        { /* #11 P2 (battle): the skill / item list (StartBattleMenuSkill, rect (0, 56, 592, 216), pitch 212 / (g+5) = 42) gets half the pitch:
+           * twice the rows in the same window. Draw, scissor, scrolling and CalcTouchIndex read +0xd4 / +0xdc (B58), so touch follows */
+          uint64_t l = cui_hook_arg(c, 0), f = field_class();
+          if (l && f && !is_docked(l) && cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) == 4) {
+              float p = cui_rdf(l + O(CUI_ITEM_D4));
+              if (bl_find(l) >= 0 || (p >= 40.0f && p <= 44.0f)) bl_to_band(l);
+          }
+        }
         if (is_docked(cui_hook_arg(c, 0))) {
-            int cl, cw;
-            band_slot3(&cl, &cw);
+            int cw = (int)cui_rdf(cui_hook_arg(c, 0) + O(CUI_ITEM_30));  /* the docked list's own width */
             uint64_t f = field_class(), sv[32];
             if (!f) break;
             cui_regs_save(c, sv, sizeof sv / sizeof sv[0]);
@@ -675,7 +1117,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
           /* step 6e: in a battle (scene 4) every JobsMenuListControl row (command, skill, item, target lists) loses its frame / gradient */
           else if (f && cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) == 4) {
               int col, row;  /* the pad's focused cell (rows w22, columns x28 at the item cells' call 0x3f4d6c) gets the party window's selected-row bar */
-              if (addr == 0x3f4d6c && padui_list_hand(cui_hook_reg(c, 20), &col, &row) && (int32_t)cui_hook_reg(c, 22) == row && (int32_t)cui_hook_reg(c, 28) == col) list_sel_bar(c);
+              if (addr == 0x3f4d6c && padui_list_hand(cui_hook_reg(c, 20), &col, &row) && (int32_t)cui_hook_reg(c, 22) == row && (int32_t)cui_hook_reg(c, 28) == col && 0) list_sel_bar(c);  /* #11 P3: hand only, no bar */
               cui_hook_set_arg(c, 2, (uint32_t)-2000);
           } }
         break;

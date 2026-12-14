@@ -16,6 +16,12 @@ void winopts_system_fullscreen(int entered);  /* macOS SDL_EVENT_WINDOW_ENTER / 
 int winopts_button_of_name(const char *name);  /* PB_* of a script key name, -1 none */
 int winopts_stick2_of_scancode(int sdl_scancode);  /* I J K L = right stick up / left / down / right as PB_UP..PB_RIGHT (world-map viewer pan), -1 none */
 void winopts_pad_stick(unsigned which, int axis_y, float v, float *x, float *y);  /* per-pad left stick; *x, *y = the one pushed furthest */
+int winopts_pad_trigger(unsigned which, int t, int value);  /* per-pad trigger as a button: the any-pad state when it changed, else -1 */
+int winopts_pad_release(unsigned which);
+/* Scripted test runs (--frames N, FFD_VIRTUAL_PAD, FFD_HIDDEN_WINDOW) open only virtual pads: the owner plays other games with a real controller
+ * on the test machine, and a test run must not react to it (ORCH 12-13). A normal start opens every pad, as before. */
+void winopts_set_scripted(int on);
+int winopts_pad_allowed(SDL_JoystickID id);  /* 0 = leave this pad closed (a real pad in a scripted run; logged once per pad) */  /* a removed pad: its slot freed; returns the triggers (1 left, 2 right) it released */
 int winopts_quit_chord(uint64_t ms, int repeat);  /* Shift+Esc: 1 = the second press within 2 s (quit) */
 int winopts_button_of_pad(int sdl_gamepad_button);  /* PB_* of an SDL_GAMEPAD_BUTTON_*, -1 none (d-pad, A/B/X/Y, shoulders, Start) */
 /* a stick as four d-pad buttons with hysteresis (0.6 on / 0.35 off); on[4] = the caller's held state (up down left right) */

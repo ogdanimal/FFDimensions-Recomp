@@ -85,8 +85,17 @@ int winopts_fit_window(const char *why) {
     winfit_rect c = {0, 0, 0, 0}, u2 = {u.x, u.y, u.w, u.h};
     SDL_GetWindowPosition(g_win, &c.x, &c.y);
     SDL_GetWindowSize(g_win, &c.w, &c.h);
-    winfit_rect o = c;
-    if (!winfit(u2, l, t, r, b, &c)) return 0;
+    winfit_rect o = c, us[16];
+    int nd = 0, title_ok = 0;
+    SDL_DisplayID *ds = SDL_GetDisplays(&nd);
+    int k = 0;
+    for (int i = 0; ds && i < nd && k < 16; i++) {
+        SDL_Rect ub;
+        if (ds[i] != d && SDL_GetDisplayUsableBounds(ds[i], &ub)) us[k++] = (winfit_rect){ub.x, ub.y, ub.w, ub.h};  /* the OTHER displays */
+    }
+    SDL_free(ds);
+    title_ok = winfit_title_reachable(us, k, l, t, r, c);  /* Fable N6: stacked displays (own display: the rule as before) */
+    if (!winfit(u2, l, t, r, b, title_ok, &c)) return 0;
     if (c.w != o.w || c.h != o.h) SDL_SetWindowSize(g_win, c.w, c.h);
     SDL_SetWindowPosition(g_win, c.x, c.y);
     SDL_SyncWindow(g_win);
@@ -191,22 +200,26 @@ int winopts_button_of_pad(int b) {  /* the remap (remap.c; defaults: d-pad, sout
     return a >= 0 && a < PB_COUNT ? a : -1;
 }
 
-/* owner 12-12: two gamepads, either one plays: each pad keeps its own left stick and the one pushed furthest counts, so a resting
- * second pad (its 0, 0 events) cannot cancel the first. Up to 4 pads; a removed pad calls this with both axes 0. */
-void winopts_pad_stick(unsigned which, int axis_y, float v, float *x, float *y) {
-    static struct { unsigned id; float x, y; int used; } p[4];
-    int k = -1;
-    for (int i = 0; i < 4; i++) if (p[i].used && p[i].id == which) k = i;
-    if (k < 0) for (int i = 0; i < 4; i++) if (!p[i].used) { k = i; p[i].used = 1; p[i].id = which; p[i].x = p[i].y = 0; break; }
-    if (k < 0) k = 0;
-    if (axis_y) p[k].y = v; else p[k].x = v;
-    float best = -1;
-    for (int i = 0; i < 4; i++) {
-        if (!p[i].used) continue;
-        float m = p[i].x * p[i].x + p[i].y * p[i].y;
-        if (m > best) { best = m; *x = p[i].x; *y = p[i].y; }
-    }
+static int g_scripted;
+void winopts_set_scripted(int on) { g_scripted = on; }
+int winopts_pad_allowed(SDL_JoystickID id) {
+    if (!g_scripted || SDL_IsJoystickVirtual(id)) return 1;
+#ifdef __ANDROID__
+    return 1;  /* 12-14 (ORCH): a scripted run on a handheld (the RP5 test device) keeps its built-in pad, so the test sees the gamepad path
+                * players use (glyphs, mapping, stick, triggers), not Android key events; the desktop rule (no stray real pads) stays */
+#endif
+    static SDL_JoystickID told[8];
+    for (int i = 0; i < 8; i++) if (told[i] == id) return 0;
+    for (int i = 0; i < 8; i++) if (!told[i]) { told[i] = id; break; }
+    rt_log("gamepad: %s left closed (scripted test run: only virtual pads)\n", SDL_GetGamepadNameForID(id) ? SDL_GetGamepadNameForID(id) : "a pad");
+    return 0;
 }
+
+/* the per-pad stick and trigger state (padstate.h; unit test tools/win/padstate-test.c) */
+#include "padstate.h"
+void winopts_pad_stick(unsigned which, int axis_y, float v, float *x, float *y) { padstate_stick(which, axis_y, v, x, y); }
+int winopts_pad_trigger(unsigned which, int t, int value) { return padstate_trigger(which, t, value); }
+int winopts_pad_release(unsigned which) { return padstate_release(which); }
 
 /* Shift+Esc quits only when pressed twice within 2 s (ORCH 12-12: Shift is the run key, Esc is B, so one Shift+Esc while running must
  * not quit). The chord stays Shift+Esc whatever the remap says. Key repeats do not count. 1 = quit now; 0 = first press (armed: the key

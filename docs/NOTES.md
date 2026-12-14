@@ -1918,3 +1918,108 @@ TEMPORARY env option `FFD_BATTLE_SIDES` (unset = `mirror` = today's look, cmp-id
 - Checked: Mac 1.2.0 + 1.1.3, 8-member save (scratch i5/party8.bin): Down x7 (scrolls 0 -> -150), Up x7, a cast lands on the marked member
   (1.1.3: Dusk 60 -> 119); RP5 1.2.0 at 2400x1080 with the built-in pad and the on-screen stick. Battle target picks are padui's own
   (SelectTargetExec is C_FB): not affected.
+
+## #11 controller look part 2, step 1 (worker M, 2026-12-13): style A windows, window_color, no capsule / slabs, classic battle layout
+
+Owner picks (docs/orch/ui11/PROPOSAL.md): style A + colour set by the player, classic battle layout, no prompt line in battle.
+All of it is controller look only (`ctrlui_active()`; `g_cui_on` gates the generated calls, so controller_ui=off is unchanged).
+- **P1 window colour:** GameClass::DrawWindow 0x3e1998 fills with two vertical gradient FillRects (0x3e1a8c top -> mid, 0x3e1ac0 mid -> bottom).
+  Their colours come from `window_color` (settings.ini `window_color=R,G,B`, 0..31 each, default 7,10,25): top 100 %, mid 55 %, bottom 30 %.
+  Alpha >= 0x40 becomes 0xff, so the battle band (alpha 0xa0) is solid; a fade's first frames keep theirs. DrawMenuBG 0x3ea110's two halves
+  (0x3ea19c / 0x3ea1c4) take the colour at 14 % (edge) -> 26 % (centre). The frame (DrawWindowFrame style 0x14, a white bevel) is unchanged.
+- **P3 hand only:** DrawBorderWindow 0x3e9ce4, at its mode test 0x3e9d60, gets mode 0 (frame only, no highlight / pulsing fill). The battle
+  list's host bar (list_sel_bar) is off. The party rows (0x3880c4) and the target-mode rows (0x387898) draw no row frame.
+- **P4:** the battle name capsule (0x394034) and its L / R arrows (0x3940c4) are parked at x -2000 (btl_hidden_pill keeps them out of pad
+  moves); target select adds no tab.
+- **P5 classic band:** band_rects gives two windows (enemy 120 / 512 of the width, party to the right edge). The command / target list
+  docks over the party window's left part (cmd_w(): 96..130 units), and the party contents are translated right of it (party_shift()).
+- 1.1.3 sites from B59 (decomp docs/decomp/V113-UI11-B59.md): 0xc2cbc, 0xc2cde, 0xc8cfa, 0xc8d1a (c0..c3 = args 5..8 = [sp+4..+0x10]),
+  0xc8970 (mode = r0).
+- Checks: smoke-mac 1.2.0 + 1.1.3 pass, autocheck 6/6 IDENT. oncheck's baseline moves on purpose (every window is recoloured).
+- Open: the Settings window has no window-colour row yet. With no command list on screen, the party window keeps a gap on its left.
+  The target-mode columns sit a little right of the command-mode ones.
+- Settings window, Display tab (12-13 late; moved from Controls, ORCH): "Window colour: red / green / blue" rows + "Reset window colour" (A: 7,10,25); all hidden with controller_ui=off. Rows (0..31, bars in the component's colour, live, saved as
+  window_color; hidden where the controller look is hidden). Checked with a scripted F1 run (build/ffd --key f1, tab RB x4).
+- Battle skill / item list (12-13 late): at JobsMenuListControl::Draw 0x3f4980 a battle list that is not docked, with pitch 40..44 (the
+  StartBattleMenuSkill list, 212 / 5 = 42), gets half the pitch (+0xd4, +0xdc), which fits twice the rows (30 spells in 3 columns),
+  and its own scroll arrows (+0xb0 = 1). The lists halved this way are remembered: in the touch look (auto) they get the pitch back.
+  JobsMenuScrollBar::Draw (0x4187e4, 1.1.3 0xed30c, B59) is not drawn in a battle. Checked on 1.2.0 (jobs-all battle: Magic list,
+  scrolling 12 rows down, the hand and arrows follow). 1.1.3: the classic band and pad moves were seen; the list itself was not driven
+  (scripted key timing). Smoke 1.2.0 + 1.1.3 pass, autocheck 6/6.
+- Owner 12-13 ("put the magic battle menus within the bottom part, like the older games"): the battle skill / item list moves into the
+  bottom band (bl_to_band at JobsMenuListControl::Draw 0x3f4980: y = BAND_YI, h 109, pitch 21 = 5 rows, the game's own x / width /
+  columns, no inner frame, own scroll arrows; the fields as built are kept per list and come back in the touch look). Its window
+  (BattleMenuDraw 0x388740's DrawWindow(0, 56, 640, 216) at 0x38886c; 1.1.3 0x8e1b8 skill / 0x8e228 item) goes into the band with it, and
+  DrawSkillInfoWindow (name + MP, description) is drawn translated to the top of the picture (push at its call 0x385580, pop at 0x385584;
+  1.1.3 0x7fd5a / 0x7fd5e; B59). 1.2.0 checked on screen (Magic list, scrolled to the end, Item list, target pick after it); 1.1.3 smoke
+  passes but the list was not opened in a scripted run (A on the command did not open it in story battle 156). Smoke both, autocheck 6/6.
+- Owner 12-13 night (FF6 Pixel Remaster battle LAYOUT, FFD's own art), step 1: the band sits BAND_LIFT 20 units off the bottom (the
+  battlefield does not move: g_field_shift follows bar_up only); [command CMD_W 112][enemy: the rest][party PARTY_W 380] (band_rects,
+  band_left); the command list docks at the band's left (empty slot while waiting); the target list docks over the enemy window
+  (dock_target); the docked list window / arrows use the list's own width; enemy count right-aligned; the party contents at pl + 12 in
+  both modes. Skill / item list: band-wide from band_left; DrawSkillInfoWindow translated to sit directly above the band, its description
+  window cut to one line (HELP_H 30: h at 0x387ec0, skill-name line off at 0x387ef8, description y at 0x387f30; 1.1.3 0x81f02 / 0x81f3a /
+  0x81f66, B59 7c330b8). Step 2 open: action-name banner sized to its text, right-hand info window (actor / command / MP).
+- FF6PR layout, target select (owner asked about the "random X button"): the game's all pill (ids -2 / -4) and side pill (-5 / -3) at y 233
+  are not drawn in the controller look (btl_hidden_pill; hit rects kept, so X / Left / Right still tap them) and the X / d-pad badges are
+  gone; promptbar.c draws one hint line above the target window instead (padui_target_hint: "X All" / "X Single" with the hand on the
+  last "All" row, "<> Enemies" / "Allies"; position = ctrlui_target_hint_pos). Touch look unchanged.
+- FF6PR step 2: the action-name banner (TopMessageDraw 0x387360 / 1.1.3 0x814b4) is sized to its text at its DrawWindow (0x3873b0 /
+  0x814f0): text width (BattleClass+0x7c6d / 0x721d) + 22 for an icon (+0x7d74 / 0x7324), + 64, at least 160, centred, y 4. The MP cost
+  column (owner yes): mp_column fills each skill row's count (row +0x14 / +0x10, the game draws it right-aligned in the row colour, so grey
+  rows get a grey cost) with the base cost (GetMgcData = table [gc+0x343c0 / 0x31ff8] + id * 0x58 / 0x50; type +0x18 / +0x10 = 1 or 2,
+  base +0x19 / +0x11) while the list is in the band, and -1 in the touch look; only when BattleClass+0x6e18 == 2 (skills). 3 columns fit.
+  B60 (decomp e296085, b8da0c0). autocheck item tap-vs-off DIFFs since the main merge (W's b337030), reported to ORCH.
+- FF6PR step 2, target select: a small info window above the party window's right end (target_info at 0x38555c, after the enemy window):
+  the acting member's name (BTLACT +8) and "MP cur/max" (+0x38 / +0x34; 1.1.3 +0x34 / +0x30), DrawWindow + drawString nested calls.
+- Owner 12-13 night ("add back in MP next to HP", picked labelled MP cur/max): party rows read name  HP cur/max  MP cur/max  gauge. The
+  column DrawStrings move (pr_col: normal 0x38827c / 0x3882b4 / 0x3882e8 / 0x388330, target mode 0x387a64 / 0x387a9c / 0x387ad0 / 0x387b18;
+  x = name + PR_*), "HP" / "MP" labels, the MP "/" and the MP max (member +0x1dc) are drawn with drawString; the gauge moves GAUGE_DX.
+  1.1.3 sites pending (B).
+- Owner 12-14 "Drop it" (the prompt bar's black band): in the controller look the hints are one small line at the bottom right straight over
+  the picture (promptbar.c: clear canvas, outlined labels, ws_hint_h = 4 % of the height), above the window's bottom inset (g_ws_hint_inset,
+  set per frame by main_sdl.c from the SDL safe area; Android at least 5 %, the RP5's Game Assistant strip). Menu pages are centred in the
+  full window again (ws_menu_off_px): moved up only as far as the hint line needs room below the page (none on desktop). Battle unchanged.
+- Owner 12-14 ("push the characters further back", FF6PR): the party stands k units right in the controller look (B61: x = code literals,
+  home 400 / 412 + slot * 12, step 376 / 400 + slot * 12). k puts the top member's sprite at 69.3 % of the picture width (W measured FF6PR:
+  1330 of 1920) = 64 at 16:9, 55 at 4:3; FFD_PARTY_K overrides. Latched when a home x is written (g_party_k). Hooks: home 0x39b700 / 0x399f8c;
+  step after the literal add where nothing joins (0x39a138, 0x391e08, 0x3a7904, 0x3a7b10, 0x390b64), ON the add where a join brings the
+  stored home (0x3a3c24 / 2c, 0x3a591c / 24, 0x3a60a0 / a8, 0x3a5448, 0x3a4fcc w10) - B61's 0x3a3c30 / 0x3a4fd0 / 0x3a544c / 0x3a5928 /
+  0x3a60ac are joins (double shift seen). 1.1.3: 0x91b3c, 0x89f0e, 0x97628 (B). OPEN: auto look flip mid-battle does not move the party
+  (autocheck battle key-vs-on DIFF: the scripted battle starts before any input).
+- Party shift on an auto look flip mid-battle (B c64e3c5): party_flip (each BattleDraw) moves the noted party BTLACTs by the difference
+  while no object moves: home int +0x63c (1.1.3 +0x5ec), object (+0x648 / +0x5f8) home / current / move start / target x floats. autocheck 6/6.
+- Owner 12-14 "yes to the classic item page buttons": Item page in the controller look = A Use, X Discard, no LB / RB modes (k_zone_buttons
+  mode 3 keeps only Start = Organize). X runs item_discard_step: tap Discard (0x95), the game's OK on the focused item (its "Really discard"
+  Yes / No follows), then tap Use (0x93) once the dialog is gone. Hint line "A Use  X Discard  B Back  = Organize". Touch look unchanged.
+- Owner 12-14: battle command window labels at full size ("Black Magic"): CMD_W 124 (party min 396), docked battle list labels (command
+  window, target list) left-aligned after the hand at cell left + 38 (textfit.c / textfit113.c, ctrlui_docked_cell by cell width), the
+  text-fit room = to the cell's right - 10. Turn marker: new default turn_marker=auto (2): above the head in the controller look, side in
+  the touch look (enhance.c tm_above / enhance113.c); Settings cycles Auto -> Side -> Above head.
+- Owner 12-14 (turn marker "the way it is over Aigis, for everyone"): the tip sits 5 units above the acting sprite's real head top
+  (ctrlui_actor_head_top, B: frame 0 of the object's current anim, its parts' rects in the paletted sheet, first opaque row; the sprite box
+  sits 20 units above the anim point), fixed offset as fallback. Both engines (1.1.3 offsets from B; looked at on 1.2.0 only).
+- Owner 12-14 (v0.1.4, from #6): touch gamepad default layout follows the screen shape (TouchLayout.defaultCentre; only while the
+  layout has not been moved in the editor, new `placed` flag; old saves at the old default positions count as not moved). Wider than
+  16:9: every control in the side strips outside the game's 16:9 box (left: L, Run, stick, menu; right: R, FF, A/B/X/Y, Start; shrunk
+  to the strip, stick >= 75 %, others >= 75-80 %). 16:9: stick and diamond in the middle band (stick centre 40 %, diamond 19-56 %), menu
+  and Start at the top between Run and FF. The first drag in the editor freezes the shown positions (TouchLayout.freeze). RP5-checked
+  at 16:9 and emulated 19.5:9 / 20:9 / 21:9 (wm size): dialogue + name tag, target select (Allies pill), battle lists, field Item page.
+  Not done: passing short taps on a control to a game target under it (ORCH (3), optional). 16:9 full-screen menus are still under the
+  stick / diamond (no room; Auto hides the pad when a controller is used).
+- Owner 12-14 (W find, 20:9): the controller look's battle skill / item list window (0x38886c) and DrawSkillInfoWindow's two windows
+  (0x385580..0x385584) drew their fill past the frame to the screen edges (FillRect edge rule). Now g_band_nobleed around them
+  (list: cleared at 0x3f4f8c after its rows, g_bl_nobleed), both engines. Checked 20:9: band, target list + info, banner-free, field
+  menus (main, Item, Equipment) had no bleed.
+- Owner 12-14 (5-member party, ORCH): target select's info window (acting member, MP) moved from above the party window's right end (it
+  covered the lowest battler with 5 members) into the band's command slot, which target select leaves empty: name / "MP" / cur/max
+  (ctrlui_hooks.c target_info, both engines). The battle bottom message box keeps its frame on the 16:9 box but its fill no longer bleeds
+  to the screen edges in the controller look (g_bmsg_nofill around BottomMsgDraw: 1.2.0 0x38540c..0x385418, 1.1.3 0x7fcc4..0x7fcd0).
+  Test fixture build/fixtures/party5 (local, not in git): `saveedit.py set build/fixtures/_party5/save.bin -o build/fixtures/party5/save.bin
+  --level 0=60 --level 1=60 --level 2=60 --level 4=60 --level 5=60 --hp 1=90 --hp 2=1200 --hp 0=2500` (party Aigis, Dusk, Alba, Sol, Nacht),
+  then `copy-slot ... 15 0`. Checked 16:9 / 4:3 / 20:9 both engines: 5 rows fit, turn markers, target over allies, 5th sprite clear of the band.
+- Owner 12-14 (frame only; W: victory windows bleed at true 20:9): in battle, in the controller look, EVERY window's fill stops at its
+  frame (the frame still reaches the 16:9 box): 1.2.0 enhance.c 0x3e1998 (DrawWindow) widens then calls the body with g_band_nobleed;
+  1.1.3 btl_window_fill (FillRect called from DrawWindow 0xc2c10, lr 0xc2cc0 / 0xc2ce2) skips the edge rule. Full-screen fills keep it.
+  Checked true 2400x1080 both engines: band, lists, help, target info, banner, message box, victory Gil/EXP + NEXT/EXP/AP, Received an
+  item, game over (back to the title).

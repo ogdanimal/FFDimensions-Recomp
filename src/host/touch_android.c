@@ -17,6 +17,7 @@
 #include "touch_android.h"
 #include "settings.h"
 #include "settings_ui.h"
+#include "remap.h"  /* REMAP_TOUCH_PAD_ID */
 #include "../runtime/runtime.h"
 #include <SDL3/SDL.h>
 #include <jni.h>
@@ -30,14 +31,16 @@ _Static_assert(SDL_GAMEPAD_BUTTON_SOUTH == 0 && SDL_GAMEPAD_BUTTON_EAST == 1 && 
 _Static_assert(SDL_GAMEPAD_AXIS_LEFTX == 0 && SDL_GAMEPAD_AXIS_LEFTY == 1 && SDL_GAMEPAD_AXIS_LEFT_TRIGGER == 4 &&
                SDL_GAMEPAD_AXIS_RIGHT_TRIGGER == 5, "update TouchControl.Sdl in android/.../recomp/touch/TouchControl.java");
 
-#define TOUCH_PAD_ID ((SDL_JoystickID)0x7ffff00d)
+#define TOUCH_PAD_ID ((SDL_JoystickID)REMAP_TOUCH_PAD_ID)  /* remap.h: its buttons skip the gamepad remap (Fable N14) */
 enum { N_AXES = 6 };
 
 static uint32_t g_mask;           /* the buttons the overlay holds now (UI thread only) */
 static Sint16 g_axis[N_AXES];
-static int (*g_info)(int what);   /* the running engine's answers; NULL = this process's (local_info) */
+typedef int (*touch_info_fn)(int what);
+static _Atomic(touch_info_fn) g_info;  /* the running engine's answers; NULL = this process's (local_info). Set by the game thread, read on the
+                                       * UI thread (Fable N7): atomic */
 
-void touch_set_info(int (*fn)(int what)) { g_info = fn; }
+void touch_set_info(int (*fn)(int what)) { atomic_store(&g_info, fn); }
 
 int touch_info_local(int what) {
     switch (what) {
@@ -49,7 +52,7 @@ int touch_info_local(int what) {
     }
 }
 
-static int info(int what) { return g_info ? g_info(what) : touch_info_local(what); }
+static int info(int what) { touch_info_fn f = atomic_load(&g_info); return f ? f(what) : touch_info_local(what); }
 
 static void push_button(int b, int down) {
     SDL_Event e;

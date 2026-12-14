@@ -119,8 +119,32 @@ static size_t last_cp_len(const char *s, size_t n) {  /* bytes of the last code 
     return k > 0 ? n - k + 1 : 0;
 }
 
+static int cp_count(const char *s) {
+    int n = 0;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) n += (*p & 0xc0) != 0x80;
+    return n;
+}
+/* move the last code point of line[k] to the front of line[k + 1] (0 ok) */
+static int carry_last(char **line, int k, char *(*grow)(char *old, size_t size, void *ud), void *ud) {
+    char *a = line[k], *b = line[k + 1];
+    size_t la = strlen(a), lb = strlen(b), m = la ? last_cp_len(a, la) : 0;
+    if (!m || la == m) return -1;
+    char *nb = grow(b, lb + m + 1, ud);
+    if (!nb) return -1;
+    memmove(nb + m, nb, lb + 1);
+    memcpy(nb, a + la - m, m);
+    a[la - m] = 0;
+    line[k + 1] = nb;
+    return 0;
+}
+
 int tw_kinsoku(char **line, int n, char *(*grow)(char *old, size_t size, void *ud), void *ud) {
     int moved = 0;
+    /* Fable N10 (12-13): a push-out made line k up to 3 glyphs longer than the game's wrap. CJK glyphs are all full width in this font, so
+     * the longest line as laid out (in code points) is the wrap width: a line pushed past it carries its overflow to the next line (the
+     * next step checks the kinsoku rules there again); the last line has no next one, so a push that would overflow it is not made. */
+    int wmax = 0;
+    for (int k = 0; k < n; k++) if (line[k]) { int c = cp_count(line[k]); if (c > wmax) wmax = c; }
     for (int k = 1; k < n; k++) {
         char *a = line[k - 1], *b = line[k];
         if (!a || !b) continue;
@@ -140,6 +164,7 @@ int tw_kinsoku(char **line, int n, char *(*grow)(char *old, size_t size, void *u
             if (!m2 || la - take == m2) break;
             take += m2;
         }
+        if (k == n - 1 && cp_count(b) + cp_count(a + la - take) > wmax) continue;
         char *nb = grow(b, lb + take + 1, ud);  /* line k, take bytes longer (the engine's allocator: the game frees its lines) */
         if (!nb) continue;
         memmove(nb + take, nb, lb + 1);
@@ -147,6 +172,7 @@ int tw_kinsoku(char **line, int n, char *(*grow)(char *old, size_t size, void *u
         a[la - take] = 0;
         line[k] = nb;
         moved++;
+        while (k + 1 < n && line[k + 1] && cp_count(line[k]) > wmax && carry_last(line, k, grow, ud) == 0) {}
     }
     return moved;
 }

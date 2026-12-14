@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# host-checks.sh PKGDIR [ARCHIVE]: CI checks of a desktop package WITHOUT game data (BACKLOG #12 option A, docs/orch/CI-SMOKE-PLAN.md).
+# Runs the packaged ffd / ffd.exe (release build: no test hooks) on an empty data folder and on dummy files we make here, never on a
+# game file. Checks:
+#   1. boot without the game: exit 1, "1.2.0 not imported" + the first-run text (FFD_NO_DIALOGS: the text goes to stderr, the folder
+#      picker answers "cancelled"; no display needed)
+#   2-4. --rl-import (RecompLauncher's prepare step): no folder / an empty folder / three dummy files named like the Google Play files:
+#      exit 1 and the one-line "wrong-input game ..." the launcher shows
+#   5. the package's recomplauncher.json is the repository's (the launcher-json job checks that one against the schema)
+#   6. unit tests (Linux only: pure C, the same on every platform): tools/win/winfit-test.c, padstate-test.c
+#   7. ARCHIVE given: refuse-game + pathcheck on it (as release.yml does on the draft)
+# Exit 0 = all PASS. Prints one line per check; nothing is uploaded.
+set -u
+PKG=${1:?usage: host-checks.sh PKGDIR [ARCHIVE]}; ARC=${2:-}
+R=$(cd "$(dirname "$0")/../.." && pwd)
+EXE="$PKG/ffd"; [ -f "$PKG/ffd.exe" ] && EXE="$PKG/ffd.exe"
+[ -f "$EXE" ] || { echo "FAIL no ffd / ffd.exe in $PKG"; exit 1; }
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+# ffd.exe gets Windows paths: Git Bash on the runner (cygpath), or WSL for a local run (wslpath; TMPDIR on a Windows drive)
+W() { if [ "$EXE" = "$PKG/ffd" ]; then echo "$1"; elif command -v cygpath > /dev/null; then cygpath -m "$1"; else wslpath -m "$1"; fi; }
+NP=0; NF=0
+ok() { echo "PASS $1"; NP=$((NP + 1)); }
+no() { echo "FAIL $1: $2"; NF=$((NF + 1)); }
+# run NAME ARGS...: a fresh data folder, no dialogs; $T/NAME.out / .err, $RC
+run() {
+    local n=$1; shift
+    mkdir -p "$T/d-$n"
+    FFD_DATA_DIR="$(W "$T/d-$n")" FFD_NO_DIALOGS=1 timeout 120 "$EXE" "$@" > "$T/$n.out" 2> "$T/$n.err"; RC=$?
+    tr -d '\r' < "$T/$n.out" > "$T/$n.o"; tr -d '\r' < "$T/$n.err" > "$T/$n.e"
+}
+has() { grep -qF -- "$2" "$T/$1"; }
+
+run boot
+if [ $RC = 1 ] && has boot.e "1.2.0 not imported" && has boot.e "It does not include the game"; then ok "boot without the game (exit 1, first-run text)"
+else no "boot without the game" "exit $RC; $(head -c 300 "$T/boot.e" | tr '\n' ' ')"; fi
+
+FILES="base.apk, split_asset_pack.apk, split_config.arm64_v8a.apk"
+run rl-none --rl-import
+if [ $RC = 1 ] && has rl-none.o "wrong-input game No folder was given."; then ok "--rl-import without a folder"
+else no "--rl-import without a folder" "exit $RC; $(head -c 300 "$T/rl-none.o")"; fi
+
+mkdir -p "$T/empty"
+run rl-empty --rl-import "$(W "$T/empty")"
+if [ $RC = 1 ] && has rl-empty.o "wrong-input game Missing from this folder: $FILES (Google Play version 1.2.0)."; then ok "--rl-import on an empty folder"
+else no "--rl-import on an empty folder" "exit $RC; $(head -c 300 "$T/rl-empty.o")"; fi
+
+mkdir -p "$T/dummy"
+for f in base.apk split_config.arm64_v8a.apk split_asset_pack.apk; do echo "not a game file (CI dummy)" > "$T/dummy/$f"; done
+run rl-dummy --rl-import "$(W "$T/dummy")"
+if [ $RC = 1 ] && has rl-dummy.o "wrong-input game Not the Google Play version 1.2.0 file: $FILES."; then ok "--rl-import on dummy files"
+else no "--rl-import on dummy files" "exit $RC; $(head -c 300 "$T/rl-dummy.o")"; fi
+
+if cmp -s "$PKG/recomplauncher.json" "$R/recomplauncher.json"; then ok "recomplauncher.json = the repository's"
+else no "recomplauncher.json" "missing or not the repository's"; fi
+
+if [ "$EXE" = "$PKG/ffd" ]; then
+    CC=${CC:-cc}
+    for t in winfit-test padstate-test; do
+        if "$CC" -O1 -Wall -Werror -o "$T/$t" "$R/tools/win/$t.c" && "$T/$t" > "$T/$t.txt"; then ok "unit $t ($(grep -c '^PASS ' "$T/$t.txt") cases)"
+        else no "unit $t" "$(grep FAIL "$T/$t.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
+    done
+fi
+
+if [ -n "$ARC" ]; then
+    if python3 "$R/tools/ci/refuse-game.py" "$ARC" > "$T/rg.txt" 2>&1; then ok "refuse-game: $(tail -n 1 "$T/rg.txt")"; else no refuse-game "$(tail -n 3 "$T/rg.txt" | tr '\n' ' ')"; fi
+    if python3 "$R/tools/pathcheck.py" "$ARC" > "$T/pc.txt" 2>&1; then ok "pathcheck"; else no pathcheck "$(tail -n 3 "$T/pc.txt" | tr '\n' ' ')"; fi
+fi
+
+echo "host-checks: $NP passed, $NF failed"
+[ $NF = 0 ]

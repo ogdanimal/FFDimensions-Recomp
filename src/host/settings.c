@@ -24,8 +24,8 @@
 /* designated: a field added to settings_t in the middle can no longer shift the later defaults (12-11: the scaling field did) */
 settings_t g_settings = {.language = -1, .window_mode = WM_WINDOWED, .width = 1280, .height = 720, .vsync = 1, .volume = 100,
                          .pause_unfocused = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
-                         .ff_speed = 2, .controller_ui = 0, .button_glyphs = BG_AUTO, .upscale = UP_OFF,
-                         .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 0, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
+                         .ff_speed = 2, .controller_ui = 0, .button_glyphs = BG_AUTO, .window_color = WINDOW_COLOR_DEFAULT, .upscale = UP_OFF,
+                         .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
 
 const int k_lang_codes[LANG_COUNT] = {0, 1, 2, LANG_ES, 6, 7, 8};
 
@@ -82,7 +82,8 @@ static int tag_index(const char *v, const char *const *tags, int n, int def) {
 
 static char g_path[1200];
 int g_settings_migrated;  /* settings_load moved an old file's widescreen=off to fit (the window hosts write the file once) */
-#define SETTINGS_VERSION 2   /* 2 (12-10): widescreen default fit; files without it (or below) that say off are moved to fit once */
+#define SETTINGS_VERSION 3   /* 2 (12-10): widescreen default fit; files without it (or below) that say off are moved to fit once.
+                                * 3 (12-14): turn_marker default auto; files below 3 that say side (the old default) are moved to auto once */
 
 
 
@@ -165,6 +166,10 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "motion_smoothing")) s->motion_smoothing = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "controller_ui")) s->controller_ui = tag_index(v, k_cui_tags, 3, 0);
         else if (!strcmp(k, "button_glyphs")) s->button_glyphs = tag_index(v, k_glyph_tags, BG_COUNT, BG_AUTO);
+        else if (!strcmp(k, "window_color")) {
+            int r, g, b;
+            if (sscanf(v, "%d,%d,%d", &r, &g, &b) == 3) s->window_color = clampi(r, 0, 31) << 10 | clampi(g, 0, 31) << 5 | clampi(b, 0, 31);
+        }
         else if (!strcmp(k, "upscale")) s->upscale = tag_index(v, k_upscale_tags, UP_COUNT, UP_OFF);
         else if (!strcmp(k, "exp_rate")) s->exp_rate = parse_rate(v);
         else if (!strcmp(k, "gil_rate")) s->gil_rate = parse_rate(v);
@@ -176,17 +181,22 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "level_cap")) { int p = atoi(v); s->level_cap = p == 150 || p == 255 ? p : 99; }
         else if (!strcmp(k, "always_run")) s->always_run = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "field_zoom")) s->field_zoom = tag_index(v, k_fzoom_tags, FZ_COUNT, FZ_OFF);
-        else if (!strcmp(k, "turn_marker")) s->turn_marker = !ci_cmp(v, "above");
+        else if (!strcmp(k, "turn_marker")) s->turn_marker = !ci_cmp(v, "above") ? 1 : !ci_cmp(v, "side") ? 0 : 2;
         else if (!strcmp(k, "ff_mode")) s->ff_mode = !ci_cmp(v, "toggle");
         else if (!strcmp(k, "touch_controls")) s->touch_controls = tag_index(v, k_cui_tags, 3, 1);  /* off / auto / on */
         else if (!strcmp(k, "touch_size")) { int p = atoi(v); s->touch_size = p == 70 || p == 85 || p == 115 || p == 130 || p == 150 ? p : 100; }
         else if (!strcmp(k, "low_latency")) s->low_latency = tag_index(v, k_onoff_tags, 2, LOW_LATENCY_DEFAULT);
     }
     fclose(f);
-    if (ver < SETTINGS_VERSION && s_ws_off()) {  /* owner 12-10: older builds wrote off as their default; an Off chosen later is kept */
+    if (ver < 3 && g_settings.turn_marker == 0) {  /* owner 12-14: the old default side becomes auto (above the head in the controller look); a Side chosen later is kept */
+        g_settings.turn_marker = 2;
+        g_settings_migrated = 1;
+        rt_log("settings: %s: settings_version %d < 3, turn_marker side -> auto (once)\n", path, ver);
+    }
+    if (ver < 2 && s_ws_off()) {  /* owner 12-10: older builds wrote off as their default; an Off chosen later is kept */
         g_settings.widescreen = WS_FIT;
         g_settings_migrated = 1;
-        rt_log("settings: %s: settings_version %d < %d, widescreen off -> fit (once)\n", path, ver, SETTINGS_VERSION);
+        rt_log("settings: %s: settings_version %d < 2, widescreen off -> fit (once)\n", path, ver);
     }
     settings_env_overrides();
     rt_log("settings: %s: language %d, window %s %dx%d, vsync %d, volume %d, pause_unfocused %d, filter %s, supersample %d, "
@@ -260,6 +270,8 @@ int settings_save(void) {
                "controller_ui=%s\n"
                "# button_glyphs: auto (the last used device), xbox, playstation, nintendo, keyboard\n"
                "button_glyphs=%s\n"
+               "# window_color: the controller look's window colour, R,G,B from 0 to 31 each (default 7,10,25, the classic blue)\n"
+               "window_color=%d,%d,%d\n"
                "# upscale: off, scale2x, scale3x, xbr4x (pixel-art smoothing of the sprites, icons, map tiles and the title art; not text, panels or painted backgrounds)\n"
                "upscale=%s\n"
                "# battle rewards (EXP, Gil, AP = job level progress, per battle): 0.5x, 1x (default, the original), 1.5x, 2x, 2.5x, 3x, 3.5x, 4x\n"
@@ -274,7 +286,8 @@ int settings_save(void) {
                "invincible=%s\n",
             SETTINGS_VERSION, li < 0 ? "auto" : k_lang_tags[li], k_mode_tags[s->window_mode], s->width, s->height, s->vsync, s->volume,
             s->pause_unfocused, k_filter_tags[s->filter], s->supersample, k_post_tags[s->post], k_ws_tags[s->widescreen],
-            k_scaling_tags[s->scaling], s->ff_speed, k_onoff_tags[s->motion_smoothing], k_cui_tags[s->controller_ui], k_glyph_tags[s->button_glyphs], k_upscale_tags[s->upscale],
+            k_scaling_tags[s->scaling], s->ff_speed, k_onoff_tags[s->motion_smoothing], k_cui_tags[s->controller_ui], k_glyph_tags[s->button_glyphs],
+            s->window_color >> 10 & 31, s->window_color >> 5 & 31, s->window_color & 31, k_upscale_tags[s->upscale],
             rt_exp, rt_gil, rt_jp, rt_enc, rt_bs, k_onoff_tags[s->invincible]);
     fprintf(f, "# difficulty: easy (enemy HP x0.75, damage to the party x0.5), normal (default, the original), hard (x1.5 / x1.5);\n"
                "# not in battles that are meant to be lost\n"
@@ -289,7 +302,7 @@ int settings_save(void) {
                "field_zoom=%s\n"
                "# low_latency: on, off (with vsync, each picture is shown sooner where the display offers it; default on, Android off)\n"
                "low_latency=%s\n"
-               "# turn_marker: side (default, the original: the triangle left of the member whose turn it is), above (above the head, pointing down)\n"
+               "# turn_marker: auto (default: above the head in the controller look, side in the touch look), side (the original: the triangle left of the member whose turn it is), above (above the head, pointing down)\n"
                "turn_marker=%s\n"
                "# ff_mode: hold (default: fast-forward while Tab / the right trigger / the touch FF button is held), toggle (each press turns it on or off)\n"
                "ff_mode=%s\n"
@@ -297,7 +310,7 @@ int settings_save(void) {
                "touch_controls=%s\n"
                "# touch_size (Android): the on-screen gamepad's size in percent: 70, 85, 100 (default), 115, 130, 150\n"
                "touch_size=%d\n", k_difficulty_tags[s->difficulty], s->level_cap, k_onoff_tags[s->always_run], k_fzoom_tags[s->field_zoom],
-            k_onoff_tags[s->low_latency], s->turn_marker ? "above" : "side", s->ff_mode ? "toggle" : "hold", k_cui_tags[s->touch_controls], s->touch_size);
+            k_onoff_tags[s->low_latency], s->turn_marker == 1 ? "above" : s->turn_marker == 0 ? "side" : "auto", s->ff_mode ? "toggle" : "hold", k_cui_tags[s->touch_controls], s->touch_size);
     remap_write(f);
     if (fflush(f) != 0) { fclose(f); remove(tmp); return -1; }
 #ifdef _WIN32
@@ -338,4 +351,5 @@ void settings_apply_enhancements(void) {
     keys_set_deadzone(remap_deadzone_pct / 100.0f);
     rt_battle_speed_set(s->battle_speed);
     ctrlui_configure(s->controller_ui, s->button_glyphs);
+    ctrlui_window_color(s->window_color);
 }

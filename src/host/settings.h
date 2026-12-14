@@ -11,6 +11,8 @@ enum { WM_WINDOWED, WM_BORDERLESS, WM_EXCLUSIVE, WM_COUNT };
 #define LOW_LATENCY_DEFAULT 1
 #endif
 
+#define WINDOW_COLOR_DEFAULT (7 << 10 | 10 << 5 | 25)  /* the classic blue (style A) */
+
 typedef struct {
     int language;        /* -1 = the system language (settings_os_language), else a getLanguage code 0 1 2 6 7 8 */
     int window_mode;     /* WM_* */
@@ -27,6 +29,7 @@ typedef struct {
     int ff_speed;        /* fast-forward speed while the key is held: 2, 3 or 4 */
     int controller_ui;   /* CTRLUI_OFF / AUTO / ON (docs/CONTROLLER-UI.md) */
     int button_glyphs;   /* BG_*: auto, xbox, playstation, nintendo, keyboard */
+    int window_color;    /* #11 (owner 12-13): controller-look window colour, r << 10 | g << 5 | b, 0..31 each (WINDOW_COLOR_DEFAULT) */
     int upscale;         /* UP_*: sprite upscaler off / scale2x / scale3x (docs/NOTES.md "Graphics A step 2") */
     int motion_smoothing;  /* 0 off, 1 on (settings_load default, owner 12-11): field drawn at 60 fps between logic steps (interp_core.c); FFD_MOTION_SMOOTH pins it */
     int exp_rate, gil_rate, jp_rate;
@@ -37,7 +40,7 @@ typedef struct {
     int level_cap;       /* owner v0.1.1: 99 (default, the original), 150, 255 (rewards.h levelcap_*) */
     int always_run;      /* owner 12-12: 1 = walk at run speed without holding the run button (rewards.h run_*) */
     int field_zoom;      /* FZ_*: field zoom-out off / 1.25x / 1.5x (owner 12-12, docs/FIELD-ZOOM.md) */
-    int turn_marker;     /* owner 12-13 (BACKLOG #10): 0 side (the original, default), 1 above the head, pointing down */
+    int turn_marker;     /* owner 12-13 (BACKLOG #10): 0 side (the original), 1 above the head, pointing down, 2 auto (default, owner 12-14): above in the controller look, side in the touch look */
     int ff_mode;         /* owner 12-13 (issue #4): 0 hold (default, the original behaviour), 1 toggle */
     int touch_controls;  /* v0.1.2 (owner): Android on-screen gamepad, 0 off / 1 auto (default: until a pad is used) / 2 on (docs/TOUCH-CONTROLS.md) */
     int touch_size;      /* its size in percent: 70, 85, 100 (default), 115, 130, 150 */

@@ -140,9 +140,10 @@ int rewards113_helper(int kind);  /* rewards113.c: the F1 cheat rows */
 /* one gamepad button or trigger (remap.h RM_PAD_*) through the remap (owner 12-12): game buttons, the menu, fast-forward, run */
 static const char *rm_sc_name(int sc) { return SDL_GetScancodeName((SDL_Scancode)sc); }
 static int rm_sc_from(const char *n) { SDL_Scancode s = SDL_GetScancodeFromName(n); return s == SDL_SCANCODE_UNKNOWN ? 0 : (int)s; }
+static int g_touch_src;  /* Fable N14: the event came from the Android on-screen pad: its drawn buttons use the default table */
 static void pad_input(int b, int pressed) {
-    if (pressed && settings_ui_capture_pad(b)) return;
-    int a = remap_action_of_pad(b);
+    if (pressed && !g_touch_src && settings_ui_capture_pad(b)) return;
+    int a = g_touch_src ? remap_default_action_of_pad(b) : remap_action_of_pad(b);
     if (a == RM_MENU) {
         if (pressed) { if (settings_ui_active()) settings_ui_close(); else { pad113_release_all(); winopts_note_size(); settings_ui_open(); } }
         return;
@@ -160,7 +161,7 @@ static void pads_open_all(void) {
     int n = 0;
     SDL_JoystickID *ids = SDL_GetGamepads(&n);
     for (int i = 0; ids && i < n; i++) {
-        if (SDL_GetGamepadFromID(ids[i])) continue;
+        if (SDL_GetGamepadFromID(ids[i]) || !winopts_pad_allowed(ids[i])) continue;
         SDL_Gamepad *gp = SDL_OpenGamepad(ids[i]);
         g32_log("gamepad: %s %s (present at start)\n", gp ? "opened" : "cannot open", gp ? SDL_GetGamepadName(gp) : SDL_GetError());
     }
@@ -218,6 +219,7 @@ int main(int argc, char **argv) {
     }
     sh.game_helper = rewards113_helper;  /* owner 12-12: Refill HP / MP and Add Gil (rewards113.c) */
     settings_ui_init(&sh, boot_lang);
+    winopts_set_scripted(max_frames > 0 || getenv("FFD_VIRTUAL_PAD") || getenv("FFD_HIDDEN_WINDOW"));  /* test runs ignore real pads (winopts.h) */
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
     SDL_WindowFlags fl = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #ifdef __APPLE__
@@ -371,7 +373,8 @@ int main(int argc, char **argv) {
                 }
                 break;
             case SDL_EVENT_GAMEPAD_ADDED: {
-                if (SDL_GetGamepadFromID(ev.gdevice.which)) break;  /* already opened by pads_open_all */
+                if (SDL_GetGamepadFromID(ev.gdevice.which) || !winopts_pad_allowed(ev.gdevice.which)) break;  /* already opened by pads_open_all;
+                                                                                    * a real pad in a scripted test run stays closed */
                 SDL_Gamepad *gp = SDL_OpenGamepad(ev.gdevice.which);
                 g32_log("gamepad: %s %s\n", gp ? "opened" : "cannot open", gp ? SDL_GetGamepadName(gp) : SDL_GetError());
                 break;
@@ -380,22 +383,23 @@ int main(int argc, char **argv) {
                 SDL_Gamepad *gp = SDL_GetGamepadFromID(ev.gdevice.which);
                 if (gp) SDL_CloseGamepad(gp);
                 pad113_release_all();
-                winopts_pad_stick((unsigned)ev.gdevice.which, 0, 0, &g_stick_x, &g_stick_y);  /* its stick slot rests */
-                winopts_pad_stick((unsigned)ev.gdevice.which, 1, 0, &g_stick_x, &g_stick_y);
+                int rel = winopts_pad_release((unsigned)ev.gdevice.which);  /* its slot is freed (Fable N17); a trigger only it held is let go (N18) */
+                for (int t = 0; t < 2; t++) if (rel & (1 << t)) pad_input(t ? RM_PAD_RT : RM_PAD_LT, 0);
                 g_stick_x = g_stick_y = 0;
                 g32_log("gamepad: removed\n");
                 break;
             }
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
             case SDL_EVENT_GAMEPAD_BUTTON_UP: {
+                g_touch_src = ev.gbutton.which == (SDL_JoystickID)REMAP_TOUCH_PAD_ID;
                 pad_input(ev.gbutton.button, ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
+                g_touch_src = 0;
                 break;
             }
             case SDL_EVENT_GAMEPAD_AXIS_MOTION:
                 if (ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) {  /* triggers as buttons */
-                    static int trig[2];
-                    int t = ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, on = trig[t] ? ev.gaxis.value > 9830 : ev.gaxis.value > 19660;
-                    if (on != trig[t]) { trig[t] = on; pad_input(t ? RM_PAD_RT : RM_PAD_LT, on); }
+                    int t = ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, on = winopts_pad_trigger((unsigned)ev.gaxis.which, t, ev.gaxis.value);  /* per pad (Fable N18) */
+                    if (on >= 0) { g_touch_src = ev.gaxis.which == (SDL_JoystickID)REMAP_TOUCH_PAD_ID; pad_input(t ? RM_PAD_RT : RM_PAD_LT, on); g_touch_src = 0; }
                     break;
                 }
                 else if (ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX || ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY)  /* per pad (owner 12-12) */

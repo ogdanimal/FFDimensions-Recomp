@@ -77,6 +77,12 @@ static float g_wide_now_y; /* the factor last given to gl1_set_wide_y */
  * its part sits at (-26, +12) rotated 270 (pointing right). The art points down: around the call, PushMatrix; Translate(x, y - 24 - gap);
  * Scale(s); RotateRad(z, pi/2); Translate(12, 0); the original at (0, 0), no flip; PopMatrix. */
 static int g_turnmark;
+/* owner 12-14 ("way too far" / poorly placed): measured at 1080p the drawn marker sat 17 units right of the sprite's centre with its tip 9
+ * units inside the hair (crouched or standing alike): x - 17, the tip 33 + gap above the given y */
+#define TM_DX (-17.0f)
+#define TM_BOX_DY (-20.0f)  /* the sprite box sits 20 units above the anim point (measured: Aigis / Alba / Dusk tops within 1 px) */
+#define TM_HEAD_GAP 5.0f  /* Aigis's gap (owner: "the way it should be for everyone") */
+#define TM_DY (-39.0f)  /* owner 12-14: -33 touched Aigis's (taller) hair */
 static float tm_scale(void) {
     static float s = -1;  /* TEST FFD_TURNMARK_SCALE: the scale (owner's pick between 0.75 and 1.0) */
     if (s < 0) { const char *e = test_getenv("FFD_TURNMARK_SCALE"); s = e && *e ? (float)atof(e) : 0.75f; if (!(s > 0.2f && s < 3.0f)) s = 0.75f; }
@@ -87,11 +93,19 @@ static float tm_gap(void) {
     if (g < 0) { const char *e = test_getenv("FFD_TURNMARK_GAP"); g = e && *e ? (float)atof(e) : 4.0f; if (!(g >= 0 && g < 60)) g = 4.0f; }
     return g;
 }
-void rt_turnmark_set(int above) { g_turnmark = above != 0; if (above) g_enh_on = 1; }
+void rt_turnmark_set(int mode) { g_turnmark = mode; if (mode) g_enh_on = 1; }
+/* the marker above the head: always (1), or in the controller look (2 auto, owner 12-14) */
+static int tm_above(void) { return g_turnmark == 1 || (g_turnmark == 2 && ctrlui_active()); }
 
+static int g_fm_dx = -1;
+static void enh_recompute(void) {
+    /* Fable N1 (12-13): a wide field message laid out before Widescreen went Off keeps its hooks until the next message (its long lines
+     * do not fit the game's 128-byte draw buffer, 0x3c5680) */
+    g_enh_on = g_ws_aspect != 0 || gl1_pixel_on() || gl1_field_zoom() > 1.0f || g_turnmark || langpack_active() || g_fm_dx >= 0;
+}
 void rt_widescreen_set(float aspect) {
     g_ws_aspect = aspect;
-    g_enh_on = aspect != 0 || gl1_pixel_on() || gl1_field_zoom() > 1.0f || g_turnmark || langpack_active();  /* + text fit (textfit.c) */  /* pixel scaling, the field zoom and the turn marker
+    enh_recompute();  /* + text fit (textfit.c) */  /* pixel scaling, the field zoom and the turn marker
                                                                                           * need the hooks with widescreen off too */
     g_enh_log = getenv("FFD_ENH_LOG") != NULL;
     rt_log("widescreen: %s\n", aspect == 0 ? "off" : aspect < 0 ? "fit window" : "on");
@@ -280,7 +294,10 @@ static int ws_dx(void) { return g_ws_frame && g_ws_fx > 640.0f ? (int)ceilf((g_w
 static int g_ui_dy_add;  /* order B: inside StartBattleMenuSkill / StartBattleMenuEquipChange (their lists move down by dy, x stays) */
 static int g_ui_pushed;  /* order B: BattleDraw's window block runs through a translate by dy (the dy pushed; 0 = none) */
 static int g_in_battle, g_pane_add, g_tgt_add;  /* g_tgt_add: inside InitTargetCursor (touch mode only): right items +dx, left items -dx */
-int g_band_nobleed;  /* controller-UI battle band (ctrlui_hooks.c): the DrawWindow being drawn is a band slot, no bleed to the edges */
+int g_band_nobleed;
+/* owner 12-14 (frame only, controller look): the battle bottom message box keeps its frame on the 16:9 box (the DrawWindow bleed) but its fill
+ * stops at the frame (no FillRect edge bleed) on wider screens: set around BottomMsgDraw (0x38540c .. 0x385418) */
+static int g_bmsg_nofill;  /* controller-UI battle band (ctrlui_hooks.c): the DrawWindow being drawn is a band slot, no bleed to the edges */
 /* gen 14 step 4: groups anchored to the right edge by AddItem (world-map right panel, field menu buttons) */
 static int g_grp_add, g_field_add, g_in_money;  /* g_in_money: DrawMoneyWindow runs (its window is moved by hand: no edge bleed) */
 static int g_raw_fill;  /* a FillRect of our own: no edge rule */
@@ -448,7 +465,6 @@ static char *bm_grow(char *old, size_t size, void *ud) {
  * box's width (-dx .. 640 + dx), the text wraps to it in every language (ja / ko had no width), reflowed and CJK line starts fixed, the name box,
  * the text and the arrow move with it. The dx is latched when SetMessage lays the text out (g_fm_dx; -1 = the original layout). */
 enum { FM_MARGIN = 42 };  /* the original text x 122 - box x 80 */
-static int g_fm_dx = -1;
 static unsigned char g_fm_pad[64];  /* the original text's blank runs: page pads (tw_blank_runs) */
 static int g_fm_npad;
 static char *g_fm_tb;
@@ -473,6 +489,7 @@ static int fm_hook(ctx_t *c, uint64_t addr) {
         }
         if (test_n > 0) c->x[2] = c->x[19] = (uint64_t)(uintptr_t)test_text;
         g_fm_dx = bm_wide_on() && !(test_getenv("FFD_TEST_FIELD_NARROW") && atoi(test_getenv("FFD_TEST_FIELD_NARROW")) > 0) ? ws_ui_dx() : -1;  /* TEST: the old box, for before shots */
+        enh_recompute();  /* Fable N1: a narrow message ends the hold above */
         if (g_fm_dx < 0) return 1;
         c->x[22] = (uint64_t)(uint32_t)fm_text_w();
         {
@@ -505,7 +522,12 @@ static int fm_hook(ctx_t *c, uint64_t addr) {
         if (!na) return 1;
         for (int j = 0; j < m; j++) {
             uint64_t v = map[j] >= 0 ? (uint64_t)(uintptr_t)ln[map[j]] : bm_malloc(c, 1);
-            if (map[j] < 0 && v) *(char *)(uintptr_t)v = 0;
+            if (map[j] < 0 && !v) {  /* Fable N2: no NULL line (the draw strlen()s it): keep the game's lines, free what this made */
+                for (int q = 0; q < j; q++) if (map[q] < 0) { uint64_t e; memcpy(&e, (void *)(uintptr_t)(na + 8u * (uint64_t)q), 8); bm_free(c, e); }
+                bm_free(c, na);
+                return 1;
+            }
+            if (map[j] < 0) *(char *)(uintptr_t)v = 0;
             memcpy((void *)(uintptr_t)(na + 8u * (uint64_t)j), &v, 8);
         }
         static char used[256];
@@ -554,6 +576,15 @@ static int fm_hook(ctx_t *c, uint64_t addr) {
 
 int textfit_pre(ctx_t *c, uint64_t addr);  /* textfit.c */
 void textfit_layout_entry(ctx_t *c);
+/* owner 12-14 (ORCH): the title's cloud icon (Square Enix's cloud save transfer: Java startCloud -> net.gorry.fflcloud's Google Play
+ * activity; a no-op in this port, the only entry to that service) is gone in every look, controller_ui=off and no enhancement included
+ * (generator TITLE_PRE: always called): its DrawImage x (s0) goes off screen and the tap test 572 < x (s2 = 572) can never pass, so no
+ * hit area is left. 1.1.3 has no cloud icon. */
+void rt_title_pre(ctx_t *c, uint64_t addr) {
+    if (addr == 0x3dbe7c) c->v[0].f[0] = -1000.0f;      /* TitleSceneDraw: DrawImage(cloud.png, 572, 4, 64, 64) x */
+    else if (addr == 0x3daf30) c->v[2].f[0] = 1.0e9f;   /* GameClass::TitleScene: the icon's tap test, lower bound 572 */
+}
+
 void rt_enhance_pre(ctx_t *c, uint64_t addr) {
     if (textfit_pre(c, addr)) return;
     if (addr >= 0x3c4000 && addr < 0x3c6000 && fm_hook(c, addr)) return;
@@ -607,13 +638,30 @@ void rt_enhance_pre(ctx_t *c, uint64_t addr) {
             int total = tw_page_pad(ln, n, 4, pad);
             if (total > n && total < 256) {
                 uint64_t na = bm_malloc(c, (uint64_t)total * 8);
-                if (na) {
-                    int j = 0;
-                    for (int i = 0; i < n; i++) {
-                        for (int q = 0; q < pad[i]; q++) { uint64_t e = bm_malloc(c, 1); if (e) *(char *)(uintptr_t)e = 0; memcpy((void *)(uintptr_t)(na + 8u * (uint64_t)j++), &e, 8); }
-                        uint64_t v = (uint64_t)(uintptr_t)ln[i];
-                        memcpy((void *)(uintptr_t)(na + 8u * (uint64_t)j++), &v, 8);
+                int j = 0, fail = 0;
+                for (int i = 0; na && i < n && !fail; i++) {
+                    for (int q = 0; q < pad[i]; q++) {
+                        uint64_t e = bm_malloc(c, 1);
+                        if (!e) { fail = 1; break; }  /* Fable N2: no NULL line (the draw strlen()s it) */
+                        *(char *)(uintptr_t)e = 0;
+                        memcpy((void *)(uintptr_t)(na + 8u * (uint64_t)j++), &e, 8);
                     }
+                    if (fail) break;
+                    uint64_t v = (uint64_t)(uintptr_t)ln[i];
+                    memcpy((void *)(uintptr_t)(na + 8u * (uint64_t)j++), &v, 8);
+                }
+                if (na && fail) {  /* keep the game's lines; free the pads made so far (not the game's own line pointers) */
+                    for (int q = 0; q < j; q++) {
+                        uint64_t e;
+                        memcpy(&e, (void *)(uintptr_t)(na + 8u * (uint64_t)q), 8);
+                        int own = 1;
+                        for (int i = 0; i < n; i++) if (e == (uint64_t)(uintptr_t)ln[i]) own = 0;
+                        if (own) bm_free(c, e);
+                    }
+                    bm_free(c, na);
+                    na = 0;
+                }
+                if (na) {
                     bm_free(c, (uint64_t)(uintptr_t)ln);
                     uint64_t nav = na;
                     memcpy((void *)(uintptr_t)(c->x[20] + 0x7d80), &nav, 8);
@@ -777,10 +825,12 @@ void rt_enhance_pre(ctx_t *c, uint64_t addr) {
                                                   * order B (owner 12-11), the battle UI flush with the bottom edge: drawn dy lower (x19 = gfx) */
         int dy = ws_dy();
         if (dy && !g_ui_pushed) { g_ui_pushed = dy; gfx_matrix_gy(c, c->x[19], 0, 0, 0); gfx_matrix_gy(c, c->x[19], 1, 0, (float)dy); }
+        if (addr == 0x38540c && ctrlui_active()) g_bmsg_nofill = 1;
         return;
     }
     if (addr == 0x385418) {  /* both paths join before MenuWidget::Draw (its items are moved at AddItem): pop */
         if (g_ui_pushed) { g_ui_pushed = 0; gfx_matrix_gy(c, c->x[19], 2, 0, 0); }
+        g_bmsg_nofill = 0;
         /* owner 12-11 (16:9 cap): the drawer (BattleClass+0x6e38: handle + AUTO / PAUSE / ESCAPE) slides out past the 16:9 box's right edge
          * when closed; its draw is clipped to the box so the hidden part stays hidden on wider screens (0x385424 restores) */
         if (ws_dx() > ws_ui_dx()) { g_drawer_clip = 1; gl1_set_canvas((640.0f + 2.0f * (float)ws_ui_dx()) / 640.0f); }
@@ -854,13 +904,6 @@ void rt_enhance_pre(ctx_t *c, uint64_t addr) {
         break;
     case 0x403408:  /* CalcPlayerIconTapIndex: SetTouchRect(x = 640 - 44 n + 44 i, ..): s0 = x, follows the drawn strip */
         c->v[0].f[0] += (float)dx;
-        break;
-    case 0x3dbe7c:  /* TitleSceneDraw: DrawImage(572, 4, 64, 64) = the title icon (s0 = x), right edge 636 */
-        c->v[0].f[0] += (float)dx;
-        break;
-    case 0x3daf30:  /* GameClass::TitleScene: icon tap test 572 < x < 640 (s2 = bound) */
-    case 0x3daf40:
-        c->v[2].f[0] += (float)dx;
         break;
     }
 }
@@ -992,7 +1035,7 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         /* Order B: the same rule on y for windows narrower than 5:3 (y <= 0 reaches -dy, y + h >= 384 reaches 384 + dy);
          * the shared grid (wsaxis.h) makes the strips. The bleed guards stop both axes. */
         int *inside = off == 0x372c4c ? &in_fill : &in_fill8;
-        if (*inside || g_in_money || g_band_nobleed || g_raw_fill || g_wide_now > 1.0f || g_wide_now_y > 1.0f) return 0;
+        if (*inside || g_in_money || g_band_nobleed || g_bmsg_nofill || g_raw_fill || g_wide_now > 1.0f || g_wide_now_y > 1.0f) return 0;
         /* BACKLOG #9: a menu page moved down (padui_menu_off_u) reaches that much further up and down (the strip above the moved box) */
         int32_t dx = g_ws_frame && g_ws_fx > 640.0f ? (int32_t)ceilf((g_ws_fx - 640.0f) * 0.5f) : 0, dy = ws_dy() + padui_menu_off_u();
         if (!dx && !dy) return 0;
@@ -1106,13 +1149,15 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         return 1;
     case 0x3f3a04: {  /* GameClass::DrawBtlIconAnime: anim 1 (the turn marker) above the head, pointing down */
         static int in_tm;
-        if (in_tm || !g_turnmark || (int32_t)c->x[2] != 1 || !c->x[1]) return 0;
+        if (in_tm || !tm_above() || (int32_t)c->x[2] != 1 || !c->x[1]) return 0;
         uint64_t g3d = c->x[1];
         float x = c->v[0].f[0], y = c->v[1].f[0], s = tm_scale();
         static float zaxis[3] = {0.0f, 0.0f, 1.0f};
         ctx_t saved = *c;
         guest_call(c, IMG(0x37162c), 1, &g3d);  /* PushMatrix */
-        c->v[0].f[0] = x; c->v[1].f[0] = y - 24.0f - tm_gap(); c->v[2].f[0] = 0.0f;
+        int ht;  /* owner 12-14: the tip TM_HEAD_GAP above the acting sprite's head (its opaque top), else the fixed offset */
+        float ty = ctrlui_actor_head_top(&ht) ? y + (float)ht + TM_BOX_DY - TM_HEAD_GAP : y + TM_DY - tm_gap();
+        c->v[0].f[0] = x + TM_DX; c->v[1].f[0] = ty; c->v[2].f[0] = 0.0f;  /* centred over the sprite */
         guest_call(c, IMG(0x371740), 1, &g3d);  /* Translate(tip) */
         c->v[0].f[0] = s; c->v[1].f[0] = s; c->v[2].f[0] = 1.0f; c->v[3].f[0] = 1.0f;
         guest_call(c, IMG(0x3717c4), 1, &g3d);  /* Scale */
@@ -1141,7 +1186,28 @@ int rt_enhance(ctx_t *c, uint64_t off) {
             g_band_nobleed = sv;
             return 1;
         }
+        /* owner 12-13 (issue #6, v0.1.4): the field message box and its speaker name tag keep to their frame on screens wider than 16:9 (the
+         * FillRect edge bleed drew their band behind the frame out to the screen edges). Their DrawWindow calls: DrawMessageText 0x3c5434,
+         * DrawMessageWindow 0x3c5818, DrawMessageName 0x3c535c. Up to 16:9 (ws_dx == ws_ui_dx) unchanged. */
+        uint64_t lr = c->x[30] - IMG(0);
+        if (!in_dw && !g_in_battle && (lr == 0x3c5438 || lr == 0x3c581c || lr == 0x3c5360) && ws_dx() > dx) {
+            int sv = g_band_nobleed;
+            g_band_nobleed = 1;
+            call_body(c, off, &in_dw);
+            g_band_nobleed = sv;
+            return 1;
+        }
         if (!dx || !g_in_battle || g_band_nobleed) return 0;
+        if (!in_dw && ctrlui_active()) {  /* owner 12-14 (frame only; ORCH / W: the victory windows etc. at 20:9): in the controller look a battle
+                                           * window keeps its frame on the 16:9 box (below) but its fill stops at the frame (no FillRect edge bleed) */
+            int32_t x = (int32_t)c->x[2], w = (int32_t)c->x[4];
+            if (x <= 0) { c->x[2] = (uint32_t)(x - dx); c->x[4] = (uint32_t)(w + dx); }
+            if (x + w >= 640) c->x[4] = (uint32_t)((int32_t)c->x[4] + dx);
+            g_band_nobleed = 1;
+            call_body(c, off, &in_dw);
+            g_band_nobleed = 0;
+            return 1;
+        }
         /* owner 12-08 night (controller mode): battle windows (skill / item lists, their description, the title bar) stop at the 16:9 width on
          * wider screens, centred: the bleed is capped at the 16:9 dx (ceil((384 * 16 / 9 - 640) / 2) = 22); 4:3 / 16:9 unchanged */
         int32_t x = (int32_t)c->x[2], w = (int32_t)c->x[4];

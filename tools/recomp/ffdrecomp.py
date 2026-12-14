@@ -134,6 +134,7 @@ HOST_REPLACE = {
     0x3cf588,  # FieldClass::GetReferenceMap(kind, a, b): (0, 0) = the encounter ratio, scaled by the encounter rate (rewards.c)
     # difficulty (rewards.c, owner 12-12): each returns at once unless Easy / Hard
     0x399ac8,  # BattleClass::InitBtlStatus(): a new battle (the enemy HP scaling is applied once, before its first hit)
+    0x3ab008,  # BattleClass::BSC_SetParamValue(param, value): a battle script's max HP for an enemy, scaled after the first hit (Fable N20)
     0x39f1fc,  # BattleClass::SetNormalPhysicAttack(BTLACT&, BTLACT&, bool): one physical hit recorded on the target
     0x39fd44,  # BattleClass::SetNormalMagicAttack(BTLACT&, BTLACT&, bool, bool, int): one ability / magic hit recorded
     0x3a1314,  # BattleClass::SetMagicDamage(BTLACT&, BTLACT&): one ability / magic / item effect applied to the target
@@ -268,11 +269,8 @@ ENHANCE_PRE = {
     0x40fc64,  # DrawWorldMap: DrawWindow x of the right panel frame (388) + dx
     0x40fda8,  # DrawPlayerIconList: strip x (w26) + dx
     0x403408,  # CalcPlayerIconTapIndex: SetTouchRect x (s0) + dx
-    0x3dbe7c,  # TitleSceneDraw: title icon DrawImage x (s0) + dx
     0x3e8334,  # GameClass::DrawLayoutData: add w19, w15 (record x, read as UNSIGNED 16 bit), w3: sign-extend it (patched records may be < 0)
     0x406624,  # MenuClass::AddWidget: str w22 = the widget table x: flagged (drawn) buttons go to the nearest edge
-    0x3daf30,  # GameClass::TitleScene: title icon tap bound 572 (s2) + dx
-    0x3daf40,  # GameClass::TitleScene: title icon tap bound 640 (s2) + dx
     0x419368,  # JobsMenuSlidePad::Update: centre clamp 658 -> item width + 18
     0x3ca79c,  # FieldClass::DrawTimer: window x (w21) at the right edge + dx (share of dx while it slides in)
     0x3ca9f8,  # FieldClass::DrawMoneyWindow: DrawWindow x 0x28 - dx
@@ -343,9 +341,17 @@ SAVEUI_PRE = {
     0x3f6460,  # JobsMenuItemListControl::Draw: bl DrawIcon of the down arrow (flags 0x22), y in s1
 }
 
+# Owner 12-14: always-on instruction hooks `rt_title_pre(c, addr);` (src/runtime/enhance.c): the title's cloud icon (dead Square Enix cloud
+# save transfer) is not drawn and cannot be tapped, in every look.
+TITLE_PRE = {
+    0x3dbe7c,  # TitleSceneDraw: DrawImage(cloud.png, 572, 4, 64, 64): x (s0) off screen
+    0x3daf30,  # GameClass::TitleScene: the icon's tap test 572 < x: the bound (s2) out of reach
+}
+
 # Controller-UI hooks (src/runtime/ctrlui_hooks.c, docs/NOTES.md "Controller UI step 2a"): gated by g_cui_on (controller_ui != off), not by
 # g_enh_on, so they work with widescreen off; the default build path is one extra int test per call.
 CTRLUI_HOOKS = {
+    0x4187e4,  # #11 P4: JobsMenuScrollBar::Draw: not drawn in a battle (the skill / item list shows its own scroll arrows)
     0x3ac178,  # JobsMenuButton::Draw(item, gfx): the field Menu / Save buttons are not drawn (hit test stays)
     0x419458,  # JobsMenuSlidePad::Draw(item, gfx): the field slide pad is not drawn
     0x4138e4,  # MenuWidget::Draw(widget, gfx): step 2c, BattleClass+0x6e38 (the slide-out AUTO / PAUSE / ESCAPE drawer + the AUTO pill) is not drawn
@@ -354,6 +360,15 @@ CTRLUI_HOOKS = {
     0x37ba38, 0x3776b8, 0x386f3c, 0x3f3a04, 0x397850,  # owner 12-08: in a battle the fighters (MtxSpriteManager::Draw), particles, status icons, turn marker (DrawBtlIconAnime) and target hand (DrawTargetCursor) are drawn band_up() higher
 }
 CTRLUI_PRE = {
+    0x3e1a8c, 0x3e1ac0,  # #11 P1: GameClass::DrawWindow's two gradient FillRects: the window colour (window_color) in the controller look
+    0x3ea19c, 0x3ea1c4,  # #11 P1: GameClass::DrawMenuBG's two half FillRects: the window colour, dim
+    0x38886c,  # #11 (owner 12-13): BattleMenuDraw's skill / item list window DrawWindow(0, 56, 640, 216): into the band with the list
+    0x38827c, 0x3882b4, 0x3882e8, 0x388330, 0x387a64, 0x387a9c, 0x387ad0, 0x387b18,  # party rows: HP / MP columns + labels + MP max (owner 12-13 night)
+    0x39b700, 0x399f8c, 0x39a138, 0x391e08, 0x3a7904, 0x3a7b10, 0x390b64, 0x3a3c24, 0x3a3c2c, 0x3a591c, 0x3a5924, 0x3a60a0, 0x3a60a8, 0x3a5448, 0x3a4fcc,  # party x shift (owner 12-14, B61)
+    0x3873b0,  # FF6PR layout: the action-name banner's DrawWindow, sized to its text
+    0x387ec0, 0x387ef8, 0x387f30,  # FF6PR layout (owner 12-13 night): DrawSkillInfoWindow's description as a one-line help window
+    0x385580, 0x385584,  # #11 (owner 12-13): BattleSceneDraw's DrawSkillInfoWindow call: translated to the top (the skill / item list is in the band)
+    0x3e9d60,  # #11 P3: DrawBorderWindow's mode test: mode 0 (frame only), no highlight slab under the hand
     0x387f48, 0x387ffc, 0x388648, 0x38778c, 0x3877dc, 0x387898, 0x387bbc, 0x38869c, 0x3886a0, 0x388700, 0x388724,  # fix 5 step 1: the battle bottom band (party / enemy windows, ctrlui_hooks.c)
     0x394034, 0x3940c4, 0x3971e8, 0x3f4980, 0x37f984, 0x38555c, 0x3f50b8, 0x3f5118, 0x388368, 0x3884e4, 0x388520, 0x3885bc, 0x388614,  # fix 5 step 3: enemy window in target select, arrows, gauge pad; step 2: dock the command / target list into band slot 3 (ctrlui_hooks.c dock_list), list frame no bleed, touch rects
     # step 4b: frameless list rows (Item, Ability, Magic, Equip, Help) + the Item mode pill frames / hand moved off screen
@@ -366,6 +381,21 @@ CTRLUI_PRE = {
     0x40a310,  # step 6i: formation help (sysmsg 35) DrawStringMultiLine y (w3): moved off screen
     0x401d8c,  # step 6i: NameInputFunc state 0, after the touch-active byte load: one fake touch per entry (w8 = 1)
     0x3dbd20,  # TitleSceneDraw: the "TOUCH TO START" drawString y (w3): moved off screen
+    # W #11 part 2 (src/runtime/ctrlui_w.c): P7 compact title
+    0x3e0ba8, 0x3e0bbc,  # SetTitleSceneSelectMode: the entry's JobsMenuButton rect; its label colour
+    0x3db8f4, 0x3dc000,  # TitleSceneDraw entry / ret: the logo position held centred and lifted
+    0x3db9c4,  # TitleSceneDraw: the full-screen fill stays black
+    0x3dbd4c,  # TitleSceneDraw: MenuWidget::Draw of the title menu: the window behind it
+    # W #11 P2: menu list row pitch (s_ListRowCountAdj, B58) set inside MenuClass::ResetWidget / DrawAbility / DrawItem / DrawMagic / DrawEquip
+    0x3fae04, 0x40b7c4, 0x40c080, 0x40cf48, 0x40db44,  # entries
+    0x3fc0cc, 0x40c078, 0x40ce10, 0x40ce34, 0x40db40, 0x40e7cc,  # exits (ret / tail b)
+    0x4062a8,  # MenuClass::DrawWidget's DrawScrollBar call: small arrows instead of the drag bar on those pages
+    # second pass: shop buy list (DrawShopItemBuy): entry, the row loop's cmp / top, the row draws (DrawString, DrawIcon, DrawValueString, DrawCursor)
+    0x408768, 0x4088b0, 0x4088b8, 0x4089b0, 0x4089e0, 0x408a00, 0x408a2c,
+    # shop sell list (DrawShopItemSeal): entry, the cell loop's cmp, the row draws (DrawIcon, DrawString, DrawValueString, DrawCursor)
+    0x409214, 0x4092e8, 0x409454, 0x4094b0, 0x4094d4, 0x40950c,
+    # Help's column list (DrawHelpColumn): entry, the row loop's cmp / top, the row text (0x405c8c; 0x405cb0 = the row mark is already above)
+    0x405abc, 0x405bd4, 0x405bdc, 0x405c8c,
     # step 2b (docs/NOTES.md "Controller UI step 2b"): MenuClass::DrawWidget 0x405ed8 table pills whose function the pad reaches
     # (padui_pill_hidden), x26 = the table entry; each draw is moved off screen
     0x40619c,  # DrawWidget: the DrawButton frame call (w2 = x)
@@ -703,6 +733,8 @@ class Gen:
                 out.append(f"    rt_level_pre(c, {a:#x});")
             if a in SAVEUI_PRE:
                 out.append(f"    rt_saveui_pre(c, {a:#x});")
+            if a in TITLE_PRE:
+                out.append(f"    rt_title_pre(c, {a:#x});")
             if a in ENHANCE_PRE:
                 out.append(f"    if (g_enh_on) rt_enhance_pre(c, {a:#x});")
             if a in CTRLUI_PRE:

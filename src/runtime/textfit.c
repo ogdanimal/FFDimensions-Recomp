@@ -106,6 +106,10 @@ int textfit_pre(ctx_t *c, uint64_t addr) {
             if (bar && strlen((const char *)str) == (size_t)(bar - t) && !memcmp((const char *)str, t, (size_t)(bar - t))) c->x[2] = str = (uint64_t)(uintptr_t)(bar + 1);
         }
         float left = c->v[14].f[0], cw = c->v[12].f[0];
+        if ((anchor & 2) && ctrlui_docked_cell(cw)) {  /* owner 12-14: docked battle lists left-aligned after the hand (FF6PR) */
+            x = (int)left + 38; anchor = (anchor & ~7) | 1;
+            c->x[3] = (uint64_t)(uint32_t)x; c->x[5] = (c->x[5] & ~(uint64_t)0xff) | (uint64_t)anchor;
+        }
         /* the hand cursor (DrawMoveCursor, list +0xb1) sits over the selected cell's left 30 units: centred labels keep clear of it on
          * both sides; otherwise 8 / 10 units inside the cell (its selection frame is inset) */
         int count = row && *(const int32_t *)(uintptr_t)(row + 0x14) > 0, hand = rd8(c->x[20] + 0xb1) != 0, hc, hr;

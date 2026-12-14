@@ -507,7 +507,13 @@ static int classify(void) {
     int was_formation = g_formation;
     g_formation = menu && mode == 7;
     if (was_formation && !g_formation && g_form_list) {
-        if (menu && cui_rd32(g_form_list + cui_off(CUI_ITEM_54)) != 0) {  /* the menu (and its list) is still there */
+        /* Fable N5: the pointer is from an earlier frame: write only to a list one of this frame's live widgets still holds (the menu page
+         * that ended may have freed it, and its memory may be in use again) */
+        int live = 0;
+        for (int i = 0; menu && !live && i < g_nobs[g_cur]; i++)
+            for (uint64_t node = cui_rd_ptr(g_obs[g_cur][i].widget + cui_off(CUI_WIDGET_20)); node && !live; node = cui_rd_ptr(node))
+                live = cui_rd_ptr(node + cui_off(CUI_NODE_ITEM)) == g_form_list;
+        if (live && cui_rd32(g_form_list + cui_off(CUI_ITEM_54)) != 0) {  /* the menu (and its list) is still there */
             cui_wr32(g_form_list + cui_off(CUI_ITEM_54), 0);
             rt_log("padui: Row ended, its list scroll back to the top, frame %d\n", g_hook_frame);
         }
@@ -1072,7 +1078,7 @@ static int battle_paused(void) {
  *  - Item (mode 3): L / R = Use / Discard, Start = Organize. */
 static const struct { int mode, zone[3]; } k_zone_buttons[] = {  /* zone for L, R, Start */
     {13, {0x2710, 0x2711, 0x18c}},
-    {3, {0x93, 0x95, 0x94}},
+    {3, {0, 0, 0x94}},  /* owner 12-14: no L / R Use / Discard modes (X discards, item_discard_step) */
 };
 static int menu_zone_button(int b) {
     uint64_t g = game_ptr();
@@ -1267,6 +1273,23 @@ static int field_tap(uint32_t id, const char *what) {
     rt_log("padui: field %s (%.0f, %.0f), frame %d\n", what, g_tap_x, g_tap_y, g_hook_frame);
     cui_touch(0, g_tap_x, g_tap_y);
     g_tap_up_tick = g_tick + 2;
+    return 1;
+}
+/* FF6PR layout (owner 12-13 night): the target select's pills are hidden in the controller look (ctrlui_hooks.c); one hint line sits above the
+ * target window instead: *xl 1 = "X All" (the all pill is up), 2 = "X Single" (all is on); *sl 1 = Left / Right to the enemies, 2 = to the allies.
+ * (*hx, *hy) = the window's top-left in window pixels. Returns 0 when there is nothing to show. */
+int padui_target_hint(float *hx, float *hy, int *xl, int *sl) {
+    int k = target_pill(), s = side_pill();
+    *xl = k >= 0 ? 1 : (k == -1 && g_tgt_pill_seen) ? 2 : 0;
+    if (*xl == 1) {  /* the hand on the list's last row ("All"): X goes back to one target */
+        int fi = focus_index();
+        if (fi >= 0 && g_t[fi].kind == T_CELL && g_t[fi].cell == cui_rd32(g_t[fi].item + cui_off(CUI_ITEM_C0)) - 1) *xl = 2;
+    }
+    *sl = s >= 0 ? (g_t[s].id == -5 ? 1 : 2) : 0;
+    if (!*xl && !*sl) return 0;
+    float gx, gy;
+    if (!ctrlui_target_hint_pos(&gx, &gy)) return 0;
+    to_surface(gx, gy, hx, hy);
     return 1;
 }
 /* the pill's window rect for the host's X badge (promptbar.c); 0 = none */
@@ -1536,6 +1559,7 @@ static int job_popup(void);
 static int g_reveal;  /* a touch-only screen just opened: its focused row is scrolled into view once */
 static char g_last_log[128];  /* padui_frame's input line: a held direction auto-repeats every 5 ticks, so a line is logged only when it
                                * says something new (cleared when nothing is held: the next press logs again) */
+static void item_discard_step(int *p);
 void padui_frame(void) {
     static int init;
     if (!init) { init = 1; g_log = getenv("FFD_PADUI_LOG") ? atoi(getenv("FFD_PADUI_LOG")) : 0; }
@@ -1620,6 +1644,7 @@ void padui_frame(void) {
         if (fi >= 0 && g_t[fi].kind == T_ITEM && !g_t[fi].vis && g_t[fi].owner && (is_itemlist(g_t[fi].owner) || g_formation))
             itemlist_show(g_t[fi].owner, &g_t[fi]);
     } else if (cx != CX_FALLBACK) g_reveal = 0;
+    item_discard_step(p);  /* owner 12-14: X = Discard on the Item page */
     if (!any) {
         if (!held_all()) g_last_log[0] = 0;
         if (cx == CX_FALLBACK && focus_index() < 0) { int d = default_focus(); if (d >= 0) set_focus(d); }
@@ -1912,6 +1937,39 @@ int padui_pill_hidden(int id) {
         return !(m & PM_GRID) || (scr & PM_GRID);
     }
     return 0;
+}
+
+/* owner 12-14 ("yes to the classic item page buttons"): on the Item page in the controller look A uses, X discards the item under the hand and
+ * there are no LB / RB modes. The game only discards in its Discard mode, so X runs: tap the Discard zone (0x95), then the game's own OK on
+ * the focused item (its confirm dialog follows as usual), then, once the dialog is gone, tap Use (0x93) to go back. Given up after ~1 s at
+ * any step (the mode is put back to Use). X was KB_SOFT1 there, which the Item page does not read. */
+static int g_xd, g_xd_t, g_xd_dialog;
+static void item_discard_step(int *p) {
+    uint64_t g = game_ptr();
+    if (!g) { g_xd = 0; return; }
+    uint64_t menu = g + cui_off(CUI_GAME_MENU);
+    int mode = padui_item_mode();
+    switch (g_xd) {
+    case 0:
+        if (p[PB_X] && mode == 0 && g_tap_up_tick < 0) {
+            p[PB_X] = 0;
+            tap_zone_id(menu, 0x95, "X (discard 1/3: Discard mode)");
+            g_xd = 1; g_xd_t = g_tick; g_xd_dialog = 0;
+        }
+        return;
+    case 1:  /* Discard mode on: the game's OK on the focused item */
+        if (mode == 2 && g_tap_up_tick < 0) { write_bits(KB_OK, 0); rt_log("padui: X (discard 2/3: OK on the item), frame %d\n", g_hook_frame); g_xd = 2; g_xd_t = g_tick; }
+        else if (g_tick - g_xd_t > 60) g_xd = 3;
+        return;
+    case 2:  /* the confirm dialog (padui_item_mode -1 while it is up), then back */
+        if (mode < 0) g_xd_dialog = 1;
+        if ((g_xd_dialog && mode == 2) || (!g_xd_dialog && g_tick - g_xd_t > 60)) g_xd = 3;
+        return;
+    case 3:
+        if (mode != 2) { if (mode == 0 || mode == 1) g_xd = 0; return; }
+        if (g_tap_up_tick < 0) { tap_zone_id(menu, 0x93, "X (discard 3/3: back to Use)"); g_xd = 0; }
+        return;
+    }
 }
 
 /* step 4b: Item page mode for the host tag: MenuClass+0x2bc (0 Use, 1 Organize, 2 Discard) while the Item page with its mode zones is up

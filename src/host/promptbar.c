@@ -75,10 +75,17 @@ static void item_tag_draw(int win_w, int win_h) {
     gl1_overlay_rgba(g_tag.px, g_tag.w, g_tag.h, right - tw, top);
 }
 
+/* text with a dark outline (8 neighbours), legible over any picture without a box */
+static int text_outlined(ov_canvas *c, int x, int y, float ts, const char *t, uint32_t rgb) {
+    int o = (int)(ts / 14.0f) + 1;
+    for (int dy = -o; dy <= o; dy += o) for (int dx = -o; dx <= o; dx += o) if (dx || dy) ov_text(c, x + dx, y + dy, ts, t, 0x000000);
+    return ov_text(c, x, y, ts, t, rgb);
+}
+
 void promptbar_draw(int win_w, int win_h) {
     padui_glyph_width = ov_glyph_width;  /* the title prompt's layout (ctrlui_hooks.c title_prompt) measures the glyph with it */
     if (!ctrlui_active() || padui_modal || textbox_active()) { int r[4]; padui_title_glyph(win_w, win_h, r); return; }  /* (a stale slot never shows later) */
-    item_tag_draw(win_w, win_h);
+    (void)item_tag_draw;  /* owner 12-14: LB Use / RB Discard are in the hint line now (below) */
     {  /* the title's PRESS (A) TO START: the confirm glyph in the gap the game's text leaves (ctrlui_hooks.c title_prompt) */
         int r[4];
         if (padui_title_glyph(win_w, win_h, r) && r[3] > 4) {
@@ -101,14 +108,41 @@ void promptbar_draw(int win_w, int win_h) {
     }
     /* battle (owner 12-08): no bar, the band keeps the original layout; only the entries that are on (Auto, the Escape hold) show, as a badge at
      * the top right where the game's own AUTO pill was */
-    int battle = padui_scene() == 4;
+    int battle = padui_scene() == 4, dim[16] = {0};
+    {  /* owner 12-14 (classic item page): A = Use, X = Discard (padui item_discard_step), no LB / RB modes: "A Use  X Discard  B Back  = Organize" */
+        int mode = padui_item_mode();
+        if (!battle && mode >= 0 && mode != 1 && n <= 15 && padui_sysmsg(121) && padui_sysmsg(123))
+            for (int i = 0; i < n; i++)
+                if (p[i].button == PB_A) {
+                    p[i].sysmsg = 121; p[i].text = NULL;
+                    memmove(p + i + 2, p + i + 1, sizeof p[0] * (size_t)(n - i - 1));
+                    p[i + 1] = (padui_prompt_t){PB_X, 123, 0, NULL};
+                    n++;
+                    break;
+                }
+    }
     if (battle) {
         int k = 0;
         for (int i = 0; i < n; i++) if (p[i].flags & PP_ON) p[k++] = p[i];
         n = k;
     }
     float tr[4];
-    if (battle && padui_target_badge(tr)) {  /* owner 12-08 night: an X glyph plate just right of the game's "all" pill (X = single <-> all) */
+    float hx, hy;
+    int xl, sl;
+    if (battle && padui_target_hint(&hx, &hy, &xl, &sl)) {  /* FF6PR layout (owner 12-13 night): one hint line above the target window */
+        int bh0 = win_h * 4 / 100 < 22 ? 22 : win_h * 4 / 100, gh0 = bh0 * 3 / 4, st = ctrlui_glyph_style(), gp = bh0 / 4;
+        float ts0 = bh0 * 0.55f;
+        const char *xt = xl == 1 ? "All" : "Single", *stx = sl == 1 ? "Enemies" : "Allies";
+        int wx = xl ? ov_glyph_width(gh0, st, ovg_of_pb(PB_X)) + gp + ov_text_width(ts0, xt) : 0;
+        int ws = sl ? ov_glyph_width(gh0, st, OVG_DPAD_LR) + gp + ov_text_width(ts0, stx) : 0;
+        int cw0 = bh0 / 2 + wx + (xl && sl ? bh0 : 0) + ws + bh0 / 2, x0 = bh0 / 2;
+        ov_begin(&g_cv, cw0, bh0, 0xb8100c08u);
+        ov_outline(&g_cv, 0, 0, cw0, bh0, 1, 0xff504838u);
+        if (xl) { x0 += ov_glyph(&g_cv, x0, (bh0 - gh0) / 2, gh0, st, ovg_of_pb(PB_X)) + gp; x0 += ov_text(&g_cv, x0, (bh0 - ov_font_height(ts0)) / 2, ts0, xt, 0xffffff); if (sl) x0 += bh0; }
+        if (sl) { x0 += ov_glyph(&g_cv, x0, (bh0 - gh0) / 2, gh0, st, OVG_DPAD_LR) + gp; ov_text(&g_cv, x0, (bh0 - ov_font_height(ts0)) / 2, ts0, stx, 0xffffff); }
+        gl1_overlay_rgba(g_cv.px, g_cv.w, g_cv.h, (int)hx, (int)hy - bh0 - bh0 / 6);
+    }
+    if (0 && battle && padui_target_badge(tr)) {  /* replaced by the hint line (FF6PR layout) */  /* owner 12-08 night: an X glyph plate just right of the game's "all" pill (X = single <-> all) */
         int bh0 = win_h * 5 / 100 < 24 ? 24 : win_h * 5 / 100, gh0 = bh0 * 3 / 4, st = ctrlui_glyph_style(), gw = ov_glyph_width(gh0, st, ovg_of_pb(PB_X));
         int cw0 = gw + bh0 / 2;
         ov_begin(&g_cv, cw0, bh0, 0xb8100c08u);
@@ -116,7 +150,7 @@ void promptbar_draw(int win_w, int win_h) {
         ov_glyph(&g_cv, (cw0 - gw) / 2, (bh0 - gh0) / 2, gh0, st, ovg_of_pb(PB_X));
         gl1_overlay_rgba(g_cv.px, g_cv.w, g_cv.h, (int)(tr[0] + tr[2]) + bh0 / 6, (int)(tr[1] + (tr[3] - bh0) * 0.5f));
     }
-    if (battle && padui_side_badge(tr)) {  /* owner 12-09: Left / Right = the side switch (enemies <-> allies); the plate sits left of the all pill, on the side pill's spot */
+    if (0 && battle && padui_side_badge(tr)) {  /* owner 12-09: Left / Right = the side switch (enemies <-> allies); the plate sits left of the all pill, on the side pill's spot */
         int bh0 = win_h * 5 / 100 < 24 ? 24 : win_h * 5 / 100, gh0 = bh0 * 3 / 4, st = ctrlui_glyph_style(), gw = ov_glyph_width(gh0, st, OVG_DPAD_LR);
         int cw0 = gw + bh0 / 2;
         ov_begin(&g_cv, cw0, bh0, 0xb8100c08u);
@@ -125,7 +159,7 @@ void promptbar_draw(int win_w, int win_h) {
         gl1_overlay_rgba(g_cv.px, g_cv.w, g_cv.h, (int)(tr[0] + tr[2]) - cw0 - bh0 / 6, (int)(tr[1] + (tr[3] - bh0) * 0.5f));
     }
     if (n <= 0) return;
-    int bh = ws_bar_h(win_h);
+    int bh = battle ? (win_h * 5 / 100 < 24 ? 24 : win_h * 5 / 100) : ws_hint_h(win_h);
     int gh = bh * 3 / 4, style = ctrlui_glyph_style();
     float ts = bh * 0.52f;
     int gap = bh / 3, pad = bh / 2, between = bh;
@@ -140,21 +174,20 @@ void promptbar_draw(int win_w, int win_h) {
     /* the title itself (scene 1, its lone unlabelled A: press start / the title menu; not its help screens): no bar and no A plate (owner 12-10:
      * the game's own line reads PRESS (A) TO START instead) */
     if (padui_scene() == 1 && n == 1 && p[0].button == PB_A && !p[0].sysmsg && !p[0].text) return;
-    int plate = battle, cw = plate ? total + 2 * pad : win_w;
+    /* battle: the Auto / Escape badge on a plate (top right); elsewhere (owner 12-14) no band: the hints on a clear canvas, outlined text */
+    int plate = battle, cw = total + 2 * pad;
     if (cw > win_w) cw = win_w;
-    ov_begin(&g_cv, cw, bh, 0xb8100c08u);  /* dark, translucent */
+    ov_begin(&g_cv, cw, bh, plate ? 0xb8100c08u : 0);
     if (plate) ov_outline(&g_cv, 0, 0, cw, bh, 1, 0xff504838u);
-    else ov_fill(&g_cv, 0, 0, win_w, 1, 0xff504838u);
     int bl, br;
     ui_box(win_w, win_h, &bl, &br);
-    int x = cw - pad - total - (plate ? 0 : win_w - br);  /* the bar's strip spans the window, its entries end at the UI box edge */
-    if (x < pad) x = pad;
+    int x = pad;
     for (int i = 0; i < n; i++) {
         if (p[i].flags & PP_ON) ov_fill(&g_cv, x - gap / 2, 3, w[i] + gap, bh - 6, 0xc018a0e0u);  /* on (Auto): a gold plate behind the entry */
         x += ov_glyph(&g_cv, x, (bh - gh) / 2, gh, style, ovg_of_pb(p[i].button));
         if (p[i].flags & PP_PLUS_R) { x += gap; x += ov_glyph(&g_cv, x, (bh - gh) / 2, gh, style, OVG_R); }
-        if (lab[i]) x += gap + ov_text(&g_cv, x + gap, (bh - ov_font_height(ts)) / 2, ts, lab[i], (p[i].flags & PP_ON) ? 0x70e8ff : 0xffffff);
+        if (lab[i]) x += gap + (plate ? ov_text : text_outlined)(&g_cv, x + gap, (bh - ov_font_height(ts)) / 2, ts, lab[i], (p[i].flags & PP_ON) ? 0x70e8ff : dim[i] ? 0x909090 : 0xffffff);
         x += between;
     }
-    gl1_overlay_rgba(g_cv.px, g_cv.w, g_cv.h, plate ? br - cw : win_w - cw, battle ? bh / 3 : win_h - bh);
+    gl1_overlay_rgba(g_cv.px, g_cv.w, g_cv.h, br - cw - (plate ? 0 : win_w / 100), battle ? bh / 3 : win_h - ws_hint_need(win_h) + (win_h / 100 + 2) / 2);
 }

@@ -20,7 +20,7 @@ static uint64_t game_class(void) {
     return app ? rd64(app) : 0;
 }
 
-int rewards_is_hook(uint64_t off) { return off == 0x399ac8 || off == 0x39f1fc || off == 0x39fd44 || off == 0x3a1314 || off == 0x3b780c || off == 0x3ba3f0 || off == 0x3bb03c || off == 0x3d292c || off == 0x389d34 || off == 0x38a760 || off == 0x3a2904 || off == 0x3cf588 || off == 0x39c4f8 || off == 0x39c950 || off == 0x39c9ac || off == 0x39ca08; }
+int rewards_is_hook(uint64_t off) { return off == 0x399ac8 || off == 0x39f1fc || off == 0x39fd44 || off == 0x3a1314 || off == 0x3b780c || off == 0x3ba3f0 || off == 0x3bb03c || off == 0x3d292c || off == 0x389d34 || off == 0x38a760 || off == 0x3a2904 || off == 0x3cf588 || off == 0x39c4f8 || off == 0x39c950 || off == 0x39c9ac || off == 0x39ca08 || off == 0x3ab008; }
 
 static int encounter_hook(ctx_t *c) {  /* FieldClass::GetReferenceMap(field, kind, a, b): (a, b) = (0, 0) reads the encounter ratio +0xad0 */
     static int inside, tlog = -1;
@@ -105,6 +105,26 @@ static void diff_battle_start(uint64_t b) {  /* once per battle, before its firs
         n++;
     }
     rt_log("difficulty: %s, %d enemies' HP x%d%%\n", g_difficulty ? "hard" : "easy", n, difficulty_hp_pct());
+}
+/* Fable N20 (B57, docs/decomp/MIDBATTLE-B57.md): BattleClass::BSC_SetParamValue(battle, param, value) 0x3ab008, a battle script writing a
+ * parameter of its battler. After the battle's HP were scaled (first hit), a max HP (param 3) written to an enemy is scaled the same way:
+ * only the Tobikage battle (s9 f179) writes one, a literal 10000 on each swap, while the HP it carries over is already scaled. HP (param
+ * 5) never: its values are then saved (scaled) HP, a share of max, 0 or 1. Max 0 / 1 stay (difficulty_scale_hp keeps 1). Normal: no-op. */
+static int setparam_hook(ctx_t *c) {
+    static int tlog = -1;
+    if (tlog < 0) { const char *e = getenv("FFD_DIFF_LOG"); tlog = e && *e == '1'; }
+    if (tlog && ((int32_t)c->x[1] == 3 || (int32_t)c->x[1] == 5))  /* tests: every script write of a max HP / HP */
+        rt_log("bsc: param %d = %d for battler %d (scaled %d)\n", (int32_t)c->x[1], (int32_t)c->x[2],
+               rd32(c->x[0] + 0x81dc + (uint64_t)(uint32_t)rd32(c->x[0] + 0x81c0) * 0x2c), g_diff_done);
+    if (g_difficulty == 1 || !g_diff_done || (int32_t)c->x[1] != 3) return 0;
+    uint64_t b = c->x[0];
+    if (lose_bit(b)) return 0;
+    uint32_t i = (uint32_t)rd32(b + 0x81dc + (uint64_t)(uint32_t)rd32(b + 0x81c0) * 0x2c);
+    if (i >= BT_SLOTS || rd32(b + BT_PARTY0 + (uint64_t)i * BT_STRIDE + 0x14) != 1) return 0;  /* enemies only */
+    int v = (int32_t)c->x[2], s = v > 1 ? difficulty_scale_hp(v) : v;
+    if (s != v) rt_log("difficulty: battle script max HP of enemy %u: %d -> %d\n", i, v, s);
+    c->x[2] = (uint32_t)s;
+    return 0;  /* the game's body runs with the scaled value */
 }
 static int hit_hook(ctx_t *c, uint64_t off) {
     static int tlog = -1;
@@ -272,6 +292,7 @@ int rewards_hook(ctx_t *c, uint64_t off) {
     if (off == 0x389d34) return dead_hook(c);
     if (off == 0x38a760) return slow_hook(c);
     if (off == 0x3a2904) return damage_hook(c);
+    if (off == 0x3ab008) return setparam_hook(c);
     if (off == 0x3cf588) return encounter_hook(c);
     static int inside, logged, tlog = -1;
     if (tlog < 0) { const char *e = getenv("FFD_REWARD_LOG"); tlog = e && *e == '1'; }  /* tests: the totals after every call, 1x too */
