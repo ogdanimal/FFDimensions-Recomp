@@ -83,7 +83,8 @@ static int tag_index(const char *v, const char *const *tags, int n, int def) {
 static char g_path[1200];
 int g_settings_migrated;  /* settings_load moved an old file's widescreen=off to fit (the window hosts write the file once) */
 #define SETTINGS_VERSION 3   /* 2 (12-10): widescreen default fit; files without it (or below) that say off are moved to fit once.
-                                * 3 (12-14): turn_marker default auto; files below 3 that say side (the old default) are moved to auto once */
+                                * 3 (12-14): turn_marker default auto; files below 3 that say side (the old default) are moved to auto once
+                                * also bump config.new.settings_version in recomplauncher.json */
 
 
 
