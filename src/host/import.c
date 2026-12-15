@@ -866,8 +866,17 @@ int import_rl(const char *game_dir, const char *v113_dir) {
     if (datadir_open() != 0) { rl_line("wrong-input", "game", "The data folder cannot be opened."); return 2; }
     const char *dirs[2] = {game_dir, v113_dir}, *ids[2] = {"game", "v113"};
     char err[2048];
+    /* The launcher runs this step again after every release, and without the player's folders once they are gone (keeps_copy): a version
+     * that is already imported and ready is not imported again. The game folder is still read when 1.1.3 is not imported yet and the
+     * folder holds 1.1.3 files too. */
+    int ready[2] = {datadir_imported(FFD_V120) && datadir_ready(FFD_V120), datadir_imported(FFD_V113) && datadir_ready(FFD_V113)}, did = 0;
     for (int i = 0; i < 2; i++) {
-        if (!dirs[i] || !*dirs[i]) {
+        int given = dirs[i] && *dirs[i];
+        if (ready[i] && (!given || i == 1 || ready[1] || !v113_scan_dir(dirs[i], 0, NULL))) {
+            fprintf(stderr, "rl-import: %s: version %s is already imported\n", ids[i], datadir_version_name(i ? FFD_V113 : FFD_V120));
+            continue;
+        }
+        if (!given) {
             if (i == 0) { rl_line("wrong-input", "game", "No folder was given."); return 1; }
             continue;  /* the 1.1.3 input is optional */
         }
@@ -888,8 +897,9 @@ int import_rl(const char *game_dir, const char *v113_dir) {
             return 1;
         }
         fprintf(stderr, "rl-import: %s imported from %s (versions %#x)\n", ids[i], dirs[i], g_imported);
+        did = 1;
     }
-    printf("progress 1.00 Done\n");
+    printf(did ? "progress 1.00 Done\n" : "progress 1 Already set up\n");
     fflush(stdout);
     return 0;
 }
