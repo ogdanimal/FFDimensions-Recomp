@@ -34,39 +34,53 @@ platform: which game files it needs, where your data and saves live, and the con
 | macOS (Apple silicon) | macOS 13 or newer |
 | Android (arm64) | Android 10 or newer; Vulkan 1.1 |
 
-### The game files you need
+## Installing
+
+1. **Download** the package for your platform (above).
+2. **Get your game files** from your own copy of the game (below).
+3. **Start the app and import them.** The app checks every file against the known release hashes in [config/](config) before using it.
+
+### Which files
+
+Google Play doesn't install the game as one APK: it splits it into several files, and the app needs all of them. **A single APK
+won't work.**
 
 | Version | Files |
 |---|---|
-| 1.2.0 | three of its Google Play APK splits: `base.apk`, `split_config.arm64_v8a.apk` and `split_asset_pack.apk` |
-| 1.1.3 | the game APK and its `.obb` data file |
+| **1.2.0** (the current Google Play version) | `base.apk`, `split_config.arm64_v8a.apk` and `split_asset_pack.apk` |
+| **1.1.3** (older, optional) | the game APK and its `.obb` data file |
 
-You can bring one version or both.
+You can bring one version or both. 1.1.3 is no longer on Google Play, so it always comes from your own files.
 
-**Playing on the same Android device as the Google Play game?** Nothing to copy: on the first start the app finds the installed game
-and offers **Import from the installed game**. One tap; the files are checked and unpacked, and the installed game is only read, never
-changed. (1.1.3 is not part of the current Google Play release, so it always comes from your own files, below.)
+### Getting the files
 
-**Getting the 1.2.0 files from your device.** Buy and install Final Fantasy Dimensions from Google Play on an Android phone or tablet. Google Play installs it in several parts (APK splits); copy the three listed above off the device, either way:
+**Playing 1.2.0 on the same Android device as the Google Play game?** Nothing to copy. On the first start, tap **Import from the
+installed game**. The installed game is only read, never changed.
 
-- **With a computer:** install Google's [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) (it includes `adb`), turn on USB debugging on the device (Settings > Developer options; if that menu is missing, tap "Build number" in About phone seven times first), connect it by USB, then run:
+**Everywhere else,** copy the files off the Android device where you installed the game from Google Play. Pick one way:
+
+- **An APK backup app on the device** (no computer setup): use one that saves split APKs (all the parts, not only `base.apk`), then
+  copy the files to your computer.
+- **adb on a computer:** install Google's [Platform-Tools](https://developer.android.com/tools/releases/platform-tools), a small zip
+  with `adb` in it (you don't need the full Android SDK). On the device, turn on USB debugging (Settings > Developer options; if that
+  menu is missing, tap "Build number" in About phone seven times first), connect it by USB, then run:
   ```bash
   adb shell pm path com.square_enix.android_googleplay.ffl_gp
   ```
-  It prints one line per split, like `package:/data/app/.../base.apk`. Copy the three you need, using each path without the `package:` prefix:
+  It prints one line per file, like `package:/data/app/.../base.apk`. Copy the three you need, using each path without `package:`:
   ```bash
   adb pull /data/app/.../base.apk
   ```
-- **On the device:** an APK backup app that can save split APKs (all the parts, not only `base.apk`).
 
-**To import them:**
+**Already have the files on your computer and want to play on Android?** Copy them to the device (USB file transfer, or a cloud
+drive), then select them in the app.
+
+### Importing
 
 1. Put the files in one folder.
 2. Start the app:
    - **Desktop:** choose that folder.
    - **Android:** select all the files.
-
-Every file is checked against the known release hashes in [config/](config) before it is used.
 
 ## Features
 
@@ -78,6 +92,17 @@ Everything is in the settings menu:
 
 Everything is off or at the original value unless marked *(default)*.
 
+### Classic Final Fantasy menus
+
+With a gamepad or keyboard, the game looks and plays like a console Final Fantasy (SNES / pixel-remaster style) instead of the mobile UI:
+
+- Every screen in the classic style: menus, battle, shops, save slots, the job grid, the world map viewer and dialogs
+- One cursor (the hand), button prompts on every screen, and no touch buttons
+- One measured layout: windows, lists and the cursor sit evenly at every screen shape
+- Menu colour: red / green / blue sliders, like the older Final Fantasy games
+- **Controller look** setting: Auto *(default: a pad or key press switches to the classic menus, a touch or click back to the touch
+  look)*, On or Off
+
 ### Language
 
 - The game's own languages, plus **Spanish** (Español, translation by **joseas**, [#3](https://github.com/ogdanimal/FFDimensions-Recomp/issues/3)):
@@ -87,17 +112,18 @@ Everything is off or at the original value unless marked *(default)*.
 
 - Widescreen without border art, at any window shape *(default)*
 - Battle messages and field dialogue use the wide box: the text runs the full width of the message box instead of the 4:3 line breaks
-- Turn marker: Side (as in the original) or Above head (a smaller arrow over the active member, as in the older Final Fantasy games)
 - Pixel-perfect scaling
 - **Field zoom-out** (1.25x / 1.5x): more of the map around you, with menus and text at full size
-- Motion smoothing: 60 fps walking and scrolling *(default)*
+- **Maps continue past their edges** in wide and zoomed-out views, drawn from the game's own tiles, instead of ending in black
+- **Scene entrances and exits:** characters who walk in or out past the original view slide or fade, instead of standing in plain sight
+- **Frame rate:** 60 *(default)*, 90, 120, 144, 165, 240 or your display's rate, with even pacing
+- Motion smoothing: smooth walking, scrolling, battle, screen fades and the airship's world map *(default)*; the game itself steps at 30 fps
 - Art upscalers: Scale2x, Scale3x, xBR, xBRZ
 - Pixel filters, CRT-lite and sharp-pixels post-processing
 - Low latency display mode *(default on desktop)*
 
 ### Controls
 
-- Controller look: button prompts and no touch buttons *(Auto by default)*
 - A gamepad plays the whole game
 - Rebind every button and key, and set the stick dead zone
 - Several gamepads can be connected at once: whichever one you pick up plays, and the button prompts match it
@@ -142,15 +168,17 @@ and **FF** (fast-forward) beside them, and Start and a menu button (three lines)
 gamepad's triggers; FF lights up while fast-forward is on. It acts like a real gamepad, so your button remapping applies to it. The game's own
 touch controls keep working: a touch that starts away from the on-screen buttons goes to the game.
 
+- **Settings > Controls > Touch movement:** Stick *(default)* or D-pad (with diagonals).
 - **Settings > Controls > Touch controls:** Auto *(default)* hides it while a gamepad is connected or in use (handhelds with built-in
   controls start without it) and brings it back at the next touch; Always; Off. **Touch controls size:** 70 % to 150 %.
 - Tap the menu button for the settings; hold it for opacity, vibration and **Edit layout** (drag the buttons where your thumbs want them).
 
 ### Gameplay
 
-- EXP / Gil / AP rates: 0.5x to 4x
+- EXP / Gil / AP rates: Off (no rewards from battles) to 4x
 - Encounter rate: down to off (story battles and bosses always happen)
 - Battle speed: up to 4x
+- Turn marker: Auto *(default: above the head in the controller look, beside the character in the touch look)*, Side (as in the original) or Above head
 - Fast-forward: hold Tab or the right trigger
 - Difficulty: Easy / Normal / Hard
 - Level cap: 99 *(default)* / 150 / 255. Past 99, levels and stats keep growing, max HP goes up to 32,767 and MP up to 9,999
@@ -165,6 +193,8 @@ Some battles are meant to be lost, and the story continues after them. Invincibl
 - Export save / Import save from the menu ([below](#moving-or-keeping-your-save-export-save--import-save))
 - An automatic backup at every start (the last 10 are kept), restored from the menu
 - Data folder: move all the app's data (game files, saves, settings) to another folder from the menu
+- The game's own icon, taken from your game files when you import them (window and taskbar on desktop; recent apps on Android, with
+  an optional home-screen shortcut)
 
 ## Moving or keeping your save (Export save / Import save)
 
