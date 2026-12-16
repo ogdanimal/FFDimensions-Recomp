@@ -417,6 +417,12 @@ static void datadir_migrate(void) {
 #define MOVING_DIR ".ffd-moving"
 static char g_default[1024], g_missing[1024];
 static int g_env_root;  /* FFD_DATA_DIR set: no pointer, no move */
+/* FFD_DATA_DIR, else RECOMPLAUNCHER_DATA (the folder RecompLauncher gives every game it starts, also with Easy Setup skipped), else NULL */
+static const char *env_root(void) {
+    const char *e = getenv("FFD_DATA_DIR");
+    if (!e || !*e) e = getenv("RECOMPLAUNCHER_DATA");
+    return e && *e ? e : NULL;
+}
 
 const char *datadir_default_root(void) { return g_default; }
 const char *datadir_missing(void) { return g_missing; }
@@ -1097,7 +1103,7 @@ int datadir_open(void) {
             snprintf(g_root, sizeof g_root, "%s", r);
             snprintf(g_default, sizeof g_default, "%s", d);
             snprintf(g_settings, sizeof g_settings, "%s/settings.ini", g_root);
-            g_env_root = getenv("FFD_DATA_DIR") && *getenv("FFD_DATA_DIR");
+            g_env_root = env_root() != NULL;
             opened = 1;
             return 0;
         }
@@ -1107,8 +1113,8 @@ int datadir_open(void) {
     if (!fd) { fprintf(stderr, "no app files folder: %s\n", SDL_GetError()); return 1; }
     snprintf(g_default, sizeof g_default, "%s", fd);
 #else
-    const char *env = getenv("FFD_DATA_DIR");
-    if (env && *env) {
+    const char *env = env_root();
+    if (env) {
         g_env_root = 1;
         snprintf(g_default, sizeof g_default, "%s", env);
         char p[1100];  /* mkdir -p */

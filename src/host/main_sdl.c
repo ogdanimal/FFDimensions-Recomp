@@ -521,9 +521,18 @@ int main(int argc, char **argv) {
     }
 #endif
 #ifndef __ANDROID__
-    /* RecompLauncher's prepare step (docs/orch/RECOMPLAUNCHER-PLAN.md): `ffd --rl-import GAME_DIR [V113_DIR]` imports the player's files into
-     * the data folder (FFD_DATA_DIR = the launcher's {data}) with no window and exits; any other start is unchanged */
-    if (argc >= 2 && !strcmp(argv[1], "--rl-import")) return import_rl(argc > 2 ? argv[2] : NULL, argc > 3 ? argv[3] : NULL);
+    /* RecompLauncher's prepare step (docs/orch/RECOMPLAUNCHER-PLAN.md): `ffd --rl-import --game=GAME_DIR [--v113=V113_DIR]` (or the two
+     * folders as plain arguments) imports the player's files into the data folder (FFD_DATA_DIR = the launcher's {data}) with no window and
+     * exits; any other start is unchanged */
+    if (argc >= 2 && !strcmp(argv[1], "--rl-import")) {
+        const char *rl_dir[2] = {NULL, NULL};
+        for (int i = 2, n = 0; i < argc; i++) {
+            if (!strncmp(argv[i], "--game=", 7)) rl_dir[0] = argv[i] + 7;
+            else if (!strncmp(argv[i], "--v113=", 7)) rl_dir[1] = argv[i] + 7;
+            else if (n < 2) rl_dir[n++] = argv[i];
+        }
+        return import_rl(rl_dir[0], rl_dir[1]);
+    }
 #endif
     game_key_host = host_key;
     const char *pos[3] = {0};

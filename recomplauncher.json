@@ -9,7 +9,8 @@
       "label": "Final Fantasy Dimensions 1.2.0 (your Google Play files)",
       "help": "The folder with base.apk, split_asset_pack.apk and split_config.arm64_v8a.apk (and split_config.en.apk, split_config.xhdpi.apk) from your own copy of the game.",
       "role": "game",
-      "formats": [{ "type": "folder" }]
+      "formats": [{ "type": "folder" }],
+      "check": { "file": "base.apk" }
     },
     {
       "id": "v113",
@@ -23,13 +24,181 @@
   "prepare": {
     "label": "Importing your game files",
     "program": ["ffd.exe", "ffd", "FFDimensions.app"],
-    "args": ["--rl-import", "{input:game}", "{input:v113}"],
+    "args": ["--rl-import", "--game={input:game}", "--v113={input:v113}"],
     "env": { "FFD_DATA_DIR": "{data}" },
-    "done": ["{data}/v120/game/assets/main.obb"]
+    "done": ["{data}/v120/game/assets/main.obb"],
+    "keeps_copy": true
   },
   "start": {
     "program": ["ffd.exe", "ffd", "FFDimensions.app"],
     "env": { "FFD_DATA_DIR": "{data}" }
   },
-  "saves": ["{data}/saves", "{data}/settings.ini"]
+  "saves": ["{data}/saves", "{data}/settings.ini"],
+  "folders": {
+    "game": [{ "path": "{data}/v120/game" }]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{data}/settings.ini" }],
+      "new": { "settings_version": "3" }
+    }
+  ],
+  "settings": [
+    {
+      "id": "window_mode", "label": "Window mode", "group": "Display",
+      "help": "Exclusive full screen is borderless on a Mac.",
+      "choices": [
+        { "label": "Windowed", "set": { "window_mode": "windowed" } },
+        { "label": "Borderless full screen", "set": { "window_mode": "borderless" } },
+        { "label": "Exclusive full screen", "set": { "window_mode": "exclusive" } }
+      ],
+      "defaults": { "window_mode": "windowed" }
+    },
+    {
+      "id": "vsync", "label": "V-Sync", "group": "Display",
+      "choices": [
+        { "label": "On", "set": { "vsync": "1" } },
+        { "label": "Off", "set": { "vsync": "0" } }
+      ],
+      "defaults": { "vsync": "1" }
+    },
+    {
+      "id": "widescreen", "label": "Widescreen", "group": "Display",
+      "help": "Fit fills the window's shape; Off is the original 5:3 picture with black bars.",
+      "choices": [
+        { "label": "Fit", "set": { "widescreen": "fit" } },
+        { "label": "16:9", "set": { "widescreen": "16:9" } },
+        { "label": "21:9", "set": { "widescreen": "21:9" } },
+        { "label": "Off", "set": { "widescreen": "off" } }
+      ],
+      "defaults": { "widescreen": "fit" }
+    },
+    {
+      "id": "scaling", "label": "Scaling", "group": "Display",
+      "help": "Pixel uses a whole-number scale and shows more around the edges; it needs a window of at least 1280x768.",
+      "choices": [
+        { "label": "Fit", "set": { "scaling": "fit" } },
+        { "label": "Pixel", "set": { "scaling": "pixel" } }
+      ],
+      "defaults": { "scaling": "fit" }
+    },
+    {
+      "id": "filter", "label": "Scaling filter", "group": "Display",
+      "choices": [
+        { "label": "Original", "set": { "filter": "original" } },
+        { "label": "Sharp", "set": { "filter": "sharp" } },
+        { "label": "Nearest", "set": { "filter": "nearest" } }
+      ],
+      "defaults": { "filter": "original" }
+    },
+    {
+      "id": "post", "label": "Post-process", "group": "Display",
+      "choices": [
+        { "label": "Off", "set": { "post": "off" } },
+        { "label": "CRT scanlines", "set": { "post": "crt" } },
+        { "label": "Sharp", "set": { "post": "sharp" } }
+      ],
+      "defaults": { "post": "off" }
+    },
+    {
+      "id": "upscale", "label": "Upscale", "group": "Display",
+      "help": "Pixel-art smoothing of sprites, icons, map tiles and the title art.",
+      "choices": [
+        { "label": "Off", "set": { "upscale": "off" } },
+        { "label": "Scale2x", "set": { "upscale": "scale2x" } },
+        { "label": "Scale3x", "set": { "upscale": "scale3x" } },
+        { "label": "xBR 4x", "set": { "upscale": "xbr4x" } },
+        { "label": "xBRZ 3x", "set": { "upscale": "xbrz3x" } },
+        { "label": "xBRZ 4x", "set": { "upscale": "xbrz4x" } }
+      ],
+      "defaults": { "upscale": "off" }
+    },
+    {
+      "id": "motion_smoothing", "label": "Motion smoothing", "group": "Display",
+      "help": "Smooth 60 fps walking and scrolling on the field; the game itself steps at 30.",
+      "choices": [
+        { "label": "On", "set": { "motion_smoothing": "on" } },
+        { "label": "Off", "set": { "motion_smoothing": "off" } }
+      ],
+      "defaults": { "motion_smoothing": "on" }
+    },
+    {
+      "id": "controller_ui", "label": "Controller look", "group": "Controls",
+      "help": "Auto switches to the controller look after a pad or key press, and to the touch look after a click.",
+      "choices": [
+        { "label": "Auto", "set": { "controller_ui": "auto" } },
+        { "label": "On", "set": { "controller_ui": "on" } },
+        { "label": "Off", "set": { "controller_ui": "off" } }
+      ],
+      "defaults": { "controller_ui": "auto" }
+    },
+    {
+      "id": "button_glyphs", "label": "Button icons", "group": "Controls",
+      "choices": [
+        { "label": "Auto", "set": { "button_glyphs": "auto" } },
+        { "label": "Xbox", "set": { "button_glyphs": "xbox" } },
+        { "label": "PlayStation", "set": { "button_glyphs": "playstation" } },
+        { "label": "Nintendo", "set": { "button_glyphs": "nintendo" } },
+        { "label": "Keyboard", "set": { "button_glyphs": "keyboard" } }
+      ],
+      "defaults": { "button_glyphs": "auto" }
+    },
+    {
+      "id": "language", "label": "Language", "group": "Game",
+      "help": "Auto follows the system's language.",
+      "choices": [
+        { "label": "Auto", "set": { "language": "auto" } },
+        { "label": "English", "set": { "language": "en" } },
+        { "label": "Japanese", "set": { "language": "ja" } },
+        { "label": "French", "set": { "language": "fr" } },
+        { "label": "Spanish", "set": { "language": "es" } },
+        { "label": "Chinese (Simplified)", "set": { "language": "zh-Hans" } },
+        { "label": "Chinese (Traditional)", "set": { "language": "zh-Hant" } },
+        { "label": "Korean", "set": { "language": "ko" } }
+      ],
+      "defaults": { "language": "auto" }
+    },
+    {
+      "id": "difficulty", "label": "Difficulty", "group": "Game",
+      "help": "Normal is the original game.",
+      "choices": [
+        { "label": "Easy", "set": { "difficulty": "easy" } },
+        { "label": "Normal", "set": { "difficulty": "normal" } },
+        { "label": "Hard", "set": { "difficulty": "hard" } }
+      ],
+      "defaults": { "difficulty": "normal" }
+    },
+    {
+      "id": "battle_speed", "label": "Battle speed", "group": "Game",
+      "choices": [
+        { "label": "1x", "set": { "battle_speed": "1x" } },
+        { "label": "1.5x", "set": { "battle_speed": "1.5x" } },
+        { "label": "2x", "set": { "battle_speed": "2x" } },
+        { "label": "3x", "set": { "battle_speed": "3x" } },
+        { "label": "4x", "set": { "battle_speed": "4x" } }
+      ],
+      "defaults": { "battle_speed": "1x" }
+    },
+    {
+      "id": "encounter_rate", "label": "Encounter rate", "group": "Game",
+      "help": "Random battles only; scripted battles and bosses stay.",
+      "choices": [
+        { "label": "1x", "set": { "encounter_rate": "1x" } },
+        { "label": "0.5x", "set": { "encounter_rate": "0.5x" } },
+        { "label": "0.25x", "set": { "encounter_rate": "0.25x" } },
+        { "label": "Off", "set": { "encounter_rate": "Off" } }
+      ],
+      "defaults": { "encounter_rate": "1x" }
+    },
+    {
+      "id": "always_run", "label": "Always run", "group": "Game",
+      "choices": [
+        { "label": "Off", "set": { "always_run": "off" } },
+        { "label": "On", "set": { "always_run": "on" } }
+      ],
+      "defaults": { "always_run": "off" }
+    }
+  ]
 }

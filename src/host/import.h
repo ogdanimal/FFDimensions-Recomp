@@ -13,10 +13,11 @@
  * launcher_app(). */
 int import_prepare(char *lib, char *obb, char *raw, size_t n);
 
-/* RecompLauncher prepare step (`ffd --rl-import GAME_DIR [V113_DIR]`, docs/orch/RECOMPLAUNCHER-PLAN.md): imports every complete version in each
- * folder into the data folder with no window and no dialog; stdout gets "progress <0..1> <text>" lines, then exit 0, or a
- * "wrong-input game|v113 <reason>" line and exit 1 (2 = the data folder could not be opened). GAME_DIR must hold version 1.2.0 (a 1.1.3 in
- * it is imported too). */
+/* RecompLauncher prepare step (`ffd --rl-import --game=GAME_DIR [--v113=V113_DIR]`, or the folders as plain arguments,
+ * docs/orch/RECOMPLAUNCHER-PLAN.md): imports every complete version in each folder into the data folder with no window and no dialog; stdout
+ * gets "progress <0..1> <text>" lines, then exit 0, or a "wrong-input game|v113 <reason>" line and exit 1 (2 = the data folder could not be
+ * opened). GAME_DIR must hold version 1.2.0 (a 1.1.3 in it is imported too). A version that is already imported and ready is not imported
+ * again, so a folder may be left out then ("progress 1 Already set up" when nothing was imported). */
 int import_rl(const char *game_dir, const char *v113_dir);
 
 /* F1 "Import game files..." (FFD_WITH_V113 builds): folder picker, then the import of every version in it except `running` (a ffd_ver_t). */
