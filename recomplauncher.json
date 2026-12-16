@@ -65,6 +65,29 @@
       "defaults": { "vsync": "1" }
     },
     {
+      "id": "low_latency", "label": "Low latency", "group": "Display",
+      "help": "With V-Sync, each picture is shown sooner where the display offers it.",
+      "choices": [
+        { "label": "On", "set": { "low_latency": "on" } },
+        { "label": "Off", "set": { "low_latency": "off" } }
+      ],
+      "defaults": { "low_latency": "on" }
+    },
+    {
+      "id": "frame_rate", "label": "Frame rate", "group": "Display",
+      "help": "A rate above your display's own runs at the display's rate; Display rate follows the screen. The game's logic stays 30 steps a second.",
+      "choices": [
+        { "label": "60", "set": { "frame_rate": "60" } },
+        { "label": "90", "set": { "frame_rate": "90" } },
+        { "label": "120", "set": { "frame_rate": "120" } },
+        { "label": "144", "set": { "frame_rate": "144" } },
+        { "label": "165", "set": { "frame_rate": "165" } },
+        { "label": "240", "set": { "frame_rate": "240" } },
+        { "label": "Display rate", "set": { "frame_rate": "display" } }
+      ],
+      "defaults": { "frame_rate": "60" }
+    },
+    {
       "id": "widescreen", "label": "Widescreen", "group": "Display",
       "help": "Fit fills the window's shape; Off is the original 5:3 picture with black bars.",
       "choices": [
@@ -83,6 +106,16 @@
         { "label": "Pixel", "set": { "scaling": "pixel" } }
       ],
       "defaults": { "scaling": "fit" }
+    },
+    {
+      "id": "field_zoom", "label": "Field zoom", "group": "Display",
+      "help": "Towns, dungeons and the world map show more around the player; menus, battles and text keep their size.",
+      "choices": [
+        { "label": "Off", "set": { "field_zoom": "off" } },
+        { "label": "1.25x", "set": { "field_zoom": "1.25" } },
+        { "label": "1.5x", "set": { "field_zoom": "1.5" } }
+      ],
+      "defaults": { "field_zoom": "off" }
     },
     {
       "id": "filter", "label": "Scaling filter", "group": "Display",
@@ -117,7 +150,7 @@
     },
     {
       "id": "motion_smoothing", "label": "Motion smoothing", "group": "Display",
-      "help": "Smooth 60 fps walking and scrolling on the field; the game itself steps at 30.",
+      "help": "Fills the frames between the game's 30 steps a second at every frame rate: walking, scrolling, battle motion and fades.",
       "choices": [
         { "label": "On", "set": { "motion_smoothing": "on" } },
         { "label": "Off", "set": { "motion_smoothing": "off" } }
@@ -169,6 +202,54 @@
         { "label": "Hard", "set": { "difficulty": "hard" } }
       ],
       "defaults": { "difficulty": "normal" }
+    },
+    {
+      "id": "exp_rate", "label": "EXP rate", "group": "Game",
+      "help": "Per battle; 1x is the original game.",
+      "choices": [
+        { "label": "Off", "set": { "exp_rate": "Off" } },
+        { "label": "0.5x", "set": { "exp_rate": "0.5x" } },
+        { "label": "1x", "set": { "exp_rate": "1x" } },
+        { "label": "1.5x", "set": { "exp_rate": "1.5x" } },
+        { "label": "2x", "set": { "exp_rate": "2x" } },
+        { "label": "2.5x", "set": { "exp_rate": "2.5x" } },
+        { "label": "3x", "set": { "exp_rate": "3x" } },
+        { "label": "3.5x", "set": { "exp_rate": "3.5x" } },
+        { "label": "4x", "set": { "exp_rate": "4x" } }
+      ],
+      "defaults": { "exp_rate": "1x" }
+    },
+    {
+      "id": "gil_rate", "label": "Gil rate", "group": "Game",
+      "help": "Per battle; 1x is the original game.",
+      "choices": [
+        { "label": "Off", "set": { "gil_rate": "Off" } },
+        { "label": "0.5x", "set": { "gil_rate": "0.5x" } },
+        { "label": "1x", "set": { "gil_rate": "1x" } },
+        { "label": "1.5x", "set": { "gil_rate": "1.5x" } },
+        { "label": "2x", "set": { "gil_rate": "2x" } },
+        { "label": "2.5x", "set": { "gil_rate": "2.5x" } },
+        { "label": "3x", "set": { "gil_rate": "3x" } },
+        { "label": "3.5x", "set": { "gil_rate": "3.5x" } },
+        { "label": "4x", "set": { "gil_rate": "4x" } }
+      ],
+      "defaults": { "gil_rate": "1x" }
+    },
+    {
+      "id": "ap_rate", "label": "AP rate", "group": "Game",
+      "help": "AP is job level progress, per battle; 1x is the original game.",
+      "choices": [
+        { "label": "Off", "set": { "ap_rate": "Off" } },
+        { "label": "0.5x", "set": { "ap_rate": "0.5x" } },
+        { "label": "1x", "set": { "ap_rate": "1x" } },
+        { "label": "1.5x", "set": { "ap_rate": "1.5x" } },
+        { "label": "2x", "set": { "ap_rate": "2x" } },
+        { "label": "2.5x", "set": { "ap_rate": "2.5x" } },
+        { "label": "3x", "set": { "ap_rate": "3x" } },
+        { "label": "3.5x", "set": { "ap_rate": "3.5x" } },
+        { "label": "4x", "set": { "ap_rate": "4x" } }
+      ],
+      "defaults": { "ap_rate": "1x" }
     },
     {
       "id": "battle_speed", "label": "Battle speed", "group": "Game",

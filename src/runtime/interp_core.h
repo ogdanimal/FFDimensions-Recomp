@@ -22,4 +22,5 @@ void interp_core_loadmap(void);              /* FieldClass::LoadMap: no history 
 int interp_core_scene_draw(uintptr_t field, uint8_t *chara0, uint8_t *layers);
 void interp_core_render_end(void);           /* after render() returned: the real values back (call after every render()) */
 int interp_core_render_count(void);
+int32_t interp_core_real32(const void *p);  /* the game's value at p while a render's blended values are in memory (B68 reads) */
 float interp_core_alpha(void);               /* this render's blend factor 0..1 (1 = the newest state): read it for any blended source */

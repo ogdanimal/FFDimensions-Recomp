@@ -58,7 +58,9 @@ static void changed(void) {
 }
 
 void ctrlui_configure(int mode, int glyph_setting) {
+    int was = g_mode;
     g_mode = mode < CTRLUI_OFF || mode > CTRLUI_ON ? CTRLUI_OFF : mode;
+    if (g_hold && g_mode != was) g_held = live_active();  /* Fable N2: a mode chosen in F1 applies to a held screen too (Off = touch at once) */
     g_cui_on = g_mode != CTRLUI_OFF || g_off_pad;
     g_glyph_setting = glyph_setting < 0 || glyph_setting > 4 ? 0 : glyph_setting;
     changed();

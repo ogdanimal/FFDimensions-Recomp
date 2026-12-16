@@ -25,7 +25,28 @@ static uint8_t *read_small(const char *path, int *len) {  /* the whole file, at 
 }
 
 static int g_imported;
+#ifdef __ANDROID__
+/* v0.5.1 (Fable 1215b N5): gameicon.c is linked into both libmain and libffd113, and import.c (libmain) sets only libmain's flag, so the
+ * 1.1.3 host (its own copy) never saw an import. The import also leaves <data folder>/.shortcut-pending: whichever library applies the icon
+ * next offers the shortcut once and removes it. */
+static void pending_path(char *out, size_t n) { snprintf(out, n, "%s/.shortcut-pending", datadir_root()); }
+void gameicon_imported(void) {
+    g_imported = 1;
+    char p[1300]; pending_path(p, sizeof p);
+    FILE *f = fopen(p, "wb");
+    if (f) fclose(f);
+}
+static int take_pending(void) {  /* this library's flag or the shared marker; both cleared */
+    char p[1300]; pending_path(p, sizeof p);
+    FILE *f = fopen(p, "rb");
+    int was = g_imported || f;
+    if (f) { fclose(f); remove(p); }
+    g_imported = 0;
+    return was;
+}
+#else
 void gameicon_imported(void) { g_imported = 1; }
+#endif
 
 int gameicon_path(int ver, char *out, size_t n) {
     for (int k = 0; k < 2; k++) {
@@ -95,7 +116,7 @@ int gameicon_apply(SDL_Window *win, int ver) {
     char ap[1300];
     if (!gameicon_path(ver, ap, sizeof ap)) return 0;
     int set = call_activity("setGameIcon", "(Ljava/lang/String;)Z", ap);
-    if (g_imported) { g_imported = 0; offer_shortcut_once(ver); }
+    if (take_pending()) offer_shortcut_once(ver);
     return set;
 #endif
     if (!win) return 0;

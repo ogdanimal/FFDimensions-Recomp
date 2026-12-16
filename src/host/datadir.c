@@ -166,6 +166,23 @@ int datadir_set_imported(ffd_ver_t v, int on) {
     return cfg_write();
 }
 
+/* v0.5.1 (ORCH 12-15): "import_gen=ffd-1.2.0:N", the generation of the importer that made the import (import.c IMPORT_GEN), so the
+ * RecompLauncher prepare step can redo an import an older build made when the current one writes more (v0.5.0: the window icon). An
+ * import without the line (older builds) is generation 1. Older builds keep the line when they rewrite config.txt (they keep every line). */
+static const char *const VGEN[FFD_NVER] = {"import_gen=ffd-1.2.0:", "import_gen=ffd-1.1.3:"};
+int datadir_import_gen(ffd_ver_t v) {
+    cfg_read();
+    int i = cfg_find_key(VGEN[v]);
+    return i < 0 ? 1 : atoi(g_cfg[i] + strlen(VGEN[v]));
+}
+int datadir_set_import_gen(ffd_ver_t v, int gen) {
+    cfg_read();
+    int i = cfg_find_key(VGEN[v]);
+    if (i < 0) { if (g_ncfg >= CFG_MAX) return -1; i = g_ncfg++; }
+    snprintf(g_cfg[i], sizeof g_cfg[0], "%s%d", VGEN[v], gen);
+    return cfg_write();
+}
+
 ffd_ver_t datadir_last(void) {
     cfg_read();
     int i = cfg_find_key("last_version=");

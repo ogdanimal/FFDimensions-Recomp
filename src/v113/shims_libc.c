@@ -5,6 +5,7 @@
 #include "../runtime/testhooks.h"
 void padui_freed(uint64_t p);  /* padui.c */
 
+#include <ctype.h>
 #include <errno.h>
 #include <math.h>
 #ifndef _WIN32
@@ -198,8 +199,78 @@ static void libm_log(const char *fn, double a, double b, double r) {
     if (lo == -1) { const char *e = test_getenv("FFD_LIBM_LOG"); lo = -2; if (e && sscanf(e, "%d:%d", &lo, &hi) != 2) lo = -2; }
     if (lo >= 0 && (int)g32_clock_frame >= lo && (int)g32_clock_frame <= hi) g32_log("libm: %d %s(%a, %a) = %a\n", (int)g32_clock_frame, fn, a, b, r);
 }
-#define LIBM1(n) FN(n) { double a = D(0), r = n(a); libm_log(#n, a, 0, r); g32_retd(c, r); }
-#define LIBM2(n) FN(n) { double a = D(0), b = D(2), r = n(a, b); libm_log(#n, a, b, r); g32_retd(c, r); }
+/* TEST FFD_LIBM_REPLAY=<file> (B100 T0, LIBM-PLAN.md section 4): answer each guest libm call whose (name, arguments) the file lists with
+ * the file's result, bit for bit, and fall back to the host libm for anything else. The file is FFD_LIBM_LOG output from another host
+ * ("name(a, b) = r" in hex, an optional leading frame number), so a Mac run can take the Windows CRT's answers: if a host difference goes
+ * away with it, libm is its cause. Hits and misses go to the log (every miss up to 40, a count every 600 frames). */
+static const char *const k_libm_names[] = {"sin", "cos", "tan", "acos", "atan", "atan2", "exp", "log", "pow"};
+#define LIBM_RP_N 16384  /* open addressing, power of two; the 0-1700 route has ~2600 distinct calls */
+static struct { uint64_t a, b, r; int fn; } *g_rp;
+static int g_rp_on = -1;
+static uint64_t g_rp_hit, g_rp_miss;
+static uint64_t d_bits(double d) { uint64_t u; memcpy(&u, &d, 8); return u; }
+static int libm_fn_id(const char *n, size_t len) {
+    for (int i = 0; i < (int)(sizeof k_libm_names / sizeof k_libm_names[0]); i++) if (strlen(k_libm_names[i]) == len && !memcmp(k_libm_names[i], n, len)) return i;
+    return -1;
+}
+static uint32_t rp_slot(int fn, uint64_t a, uint64_t b) {
+    uint64_t h = 1469598103934665603ull ^ (uint64_t)fn;
+    h = (h ^ a) * 1099511628211ull; h = (h ^ (h >> 29)) * 0xbf58476d1ce4e5b9ull; h = (h ^ b) * 1099511628211ull; h ^= h >> 31;
+    return (uint32_t)h & (LIBM_RP_N - 1);
+}
+static void libm_replay_load(void) {
+    g_rp_on = 0;
+    const char *path = test_getenv("FFD_LIBM_REPLAY");
+    if (!path || !*path) return;
+    FILE *f = fopen(path, "r");
+    if (!f) { g32_log("libm replay: cannot open %s\n", path); return; }
+    g_rp = calloc(LIBM_RP_N, sizeof *g_rp);
+    if (!g_rp) { fclose(f); return; }
+    for (int i = 0; i < LIBM_RP_N; i++) g_rp[i].fn = -1;
+    char line[512]; int n = 0, bad = 0, dup = 0;
+    while (fgets(line, sizeof line, f)) {
+        char *p = line;
+        if (!strncmp(p, "libm: ", 6)) p += 6;
+        while (isdigit((unsigned char)*p) || *p == ' ') p++;  /* the frame number of an FFD_LIBM_LOG line */
+        char *q = strchr(p, '(');
+        int fn = q ? libm_fn_id(p, (size_t)(q - p)) : -1;
+        if (fn < 0) { if (*p && *p != '\n') bad++; continue; }
+        char *e; double a = strtod(q + 1, &e);
+        if (*e != ',') { bad++; continue; }
+        double b = strtod(e + 1, &e);
+        char *eq = strstr(e, "= ");
+        if (!eq) { bad++; continue; }
+        double r = strtod(eq + 2, &e);
+        uint64_t ab = d_bits(a), bb = d_bits(b), rb = d_bits(r);
+        uint32_t k = rp_slot(fn, ab, bb);
+        while (g_rp[k].fn >= 0 && !(g_rp[k].fn == fn && g_rp[k].a == ab && g_rp[k].b == bb)) k = (k + 1) & (LIBM_RP_N - 1);
+        if (g_rp[k].fn >= 0) { dup++; continue; }
+        if (n >= LIBM_RP_N * 3 / 4) { bad++; continue; }  /* full enough: the rest is not loaded (counted as bad) */
+        g_rp[k].fn = fn; g_rp[k].a = ab; g_rp[k].b = bb; g_rp[k].r = rb; n++;
+    }
+    fclose(f);
+    g_rp_on = 1;
+    g32_log("libm replay: %d calls from %s (%d duplicate, %d unreadable lines)\n", n, path, dup, bad);
+}
+static int libm_replay(const char *name, double a, double b, double *r) {
+    if (g_rp_on < 0) libm_replay_load();
+    if (!g_rp_on) return 0;
+    int fn = libm_fn_id(name, strlen(name));
+    uint64_t ab = d_bits(a), bb = d_bits(b);
+    uint32_t k = rp_slot(fn, ab, bb);
+    while (g_rp[k].fn >= 0 && !(g_rp[k].fn == fn && g_rp[k].a == ab && g_rp[k].b == bb)) k = (k + 1) & (LIBM_RP_N - 1);
+    int hit = g_rp[k].fn >= 0;
+    static int last = -1;
+    if (hit) { g_rp_hit++; memcpy(r, &g_rp[k].r, 8); }
+    else if (++g_rp_miss <= 40) g32_log("libm replay: miss %d %s(%a, %a)\n", (int)g32_clock_frame, name, a, b);
+    if ((int)g32_clock_frame / 600 != last) {
+        last = (int)g32_clock_frame / 600;
+        g32_log("libm replay: frame %d, hits %llu, misses %llu\n", (int)g32_clock_frame, (unsigned long long)g_rp_hit, (unsigned long long)g_rp_miss);
+    }
+    return hit;
+}
+#define LIBM1(n) FN(n) { double a = D(0), r; if (!libm_replay(#n, a, 0, &r)) r = n(a); libm_log(#n, a, 0, r); g32_retd(c, r); }
+#define LIBM2(n) FN(n) { double a = D(0), b = D(2), r; if (!libm_replay(#n, a, b, &r)) r = n(a, b); libm_log(#n, a, b, r); g32_retd(c, r); }
 LIBM1(sin) LIBM1(cos) LIBM1(tan) LIBM1(acos) LIBM1(atan) LIBM2(atan2) LIBM1(exp) LIBM1(log) LIBM2(pow)
 FN(floor) { g32_retd(c, floor(D(0))); }
 FN(ceil) { g32_retd(c, ceil(D(0))); }

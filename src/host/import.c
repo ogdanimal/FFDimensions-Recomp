@@ -74,6 +74,9 @@ static uint64_t g_last_ui;
 static const char *g_phase = "";
 
 static int g_rl;  /* import_rl: progress lines on stdout, no window, no events */
+/* the importer's generation (datadir_import_gen): bump it whenever an import gains outputs, so the RecompLauncher prepare step imports
+ * again from the player's folder once. 1 = before v0.5.0, 2 = v0.5.0 (the window icon, ic_launcher.png) */
+#define IMPORT_GEN 2
 /* Fable S3 (12-13): the waits under our dialogs (pickers, progress) drop only input (keys, mouse, touch, pad buttons and axes). QUIT, window
  * events and pad / joystick connects and disconnects stay queued for the game's own loop, so a pad plugged in (or present at start) during
  * an Import / Export dialog is still opened, and a removal still closes it. */
@@ -471,6 +474,7 @@ static int import120(const char *dir, char *err, size_t en) {
         }
     }
     if (datadir_set_imported(FFD_V120, 1)) { snprintf(err, en, "Cannot write config.txt in %s", datadir_root()); goto done; }
+    if (datadir_set_import_gen(FFD_V120, IMPORT_GEN)) { snprintf(err, en, "Cannot write config.txt in %s", datadir_root()); goto done; }
     rc = 0;
 done:
     if (rc && g_cleared && g_was && !g_repl) datadir_set_imported(FFD_V120, 1);  /* Fable N12: nothing replaced: the old 1.2.0 stands */
@@ -567,6 +571,7 @@ static int import113(const char *apk, const char *obb, char *err, size_t en) {
     if (r == -2) { rc = 2; goto done; }
     if (r) goto done;
     if (datadir_set_imported(FFD_V113, 1)) { snprintf(err, en, "Cannot write config.txt in %s", datadir_root()); goto done; }
+    if (datadir_set_import_gen(FFD_V113, IMPORT_GEN)) { snprintf(err, en, "Cannot write config.txt in %s", datadir_root()); goto done; }
     rc = 0;
 done:
     if (rc && g_cleared && g_was && !g_repl) datadir_set_imported(FFD_V113, 1);  /* Fable N12: nothing replaced: the old 1.1.3 stands */
@@ -908,13 +913,28 @@ int import_rl(const char *game_dir, const char *v113_dir) {
     /* The launcher runs this step again after every release, and without the player's folders once they are gone (keeps_copy): a version
      * that is already imported and ready is not imported again. The game folder is still read when 1.1.3 is not imported yet and the
      * folder holds 1.1.3 files too. */
-    int ready[2] = {datadir_imported(FFD_V120) && datadir_ready(FFD_V120), datadir_imported(FFD_V113) && datadir_ready(FFD_V113)}, did = 0;
+    /* v0.5.1 (ORCH 12-15): "already imported" counts only for an import by this importer generation (IMPORT_GEN); an older build's import
+     * is done again when its folder is given (pre-v0.5.0 installs get the game's icon once), and kept as it is when it is not (it plays). */
+    int ready[2], cur[2], did = 0;
     for (int i = 0; i < 2; i++) {
+        for (int k = 0; k < 2; k++) {  /* again each pass: the game folder's import may have brought 1.1.3 too */
+            ffd_ver_t w = k ? FFD_V113 : FFD_V120;
+            ready[k] = datadir_imported(w) && datadir_ready(w);
+            cur[k] = ready[k] && datadir_import_gen(w) >= IMPORT_GEN;
+        }
         int given = dirs[i] && *dirs[i];
-        if (ready[i] && (!given || i == 1 || ready[1] || !v113_scan_dir(dirs[i], 0, NULL))) {
-            fprintf(stderr, "rl-import: %s: version %s is already imported\n", ids[i], datadir_version_name(i ? FFD_V113 : FFD_V120));
+        ffd_ver_t v = i ? FFD_V113 : FFD_V120;
+        if (cur[i] && (!given || i == 1 || cur[1] || !v113_scan_dir(dirs[i], 0, NULL))) {
+            fprintf(stderr, "rl-import: %s: version %s is already imported\n", ids[i], datadir_version_name(v));
             continue;
         }
+        if (ready[i] && !given) {
+            fprintf(stderr, "rl-import: %s: version %s was imported by an older build (generation %d); no folder given, kept as it is\n", ids[i],
+                    datadir_version_name(v), datadir_import_gen(v));
+            continue;
+        }
+        if (ready[i] && !cur[i]) fprintf(stderr, "rl-import: %s: version %s was imported by an older build (generation %d): importing again\n", ids[i],
+                                         datadir_version_name(v), datadir_import_gen(v));
         if (!given) {
             if (i == 0) { rl_line("wrong-input", "game", "No folder was given."); return 1; }
             continue;  /* the 1.1.3 input is optional */
@@ -927,6 +947,10 @@ int import_rl(const char *game_dir, const char *v113_dir) {
         if (r == 0 && i == 0 && !(g_imported & 1 << FFD_V120)) {
             snprintf(err, sizeof err, "No version 1.2.0 here: it needs base.apk, split_config.arm64_v8a.apk and split_asset_pack.apk from Google Play.");
             r = 1;
+        }
+        if (r && ready[i] && !cur[i] && datadir_imported(v) && datadir_ready(v)) {  /* the refresh failed but the older import stands: it plays */
+            fprintf(stderr, "rl-import: %s: importing version %s again failed, the older import is kept:\n%s\n", ids[i], datadir_version_name(v), err);
+            continue;
         }
         if (r) {
             char brief[320];

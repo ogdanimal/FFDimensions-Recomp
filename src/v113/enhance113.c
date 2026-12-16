@@ -35,6 +35,8 @@ void ctrlui_battle_relayout(void);  /* src/runtime/ctrlui_hooks.c: rebuild the d
 #include "../runtime/mapedge.h"
 #include "../runtime/edgeload.h"
 #include "../runtime/entrance.h"
+#include "../runtime/interp_core.h"  /* interp_core_real32: B68 judges the real (not motion-smoothed) positions */
+static int32_t ent_r32(gaddr a) { return interp_core_real32(G2H(a)); }
 
 #include <math.h>
 #include <stdio.h>
@@ -263,9 +265,10 @@ static int hk_drawchara(g32 *c, gaddr pc, void *u) {
         if (idx > 0 && idx < ENT_N && (ch - (f + 0xbc4)) % 200 == 0 && lsa && L >= 0 && L < (int)gld32(f + 0xbf28) &&
             gld32(f + 0xa5c) != 1) {  /* Fable N5: not in the 3D view (view mode 1), whose picture is not the 2D camera's */
             float fx = bitsf(gld32(f + 0xd898)), fy = bitsf(gld32(f + 0xd89c));
-            ent_in a = {idx, x, y, (int)gld32(ch + 0x74), (int)gld32(ch + 0x78), cmd, n1,
-                        x - (int)gld32(lsa + (gaddr)L * 0x30) - (int)fx, y - (int)gld32(lsa + (gaddr)L * 0x30 + 4) - (int)fy, (int)fx, (int)fy,
-                        (int)gld32(f + 0xbf08) * 32, (int)gld32(f + 0xbf0c) * 32, ev, 0, 0};
+            int xr = ent_r32(ch + 0x34) + ent_r32(ch + 0x54), yr = ent_r32(ch + 0x58);  /* the real position (x / y may be motion-smoothed) */
+            ent_in a = {idx, xr, yr, (int)gld32(ch + 0x74), (int)gld32(ch + 0x78), cmd, n1,
+                        xr - ent_r32(lsa + (gaddr)L * 0x30) - (int)fx, yr - ent_r32(lsa + (gaddr)L * 0x30 + 4) - (int)fy, (int)fx, (int)fy,
+                        (int)gld32(f + 0xbf08) * 32, (int)gld32(f + 0xbf0c) * 32, ev, 0, 0, x, y};
             a.done = gld32(ch + 0x88) <= gld32(ch + 0x84) && gld32(ch + 0x68) <= gld32(ch + 0x44);  /* B97: MoveCharaEvent 0x0a5e8c's "walk over" */
             if (ev && (g_ent.s[idx].mode == 0 || g_ent.s[idx].mode == 4)) {  /* B86: a step-on event (boot 6) whose rect holds its cell: the map's
                                                                              * event headers (*(+0xd2c0), 4-byte pointers, count +0xd2bc) */
@@ -279,13 +282,15 @@ static int hk_drawchara(g32 *c, gaddr pc, void *u) {
                 }
             }
             int m0 = g_ent.s[idx].mode, w0 = g_ent.s[idx].why;
+            static int el = -1;  /* Fable N9: FFD_ENT_LOG read once (was a getenv per actor per render), as enhance.c */
+            if (el < 0) el = test_getenv("FFD_ENT_LOG") != NULL;
             eo = ent_actor(&a);
-            if (w0 != g_ent.s[idx].why && test_getenv("FFD_ENT_LOG"))  /* TEST: why a walk-in candidate was rejected (as enhance.c, 1.2.0) */
+            if (w0 != g_ent.s[idx].why && el)  /* TEST: why a walk-in candidate was rejected (as enhance.c, 1.2.0) */
                 g32_log("ent: map %d frame %d actor %d eid %d rejected (%s) at %d,%d rel %d,%d\n", g_ent.map, g_ent.frame, idx, (int)gld32(ch),
-                        g_ent.s[idx].why == 1 ? "seen before" : g_ent.s[idx].why == 3 ? "on a map exit" : "camera moving", x, y, a.relx, a.rely);
-            if (test_getenv("FFD_ENT_LOG") && m0 != g_ent.s[idx].mode)
+                        g_ent.s[idx].why == 1 ? "seen before" : g_ent.s[idx].why == 3 ? "on a map exit" : "camera moving", a.x, a.y, a.relx, a.rely);
+            if (el && m0 != g_ent.s[idx].mode)
                 g32_log("ent: map %d frame %d actor %d eid %d mode %d -> %d at %d,%d rel %d,%d ev %d state %d act %d cmd %d n1 %d e %d tick %d\n", g_ent.map, g_ent.frame, idx,
-                        (int)gld32(ch), m0, g_ent.s[idx].mode, x, y, a.relx, a.rely, ev, a.state, a.action, cmd, n1, g_ent.s[idx].e, g_ent.tick);
+                        (int)gld32(ch), m0, g_ent.s[idx].mode, a.x, a.y, a.relx, a.rely, ev, a.state, a.action, cmd, n1, g_ent.s[idx].e, g_ent.tick);
             if (eo.skip) return G32_HOOK_RETURN;
         }
     }
@@ -320,7 +325,7 @@ static int hk_mapfield(g32 *c, gaddr pc, void *u) {
         gaddr lsa = gld32(c->r[0] + 0xbea0), la = 0; int nl = (int)gld32(c->r[0] + 0xbf28);
         for (int i = 0; lsa && i < nl && i < 8 && !la; i++) if (!gld32(lsa + 0x30u * (gaddr)i + 0x10) && !gld32(lsa + 0x30u * (gaddr)i + 0x14)) la = lsa + 0x30u * (gaddr)i;
         int look = (int)gld32(c->r[0] + 0x8ecc); gaddr lr = c->r[0] + 0xbc4 + 200u * (gaddr)(look >= 0 && look < 64 ? look : 0);
-        ent_new_frame((int)gld32(c->r[0] + 0xbf00), (la ? (int)gld32(la) : 0) - (int)gld32(lr + 0x54), (la ? (int)gld32(la + 4) : 0) - (int)gld32(lr + 0x58), look); }
+        ent_new_frame((int)gld32(c->r[0] + 0xbf00), (la ? ent_r32(la) : 0) - ent_r32(lr + 0x54), (la ? ent_r32(la + 4) : 0) - ent_r32(lr + 0x58), look); }
     /* field zoom-out (docs/FIELD-ZOOM.md, setting field_zoom): view size z x the canvas, viewport unchanged. The card game (scenario
      * GameClass+0x190c0 = 7, map FieldClass+0xbf00 = 350) stays at 1x: its touch test (SetTriggerKeyPush) assumes unit scale. */
     float zoom = gl1_field_zoom();
@@ -1545,6 +1550,17 @@ static int hk_fmsg(g32 *c, gaddr pc, void *u) {
         int w = (int32_t)c->r[5], right = g_fm_dx < 0 ? 560 : 640 + g_fm_dx;
         if (ctrlui_active()) c->r[0] = (uint32_t)(right - (w + 4));
         else if (g_fm_dx >= 0) c->r[0] = (uint32_t)((int32_t)c->r[0] + g_fm_dx);
+        return G32_HOOK_CONTINUE;
+    }
+    if (g_fm_dx < 0 && g_fm_cui && (off == 0xaecd6 || off == 0xaecf6)) {  /* Fable N3: the narrow box in the controller look wraps wider (448),
+                                                                          * so its typed line takes the 1 KiB buffer too (no x shift: narrow) */
+        if (off == 0xaecd6) {
+            if (!g_fm_tb) g_fm_tb = g_data_alloc(1024, 4);
+            memset(G2H(g_fm_tb), 0, 1024);
+            c->r[0] = g_fm_tb;
+            if (c->r[2] > 1023) c->r[2] = 1023;
+            { static int nl; if (g_log && nl++ < 6) g32_log("fm: typed line %u bytes into the 1 KiB buffer (narrow box)\n", c->r[2]); }
+        } else if (g_fm_tb) c->r[2] = g_fm_tb;
         return G32_HOOK_CONTINUE;
     }
     if (g_fm_dx < 0) return G32_HOOK_CONTINUE;

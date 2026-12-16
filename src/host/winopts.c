@@ -410,6 +410,8 @@ void winopts_frame_wait(void) {
         int r[32], n = fp_android_rates(r, 32), want = 0;
         if (g_settings.frame_rate == 0) { for (int i = 0; i < n; i++) if (r[i] > want) want = r[i]; }
         else if (g_settings.frame_rate > 60) want = g_settings.frame_rate;
+        else for (int i = 0; i < n; i++) if (r[i] == 60) want = 60;  /* Fable N7 (owner OK): 60 where the display offers it (a 90 / 120 Hz panel
+                                                                      * then presents through Fifo at 60: even, less battery); else the system's choice */
         fp_android_ask((float)want);
         rt_log("frame rate: %d (display asked for %d Hz)\n", g_settings.frame_rate, want);
     }

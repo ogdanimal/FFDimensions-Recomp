@@ -209,9 +209,11 @@ static void step_guard(g32 *c, gaddr f, gaddr ch) {
         g32_log("step guard: map %d the player walks with collision flags %#x (no wall test) at %d,%d\n", cur.map, flags, cur.x, cur.y);
     stepguard_cell back;
     int move = stepguard_result(r, centred, &cur, &back);
+    int nocoll = (flags & 0xc40) != 0xc40;  /* Fable N4: a walk the game itself runs without collision is its own: log, never move back */
+    if (nocoll) move = 0;
     if (r == 1 && centred && (move || stepguard_log_once(cur.map) || stepguard_log_on()))
         g32_log("step guard: %s from %d,%d (map %d layer %d, flags %#x)%s\n", move ? "moved back" : "blocked cell, not moved", cur.x, cur.y, cur.map, cur.layer,
-                flags, move ? "" : mode < 2 ? " [log only]" : " [no earlier cell on this map]");
+                flags, move ? "" : mode < 2 ? " [log only]" : nocoll ? " [the game walks without collision here: log only]" : " [no earlier cell on this map]");
     if (!move) return;
     uint32_t p[7] = {f, ch, (uint32_t)back.layer, (uint32_t)back.x, (uint32_t)back.y, (uint32_t)back.dir, (uint32_t)back.h};
     g32_call(c, IMG32(0xa54fd), 7, p);

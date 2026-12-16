@@ -2303,3 +2303,8 @@ All of it is controller look only (`ctrlui_active()`; `g_cui_on` gates the gener
   h += dy; only the solid top (y 0) moves up by dy. 1.2.0 enhance.c rt_enhance_pre, 1.1.3 enhance113.c hk_chara_scissor. FFD_DRAWBOX on
   0-1700 (zoom 1.5), both engines identical: 4:3 1440x1080 sc 0 655 1440 423 / 0 0 1440 657; 16:10 1728x1080 sc 0 706 1728 372 /
   0 3 1728 706; 16:9 unchanged (0 720 1920 360 / 0 1 1920 722). Smoke both engines PASS (= f3d48ed refs).
+- v0.5.1 N5 (12-15, M, Fable 1215b): Android, a 1.1.3 player never got the one-time home-screen shortcut offer: gameicon.c is linked into
+  both libmain and libffd113, and import.c (libmain) set only libmain's flag, so the 1.1.3 host's gameicon_apply never saw the import
+  (F1 > Import game files inside 1.1.3). The import now also leaves <data folder>/.shortcut-pending; whichever library applies the icon
+  next offers once and removes it. RP5 (cov): F1 import of the 1.2.0 splits inside 1.1.3 -> pending written -> the 1.1.3 host offers ->
+  .shortcut-offered, pending gone; relaunch: no offer. Desktop unchanged.

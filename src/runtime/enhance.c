@@ -25,6 +25,8 @@
 #include "mapedge.h"
 #include "edgeload.h"
 #include "entrance.h"
+#include "interp_core.h"  /* interp_core_real32: B68 judges the real (not motion-smoothed) positions */
+static int32_t ent_r32(uint64_t a) { return interp_core_real32((const void *)(uintptr_t)a); }
 
 #include <math.h>
 #include <stdlib.h>
@@ -624,6 +626,19 @@ static int fm_hook(ctx_t *c, uint64_t addr) {
         c->x[rb] = (uint64_t)(uint32_t)(w + 1);
         return 1;
     }
+    /* the typed part of the line: the game's stack buffer is 128 bytes, a wide CJK line can be longer. Fable N3: the narrow box in the
+     * controller look wraps wider too (448), so it takes the 1 KiB buffer as well */
+    if ((addr == 0x3c5680 || addr == 0x3c568c) && (g_fm_dx >= 0 || g_fm_cui)) {
+        if (addr == 0x3c568c) { if (g_fm_tb) c->x[2] = (uint64_t)(uintptr_t)g_fm_tb; return 1; }
+        static char tb[1024];
+        memset(tb, 0, sizeof tb);
+        c->x[0] = (uint64_t)(uintptr_t)tb;
+        c->x[3] = sizeof tb;
+        if ((int64_t)c->x[2] > (int64_t)sizeof tb - 1) c->x[2] = sizeof tb - 1;
+        g_fm_tb = tb;
+        { static int nl; if (g_enh_log && nl++ < 6) rt_log("fm: typed line %d bytes into the 1 KiB buffer (%s box)\n", (int)c->x[2], g_fm_dx >= 0 ? "wide" : "narrow"); }
+        return 1;
+    }
     if (g_fm_dx < 0) return addr >= 0x3c4000 && addr < 0x3c6000;
     switch (addr) {
     case 0x3c5434: case 0x3c5818:  /* DrawWindow(x2 = x + 80, w4 = 480) */
@@ -637,16 +652,6 @@ static int fm_hook(ctx_t *c, uint64_t addr) {
         return 1;
     case 0x3c5590: c->x[3] = (uint64_t)(uint32_t)((int32_t)c->x[3] + fm_shift()); return 1;
     case 0x3c563c: c->x[22] = (uint64_t)(uint32_t)((int32_t)c->x[22] + fm_shift()); return 1;
-    case 0x3c5680: {  /* the typed part of the line: the game's stack buffer is 128 bytes, a wide CJK line can be longer */
-        static char tb[1024];
-        memset(tb, 0, sizeof tb);
-        c->x[0] = (uint64_t)(uintptr_t)tb;
-        c->x[3] = sizeof tb;
-        if ((int64_t)c->x[2] > (int64_t)sizeof tb - 1) c->x[2] = sizeof tb - 1;
-        g_fm_tb = tb;
-        return 1;
-    }
-    case 0x3c568c: if (g_fm_tb) c->x[2] = (uint64_t)(uintptr_t)g_fm_tb; return 1;
     case 0x3c535c: c->x[2] = (uint64_t)(uint32_t)((int32_t)c->x[2] + fm_shift()); return 1;
     case 0x3c5398: c->x[3] = (uint64_t)(uint32_t)((int32_t)c->x[3] + fm_shift()); return 1;
     case 0x3c527c: case 0x3c57d4: c->v[0].f[0] -= (float)fm_shift(); return 1;  /* 544 + 80 + dx: 16 from the wide box's right */
@@ -1150,9 +1155,10 @@ int rt_enhance(ctx_t *c, uint64_t off) {
             if (idx > 0 && idx < ENT_N && (ch - (f + 0xc68)) % 200 == 0 && lsa && L >= 0 && L < (int)rd32(f + 0xdc38) &&
                 rd32(f + 0xaf0) != 1) {  /* Fable N5: not in the 3D view (view mode 1), whose picture is not the 2D camera's */
                 float fx = enh_f32(rd32(f + 0xfc14)), fy = enh_f32(rd32(f + 0xfc18));
-                ent_in a = {idx, x, y, (int)rd32(ch + 0x74), (int)rd32(ch + 0x78), cmd, n1,
-                            x - (int)rd32(lsa + (uint64_t)L * 0x30) - (int)fx, y - (int)rd32(lsa + (uint64_t)L * 0x30 + 4) - (int)fy, (int)fx, (int)fy,
-                            (int)rd32(f + 0xdc18) * 32, (int)rd32(f + 0xdc1c) * 32, ev, 0, 0};
+                int xr = ent_r32(ch + 0x34) + ent_r32(ch + 0x54), yr = ent_r32(ch + 0x58);  /* the real position (x / y may be motion-smoothed) */
+                ent_in a = {idx, xr, yr, (int)rd32(ch + 0x74), (int)rd32(ch + 0x78), cmd, n1,
+                            xr - ent_r32(lsa + (uint64_t)L * 0x30) - (int)fx, yr - ent_r32(lsa + (uint64_t)L * 0x30 + 4) - (int)fy, (int)fx, (int)fy,
+                            (int)rd32(f + 0xdc18) * 32, (int)rd32(f + 0xdc1c) * 32, ev, 0, 0, x, y};
                 a.done = rd32(ch + 0x88) <= rd32(ch + 0x84) && rd32(ch + 0x68) <= rd32(ch + 0x44);  /* B97: MoveCharaEvent 0x3b7c84's "walk over" */
                 if (ev && (g_ent.s[idx].mode == 0 || g_ent.s[idx].mode == 4)) {  /* B86: a step-on event (boot 6) whose rect holds its cell: the map's
                                                                                  * event headers (*(FieldClass+0xf3e0), count +0xf3d8; id BE16 +0, rect +2..+5, boot +8) */
@@ -1168,12 +1174,12 @@ int rt_enhance(ctx_t *c, uint64_t off) {
                 int m0 = g_ent.s[idx].mode, w0 = g_ent.s[idx].why;
                 eo = ent_actor(&a);
                 if (w0 != g_ent.s[idx].why && test_getenv("FFD_ENT_LOG")) rt_log("ent: map %d frame %d actor %d eid %d rejected (%s) at %d,%d rel %d,%d\n", g_ent.map, g_ent.frame, idx, (int)rd32(ch),
-                                                                                   g_ent.s[idx].why == 1 ? "seen before" : g_ent.s[idx].why == 3 ? "on a map exit" : "camera moving", x, y, a.relx, a.rely);
+                                                                                   g_ent.s[idx].why == 1 ? "seen before" : g_ent.s[idx].why == 3 ? "on a map exit" : "camera moving", a.x, a.y, a.relx, a.rely);
                 {   static int el = -1;  /* TEST FFD_ENT_LOG=1: walk-in mode changes */
                     if (el < 0) el = test_getenv("FFD_ENT_LOG") != NULL;
-                    if (el && g_ent.frame % 120 == 0) rt_log("entin: frame %d actor %d at %d,%d rel %d,%d half %d,%d ev %d state %d act %d slot %d qi %d qn %d\n", g_ent.frame, idx, x, y, a.relx, a.rely, a.halfw, a.halfh, ev, a.state, a.action, slot, qi, qn);
+                    if (el && g_ent.frame % 120 == 0) rt_log("entin: frame %d actor %d at %d,%d rel %d,%d half %d,%d ev %d state %d act %d slot %d qi %d qn %d\n", g_ent.frame, idx, a.x, a.y, a.relx, a.rely, a.halfw, a.halfh, ev, a.state, a.action, slot, qi, qn);
                     if (el && m0 != g_ent.s[idx].mode) rt_log("ent: map %d frame %d actor %d eid %d mode %d -> %d at %d,%d rel %d,%d ev %d state %d act %d cmd %d n1 %d e %d tick %d\n", g_ent.map, g_ent.frame, idx, (int)rd32(ch), m0,
-                                                              g_ent.s[idx].mode, x, y, a.relx, a.rely, ev, a.state, a.action, cmd, n1, g_ent.s[idx].e, g_ent.tick);
+                                                              g_ent.s[idx].mode, a.x, a.y, a.relx, a.rely, ev, a.state, a.action, cmd, n1, g_ent.s[idx].e, g_ent.tick);
                 }
                 if (eo.skip) return 1;
             }
@@ -1209,7 +1215,7 @@ int rt_enhance(ctx_t *c, uint64_t off) {
             uint64_t lsa = rd64(c->x[0] + 0xdba8), la = 0; int nl = (int)rd32(c->x[0] + 0xdc38);
             for (int i = 0; lsa && i < nl && i < 8 && !la; i++) if (!rd32(lsa + 0x30u * (uint64_t)i + 0x10) && !rd32(lsa + 0x30u * (uint64_t)i + 0x14)) la = lsa + 0x30u * (uint64_t)i;
             int look = (int)rd32(c->x[0] + 0x9d78); uint64_t lr = c->x[0] + 0xc68 + 200u * (uint64_t)(look >= 0 && look < 64 ? look : 0);
-            ent_new_frame((int)rd32(c->x[0] + 0xdc10), (la ? (int)rd32(la) : 0) - (int)rd32(lr + 0x54), (la ? (int)rd32(la + 4) : 0) - (int)rd32(lr + 0x58), look); }
+            ent_new_frame((int)rd32(c->x[0] + 0xdc10), (la ? ent_r32(la) : 0) - ent_r32(lr + 0x54), (la ? ent_r32(la + 4) : 0) - ent_r32(lr + 0x58), look); }
         {   static int el = -1; if (el < 0) el = test_getenv("FFD_ENT_LOG") != NULL;  /* TEST: the running events and their root frames */
             uint64_t f = c->x[0], run = rd64(f + 0xf420), stk = rd64(f + 0xf418); int n = (int)rd32(f + 0xf3d8);
             if (el && (g_ent.frame < 40 || g_ent.frame % 30 == 0) && run && stk) { char b[512]; int k = 0;

@@ -165,3 +165,11 @@ void interp_core_render_end(void) {
 }
 
 int interp_core_render_count(void) { return g_render; }
+
+/* v0.5.1 (M's trace 12-15): the game's own value at p during a render: interp_core_scene_draw has written blended chara / layer values into
+ * game memory until interp_core_render_end, so code that judges the logic state in the same render (B68 / B97, entrance.h) reads them
+ * through this: the real value for an address blended this render, else memory. */
+int32_t interp_core_real32(const void *p) {
+    for (int i = 0; i < r_n; i++) if (r_addr[i] == (const uint8_t *)p) return r_val[i];
+    return rd32((const uint8_t *)p);
+}

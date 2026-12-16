@@ -39,6 +39,8 @@ const char *datadir_version_name(ffd_ver_t v); /* "1.2.0" / "1.1.3" */
 int datadir_imported(ffd_ver_t v);
 int datadir_ready(ffd_ver_t v);
 int datadir_set_imported(ffd_ver_t v, int on);  /* rewrites config.txt atomically; 0 ok */
+int datadir_import_gen(ffd_ver_t v);            /* import_gen= line: the importer generation of v's import (1 = none, an older build) */
+int datadir_set_import_gen(ffd_ver_t v, int gen); /* 0 ok */
 ffd_ver_t datadir_last(void);                   /* last_version=, else the default (D4a: 1.2.0) */
 int datadir_set_last(ffd_ver_t v);
 int datadir_count_ready(void);

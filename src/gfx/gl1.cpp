@@ -1778,7 +1778,8 @@ void gl1_set_pixel(int on) {
     on = on != 0;
     int first = g_px_req < 0;
     g_px_req = on;
-    if (first || !g_px_held) { g_ws_pixel_on = on; log_msg("scaling: %s\n", on ? "pixel" : "fit"); }
+    if (first || !(g_px_held || g_px_hold_now)) { g_ws_pixel_on = on;  /* Fable N6: a message first drawn this frame holds too */
+        log_msg("scaling: %s\n", on ? "pixel" : "fit"); }
     else if (on != g_ws_pixel_on) log_msg("scaling: %s when the open message closes\n", on ? "pixel" : "fit");
 }
 int gl1_pixel_on(void) { return g_ws_pixel_on; }

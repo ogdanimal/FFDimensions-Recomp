@@ -191,9 +191,11 @@ static void step_guard(ctx_t *c, uint64_t f, uint64_t ch) {
         rt_log("step guard: map %d the player walks with collision flags %#x (no wall test) at %d,%d\n", cur.map, (unsigned)flags, cur.x, cur.y);
     stepguard_cell back;
     int move = stepguard_result(r, centred, &cur, &back);
+    int nocoll = (flags & 0xc40) != 0xc40;  /* Fable N4: a walk the game itself runs without collision is its own: log, never move back */
+    if (nocoll) move = 0;
     if (r == 1 && centred && (move || stepguard_log_once(cur.map) || stepguard_log_on()))
         rt_log("step guard: %s from %d,%d (map %d layer %d, flags %#x)%s\n", move ? "moved back" : "blocked cell, not moved", cur.x, cur.y, cur.map, cur.layer,
-               (unsigned)flags, move ? "" : mode < 2 ? " [log only]" : " [no earlier cell on this map]");
+               (unsigned)flags, move ? "" : mode < 2 ? " [log only]" : nocoll ? " [the game walks without collision here: log only]" : " [no earlier cell on this map]");
     if (!move) return;
     uint64_t p[7] = {f, ch, (uint64_t)(uint32_t)back.layer, (uint64_t)(uint32_t)back.x, (uint64_t)(uint32_t)back.y, (uint64_t)(uint32_t)back.dir,
                      (uint64_t)(uint32_t)back.h};

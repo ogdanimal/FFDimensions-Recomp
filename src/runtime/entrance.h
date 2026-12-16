@@ -29,6 +29,9 @@ typedef struct {
     int door;            /* B86: it stands inside another event's step-on rect (boot 6: a map exit / door): it steps out of a door the
                           * wide view shows, so it stays as the game */
     int done;            /* B97: its scripted walk is over: the queue used up (+0x88 <= +0x84) and the last step's frames run (+0x68 <= +0x44) */
+    int drawx, drawy;    /* v0.5.1: the position this render draws (motion smoothing's blend); x / y / relx / rely and the camera are the game's real
+                          * values (interp_core_real32), so the decisions are the same with smoothing on or off; only the slide's fraction follows the
+                          * drawn position, so the slide stays as smooth as the walk */
 } ent_in;
 
 typedef struct { int skip, dx, dy, alpha; } ent_out;  /* alpha 0..256 (256 = as the game) */
@@ -126,7 +129,7 @@ static inline ent_out ent_actor(const ent_in *a) {
         s->a0 = 0;
     }
     if (s->mode == 2) {
-        int p = s->dirx ? (a->x - s->sx) * s->dirx : (a->y - s->sy) * s->diry, len = s->n1 * 32;
+        int p = s->dirx ? (a->drawx - s->sx) * s->dirx : (a->drawy - s->sy) * s->diry, len = s->n1 * 32;
         if (p >= len || a->state != 4) { s->mode = 4; return o; }
         float k = 1.0f - (p < 0 ? 0.0f : (float)p / (float)len);
         o.dx = -(int)lroundf((float)(s->dirx * s->e * 32) * k); o.dy = -(int)lroundf((float)(s->diry * s->e * 32) * k);
