@@ -71,8 +71,8 @@ endif()
 set(SRC "${FFD_ROOT}/src")
 # the guest runtime + shims + renderer, shared by the headless (ffd113-proto) and window (ffd113-win) hosts
 add_library(v113core STATIC
-  proto_game.c proto_script.c pad113.c hooks113.c enhance113.c textfit113.c script113.c "${SRC}/runtime/saves.c" "${SRC}/runtime/sha256.c" mem.c loader.c cpu.cpp shims_libc.c shims_gl.c shims_sl.c jni32.c settings113.c cui_eng113.c interp113.c rewards113.c "${SRC}/runtime/interp_core.c"
-  "${SRC}/runtime/padui.c" "${SRC}/runtime/cmdlay.c" "${SRC}/runtime/ctrlui.c" "${SRC}/runtime/ctrlui_hooks.c" "${SRC}/runtime/ctrlui_w.c" "${SRC}/host/settings.c" "${SRC}/runtime/keys.c" "${SRC}/runtime/ff.c" "${SRC}/runtime/rewards_core.c" "${SRC}/runtime/battle_speed.c" "${SRC}/gfx/gl1.cpp" "${SRC}/gfx/upscale.cpp" "${SRC}/gfx/xbr.cpp" "${SRC}/gfx/xbrz_glue.cpp" "${SRC}/third_party/xbrz/xbrz.cpp" "${SRC}/runtime/font.c" "${SRC}/runtime/textwrap.c" "${SRC}/runtime/langpack.c" "${SRC}/runtime/lang_es.c")
+  proto_game.c proto_script.c pad113.c hooks113.c enhance113.c textfit113.c script113.c "${SRC}/runtime/saves.c" "${SRC}/runtime/sha256.c" mem.c loader.c cpu.cpp shims_libc.c shims_gl.c shims_sl.c jni32.c settings113.c cui_eng113.c interp113.c rewards113.c "${SRC}/runtime/interp_core.c" "${SRC}/runtime/interp_more.c"
+  "${SRC}/runtime/padui.c" "${SRC}/runtime/cmdlay.c" "${SRC}/runtime/ctrlui.c" "${SRC}/runtime/ctrlui_hooks.c" "${SRC}/runtime/ctrlui_w.c" "${SRC}/host/settings.c" "${SRC}/runtime/keys.c" "${SRC}/runtime/ff.c" "${SRC}/runtime/rewards_core.c" "${SRC}/runtime/battle_speed.c" "${SRC}/gfx/gl1.cpp" "${SRC}/gfx/upscale.cpp" "${SRC}/gfx/xbr.cpp" "${SRC}/gfx/xbrz_glue.cpp" "${SRC}/third_party/xbrz/xbrz.cpp" "${SRC}/runtime/font.c" "${SRC}/runtime/textwrap.c" "${SRC}/runtime/langpack.c" "${SRC}/runtime/lang_es.c" "${SRC}/runtime/edgeload.c" "${SRC}/runtime/edgefill.c")
 target_include_directories(v113core PUBLIC "${SRC}/runtime" "${FFD_ROOT}/build/gen"
   "${FFD_DEPS_DIR}/dawn/include" "${FFD_DEPS_DIR}/sdl3/include" "${FFD_DEPS_DIR}/sdl-src/include")
 target_compile_options(v113core PRIVATE -O2 -g -Wall -Wno-unused-function $<$<COMPILE_LANGUAGE:C>:-ffp-contract=off>)
@@ -82,7 +82,7 @@ target_link_libraries(v113core PRIVATE merry::mcl)  # cpu.cpp uses the A32 IR em
 target_include_directories(v113core PRIVATE "${FFD_TP}/boost_1_86_0")
 # the window host's shared 1.2.0 modules: F1 settings menu, its canvas, window options, data folder, GPU surface (src/host; SDL only, no engine)
 set(V113HOST_SRC "${SRC}/host/settings_ui.c" "${SRC}/host/overlay.c" "${SRC}/host/promptbar.c" "${SRC}/host/textbox.c" "${SRC}/host/controls_page.c"
-    "${SRC}/host/winopts.c" "${SRC}/host/remap.c" "${SRC}/host/settings_os.c" "${SRC}/host/datadir.c" "${SRC}/host/gpu_surface.c" "${SRC}/host/longpress.c" "${SRC}/host/touchq.c")
+    "${SRC}/host/winopts.c" "${SRC}/host/remap.c" "${SRC}/host/settings_os.c" "${SRC}/host/datadir.c" "${SRC}/host/gameicon.c" "${SRC}/host/gpu_surface.c" "${SRC}/host/longpress.c" "${SRC}/host/touchq.c")
 if(WIN32)
   # All-in-one launcher on Windows x64 (docs/LAUNCHER.md section 6; added by the root CMakeLists from tools/win/build.bat): both 1.1.3 hosts
   # as ffd113.dll next to ffd.exe, loaded by launcher.c with LoadLibrary (the Android shape). Exports only the three entries

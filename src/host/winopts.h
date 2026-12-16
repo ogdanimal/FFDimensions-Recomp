@@ -8,6 +8,13 @@ void winopts_apply_window(void);           /* g_settings.window_mode / width / h
 int winopts_fit_window(const char *why);   /* windowed: shrink / move the window inside the usable area (winfit.h); 1 = moved */
 void winopts_fit_poll(void);               /* every frame: runs a fit held back while a mouse button was down (a drag) */
 void winopts_apply_vsync(void);            /* FFD_NO_VSYNC=1 wins */
+/* v0.5.0 frame rate (Settings > Display > Frame rate): the host presents at the chosen rate; the logic stays 30 per second and motion
+ * smoothing fills the frames between */
+float winopts_display_hz(void);            /* the window's display refresh (Android: the current mode), 0 = unknown */
+int winopts_display_rates(int out[], int max);  /* the rates this display can run (Android: its modes; desktop: the current one), Hz */
+float winopts_frame_hz(void);              /* the rate the host aims at: the setting, the display's for "Display rate" / above it */
+void winopts_frame_wait(void);             /* after each presented frame: the limiter (nothing when the Fifo present already paces) */
+void winopts_frame_reset(void);            /* after a pause: start a new deadline (no catch-up) */
 int winopts_sizes(int out[][2], int max);  /* settings_host_t.sizes */
 void winopts_note_size(void);              /* remember a size the user dragged the window to (windowed, not maximised) */
 void winopts_toggle_fullscreen(void);      /* F11 / Alt+Enter: window <-> last fullscreen mode, saved */

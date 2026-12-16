@@ -80,6 +80,7 @@ int textfit_pre(ctx_t *c, uint64_t addr) {
     }
     case 0x3e8500: case 0x3e8728:  /* DrawLayoutData: DrawString of a type 5 / 12 record; DrawStringMultiLine of a type 1 / 4 / 5 / 12 */
     case 0x3e8600: {  /* DrawLayoutData: DrawString(gfx, str, x, y, anchor) of a type 1 / 4 record */
+        if (addr == 0x3e8600) padui_title_pre(c, g_lay_id, 2, 3, 4, 5);  /* finding 14: a sub-menu title in its title window */
         uint64_t str = c->x[2];
         int x = (int)(int32_t)c->x[3], anchor = (int)(c->x[5] & 0xff);
         if (!str) return 1;
@@ -106,7 +107,7 @@ int textfit_pre(ctx_t *c, uint64_t addr) {
             if (bar && strlen((const char *)str) == (size_t)(bar - t) && !memcmp((const char *)str, t, (size_t)(bar - t))) c->x[2] = str = (uint64_t)(uintptr_t)(bar + 1);
         }
         float left = c->v[14].f[0], cw = c->v[12].f[0];
-        if ((anchor & 2) && ctrlui_docked_cell(cw)) {  /* owner 12-14: docked battle lists left-aligned after the hand (FF6PR) */
+        if ((anchor & 2) && (ctrlui_docked_cell(cw) || padui_worldmap_on())) {  /* + B69 the world-map place list */  /* owner 12-14: docked battle lists left-aligned after the hand (FF6PR) */
             x = (int)left + 38; anchor = (anchor & ~7) | 1;
             c->x[3] = (uint64_t)(uint32_t)x; c->x[5] = (c->x[5] & ~(uint64_t)0xff) | (uint64_t)anchor;
         }
@@ -140,6 +141,7 @@ int textfit_pre(ctx_t *c, uint64_t addr) {
         return 1;
     }
     case 0x3ac78c: case 0x3ac7f0: case 0x3e8604: case 0x3e8504: case 0x3e872c: case 0x40a5dc: case 0x40d8a8: case 0x3f4ed4: case 0x3f4ee0:  /* after the call: nothing else is scaled */
+        if (addr == 0x3e8604) padui_title_post();
         fit_clear();
         return 1;
     default:

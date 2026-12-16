@@ -13,6 +13,10 @@ enum { WM_WINDOWED, WM_BORDERLESS, WM_EXCLUSIVE, WM_COUNT };
 
 #define WINDOW_COLOR_DEFAULT (7 << 10 | 10 << 5 | 25)  /* the classic blue (style A) */
 
+#define FRAME_RATE_COUNT 7
+extern const int k_frame_rates[FRAME_RATE_COUNT];  /* 60, 90, 120, 144, 165, 240, 0 (= the display's) */
+int frame_rate_valid(int hz);
+
 typedef struct {
     int language;        /* -1 = the system language (settings_os_language), else a getLanguage code 0 1 2 6 7 8 */
     int window_mode;     /* WM_* */
@@ -44,6 +48,8 @@ typedef struct {
     int ff_mode;         /* owner 12-13 (issue #4): 0 hold (default, the original behaviour), 1 toggle */
     int touch_controls;  /* v0.1.2 (owner): Android on-screen gamepad, 0 off / 1 auto (default: until a pad is used) / 2 on (docs/TOUCH-CONTROLS.md) */
     int touch_size;      /* its size in percent: 70, 85, 100 (default), 115, 130, 150 */
+    int touch_dpad;      /* v0.3.0 (issue #7): its movement control, 0 the analog stick (default), 1 a d-pad (real d-pad buttons) */
+    int frame_rate;      /* v0.5.0: frames per second the host presents: 60 (default), 90, 120, 144, 165, 240, or 0 = the display's rate */
     int low_latency;     /* 1 / 0: with vsync, the Mailbox present mode where the display offers it (owner 12-12, gl1.h); default
                           * LOW_LATENCY_DEFAULT: on for the desktop, OFF on Android (owner 12-12: Mailbox paced worse on the RP5) */
 } settings_t;

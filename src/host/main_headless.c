@@ -8,6 +8,8 @@
  * adapter); otherwise GL calls only update the state tracker. */
 #include "../runtime/win32.h"
 #include "../runtime/runtime.h"
+#include "../runtime/testhooks.h"
+#include <time.h>
 #include "../gfx/gl1.h"
 #include "game.h"
 #include "textbox.h"
@@ -82,7 +84,29 @@ int main(int argc, char **argv) {
         gl_frame_end();
         if (g_fixed_clock) game_audio_pull(800);  /* 48000/60 frames per render(), no pacing */
         else game_audio_by_clock();
-        if (!g_fixed_clock && !getenv("FFD_NO_PACE")) usleep(16667);
+        {   /* TEST FFD_TEST_HZ=N (v0.5.0 pacing checks without a display): renders on an absolute N Hz deadline, like a display's vblank */
+            static double hz = -1; static struct timespec dl;
+            if (hz < 0) { const char *e = test_getenv("FFD_TEST_HZ"); hz = e ? atof(e) : 0; }
+#ifndef _WIN32
+            if (hz > 0 && !g_fixed_clock) {
+                if (!dl.tv_sec) clock_gettime(CLOCK_MONOTONIC, &dl);
+                long step = (long)(1e9 / hz);
+                dl.tv_nsec += step;
+                while (dl.tv_nsec >= 1000000000L) { dl.tv_nsec -= 1000000000L; dl.tv_sec++; }
+#ifdef __APPLE__
+                {   /* macOS has no clock_nanosleep: sleep the time left to the absolute deadline */
+                    struct timespec now, left;
+                    clock_gettime(CLOCK_MONOTONIC, &now);
+                    long long ns = (long long)(dl.tv_sec - now.tv_sec) * 1000000000LL + (dl.tv_nsec - now.tv_nsec);
+                    if (ns > 0) { left.tv_sec = (time_t)(ns / 1000000000LL); left.tv_nsec = (long)(ns % 1000000000LL); nanosleep(&left, NULL); }
+                }
+#else
+                clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &dl, NULL);
+#endif
+            } else
+#endif
+            if (!g_fixed_clock && !getenv("FFD_NO_PACE")) usleep(16667);
+        }
         if (f < 3 || f % 30 == 0) rt_log("frame %d done (%d draws)\n", f, gl1_last_frame_draws());
     }
     rt_log("ran %d frames\n", frames);

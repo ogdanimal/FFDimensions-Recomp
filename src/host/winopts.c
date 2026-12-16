@@ -5,15 +5,19 @@
 #include "settings.h"
 #include "../gfx/gl1.h"
 #include "../runtime/runtime.h"
+#include "../runtime/testhooks.h"
+#include "../runtime/ff.h"
 
 #include <stdlib.h>
 #include <string.h>
 
 static SDL_Window *g_win;
+static void fp_before_present(void);
 static int g_last_fs = WM_BORDERLESS;
 
 void winopts_init(SDL_Window *win) {
     g_win = win;
+    gl1_set_before_present(fp_before_present);  /* v0.5.0 even presents (below) */
     if (g_settings.window_mode != WM_WINDOWED) g_last_fs = g_settings.window_mode;
 }
 
@@ -246,4 +250,228 @@ int winopts_button_of_name(const char *name) {  /* script key names (up down lef
     if (!strcmp(name, "confirm")) return PB_A;
     for (int i = 0; i < PB_COUNT; i++) if (!strcmp(name, names[i])) return i;
     return -1;
+}
+
+#ifdef _WIN32
+#include <windows.h>
+static double proc_cpu_s(void) {  /* TEST stats: this process's CPU time (user + kernel), seconds */
+    FILETIME c, e, k, u;
+    if (!GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u)) return 0;
+    return ((double)(((uint64_t)k.dwHighDateTime << 32) | k.dwLowDateTime) + (double)(((uint64_t)u.dwHighDateTime << 32) | u.dwLowDateTime)) / 1e7;
+}
+#else
+#include <sys/resource.h>
+static double proc_cpu_s(void) {
+    struct rusage r;
+    if (getrusage(RUSAGE_SELF, &r)) return 0;
+    return (double)r.ru_utime.tv_sec + r.ru_utime.tv_usec / 1e6 + (double)r.ru_stime.tv_sec + r.ru_stime.tv_usec / 1e6;
+}
+#endif
+/* ------------------------------------------------------------------ v0.5.0 frame rate
+ * The game's logic runs 30 steps per second on its own clock (ff.c quantises it); the host only chooses how often it presents. With
+ * vsync in the Fifo mode at the chosen rate = the display's, the present itself paces (no sleep); otherwise (a lower rate, Mailbox
+ * low latency, vsync off) a deadline limiter sleeps to 1 / rate (SDL_DelayPrecise; a deadline, so the rate holds on average and a
+ * late frame does not shift the next ones; more than 100 ms behind (a stall): start again, no catch-up). A rate that does not
+ * divide the display's refresh lands on alternating vblank counts (the settings hint says so). Android: the activity asks the display
+ * for the chosen rate (WindowManager preferredRefreshRate), the RP5 can run 120. */
+#include <stdarg.h>
+#include <stdio.h>
+/* TEST FFD_PACE_FILE=path: the pace lines kept in memory and written there at exit, so a run can be measured without any log
+ * writes during play (a write to a redirected stderr file blocks ~15.6 ms on Windows: the hitch it would measure) */
+static char *g_pf_buf; static size_t g_pf_len, g_pf_cap; static const char *g_pf_path;
+static void pf_flush(void) { FILE *f = g_pf_path ? fopen(g_pf_path, "w") : NULL; if (f) { fwrite(g_pf_buf, 1, g_pf_len, f); fclose(f); } }
+static void pace_out(const char *fmt, ...) {
+    static int init;
+    if (!init) { init = 1; g_pf_path = test_getenv("FFD_PACE_FILE"); if (g_pf_path && *g_pf_path) { g_pf_cap = 1 << 20; g_pf_buf = malloc(g_pf_cap); atexit(pf_flush); } else g_pf_path = NULL; }
+    va_list ap; va_start(ap, fmt);
+    if (g_pf_buf) { int k = vsnprintf(g_pf_buf + g_pf_len, g_pf_cap - g_pf_len, fmt, ap); if (k > 0 && g_pf_len + (size_t)k < g_pf_cap) g_pf_len += (size_t)k; }
+    else { char line[600]; vsnprintf(line, sizeof line, fmt, ap); rt_log("%s", line); }
+    va_end(ap);
+}
+static uint64_t g_fp_next, g_fp_wake;  /* g_fp_wake: the limiter's last wake-up (0 = none) */
+static int g_fp_stats, g_fp_wn, g_fp_hold;  /* g_fp_hold: the limiter paces (not the Fifo present at the display's rate) */
+static double g_fp_period_ms = 16.667;
+/* Even presents (ORCH 12-15, Mailbox 60 = the owner's setup): the limiter wakes on time (sd ~0.1 ms) but a frame that runs a logic
+ * step takes longer from the wake to its Present than one that only blends, so the presents (what the display shows) were uneven by
+ * that difference. gl1 calls this right before each Present: it holds the present until wake + budget, budget = the longest work of
+ * the last 60 frames + 0.25 ms (at most 40 % of the frame), so every frame presents at the same offset after its deadline. A frame
+ * heavier than the budget presents at once. Cost: up to (budget - this frame's work) of latency, typically 1-2 ms. TEST
+ * FFD_PRESENT_HOLD_OFF=1: off (A/B). */
+static float g_fp_work[60];
+static int g_fp_wi;
+static void fp_before_present(void) {
+    static int off = -1;
+    if (off < 0) off = test_getenv("FFD_PRESENT_HOLD_OFF") != NULL;
+    if (!g_fp_hold || !g_fp_wake || off) return;
+    double work = (double)(SDL_GetTicksNS() - g_fp_wake) / 1e6, b = 0;
+    for (int i = 0; i < 60; i++) if (g_fp_work[i] > b) b = g_fp_work[i];
+    if (work <= g_fp_period_ms * 0.4) g_fp_work[g_fp_wi++ % 60] = (float)work;  /* a load frame (longer than the cap) does not raise the budget */
+    b += 0.25;
+    if (b > g_fp_period_ms * 0.4) b = g_fp_period_ms * 0.4;
+    if (work < b) SDL_DelayPrecise((uint64_t)((b - work) * 1e6));
+}
+static double g_fp_w1, g_fp_w2;
+static int g_fp_fifo_floor;  /* Fable S3: the Fifo present did not block, the limiter paces */
+static int g_fp_asked = -1;
+#ifdef __ANDROID__
+#include <jni.h>
+static jobject fp_activity(JNIEnv **env) { *env = (JNIEnv *)SDL_GetAndroidJNIEnv(); return *env ? (jobject)SDL_GetAndroidActivity() : NULL; }
+static float fp_android_float(const char *name) {  /* FfdActivity float name() */
+    JNIEnv *env; jobject act = fp_activity(&env);
+    if (!act) return 0;
+    jclass c = (*env)->GetObjectClass(env, act);
+    jmethodID m = c ? (*env)->GetMethodID(env, c, name, "()F") : NULL;
+    float v = m ? (*env)->CallFloatMethod(env, act, m) : 0;
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); v = 0; }
+    if (c) (*env)->DeleteLocalRef(env, c);
+    (*env)->DeleteLocalRef(env, act);
+    return v;
+}
+static int fp_android_rates(int out[], int max) {  /* FfdActivity float[] refreshRates() */
+    JNIEnv *env; jobject act = fp_activity(&env);
+    if (!act) return 0;
+    int n = 0;
+    jclass c = (*env)->GetObjectClass(env, act);
+    jmethodID m = c ? (*env)->GetMethodID(env, c, "refreshRates", "()[F") : NULL;
+    jfloatArray a = m ? (jfloatArray)(*env)->CallObjectMethod(env, act, m) : NULL;
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); a = NULL; }
+    if (a) {
+        jsize len = (*env)->GetArrayLength(env, a);
+        jfloat *v = (*env)->GetFloatArrayElements(env, a, NULL);
+        for (jsize i = 0; v && i < len && n < max; i++) out[n++] = (int)(v[i] + 0.5f);
+        if (v) (*env)->ReleaseFloatArrayElements(env, a, v, JNI_ABORT);
+        (*env)->DeleteLocalRef(env, a);
+    }
+    if (c) (*env)->DeleteLocalRef(env, c);
+    (*env)->DeleteLocalRef(env, act);
+    return n;
+}
+static void fp_android_ask(float hz) {  /* FfdActivity void askRefreshRate(float): 0 = the system's choice */
+    JNIEnv *env; jobject act = fp_activity(&env);
+    if (!act) return;
+    jclass c = (*env)->GetObjectClass(env, act);
+    jmethodID m = c ? (*env)->GetMethodID(env, c, "askRefreshRate", "(F)V") : NULL;
+    if (m) (*env)->CallVoidMethod(env, act, m, (jfloat)hz);
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (c) (*env)->DeleteLocalRef(env, c);
+    (*env)->DeleteLocalRef(env, act);
+}
+#endif
+float winopts_display_hz(void) {
+    static float hz; static uint64_t at;
+    uint64_t now = SDL_GetTicks();
+    if (at && now - at < 1000) return hz;  /* read once a second (a window moved to another display, an Android mode change) */
+    at = now ? now : 1;
+    {   const char *t = test_getenv("FFD_TEST_DISPLAY_HZ");  /* TEST: a display of this refresh (pacing checks on Xvfb / hidden windows) */
+        if (t && atof(t) > 1) { hz = (float)atof(t); return hz; }
+    }
+#ifdef __ANDROID__
+    hz = fp_android_float("currentRefreshRate");
+#else
+    const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(g_win ? SDL_GetDisplayForWindow(g_win) : SDL_GetPrimaryDisplay());
+    hz = m && m->refresh_rate > 1 ? m->refresh_rate : 0;
+#endif
+    return hz;
+}
+int winopts_display_rates(int out[], int max) {
+#ifdef __ANDROID__
+    /* Fable S4 12-15: winopts_frame_hz asks for this every frame; the JNI refreshRates() reads the display modes and allocates, so keep
+     * the list and read it again once a second (a mode change, another display) or when the asked rate changed */
+    static int cr[32], cn, casked = -2; static uint64_t cat;
+    uint64_t now = SDL_GetTicks();
+    if (!cat || now - cat >= 1000 || casked != g_fp_asked) { cn = fp_android_rates(cr, 32); cat = now ? now : 1; casked = g_fp_asked; }
+    int n = 0;
+    for (; n < cn && n < max; n++) out[n] = cr[n];
+    if (n > 0) return n;
+#endif
+    float d = winopts_display_hz();
+    if (max < 1) return 0;
+    out[0] = d > 1 ? (int)(d + 0.5f) : 60;
+    return 1;
+}
+static int fp_max_rate(void) {
+    int r[32], n = winopts_display_rates(r, 32), mx = 0;
+    for (int i = 0; i < n; i++) if (r[i] > mx) mx = r[i];
+    return mx ? mx : 60;
+}
+float winopts_frame_hz(void) {
+    float disp = winopts_display_hz();
+    int fr = g_settings.frame_rate;
+    if (fr <= 0) return disp > 1 ? disp : 60.0f;
+    int mx = fp_max_rate();
+    if (fr > mx + 1) fr = mx;  /* a saved rate this display cannot run */
+    return (float)fr;
+}
+void winopts_frame_reset(void) { g_fp_next = 0; g_fp_wake = 0; }
+void winopts_frame_wait(void) {
+#ifdef __ANDROID__
+    if (g_fp_asked != g_settings.frame_rate) {  /* ask the display for the chosen rate (60 = the system's choice) */
+        g_fp_asked = g_settings.frame_rate;
+        int r[32], n = fp_android_rates(r, 32), want = 0;
+        if (g_settings.frame_rate == 0) { for (int i = 0; i < n; i++) if (r[i] > want) want = r[i]; }
+        else if (g_settings.frame_rate > 60) want = g_settings.frame_rate;
+        fp_android_ask((float)want);
+        rt_log("frame rate: %d (display asked for %d Hz)\n", g_settings.frame_rate, want);
+    }
+#else
+    if (g_fp_asked != g_settings.frame_rate) { g_fp_asked = g_settings.frame_rate; rt_log("frame rate: %d, display %.2f Hz\n", g_settings.frame_rate, winopts_display_hz()); }
+#endif
+    float hz = winopts_frame_hz(), disp = winopts_display_hz();
+    int fifo = g_settings.vsync && !getenv("FFD_NO_VSYNC") && gl1_present_paced();
+    uint64_t now = SDL_GetTicksNS();
+    {   /* TEST FFD_PACE_STATS=1: frame-to-frame times (after the present), every 1200 frames: mean, sd, and the share within 10 % of
+         * the target (the visible evenness of a rate on the real display); "wake" = the same for the limiter's wake-ups (the deadline's own
+         * evenness), "work" = wake -> the present's return (the frame's work: logic step + render + present). =2: also one "hitch" line per
+         * frame longer than 1.5 targets (time, frame, logic steps so far, work), to see whether hitches repeat in steps or in wall time */
+        static int on = -1, n, even; static uint64_t last, t0, frames; static double s1, s2, mx, c0, k1, k2, kmx;
+        if (on < 0) { const char *e = test_getenv("FFD_PACE_STATS"); on = e && *e ? atoi(e) : 0; }
+        if (on) {
+            frames++;
+            if (on >= 3 && frames % 90 == 45) pace_out("pace probe: a log line at frame %llu\n", (unsigned long long)frames);  /* =3: does a log write hitch? */
+            double t = 1000.0 / (hz > 1 ? hz : 60), work = g_fp_wake ? (double)(now - g_fp_wake) / 1e6 : 0;
+            if (g_fp_wake) { k1 += work; k2 += work * work; if (work > kmx) kmx = work; }
+            if (last) {
+                double d = (double)(now - last) / 1e6;
+                s1 += d; s2 += d * d; n++; if (d > mx) mx = d; if (d > t * 0.9 && d < t * 1.1) even++;
+                if (on >= 2 && d > 1.5 * t) pace_out("hitch: %.3f s, frame %llu, %.1f ms (work %.1f ms), steps %d\n", (double)now / 1e9, (unsigned long long)frames, d, work, rt_clock_steps_total());
+                if (n >= 1200) {
+                    double m = s1 / n, v = s2 / n - m * m, c = proc_cpu_s(), wall = (double)(now - t0) / 1e9;
+                    double wm = g_fp_wn ? g_fp_w1 / g_fp_wn : 0, wv = g_fp_wn ? g_fp_w2 / g_fp_wn - wm * wm : 0, km = k1 / n, kv = k2 / n - km * km;
+                    pace_out("frames: %d at %.1f fps target %.1f (display %.2f, %s), ms mean %.3f sd %.3f max %.1f, within 10%%: %.1f%%, cpu %.0f%% of a core; "
+                           "wake sd %.3f (%d); work mean %.2f sd %.2f max %.1f\n", n, 1000.0 / m, hz, disp,
+                           fifo ? "fifo" : g_settings.vsync ? "mailbox / not paced" : "vsync off", m, v > 0 ? __builtin_sqrt(v) : 0.0, mx, 100.0 * even / n,
+                           t0 && wall > 0 ? 100.0 * (c - c0) / wall : 0.0, wv > 0 ? __builtin_sqrt(wv) : 0.0, g_fp_wn, km, kv > 0 ? __builtin_sqrt(kv) : 0.0, kmx);
+                    n = even = g_fp_wn = 0; s1 = s2 = mx = g_fp_w1 = g_fp_w2 = k1 = k2 = kmx = 0; t0 = now; c0 = c;
+                }
+            }
+            else { t0 = now; c0 = proc_cpu_s(); }
+            last = now;
+        }
+        g_fp_stats = on;
+    }
+    if (fifo && disp > 1 && hz >= disp - 0.5f) {  /* the Fifo present paces at the display's rate ... */
+        /* ... when it blocks. Fable S3 12-15: where it does not (WSLg, software Vulkan, an occluded window with Pause in background off)
+         * the loop ran unthrottled (a core and the GPU pegged): frame-to-frame under half the display period for 30 frames in a row ->
+         * the deadline limiter until the present mode / rate / display changes. FFD_FIFO_FLOOR_OFF=1 = old (TEST) */
+        static uint64_t last; static int fast, nofloor = -1; static float key = -1;
+        if (nofloor < 0) nofloor = test_getenv("FFD_FIFO_FLOOR_OFF") != NULL;
+        float k = disp * 1000 + hz;
+        if (k != key) { key = k; fast = 0; g_fp_fifo_floor = 0; last = 0; }
+        if (!g_fp_fifo_floor) {
+            if (last && (double)(now - last) < 0.5e9 / disp) fast++; else fast = 0;
+            last = now;
+            if (fast >= 30 && !nofloor) { g_fp_fifo_floor = 1; rt_log("frame rate: the Fifo present does not block (%.2f Hz display): limiter on\n", disp); }
+        }
+        if (!g_fp_fifo_floor) { g_fp_next = now; g_fp_hold = 0; g_fp_wake = now; return; }
+    }
+    else g_fp_fifo_floor = 0;
+    uint64_t period = (uint64_t)(1e9 / (hz > 1 ? hz : 60));
+    g_fp_hold = 1; g_fp_period_ms = (double)period / 1e6;
+    if (!g_fp_next) g_fp_next = now;
+    g_fp_next += period;
+    if (g_fp_next > now) SDL_DelayPrecise(g_fp_next - now);
+    else if (now - g_fp_next > 100000000) g_fp_next = now;
+    uint64_t w = SDL_GetTicksNS();
+    if (g_fp_stats && g_fp_wake) { double d = (double)(w - g_fp_wake) / 1e6; g_fp_w1 += d; g_fp_w2 += d * d; g_fp_wn++; }  /* TEST stats: wake-ups */
+    g_fp_wake = w;
 }

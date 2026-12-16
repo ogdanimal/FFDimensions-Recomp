@@ -9,6 +9,7 @@
  * The music does not speed up: audio_duck fades the mixed output out while fast-forward is HELD; battle speed keeps the sound. */
 #include "win32.h"  /* pthread mutex on Windows */
 #include "ff.h"
+#include <stdlib.h>
 #ifndef _WIN32
 #include <pthread.h>
 #endif
@@ -78,6 +79,45 @@ int64_t rt_ff_offset_ns(void) {
     int64_t o = g_ff_acc + (int64_t)(g_rate - 100) * (now - g_ff_anchor) / 100;
     pthread_mutex_unlock(&g_ff_lock);
     return o;
+}
+
+/* v0.5.0 even pacing (B98 design A, docs/decomp/B98-SMOOTHNESS.md section 3): the game's step gate (MainScene::Run: step when now
+ * >= next - 8.33 ms, next += 33.333) let a step fire up to 8.33 ms early, so at 120-240 Hz the steps jittered by a frame and the motion
+ * blend wobbled. The engines' clock_gettime (id 0, after the fast-forward offset) passes the time through rt_clock_quantise: it moves in
+ * exact 33.333 ms cells from the first read, so each new cell admits one step (now is within 1 ms of next) and every other render in
+ * the cell sees the same now. Fast-forward still works (cells pass rate times as fast), play time stays real (33 / 34 ms per step).
+ * TEST FFD_CLOCK_QUANT_OFF=1: the old clock (before / after histograms). Never under the fixed test clock (the engines skip it). */
+static int g_q_on = -1, g_q_active;
+static int64_t g_q_base, g_q_step_cell = -1;
+#define Q_CELL3 100000000ll  /* 3 cells = 100 ms */
+static int q_on(void) {
+    if (g_q_on < 0) { const char *e = getenv("FFD_CLOCK_QUANT_OFF"); g_q_on = !(e && *e && *e != '0'); }
+    return g_q_on;
+}
+int64_t rt_clock_quantise(int64_t ns) {
+    if (!q_on()) return ns;
+    int64_t b = __atomic_load_n(&g_q_base, __ATOMIC_ACQUIRE);
+    if (!b) { int64_t z = 0; __atomic_compare_exchange_n(&g_q_base, &z, ns, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE); b = __atomic_load_n(&g_q_base, __ATOMIC_ACQUIRE); }
+    if (!g_q_active) __atomic_store_n(&g_q_active, 1, __ATOMIC_RELEASE);
+    int64_t d = ns - b;
+    if (d < 0) return ns;  /* the wall clock went back past the grid's start: as read */
+    return b + (d * 3 / Q_CELL3) * Q_CELL3 / 3;
+}
+int rt_clock_active(void) { return q_on() && __atomic_load_n(&g_q_active, __ATOMIC_ACQUIRE); }
+static int64_t q_cell(int64_t ns) { int64_t d = ns - __atomic_load_n(&g_q_base, __ATOMIC_ACQUIRE); return d < 0 ? 0 : d * 3 / Q_CELL3; }
+int64_t rt_clock_cell_start_ref_ns(void) {
+    int64_t g = ff_eng_game_clock_ns(), ref = ff_eng_ref_ns();
+    int64_t into = g - (__atomic_load_n(&g_q_base, __ATOMIC_ACQUIRE) + q_cell(g) * Q_CELL3 / 3);  /* game ns since the cell began */
+    return ref - into * 100 / g_rate;
+}
+int64_t rt_clock_interval_ns(void) { return 33333333ll * 100 / g_rate; }
+static int g_q_steps;  /* TEST stats: logic steps so far */
+void rt_clock_note_step(void) { g_q_steps++; if (rt_clock_active()) g_q_step_cell = q_cell(ff_eng_game_clock_ns()); }
+int rt_clock_steps_total(void) { return g_q_steps; }
+int rt_clock_steps_owed(void) {
+    if (!rt_clock_active() || g_q_step_cell < 0) return 1;
+    int64_t n = q_cell(ff_eng_game_clock_ns()) - g_q_step_cell;
+    return n < 0 ? 0 : n > 8 ? 8 : (int)n;
 }
 
 /* play time adds the game clock's step: keep it in real time while sped up (remainder carried) */

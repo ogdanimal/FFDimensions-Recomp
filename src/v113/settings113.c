@@ -38,6 +38,11 @@ int64_t ff_eng_ref_ns(void) {
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec;
 }
+int64_t ff_eng_game_clock_ns(void) {  /* what the clock_gettime shim (id 0) reads before quantising */
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec + rt_ff_offset_ns();
+}
 int ff_eng_playtime(int64_t *ms) {
     gaddr gc = game_class();
     if (!gc) return 0;

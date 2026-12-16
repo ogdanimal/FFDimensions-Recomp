@@ -8,13 +8,15 @@
  * calls around each render in proto_game.c proto_render. The hooks always run (the setting can change live); with motion_smoothing off
  * they only read guest memory. */
 #include "g32.h"
+#include <string.h>
 #include "proto_game.h"
 #include "../runtime/interp_core.h"
+#include "../runtime/interp_more.h"
 
 #define FIELD_CHARA 0xbc4u
 #define FIELD_LAYERS 0xbea0u
 
-static void hk_step(g32 *c, gaddr pc, void *user) { (void)c; (void)pc; (void)user; interp_core_step(); }
+static void hk_step(g32 *c, gaddr pc, void *user) { (void)c; (void)pc; (void)user; interp_core_step(); interp_more_step(); }
 static void hk_loadmap(g32 *c, gaddr pc, void *user) { (void)c; (void)pc; (void)user; interp_core_loadmap(); }
 static void hk_scene_draw(g32 *c, gaddr pc, void *user) {
     (void)pc; (void)user;
@@ -22,6 +24,55 @@ static void hk_scene_draw(g32 *c, gaddr pc, void *user) {
     if (!f) return;
     gaddr lay = gld32(f + FIELD_LAYERS);
     interp_core_scene_draw(f, (uint8_t *)G2H(f + FIELD_CHARA), lay ? (uint8_t *)G2H(lay) : NULL);
+    interp_more_field((uint8_t *)G2H(f), f, FIELD_CHARA, 0xd6b4, 0xd6c8, 0xa5c);  /* height / y offset, world-map tilt / zoom (B98) */
+}
+
+/* v0.5.0 (M, B98): BattleClass::BattleSceneDraw 0x7f8e8 (r0 = battle): the 13 battlers' drawn positions. BTLACT = battle + 0x180 +
+ * i * 0x780, its MtxObjCtrl at +0x5f8; drawn x / y +0x98 / +0x9c (floats); guards: flip +0x34, hit-shake offset +0x28 / +0x2c */
+static void hk_battle_draw(g32 *c, gaddr pc, void *user) {
+    (void)pc; (void)user;
+    gaddr b = c->r[0];
+    if (!b) return;
+    im_val_t v[13 * 5];
+    int n = 0;
+    for (int i = 0; i < 13; i++) {
+        gaddr o = gld32(b + 0x180 + (gaddr)i * 0x780 + 0x5f8);
+        uint8_t *p = o ? (uint8_t *)G2H(o) : NULL;
+        v[n++] = (im_val_t){p ? p + 0x98 : NULL, IM_F32, (uint8_t)i, 64};
+        v[n++] = (im_val_t){p ? p + 0x9c : NULL, IM_F32, (uint8_t)i, 64};
+        v[n++] = (im_val_t){p ? p + 0x34 : NULL, IM_GUARD, (uint8_t)i, 0};
+        v[n++] = (im_val_t){p ? p + 0x28 : NULL, IM_GUARD, (uint8_t)i, 0};
+        v[n++] = (im_val_t){p ? p + 0x2c : NULL, IM_GUARD, (uint8_t)i, 0};
+    }
+    interp_more_blend(IM_SRC_BATTLE, b, v, n);
+}
+/* FieldClass::DrawFade 0xaf4dc (r2 = fade: [0] on, [3] 0 = plain fade, [5] counter, [6] duration) and BattleClass::ScreenEffectDraw
+ * 0x8133c (r2 = ScreenEffect: [0] flags, bit 1 on): the counter at 16x (B, 12-15: the same int layout as 1.2.0) */
+static void hk_fade(g32 *c, gaddr pc, void *user) {
+    (void)pc;
+    gaddr p = c->r[2];
+    if (!p) return;
+    uint32_t f0 = gld32(p);
+    if (user ? (f0 >> 1 & 1) == 0 : (f0 == 0 || gld32(p + 12) != 0)) return;
+    interp_more_ratio(p, (uint8_t *)G2H(p + 20), (uint8_t *)G2H(p + 24), 2);
+}
+
+/* v0.5.0 (M, B98 battle 3): the battle intro (state +0x63c4 == 1, counter +0x63cc 0..10) from the blended counter. 1.1.3 is soft-float,
+ * so the values sit in core registers right after the runtime calls; call hooks (they may change r0..r14) set them before the next
+ * instruction: DrawBtlBg 0x80eaa (r0 = __aeabi_i2f(10 - ctr): the bg zoom), 0x80ee8 (r0 = ctr*128/10: the bg alpha), BattleSceneDraw
+ * 0x7f950 (r0 = (10 - ctr)*255/10: the white overlay). r5 = the battle in both. */
+static int hk_intro(g32 *c, gaddr pc, void *user) {
+    (void)pc;
+    gaddr b = c->r[5];
+    if (!g_interp_smooth || !b || gld32(b + 0x63c4) != 1) return G32_HOOK_CONTINUE;
+    interp_more_note(IM_SRC_INTRO, b, (uint8_t *)G2H(b + 0x63cc), 2);
+    float v = interp_more_value(IM_SRC_INTRO);
+    switch ((int)(intptr_t)user) {
+    case 0: { float f = 10.0f - v; uint32_t u; memcpy(&u, &f, 4); c->r[0] = u; break; }
+    case 1: c->r[0] = (uint32_t)(int32_t)(v * 128.0f / 10.0f); break;
+    case 2: c->r[0] = (uint32_t)(int32_t)((10.0f - v) * 255.0f / 10.0f); break;
+    }
+    return G32_HOOK_CONTINUE;
 }
 
 void interp113_install(void) {
@@ -29,4 +80,10 @@ void interp113_install(void) {
     g32_hook_observe(IMG32(0x9f293), hk_step, NULL, "App::run(interp)");
     g32_hook_observe(IMG32(0xa1f67), hk_loadmap, NULL, "FieldClass::LoadMap+2(interp)");
     g32_hook_observe(IMG32(0xa10b1), hk_scene_draw, NULL, "FieldClass::SceneDraw(interp)");
+    g32_hook_observe(IMG32(0x7f8e9), hk_battle_draw, NULL, "BattleClass::BattleSceneDraw(interp+)");
+    g32_hook_observe(IMG32(0xaf4dd), hk_fade, NULL, "FieldClass::DrawFade(interp+)");
+    g32_hook_observe(IMG32(0x8133d), hk_fade, (void *)1, "BattleClass::ScreenEffectDraw(interp+)");
+    g32_hook_call(IMG32(0x80eab), hk_intro, (void *)0, "DrawBtlBg zoom(interp+)");
+    g32_hook_call(IMG32(0x80ee9), hk_intro, (void *)1, "DrawBtlBg alpha(interp+)");
+    g32_hook_call(IMG32(0x7f951), hk_intro, (void *)2, "BattleSceneDraw overlay(interp+)");
 }

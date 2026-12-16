@@ -79,6 +79,7 @@ void gl1_set_low_latency(int on);
 int gl1_low_latency_available(void);
 /* 1 while presenting blocks at the display's rate (Fifo): a host that relies on vsync for pacing needs its own timer otherwise */
 int gl1_present_paced(void);
+void gl1_set_before_present(void (*fn)(void));  /* v0.5.0: called right before each Present (the host frame limiter holds it to an even time) */
 /* Number of draws in the last finished frame (for logs/tests). */
 int gl1_last_frame_draws(void);
 
@@ -102,11 +103,18 @@ void gl1_set_canvas_y(float factor);
 /* scaling=pixel (settings.c): a whole-number scale k, the canvas = window / k in both axes (wsaxis.h ws_pixel_k; docs/PIXEL-PERFECT-PLAN.md) */
 void gl1_set_pixel(int on);
 int gl1_pixel_on(void);
+int gl1_pixel_pending(void);  /* a Picture size change waits for the open field message to close */
+void gl1_pixel_hold(void);    /* an engine drew a wide field message this frame */
+int gl1_pixel_frame(void);    /* at each frame start: 1 = a waiting change applied now */
 /* Text fit (src/runtime/textfit.c, ORCH/owner 12-13): while on, the textured triangle draws (one DrawString's glyph quads) are scaled by
  * sx, sy around an anchor taken from the first such draw's box: its left edge (halign 0), centre (1) or right edge (2), and its vertical
  * centre. Off again before anything else is drawn. */
 void gl1_text_fit(float sx, float sy, int halign);
 void gl1_text_fit_off(void);
+void gl1_text_centre(int on);  /* the next string's glyph quads centred on its origin (its own drawn box; 0 = off) */
+float gl1_text_centre_w(void);
+void gl1_grey_capture(void);
+void gl1_tint_map(int map);   /* TEST FFD_TINT_LOG: the field map being drawn */  /* the next draw (a dim fill over a waiting list) is not drawn: next frame, the text centred in its box is grey (min 0x80) */  /* the last centred string's drawn width in 640x384 units (its text projection: 384 lines), 0 = none */
 void gl1_set_field_zoom(float z);  /* field zoom-out: 1 off, 1.25, 1.5 (docs/FIELD-ZOOM.md) */
 float gl1_field_zoom(void);
 /* The mean colour (0xRRGGBBAA) of the opaque texels in the top 4 rows of GL texture `name` at its last upload, 0 if none (order B battle bg). */

@@ -47,7 +47,9 @@ public final class TouchOverlayController {
                 return;
             }
             view.setMenuOpen(NativeTouch.isMenuOpen());
+            view.setFaceHidden(NativeTouch.isFaceHidden());
             view.setFastForwardLit(NativeTouch.isFastForward());
+            view.setDpad(NativeTouch.isDpad());  // issue #7: Settings -> Controls -> Touch movement
             // The visibility mode is owned by the game's settings menu, so it is read
             // on the same tick rather than pushed: the player can change it while the
             // overlay is on screen, and this way the pad follows within a frame or two

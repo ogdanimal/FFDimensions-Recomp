@@ -11,6 +11,7 @@
  * saves are never seen blended: save writes happen inside App::run, before the draw.
  * Values: 64 chara records (+0x34 offset, +0x54 x, +0x58 y), 4 layers (+0 / +4 and the DrawMapChips scroll +0x28 / +0x2c). */
 #include "interp_core.h"
+#include "interp_more.h"
 #include "ff.h"  /* ff_eng_ref_ns: monotonic ns, the fixed clock in fixed-clock runs (each engine defines it) */
 
 #include <stdlib.h>
@@ -29,6 +30,7 @@ static uintptr_t h_field;
 static int h_have;  /* 0 none, 1 cur only, 2 prev and cur */
 static int32_t h_prev[NVAL], h_cur[NVAL];
 static int64_t t_step, t_interval = 33333333;  /* last step time, smoothed step interval (ns) */
+static int64_t t_render;                        /* this render's start (ff_eng_ref_ns): the blend's present time */
 /* restore list of this render */
 static uint8_t *r_addr[NVAL];
 static int32_t r_val[NVAL];
@@ -74,13 +76,48 @@ void interp_core_render_begin(void) {
     interp_core_render_end();  /* (normally already done by the host after the previous render) */
     g_render++;
     g_stepped = 0;
+    t_render = ff_eng_ref_ns();
+}
+
+/* v0.5.0 even pacing: with the quantised game clock (ff.c) a step belongs to a 33.333 ms cell, so the blend runs from the cell's start
+ * over a constant interval (33.333 ms / the fast-forward rate): the time of the render that happened to step jittered by up to a frame
+ * at 144-240 Hz. The fixed test clock (and FFD_CLOCK_QUANT_OFF) keep the old way: the stepping render's time, interval smoothed. */
+static void pace_stats(void) {  /* TEST FFD_PACE_STATS=1: renders between logic steps and the step spacing (v0.5.0 pacing checks) */
+    static int on = -1, last, gap[12], n;
+    static int64_t tl; static double s1, s2;
+    if (on < 0) { const char *e = getenv("FFD_PACE_STATS"); on = e && *e && *e != '0'; }
+    if (!on) return;
+    int64_t now = ff_eng_ref_ns();
+    if (last) { int g = g_render - last; gap[g < 0 ? 0 : g > 11 ? 11 : g]++; double d = (double)(now - tl) / 1e6; s1 += d; s2 += d * d; n++; }
+    last = g_render; tl = now;
+    if (n >= 600) {
+        double m = s1 / n, sd = s2 / n - m * m;
+        rt_log("pace: %d steps, renders between steps: 1:%d 2:%d 3:%d 4:%d 5:%d 6:%d 7:%d 8:%d 9+:%d, step ms mean %.2f sd %.2f (quant %d)\n", n,
+               gap[1], gap[2], gap[3], gap[4], gap[5], gap[6], gap[7], gap[8], gap[9] + gap[10] + gap[11], m, sd > 0 ? __builtin_sqrt(sd) : 0.0, rt_clock_active());
+        memset(gap, 0, sizeof gap); s1 = s2 = 0; n = 0;
+    }
 }
 
 void interp_core_step(void) {
-    int64_t now = ff_eng_ref_ns(), d = now - t_step;
-    if (t_step && d > 1000000 && d < 200000000) t_interval = (t_interval * 3 + d) / 4;  /* smoothed (fast-forward shortens it) */
-    t_step = now;
+    pace_stats();
+    if (rt_clock_active()) {
+        t_step = rt_clock_cell_start_ref_ns();
+        t_interval = rt_clock_interval_ns();
+        rt_clock_note_step();
+    } else {
+        int64_t now = ff_eng_ref_ns(), d = now - t_step;
+        if (t_step && d > 1000000 && d < 200000000) t_interval = (t_interval * 3 + d) / 4;  /* smoothed (fast-forward shortens it) */
+        t_step = now;
+    }
     g_stepped = 1;
+}
+
+/* the blend factor of this render: 0 = the step before, 1 = the newest state (also: past the interval, or no step yet). For every
+ * blended source (M's battle / UI sources read it here; the timing stays in this file) */
+float interp_core_alpha(void) {
+    if (!t_step || t_interval <= 0) return 1.0f;
+    double a = (double)((t_render ? t_render : ff_eng_ref_ns()) - t_step) / (double)t_interval;
+    return a <= 0 ? 0.0f : a >= 1 ? 1.0f : (float)a;
 }
 
 void interp_core_loadmap(void) {
@@ -97,7 +134,7 @@ int interp_core_scene_draw(uintptr_t field, uint8_t *chara0, uint8_t *layers) {
         for (int i = 0; i < NVAL; i++) { uint8_t *a = val_addr(chara0, layers, i); h_cur[i] = a ? rd32(a) : 0; }
         h_have = h_have ? 2 : 1;
     }
-    double a = (double)(ff_eng_ref_ns() - t_step) / (double)t_interval;
+    double a = rt_clock_active() ? (double)interp_core_alpha() : (double)(ff_eng_ref_ns() - t_step) / (double)t_interval;
     if (a <= 0) a = 0;
     int blended = 0, snapped = 0;
     /* off, no history yet, or a late render (a >= 1: the real state is the newest there is): draw the real values */
@@ -123,6 +160,7 @@ int interp_core_scene_draw(uintptr_t field, uint8_t *chara0, uint8_t *layers) {
 }
 
 void interp_core_render_end(void) {
+    interp_more_render_end();  /* M's sources (interp_more.c): their real values back too */
     while (r_n > 0) { r_n--; wr32(r_addr[r_n], r_val[r_n]); }
 }
 

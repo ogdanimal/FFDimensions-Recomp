@@ -58,6 +58,7 @@ extern int g_lv_bound;                        /* level cap (rewards.h): the last
 void rt_level_pre(ctx_t *c, uint64_t addr);   /* generator LEVEL_PRE (rewards.c): always, just before the instruction */
 void rt_title_pre(ctx_t *c, uint64_t addr);   /* generator TITLE_PRE (enhance.c, owner 12-14): always, just before the instruction: the cloud icon gone */
 void rt_saveui_pre(ctx_t *c, uint64_t addr);  /* generator SAVEUI_PRE (cmdlay.c, backlog #2): always, just before the instruction */
+void rt_interp_pre(ctx_t *c, uint64_t addr);  /* generator's INTERP_PRE (interp.c): just before the instruction at addr */
 extern int g_interp_on;                       /* motion smoothing needs the hooks below (interp.c); 0 = they never run */
 void rt_interp(ctx_t *c, uint64_t off);       /* generator's INTERP_HOOKS: observe only (entry) */
 void rt_interp_init(void);

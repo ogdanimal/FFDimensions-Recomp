@@ -46,6 +46,15 @@ public final class TouchPad {
      * reporting a few thousandths of drift.
      */
     private static final float STICK_DEADZONE = 0.06f;
+    /**
+     * Issue #7, d-pad mode: the dead centre (a resting thumb presses nothing) and the diagonal band. A direction counts when the
+     * thumb's offset along it is more than sin(22.5 deg) of its distance from the centre: eight equal 45-degree sectors, so a
+     * thumb slid between two arms presses both (a diagonal) and a thumb on an arm presses that one.
+     */
+    private static final float DPAD_DEADZONE = 0.28f;
+    private static final float DPAD_SECTOR = 0.3827f;
+    /** Issue #7: the stick's place is a d-pad sending SDL d-pad buttons (Settings -> Controls -> Touch movement). */
+    private boolean dpad;
 
     /** What a single live pointer is currently doing. */
     private static final class Pointer {
@@ -53,6 +62,8 @@ public final class TouchPad {
         /** Stick only: current normalised offset from the base, in [-1, 1]. */
         float stickX;
         float stickY;
+        /** D-pad mode only: the SDL d-pad buttons this finger presses (a bit per button). */
+        int dpadMask;
         /** Buttons only: cleared when the finger drifts past RELEASE_SLOP. */
         boolean holding = true;
 
@@ -145,10 +156,41 @@ public final class TouchPad {
      * the most precise target always wins, so a deliberate press on a small C button
      * is never swallowed by the stick's generous margin.
      */
+    /** Issue #7: the stick control is drawn and read as a d-pad. A finger on it is dropped on a switch (no direction stays held). */
+    public void setDpad(boolean on) {
+        if (on == dpad) {
+            return;
+        }
+        dpad = on;
+        clear();
+    }
+
+    public boolean isDpad() {
+        return dpad;
+    }
+
+    /** BACKLOG #14: A/B/X/Y left out (not drawn, not hit) while a touch-look battle has the game's column under them. */
+    private boolean faceHidden;
+
+    public void setFaceHidden(boolean hidden) {
+        if (hidden == faceHidden) {
+            return;
+        }
+        faceHidden = hidden;
+        if (hidden) {
+            // a face button held as it goes would stay held: release those fingers only (review N9: a held stick / d-pad, Run or FF
+            // keeps going as the battle starts)
+            if (pointers.values().removeIf(p -> p.control.isFace())) {
+                recompute();
+            }
+        }
+        resolve();
+    }
+
     private void resolve() {
         List<TouchLayout.Geometry> list = new ArrayList<>();
         for (TouchControl c : TouchControl.values()) {
-            if (layout.isVisible(c)) {
+            if (layout.isVisible(c) && !(faceHidden && c.isFace())) {
                 list.add(layout.geometry(c, width, height,
                         insetLeft, insetTop, insetRight, insetBottom));
             }
@@ -239,6 +281,20 @@ public final class TouchPad {
                 float dx = (x - g.cx) / g.rx;
                 float dy = (y - g.cy) / g.ry;
                 float len = (float) Math.sqrt(dx * dx + dy * dy);
+                if (dpad) {
+                    // Issue #7: no analog output; the direction (8 ways) becomes d-pad buttons, also with the thumb past the rim.
+                    p.stickX = 0f;
+                    p.stickY = 0f;
+                    int m = 0;
+                    if (len >= DPAD_DEADZONE) {
+                        if (dx > DPAD_SECTOR * len) m |= 1 << TouchControl.Sdl.BUTTON_DPAD_RIGHT;
+                        if (dx < -DPAD_SECTOR * len) m |= 1 << TouchControl.Sdl.BUTTON_DPAD_LEFT;
+                        if (dy > DPAD_SECTOR * len) m |= 1 << TouchControl.Sdl.BUTTON_DPAD_DOWN;
+                        if (dy < -DPAD_SECTOR * len) m |= 1 << TouchControl.Sdl.BUTTON_DPAD_UP;
+                    }
+                    p.dpadMask = m;
+                    break;
+                }
                 if (len < STICK_DEADZONE) {
                     p.stickX = 0f;
                     p.stickY = 0f;
@@ -275,6 +331,7 @@ public final class TouchPad {
         for (Pointer p : pointers.values()) {
             switch (p.control.kind) {
                 case STICK:
+                    mask |= p.dpadMask;  // issue #7: d-pad mode (0 in stick mode)
                     // Two fingers on one stick is not a thing a hand does, but if it
                     // happens the larger deflection wins rather than the sum.
                     if (Math.abs(p.stickX) > Math.abs(axes[TouchControl.Sdl.AXIS_LEFTX])) {
@@ -345,6 +402,13 @@ public final class TouchPad {
             return (buttonMask & (1 << control.sdlButton)) != 0;
         }
         return false;
+    }
+
+    /** Issue #7: the d-pad buttons held now, for drawing the pressed arms. */
+    public int dpadMask() {
+        int m = (1 << TouchControl.Sdl.BUTTON_DPAD_UP) | (1 << TouchControl.Sdl.BUTTON_DPAD_DOWN)
+                | (1 << TouchControl.Sdl.BUTTON_DPAD_LEFT) | (1 << TouchControl.Sdl.BUTTON_DPAD_RIGHT);
+        return buttonMask & m;
     }
 
     /** Current stick deflection, for drawing the knob. */

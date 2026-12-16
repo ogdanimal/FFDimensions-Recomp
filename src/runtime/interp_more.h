@@ -1,0 +1,30 @@
+/* Motion smoothing, more sources (v0.5.0, worker M; docs/decomp/B98-SMOOTHNESS.md): battle sprites, field chara height / y offset,
+ * world-map tilt / zoom, screen fades. Engine-neutral like interp_core.c (whose timing it reads: interp_core_alpha); the engines
+ * (src/runtime/interp.c, src/v113/interp113.c) give host pointers at their draw hooks. Same rules as the field blend: snapshots once
+ * per logic step, the draw sees lerp(prev, cur, alpha), a value is blended only if memory still holds the snapshot, a move past the
+ * value's snap threshold (or a change of one of its group's guard values) snaps, a source not drawn on the previous render starts a new
+ * history, and every blended value is written back after render() (interp_core_render_end). Smoothing off = nothing is written. */
+#pragma once
+#include <stdint.h>
+
+enum { IM_I32, IM_F32, IM_GUARD };  /* IM_GUARD: a 32-bit value never blended; if it changed between the steps its group snaps */
+typedef struct { uint8_t *a; uint8_t kind, group; float thr; } im_val_t;
+
+enum { IM_SRC_BATTLE, IM_SRC_FIELDZ, IM_SRC_WMAP, IM_SRC_INTRO, IM_SRC_RATIO0, IM_NSRC = IM_SRC_RATIO0 + 6 };
+#define IM_MAXV 192
+
+void interp_more_step(void);        /* the engines' App::run hook: this render runs a logic step */
+void interp_more_render_end(void);  /* from interp_core_render_end: the real values back */
+/* blend n values of source src (owner = an id of the object: a new owner starts a new history); 0 / NULL addresses are skipped */
+int interp_more_blend(int src, uintptr_t owner, const im_val_t *v, int n);
+/* a fade drawn as colour * cnt / dur (field DrawFade, battle ScreenEffectDraw): the counter is blended and drawn at 16x resolution
+ * (cnt*16 + fraction over dur*16: the game's own integer formula then gives the in-between alpha). owner = the struct; thr = the
+ * largest counter change per step that still blends (a new fade snaps). */
+int interp_more_ratio(uintptr_t owner, uint8_t *cnt, uint8_t *dur, int thr);
+/* FieldClass::SceneDraw (after interp_core_scene_draw): the 64 charas' height z (+0x14) and y offset (+0x38) (jumps, stairs, take-off);
+ * in the 3D view (field + view == 1) the camera tilt (int degrees) and zoom (4096 = 1.0). field = host pointer of FieldClass. */
+void interp_more_field(uint8_t *field, uintptr_t owner, unsigned chara_off, unsigned oblique_off, unsigned zoom_off, unsigned view_off);
+/* an int the game turns into a float at draw (the battle intro counter): note it once per draw (snapshot), then read the blended value
+ * (a float, nothing written) at the instructions that use it; returns the real value when not blending or past thr */
+void interp_more_note(int src, uintptr_t owner, uint8_t *addr, int thr);
+float interp_more_value(int src);

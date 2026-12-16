@@ -4,6 +4,7 @@
 #endif
 #include "../runtime/battle_speed.h"
 #include "proto_game.h"
+#include "../runtime/ff.h"
 #include "../gfx/gl1.h"
 #include "../runtime/wsaxis.h"
 #include "../runtime/interp_core.h"
@@ -13,6 +14,7 @@
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <time.h>
+#include "../runtime/edgeload.h"
 
 int g_fixed_clock;  /* gl1.cpp reads it (deterministic runs of the 1.2.0 host); set from g32_fixed in proto_boot */
 
@@ -73,6 +75,7 @@ int proto_boot(const char *lib, const char *obb, const char *raw, int w, int h) 
                         "can write to it, then start the game again.", err); }
     g_c = g32_thread_new(8u << 20);
     jni32_init(files, obb_dir, obb_name, raw);
+    edge_start(obb);  /* the wide-view edge tables, built in the background (runtime/edgeload.h) */
     double t0 = proto_now_ms();
     if (g32_image_load(lib) != 0) return 1;
     hooks113_install();
@@ -131,7 +134,8 @@ void proto_render(void) {
     /* fast-forward past 2x: the game runs at most one logic step per render(), so call it more often and show only the last picture.
      * Battle speed first: it sets the clock rate (and so rt_ff_factor) for this frame */
     rt_battle_speed_frame();
-    for (int extra = (rt_ff_factor() + 1) / 2 - 1; extra > 0; extra--) {
+    int k = rt_ff_factor(), renders = rt_clock_active() ? (k > 1 ? rt_clock_steps_owed() : 1) : (k + 1) / 2;  /* v0.5.0: steps owed (game.c) */
+    for (int extra = renders - 1; extra > 0; extra--) {
         enhance113_frame_begin();
         rt_ff_render_begin();
         interp_core_render_begin();

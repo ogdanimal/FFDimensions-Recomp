@@ -3,8 +3,10 @@
  * rt_ctrlui_pre (ctrlui_hooks.c). With controller_ui=off these hooks never run (g_cui_on); with auto / on, what is built in the
  * controller look (ctrlui_active() when the title menu or a menu page is built) stays until the next build, so draw and touch agree.
  * Return 1 = handled (rt_ctrlui_pre returns). */
+#include "../gfx/gl1.h"
 #include "runtime.h"
 #include "cui_eng.h"
+#include "cmdlay.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +25,8 @@
  * plate keeps 358..382). The items' rects are the touch and pad targets, so taps and the hand follow the rows. */
 enum { TITLE_ROW = 22, TITLE_LIFT = 30, TITLE_WIN_Y = 268, TITLE_WIN_W = 168, TITLE_PAD = 6, TITLE_ITEM_W = 120, TITLE_WIN_END = 354 };
 static int g_title_n;        /* the entries of the compact menu built last (0 = the game's own layout) */
+static int g_mem_both, g_mem_dx, g_mem_dy;  /* v0.1.5 member rows: this DrawMemberInfo draws both blocks (0x3ef4c0 -> 0x3ef6b8) */
+static uint64_t g_mem_member;
 static int g_title_built = -1;  /* the look the title menu was built in (1 controller, 0 touch, -1 not built) */
 static int g_title_saved;    /* TitleSceneDraw is running with the logo position replaced */
 static float g_title_pos[2];
@@ -105,6 +109,27 @@ static void shop_relayout(uint64_t m) {
 }
 static int shop_y(int y) { return y - g_shop_k * (SHOP_ROW0 - g_shop_p) - (SHOP_ROW0 - g_shop_p) / 2; }  /* a row draw's y at the new pitch, the same offset from the row centre */
 
+static int g_svm_lines;        /* finding 8: lines of the save message still to draw (gl1_text_centre per line) */
+static int g_dlg_msg;          /* finding 18b: DialogDraw's message is the next DrawStringMultiLine */
+static int g_dlg_tc;           /* finding 18: a popup Yes / No label is being drawn centred */
+static uint64_t g_dlg_title;   /* its title (drawn by us after the fitted window), 0 = none */
+static int g_dlg_tx, g_dlg_ty; /* the title's own x / y (DialogDraw 0x3dc180) */
+
+/* Fable N1: the game's own popup window (DialogDraw's DrawWindow(gc, gfx, 96, 96, 448, 160, 0xff), both engines) and its title where the
+ * game puts them, for when the fitted one cannot be laid out: the game's were moved off screen (0x3dc124 / 0x3dc180) */
+static void dlg_game_window(cui_hook_t c, uint64_t gc, uint64_t gfx) {
+    uint64_t sp = cui_hook_sp(c);
+    uint64_t a[7] = {gc, gfx, 96, 96, 448, 160, 0xff};
+    cui_hook_set_sp(c, (sp - 0x80) & ~(uint64_t)15);  /* the nested calls' stack arguments below this frame */
+    cui_call_nested(c, CUI_FN_DRAW_WINDOW, 7, a);
+    if (g_dlg_title) {
+        uint64_t col[2] = {gc, 0xffffffffu};
+        cui_call_nested(c, CUI_FN_SET_COLOR, 2, col);
+        uint64_t t[4] = {gc, g_dlg_title, (uint64_t)(uint32_t)g_dlg_tx, (uint64_t)(uint32_t)g_dlg_ty};
+        cui_call_nested(c, CUI_FN_DRAW_STRING, 4, t);
+    }
+    cui_hook_set_sp(c, sp);
+}
 int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
     switch (addr) {
     /* shop buy / sell: DrawShopItemBuy / DrawShopItemSeal entry (x0 = menu): a look flip since the layout -> ResetWidget again; the
@@ -206,6 +231,18 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
             int rec = (int)cui_rd32(g_shop_menu + O(CUI_MENU_BEC));
             if (rec == 0x153 || rec == 0x157 || rec == 0x179) m = g_shop_menu;
         }
+        if (!m && rt_save_compact()) {  /* B69 (M, 12-14): the save / load list (args: scroll w2, content w3, view w4; 0 / 396 / 264): its drag bar
+                                         * off as above, the same small arrows (up when scrolled, down while content follows the view) */
+            int bx = (int)(int32_t)cui_hook_arg(c, 5), by = (int)(int32_t)cui_hook_arg(c, 6), bh = (int)(int32_t)cui_hook_arg(c, 7);
+            int sc = (int)(int32_t)cui_hook_arg(c, 2), tot = (int)(int32_t)cui_hook_arg(c, 3), view = (int)(int32_t)cui_hook_arg(c, 4);
+            cui_hook_set_arg(c, 6, (uint32_t)-2000);
+            uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)));
+            uint64_t a[5] = {gc, cui_hook_arg(c, 1), 1, (uint64_t)(uint32_t)(bx - 4), (uint64_t)(uint32_t)(by - 4)};
+            if (gc && sc > 0) cui_call_nested(c, CUI_FN_LAYOUT_CURSOR, 5, a);
+            a[2] = 2; a[4] = (uint64_t)(uint32_t)(by + bh - 10);  /* inside the window's foot (-4 sat on the frame) */
+            if (gc && sc + view < tot) cui_call_nested(c, CUI_FN_LAYOUT_CURSOR, 5, a);
+            return 1;
+        }
         if (!m) return 1;
         /* DrawScrollBar(gc, gfx, .., .., view, x w5 = record right - 40, y w6 = record y + 8, h w7 = record h - 16, alpha): the bar is
          * moved off screen (y), the arrows go where it was, as MenuClass::DrawScrollCursor decides them (up when scrolled, down when
@@ -280,6 +317,125 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
     case 0x3db9c4:  /* the full-screen FillRect (gfx x0, 0, 0, 640, 384) with gfx+0x4ac = the fade-to-white colour: black instead */
         if (g_title_n) cui_wr32(cui_hook_arg(c, 0) + O(CUI_GFX_4AC), 0xff);
         return 1;
+    /* ---- v0.1.5 main-menu party rows (owner, ORCH 12-14): no Change toggle in the controller look, every field at once (layout: cmdlay.c
+     * mem_mid_x). GameClass::DrawMemberInfo(gc, member, anm, dx, dy, mode = MenuClass+0x5f0): records 1..4 (name, job, LV), then mode 0
+     * = the HP / MP records 5..0xc or mode 1 = the JLV / AP records 0xd..0x15, then the portrait and the status icons. At the mode test
+     * the HP / MP block is chosen; at the join after the blocks the JLV / AP records are drawn as the game's mode 1 does (JLV current,
+     * "/" and max only while the job is not mastered, else "Master" 0x11 in yellow). */
+    case 0x3ef4c0:  /* cbz w24 (1.1.3 cmp r0, #0): member x19, dx w20, dy w21 */
+        g_mem_both = cmdlay_member_rows();
+        if (!g_mem_both) return 1;
+        cui_hook_set_reg(c, 24, 0);
+        g_mem_member = cui_hook_reg(c, 19); g_mem_dx = (int32_t)cui_hook_reg(c, 20); g_mem_dy = (int32_t)cui_hook_reg(c, 21);
+        return 1;
+    case 0x3e88c8: {  /* finding 8: GameClass::DrawStringMultiLine with its block measured (y w19, height [sp] / 1.1.3 [sp+0x30], wrap width
+                       * w25): the save scene's message (record 0x141, the only 244-wide multi-line text there) is centred with its Yes / No */
+        if (g_dlg_msg) {  /* owner finding 18b: DialogDraw's message (0x3dc1a0): the fitted window, the title, then the message moved */
+            g_dlg_msg = 0;
+            uint64_t sp = cui_hook_sp(c);
+            int p4 = cui_ptr_size == 4, h = (int)(int32_t)cui_rd32(sp + (p4 ? 0x30 : 0)), tw = (int)(int32_t)cui_rd32(sp + (p4 ? 0x34 : 4));
+            int lines = (int)(int32_t)cui_rd32(sp + (p4 ? 0x38 : 8)), titw = g_dlg_title ? cui_str_width(c, g_dlg_title) : 0;
+            uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET))), gfx = gc ? cui_rd_ptr(gc + cui_off(CUI_GAME_172F8)) : 0;
+            if (!gfx) return 1;
+            if (h < 0 || h > 300 || lines < 0 || lines > 12 || tw < 0 || tw > 640) { dlg_game_window(c, gc, gfx); return 1; }  /* N1 */
+            int win[4], my, ty;
+            padui_dialog_layout(h, tw, lines, titw, win, &my, &ty);
+            /* the message's registers first: on 1.1.3 the register map is set only around this case, and the nested draws below run other
+             * hooked sites that reset it */
+            cui_hook_set_reg(c, 19, (uint64_t)(uint32_t)my);
+            cui_hook_set_reg(c, 23, (cui_hook_reg(c, 23) & ~(uint64_t)7) | 1);  /* every line centred by its drawn width (x w20 = 320) */
+            g_svm_lines = lines;
+            uint64_t a[7] = {gc, gfx, (uint64_t)(uint32_t)win[0], (uint64_t)(uint32_t)win[1], (uint64_t)(uint32_t)win[2], (uint64_t)(uint32_t)win[3], 0xff};
+            cui_hook_set_sp(c, (sp - 0x80) & ~(uint64_t)15);  /* the nested calls' stack arguments below this frame (1.1.3 keeps y / flags in it) */
+            cui_call_nested(c, CUI_FN_DRAW_WINDOW, 7, a);
+            if (g_dlg_title) {  /* drawn from the centre, left-anchored, and centred there by the renderer */
+                uint64_t col[2] = {gc, 0xffffffffu};
+                cui_call_nested(c, CUI_FN_SET_COLOR, 2, col);
+                uint64_t t[4] = {gc, g_dlg_title, 320, (uint64_t)(uint32_t)ty};
+                padui_centre_text(1);
+                cui_call_nested(c, CUI_FN_DRAW_STRING, 4, t);
+                padui_centre_text(0);
+            }
+            cui_hook_set_sp(c, sp);
+            return 1;
+        }
+        if ((int)(int32_t)cui_hook_reg(c, 25) != 244) return 1;
+        int h = (int)(int32_t)cui_rd32(cui_hook_sp(c) + (cui_ptr_size == 4 ? 0x30 : 0));  /* the block height (1.1.3: [sp+0x30]) */
+        int on, y = (int)(int32_t)cui_hook_reg(c, 19), ny = padui_save_msg(y, h, &on);
+        if (!on) return 1;
+        cui_hook_set_reg(c, 19, (uint64_t)(uint32_t)ny);
+        /* every line centred on the window (owner): each line drawn from the window's centre (x w20: the record's left 396 + 111), left
+         * anchored (w23 & 7 = 1), and the renderer centres its glyphs on that origin (gl1_text_centre, per line below): the game's own centre
+         * anchor subtracts half a measure that runs ~0.65 units per glyph wider than the drawn text */
+        cui_hook_set_reg(c, 20, (uint64_t)(uint32_t)padui_save_msg_x((int)(int32_t)cui_hook_reg(c, 20)));
+        cui_hook_set_reg(c, 23, (cui_hook_reg(c, 23) & ~(uint64_t)7) | 1);
+        g_svm_lines = (int)cui_rd32(cui_hook_sp(c) + (cui_ptr_size == 4 ? 0x38 : 8));
+        return 1;
+    }
+    case 0x3ac788:  /* owner finding 18: JobsMenuButton::Draw's label DrawString(gc, gfx, str, x w3 = half the width, y, flags w5) (1.1.3 0x9e1e2):
+                     * the popup's Yes / No drawn from the button's centre and centred there by the renderer, which gives its drawn width (padui dialog_yn_row) */
+        g_dlg_tc = padui_dialog_lab_on() != 0;
+        if (g_dlg_tc) { cui_hook_set_arg(c, 3, (uint64_t)(uint32_t)padui_dialog_lab_x()); padui_centre_text(1); }  /* the game passes its own left x (half
+                                                                                                               * the width - half its measure): the centre instead */
+        return 1;
+    case 0x3ac78c:  /* after it (1.1.3 0x9e1e6) */
+        if (g_dlg_tc) { g_dlg_tc = 0; padui_dialog_ink(padui_centre_text(0)); }
+        return 1;
+    case 0x40db14: case 0x407fc4:  /* owner finding 14: DrawMagic's title / DrawShopBg's shop name (record 0x14f, centred) DrawString(gc, str x1,
+                                    * x w2, y w3, anchor w4) (1.1.3 0xe4876 / 0xe028c): in the title window */
+        padui_title_pre(c, -1, 1, 2, 3, 4);
+        return 1;
+    case 0x40db18: case 0x407fc8:  /* after them (1.1.3 0xe487a / 0xe0290) */
+        padui_title_post();
+        return 1;
+    case 0x3dc124:  /* owner finding 18b: DialogDraw's DrawWindow(gc, gfx, x w2, y w3, w, h, a) (1.1.3 0xbe888): the Yes / No popup's window is
+                     * drawn at the message's measure instead (0x3e88c8), fitted to the text */
+        g_dlg_title = 0;
+        if (padui_dialog_fit()) cui_hook_set_arg(c, 2, (uint32_t)-2000);
+        return 1;
+    case 0x3dc180:  /* its title drawString(gc, str x1, x w2, y w3) (1.1.3 0xbe8f0): drawn after the fitted window */
+        if (padui_dialog_fit()) {
+            g_dlg_title = cui_hook_arg(c, 1);
+            g_dlg_tx = (int)(int32_t)cui_hook_arg(c, 2); g_dlg_ty = (int)(int32_t)cui_hook_arg(c, 3);
+            cui_hook_set_arg(c, 2, (uint32_t)-2000);
+        }
+        return 1;
+    case 0x3dc1a0:  /* its message DrawStringMultiLine (1.1.3 0xbe914) */
+        g_dlg_msg = padui_dialog_fit();
+        return 1;
+    case 0x3dc1a4: {  /* after it (1.1.3 0xbe918), Fable N1: DrawStringMultiLine left early (no font 0x3e8830, no lines 0x3e8874) without
+                       * reaching 0x3e88c8: the game's window and title, and the flag no longer waits for the next multi-line text */
+        if (!g_dlg_msg) return 1;
+        g_dlg_msg = 0;
+        uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET))), gfx = gc ? cui_rd_ptr(gc + cui_off(CUI_GAME_172F8)) : 0;
+        if (gfx) dlg_game_window(c, gc, gfx);
+        return 1;
+    }
+    case 0x3e8900:  /* DrawStringMultiLine's per-line GameClass::DrawString (1.1.3 0xc7974): the save message's line, centred by the renderer */
+        if (g_svm_lines > 0) padui_centre_text(1);
+        return 1;
+    case 0x3e8904:  /* after it (1.1.3 0xc7978) */
+        if (g_svm_lines > 0) { padui_centre_text(0); g_svm_lines--; }
+        return 1;
+    case 0x3ef6b8: {  /* the join (cbz x23 / ldr r0, [sp, #0x24]) */
+        if (!g_mem_both) return 1;
+        g_mem_both = 0;
+        uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET))), gfx = gc ? cui_rd_ptr(gc + O(CUI_GAME_172F8)) : 0;
+        if (!gfx || !g_mem_member) return 1;
+        uint64_t q[3] = {gc + O(CUI_GAME_MENU), g_mem_member, cui_rd8(g_mem_member + 0x34)};  /* check_jobMaster(menu, member, job) */
+        int master = (int)(cui_call_nested(c, CUI_FN_JOB_MASTER, 3, q) & 0xff) == 1;
+        for (int id = 0xd; id <= 0x15; id++) {
+            if (id >= 0xe && id <= 0x10 && master) continue;
+            if (id == 0x11 && !master) continue;
+            uint64_t col[2] = {gc, id == 0x11 ? 0xffff00ffu : 0xffffffffu};
+            cui_call_nested(c, CUI_FN_SET_COLOR, 2, col);
+            uint64_t a[5] = {gc, gfx, (uint64_t)id, (uint64_t)(uint32_t)g_mem_dx, (uint64_t)(uint32_t)g_mem_dy};
+            cui_call_nested(c, CUI_FN_DRAW_LAYOUT, 5, a);
+        }
+        uint64_t w[2] = {gc, 0xffffffffu};
+        cui_call_nested(c, CUI_FN_SET_COLOR, 2, w);
+        return 1;
+    }
     case 0x3dbd4c: {  /* MenuWidget::Draw(the title menu x0, gfx x1): the window behind the compact rows first */
         if (!g_title_n) return 1;
         uint64_t a[7] = {0, cui_hook_arg(c, 1), (uint64_t)(uint32_t)(320 - TITLE_WIN_W / 2), (uint64_t)(uint32_t)title_win_y(g_title_n), (uint64_t)TITLE_WIN_W,

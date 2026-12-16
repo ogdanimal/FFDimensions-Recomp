@@ -23,7 +23,7 @@
 
 int g_force_back_from = -1;  /* --force-back FRAME (test only, hooks113.c): the next battle start from FRAME is a back attack */
 
-enum { EV_MAP, EV_BATTLE, EV_FLAG, EV_VAR, EV_MODE, EV_BPOKE };
+enum { EV_MAP, EV_BATTLE, EV_FLAG, EV_VAR, EV_MODE, EV_BPOKE, EV_FPOKE };
 typedef struct { int kind, frame, v[5]; } ev_t;
 static ev_t g_ev[32];
 static int g_nev;
@@ -51,6 +51,9 @@ int script113_option(const char *opt, const char *val) {
     } else if (!strcmp(opt, "--flag") || !strcmp(opt, "--var")) {  /* N:type:index:value */
         e.kind = opt[2] == 'f' ? EV_FLAG : EV_VAR;
         if (sscanf(val, "%d:%d:%d:%d", &e.frame, &e.v[0], &e.v[1], &e.v[2]) != 4) { fprintf(stderr, "%s N:type:index:value\n", opt); exit(2); }
+    } else if (!strcmp(opt, "--fpoke")) {  /* N:offset:size:value = TEST: the same into the FieldClass object (GameClass+FIELD_OFF), as 1.2.0's */
+        e.kind = EV_FPOKE;
+        if (sscanf(val, "%d:%i:%i:%i", &e.frame, &e.v[0], &e.v[1], &e.v[2]) != 4) { fprintf(stderr, "--fpoke N:offset:size:value\n"); exit(2); }
     } else if (!strcmp(opt, "--bpoke")) {  /* N:offset:size:value = TEST (Fable 2.2): write 1/2/4 bytes into the BattleClass object (GameClass+BATTLE_OFF) */
         e.kind = EV_BPOKE;
         if (sscanf(val, "%d:%i:%i:%i", &e.frame, &e.v[0], &e.v[1], &e.v[2]) != 4) { fprintf(stderr, "--bpoke N:offset:size:value\n"); exit(2); }
@@ -105,10 +108,10 @@ void script113_frame(int f) {  /* before render f */
             call(e->kind == EV_VAR ? F_SET_VARIABLE : F_SET_FLAG, 4, a);
             break;
         }
-        case EV_BPOKE: {
-            uint32_t a = btl + (uint32_t)e->v[0];
+        case EV_BPOKE: case EV_FPOKE: {
+            uint32_t a = (e->kind == EV_FPOKE ? fld : btl) + (uint32_t)e->v[0];
             if (e->v[1] == 1) gst8(a, (uint8_t)e->v[2]); else if (e->v[1] == 2) gst16(a, (uint16_t)e->v[2]); else gst32(a, (uint32_t)e->v[2]);
-            g32_log("script: battle+%#x (%d) = %#x at frame %d\n", e->v[0], e->v[1], (unsigned)e->v[2], f);
+            g32_log("script: %s+%#x (%d) = %#x at frame %d\n", e->kind == EV_FPOKE ? "field" : "battle", e->v[0], e->v[1], (unsigned)e->v[2], f);
             break;
         }
         case EV_MODE: {

@@ -95,6 +95,20 @@ void promptbar_draw(int win_w, int win_h) {
             gl1_overlay_rgba(g_cv.px, g_cv.w, g_cv.h, r[0] + (r[2] - gw) / 2, r[1]);
         }
     }
+    {  /* finding 10 (v0.1.5): LB / RB beside the battle equipment change's R-Hand / L-Hand tabs (the hand switch), dim for the current side */
+        float g[2][3]; int cur;
+        if (padui_equip_glyphs(g, &cur) && g[0][2] > 4) {
+            int st = ctrlui_glyph_style(), h = (int)g[0][2];
+            for (int k = 0; k < 2; k++) {
+                static ov_canvas cv[2];
+                int b = k ? OVG_R : OVG_L, gw = ov_glyph_width(h, st, b);
+                ov_begin(&cv[k], gw, h, 0);
+                ov_glyph(&cv[k], 0, 0, h, st, b);
+                if (k == cur) for (int i = 0; i < cv[k].w * cv[k].h; i++) cv[k].px[4 * i + 3] = (uint8_t)(cv[k].px[4 * i + 3] * 2 / 5);  /* RGBA bytes */
+                gl1_overlay_rgba(cv[k].px, cv[k].w, cv[k].h, (int)g[k][0] - (k ? 0 : gw), (int)g[k][1] - h / 2);
+            }
+        }
+    }
     padui_prompt_t p[16];
     int n = padui_prompts(p, 16);
     static char last[192];
@@ -133,13 +147,14 @@ void promptbar_draw(int win_w, int win_h) {
         int bh0 = win_h * 4 / 100 < 22 ? 22 : win_h * 4 / 100, gh0 = bh0 * 3 / 4, st = ctrlui_glyph_style(), gp = bh0 / 4;
         float ts0 = bh0 * 0.55f;
         const char *xt = xl == 1 ? "All" : "Single", *stx = sl == 1 ? "Enemies" : "Allies";
+        int sg = padui_target_side_dir() < 0 ? OVG_DPAD_L : OVG_DPAD_R;  /* owner 12-14: the arm to press now lit (the other side's direction) */
         int wx = xl ? ov_glyph_width(gh0, st, ovg_of_pb(PB_X)) + gp + ov_text_width(ts0, xt) : 0;
-        int ws = sl ? ov_glyph_width(gh0, st, OVG_DPAD_LR) + gp + ov_text_width(ts0, stx) : 0;
+        int ws = sl ? ov_glyph_width(gh0, st, sg) + gp + ov_text_width(ts0, stx) : 0;
         int cw0 = bh0 / 2 + wx + (xl && sl ? bh0 : 0) + ws + bh0 / 2, x0 = bh0 / 2;
         ov_begin(&g_cv, cw0, bh0, 0xb8100c08u);
         ov_outline(&g_cv, 0, 0, cw0, bh0, 1, 0xff504838u);
         if (xl) { x0 += ov_glyph(&g_cv, x0, (bh0 - gh0) / 2, gh0, st, ovg_of_pb(PB_X)) + gp; x0 += ov_text(&g_cv, x0, (bh0 - ov_font_height(ts0)) / 2, ts0, xt, 0xffffff); if (sl) x0 += bh0; }
-        if (sl) { x0 += ov_glyph(&g_cv, x0, (bh0 - gh0) / 2, gh0, st, OVG_DPAD_LR) + gp; ov_text(&g_cv, x0, (bh0 - ov_font_height(ts0)) / 2, ts0, stx, 0xffffff); }
+        if (sl) { x0 += ov_glyph(&g_cv, x0, (bh0 - gh0) / 2, gh0, st, sg) + gp; ov_text(&g_cv, x0, (bh0 - ov_font_height(ts0)) / 2, ts0, stx, 0xffffff); }
         gl1_overlay_rgba(g_cv.px, g_cv.w, g_cv.h, (int)hx, (int)hy - bh0 - bh0 / 6);
     }
     if (0 && battle && padui_target_badge(tr)) {  /* replaced by the hint line (FF6PR layout) */  /* owner 12-08 night: an X glyph plate just right of the game's "all" pill (X = single <-> all) */
@@ -168,7 +183,7 @@ void promptbar_draw(int win_w, int win_h) {
     const char *lab[16];
     for (int i = 0; i < n; i++) {
         lab[i] = p[i].text ? p[i].text : p[i].sysmsg ? padui_sysmsg(p[i].sysmsg) : NULL;
-        w[i] = ov_glyph_width(gh, style, ovg_of_pb(p[i].button)) + ((p[i].flags & PP_PLUS_R) ? gap + ov_glyph_width(gh, style, OVG_R) : 0) + (lab[i] ? gap + ov_text_width(ts, lab[i]) : 0);
+        w[i] = ov_glyph_width(gh, style, ovg_of_pb(p[i].button)) + ((p[i].flags & PP_PLUS_R) ? gap + ov_glyph_width(gh, style, OVG_R) : 0) + ((p[i].flags & PP_PLUS_X) ? gap + ov_glyph_width(gh, style, OVG_X) : 0) + (lab[i] ? gap + ov_text_width(ts, lab[i]) : 0);
         total += w[i] + (i ? between : 0);
     }
     /* the title itself (scene 1, its lone unlabelled A: press start / the title menu; not its help screens): no bar and no A plate (owner 12-10:
@@ -186,6 +201,7 @@ void promptbar_draw(int win_w, int win_h) {
         if (p[i].flags & PP_ON) ov_fill(&g_cv, x - gap / 2, 3, w[i] + gap, bh - 6, 0xc018a0e0u);  /* on (Auto): a gold plate behind the entry */
         x += ov_glyph(&g_cv, x, (bh - gh) / 2, gh, style, ovg_of_pb(p[i].button));
         if (p[i].flags & PP_PLUS_R) { x += gap; x += ov_glyph(&g_cv, x, (bh - gh) / 2, gh, style, OVG_R); }
+        if (p[i].flags & PP_PLUS_X) { x += gap; x += ov_glyph(&g_cv, x, (bh - gh) / 2, gh, style, OVG_X); }
         if (lab[i]) x += gap + (plate ? ov_text : text_outlined)(&g_cv, x + gap, (bh - ov_font_height(ts)) / 2, ts, lab[i], (p[i].flags & PP_ON) ? 0x70e8ff : dim[i] ? 0x909090 : 0xffffff);
         x += between;
     }

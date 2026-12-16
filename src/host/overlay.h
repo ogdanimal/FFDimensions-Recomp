@@ -23,7 +23,9 @@ int ov_utf8_len(unsigned char c);
  * XBOX / PLAYSTATION / NINTENDO / KEYBOARD). ov_glyph draws one glyph h px tall with its top-left at x,y and returns its width
  * (circles h, capsules and keycaps wider); ov_glyph_width gives the same width without drawing. Readable at h = 20..48.
  * OVG_A..OVG_Y are the game's PB_A.. buttons: A = confirm = the SOUTH face button on every pad (Nintendo draws it as "B"). */
-enum { OVG_A, OVG_B, OVG_X, OVG_Y, OVG_L, OVG_R, OVG_ZL, OVG_ZR, OVG_START, OVG_SELECT, OVG_DPAD, OVG_DPAD_UD, OVG_DPAD_LR, OVG_STICK_L, OVG_STICK_R, OVG_COUNT };
+enum { OVG_A, OVG_B, OVG_X, OVG_Y, OVG_L, OVG_R, OVG_ZL, OVG_ZR, OVG_START, OVG_SELECT, OVG_DPAD, OVG_DPAD_UD, OVG_DPAD_LR, OVG_STICK_L, OVG_STICK_R,
+       OVG_DPAD_L, OVG_DPAD_R,  /* one arm lit: the way to press now (target select's side switch); keyboard: an arrow keycap */
+       OVG_COUNT };
 int ov_glyph(ov_canvas *c, int x, int y, int h, int style, int button);
 int ov_glyph_raw(ov_canvas *c, int x, int y, int h, int style, int button);  /* the physical button itself (no remap; the remap page) */
 int ov_glyph_width(int h, int style, int button);

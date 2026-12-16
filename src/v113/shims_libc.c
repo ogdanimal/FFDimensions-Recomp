@@ -1,6 +1,9 @@
 /* 32-bit bionic libc / libm / pthread / C++ runtime shims for the 1.1.3 library (127 function imports, B44 3.5).
  * AAPCS32 soft-float: doubles in r0:r1 (and r2:r3), floats in core registers, results in r0 (r0:r1). */
 #include "g32.h"
+#include "../runtime/ff.h"
+#include "../runtime/testhooks.h"
+void padui_freed(uint64_t p);  /* padui.c */
 
 #include <errno.h>
 #include <math.h>
@@ -48,9 +51,9 @@ gaddr g32_import_data(const char *name) {
 FN(malloc) { __atomic_fetch_add(&g32_alloc_bytes, A0, __ATOMIC_RELAXED); g32_ret(c, g_malloc(A0)); }
 FN(calloc) { __atomic_fetch_add(&g32_alloc_bytes, (uint64_t)A0 * A1, __ATOMIC_RELAXED); g32_ret(c, g_calloc(A0, A1)); }
 FN(realloc) { g32_ret(c, g_realloc(A0, A1)); }
-FN(free) { g_free(A0); }
+FN(free) { padui_freed(A0); g_free(A0); }  /* padui_freed: a recorded widget freed in the tick (padui.c) */
 FN(_Znwj) { __atomic_fetch_add(&g32_alloc_bytes, A0, __ATOMIC_RELAXED); g32_ret(c, g_malloc(A0)); }
-FN(_ZdlPv) { g_free(A0); }
+FN(_ZdlPv) { padui_freed(A0); g_free(A0); }
 FN(memcpy) { memcpy(G2H(A0), G2H(A1), A2); g32_ret(c, A0); }
 FN(memmove_) { memmove(G2H(A0), G2H(A1), A2); g32_ret(c, A0); }
 FN(memset) { memset(G2H(A0), (int)A1, A2); g32_ret(c, A0); }
@@ -188,15 +191,16 @@ FN(fputc) { g32_ret(c, (uint32_t)fputc((int)A0, host_file(A1))); }
 /* ------------------------------------------------------------------ math (soft-float) */
 #define D(i) g32_argd(c, i)
 #define F(i) g32_argf(c, i)
-FN(sin) { g32_retd(c, sin(D(0))); }
-FN(cos) { g32_retd(c, cos(D(0))); }
-FN(tan) { g32_retd(c, tan(D(0))); }
-FN(acos) { g32_retd(c, acos(D(0))); }
-FN(atan) { g32_retd(c, atan(D(0))); }
-FN(atan2) { g32_retd(c, atan2(D(0), D(2))); }
-FN(exp) { g32_retd(c, exp(D(0))); }
-FN(log) { g32_retd(c, log(D(0))); }
-FN(pow) { g32_retd(c, pow(D(0), D(2))); }
+/* TEST FFD_LIBM_LOG=first:last (fixed-clock frames): every guest call into the host's libm, exact (hex) argument and result, to diff
+ * the hosts' libms (Apple's, glibc, the Windows CRT) against each other */
+static void libm_log(const char *fn, double a, double b, double r) {
+    static int lo = -1, hi = -1;
+    if (lo == -1) { const char *e = test_getenv("FFD_LIBM_LOG"); lo = -2; if (e && sscanf(e, "%d:%d", &lo, &hi) != 2) lo = -2; }
+    if (lo >= 0 && (int)g32_clock_frame >= lo && (int)g32_clock_frame <= hi) g32_log("libm: %d %s(%a, %a) = %a\n", (int)g32_clock_frame, fn, a, b, r);
+}
+#define LIBM1(n) FN(n) { double a = D(0), r = n(a); libm_log(#n, a, 0, r); g32_retd(c, r); }
+#define LIBM2(n) FN(n) { double a = D(0), b = D(2), r = n(a, b); libm_log(#n, a, b, r); g32_retd(c, r); }
+LIBM1(sin) LIBM1(cos) LIBM1(tan) LIBM1(acos) LIBM1(atan) LIBM2(atan2) LIBM1(exp) LIBM1(log) LIBM2(pow)
 FN(floor) { g32_retd(c, floor(D(0))); }
 FN(ceil) { g32_retd(c, ceil(D(0))); }
 FN(sqrt) { g32_retd(c, sqrt(D(0))); }
@@ -230,8 +234,10 @@ FN(clock_gettime) {
         ts.tv_nsec = (long)(ns % 1000000000ull);
     } else r = clock_gettime(A0 == 0 ? CLOCK_REALTIME : CLOCK_MONOTONIC, &ts);
     int64_t ff = rt_ff_offset_ns();  /* fast-forward (src/runtime/ff.c); 0 unless it was ever used */
-    if (ff) {
+    int quant = !g32_fixed && A0 == 0;  /* v0.5.0 even pacing: the step gate's clock in 33.333 ms cells (ff.c) */
+    if (ff || quant) {
         int64_t ns = (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec + ff;
+        if (quant) ns = rt_clock_quantise(ns);
         ts.tv_sec = (time_t)(ns / 1000000000ll);
         ts.tv_nsec = (long)(ns % 1000000000ll);
     }

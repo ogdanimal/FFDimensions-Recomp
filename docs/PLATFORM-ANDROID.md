@@ -184,7 +184,8 @@ A real folder tree picker would need our own `SDLActivity` subclass with `ACTION
   versionName missing or not the expected ones (default `defaultConfig`, override `FFD_EXPECT_VERSION_CODE` / `_NAME`); not signed v2/v3, or the signer
   certificate SHA-256 is not the given one; `libffd113spike.so`, a coverage build (cov / gen-cov markers), a game file (by name and by the
   `config/*.sha256` import hashes) or a build-machine path in the .so strings (`/Users/`, `/home/<user>/`, `C:\`, temp dirs; the prebuilt Dawn's CI paths
-  `/home/runner/work/dawn` are allowed and printed as a note). Otherwise it prints `PASS` with id, version, schemes, cert, lib count and size.
+  `/home/runner/work/dawn` are allowed and printed as a note). The .so search zeroes the ELF symbol hash tables (`.hash` / `.gnu.hash`, by name and type from the section headers) first:
+  binary hash words that read `c:\K` failed the v0.5.0 RC (12-15); the drive-letter pattern is unchanged. Otherwise it prints `PASS` with id, version, schemes, cert, lib count and size.
   12-11 results: RC1 APK (9b855e1, sha256 3c7ba9ee...) and a fresh `assembleRecompRelease` from main 3d8ac22 (acff6bf8...): only `not signed` (no key yet).
 - **testOnly guard (12-11, AGP 8.7.3, checked):** `android.injected.testOnly=false` in `android/gradle.properties` is read by AGP (the same line with
   `true` makes a testOnly APK), but a command-line `-Pandroid.injected.testOnly=true` (what an IDE run passes) overrides it. `-Pandroid.injected.build.abi`

@@ -26,6 +26,7 @@
  * mixer runs beside the game: a slow frame no longer starves the device, because the game keeps seconds of music
  * queued. FFD_AUDIO_PUSH=1 = the old way (the game thread tops the stream up to AUDIO_AHEAD_MS after each frame;
  * a frame over that long is a gap). --fixed-clock pulls 800 frames per render() and opens no device. */
+#include "gameicon.h"
 #include "../runtime/win32.h"  /* Windows: setenv and the other POSIX pieces (nothing elsewhere); before runtime.h */
 #include "../runtime/runtime.h"
 #include "../runtime/rewards.h"  /* rewards_helper (F1 cheat rows) */
@@ -75,8 +76,8 @@ static const char *shot_path(const char *prefix, int frame) {
 #include <string.h>
 #include "testhooks.h"  /* test_getenv: compiled out of release builds (Fable 6.3) */
 
-/* the window's bottom inset in drawing pixels (safe area; on Android at least 5 % of the height: the RP5's Game Assistant overlay covers the
- * hidden nav bar's 54 of 1080 px and reports no inset), for the hint line and the menu page placement (wsaxis.h) */
+/* the window's bottom inset in drawing pixels (the SDL safe area only), for the hint line and the menu page placement (wsaxis.h). v0.1.5:
+ * no Android minimum any more; the RP5's 54 px black strip it worked around was our own window (BACKLOG #13, FfdActivity), now gone */
 extern int g_ws_hint_inset;  /* runtime/ctrlui.c */
 static int hint_bottom_inset(int win_h) {
     int bot = 0, n = 0;
@@ -88,9 +89,6 @@ static int hint_bottom_inset(int win_h) {
         if (wh > 0 && SDL_GetWindowSafeArea(ws[0], &sa) && sa.h > 0) bot = (int)((float)(wh - sa.y - sa.h) * (float)win_h / (float)wh);
     }
     SDL_free(ws);
-#ifdef __ANDROID__
-    if (bot < win_h * 5 / 100) bot = win_h * 5 / 100;
-#endif
     return bot < 0 ? 0 : bot;
 }
 
@@ -372,7 +370,7 @@ static void pad_input(int b, int pressed) {
 
 /* pause / resume as one step (focus loss, minimise, Android background): guest sound, keys, SDL audio */
 static void choose_version(int v) { datadir_set_last((ffd_ver_t)v); }  /* F1 Game version row: next start (D1) */
-static void import_files(void) { import_more(FFD_V120); }
+static void import_files(void) { import_more(FFD_V120); gameicon_apply(g_win, FFD_V120); }  /* a first icon from this import (owner 12-15) */
 static int remove_version(int v) { return v != FFD_V120 ? datadir_remove_game((ffd_ver_t)v) : -1; }  /* F1 Remove: never the playing version */
 static int g_paused, g_rendered;  /* g_rendered: the game drew a frame; before that its sound object does not exist yet and
                                   * game_suspend() crashed (seen once: focus lost while the import window closed, 12-10) */
@@ -626,6 +624,8 @@ int main(int argc, char **argv) {
         sh.import_files = import_files;
 #endif
     }
+    sh.display_rates = winopts_display_rates;  /* v0.5.0 Frame rate row */
+    sh.display_hz = winopts_display_hz;
     sh.game_helper = rewards_helper;  /* owner 12-12: Refill HP / MP and Add Gil (rewards.c), in app and test mode */
     settings_ui_init(&sh, boot_lang);
 #ifdef __ANDROID__
@@ -644,6 +644,7 @@ int main(int argc, char **argv) {
                                        );
     if (!win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
     g_win = win;
+    gameicon_apply(win, FFD_V120);  /* the game's own icon from the player's files, if imported (gameicon.h, owner 12-15) */
     winopts_init(win);
     SDL_StopTextInput(win);  /* only while the name entry box is open */
     if (g_settings.window_mode != WM_WINDOWED) winopts_apply_window();
@@ -669,9 +670,7 @@ int main(int argc, char **argv) {
     rt_log("init() = %llu\n", (unsigned long long)r);
 
     int last = game_script_last_frame();
-    uint64_t next = SDL_GetTicksNS();
     double slow_ms = getenv("FFD_SLOW") ? atof(getenv("FFD_SLOW")) : 0;  /* FFD_SLOW=ms: the hitch log below */
-    const uint64_t period = 16666667;
     int down = 0, box_down = 0, focused = 1, minimized = 0;
     for (int f = 0; g_running && (frames < 0 || f < frames); f++) {
         SDL_Event ev;
@@ -865,7 +864,7 @@ int main(int argc, char **argv) {
         int want_pause = minimized || g_background || (!focused && !run_unfocused && g_settings.pause_unfocused);
         int menu = settings_ui_active();
         if (want_pause || menu) pause_game();
-        else if (g_paused) { resume_game(); down = 0; next = SDL_GetTicksNS(); }
+        else if (g_paused) { resume_game(); down = 0; winopts_frame_reset(); }
         if (g_paused && !menu) {  /* Android stops rendering while paused; the game has no catch-up, so this pauses it */
             SDL_WaitEventTimeout(NULL, 100);
             f--;
@@ -882,10 +881,7 @@ int main(int argc, char **argv) {
             gl1_gpu_end_frame();
             if (last >= 0 && frames < 0 && f > last + 2) break;
             if (g_fixed_clock) continue;
-            next += period;
-            uint64_t now = SDL_GetTicksNS();
-            if (next > now) SDL_DelayNS(next - now);
-            else if (now - next > 100000000) next = now;
+            winopts_frame_wait();  /* v0.5.0 frame rate (winopts.c) */
             continue;
         }
         if (!textbox_active() && SDL_TextInputActive(win)) SDL_StopTextInput(win);  /* closed by the gamepad keyboard */
@@ -911,10 +907,7 @@ int main(int argc, char **argv) {
         if (last >= 0 && frames < 0 && f > last + 2) break;  /* scripted run: stop after the last event */
         /* vsync paces us when it works; this keeps 60 Hz when it doesn't (e.g. some WSLg setups) */
         if (g_fixed_clock) continue;  /* deterministic run: no pacing, the clock is virtual */
-        next += period;
-        uint64_t now = SDL_GetTicksNS();
-        if (next > now) SDL_DelayNS(next - now);
-        else if (now - next > 100000000) next = now;
+        winopts_frame_wait();  /* v0.5.0 frame rate: the chosen rate (default 60), nothing when the Fifo present paces at it (winopts.c) */
     }
     if (settings_ui_active()) settings_ui_close();
     {   /* keep a window size the user dragged to */

@@ -91,6 +91,15 @@ public class TouchOverlayView extends View {
     /** FFD (owner 12-13): fast-forward is on (polled), so FF is drawn lit even when no finger holds it (toggle mode). */
     private boolean ffLit;
 
+    /** Issue #7: the stick's place shows a d-pad (polled from the game's settings). */
+    public void setDpad(boolean on) {
+        if (on != pad.isDpad()) {
+            pad.setDpad(on);
+            pushState();  // a finger on the stick as it switched: nothing stays held
+            invalidate();
+        }
+    }
+
     public void setFastForwardLit(boolean on) {
         if (on != ffLit) {
             ffLit = on;
@@ -196,6 +205,7 @@ public class TouchOverlayView extends View {
             return;
         }
         this.editing = editing;
+        pad.setFaceHidden(faceHidden && !editing);
         // Leaving any held button behind would be sent to the game for as long as the
         // editor is open.
         pad.clear();
@@ -224,6 +234,19 @@ public class TouchOverlayView extends View {
             invalidate();
             syncActive();
         }
+    }
+
+    private boolean faceHidden;
+
+    /** BACKLOG #14: hide A/B/X/Y in a touch-look battle (never while the layout editor is open: it edits them). */
+    public void setFaceHidden(boolean hidden) {
+        if (faceHidden == hidden) {
+            return;
+        }
+        faceHidden = hidden;
+        pad.setFaceHidden(hidden && !editing);
+        pushState();
+        invalidate();
     }
 
     /** Report that the native UI is (or is no longer) capturing input. */
@@ -817,6 +840,10 @@ public class TouchOverlayView extends View {
     }
 
     private void drawStick(Canvas canvas, TouchLayout.Geometry g, int alpha) {
+        if (pad.isDpad()) {
+            drawDpad(canvas, g, alpha);
+            return;
+        }
         canvas.drawCircle(g.cx, g.cy, g.rx, fill);
         canvas.drawCircle(g.cx, g.cy, g.rx, stroke);
 
@@ -831,6 +858,80 @@ public class TouchOverlayView extends View {
         fill.setAlpha((int) (alpha * 0.65f));
         canvas.drawCircle(kx, ky, knobR, fill);
         canvas.drawCircle(kx, ky, knobR, stroke);
+    }
+
+    /**
+     * Issue #7: the d-pad, in the buttons' style (dark translucent body, light outline): a cross filling the stick's circle, an
+     * arrow on each arm; a pressed arm is drawn lit (a diagonal lights two).
+     */
+    private void drawDpad(Canvas canvas, TouchLayout.Geometry g, int alpha) {
+        float r = g.rx, w = r * 0.36f, c = r * 0.12f;
+        path.reset();
+        path.moveTo(g.cx - w, g.cy - r);
+        path.lineTo(g.cx + w, g.cy - r);
+        path.lineTo(g.cx + w, g.cy - w);
+        path.lineTo(g.cx + r, g.cy - w);
+        path.lineTo(g.cx + r, g.cy + w);
+        path.lineTo(g.cx + w, g.cy + w);
+        path.lineTo(g.cx + w, g.cy + r);
+        path.lineTo(g.cx - w, g.cy + r);
+        path.lineTo(g.cx - w, g.cy + w);
+        path.lineTo(g.cx - r, g.cy + w);
+        path.lineTo(g.cx - r, g.cy - w);
+        path.lineTo(g.cx - w, g.cy - w);
+        path.close();
+        Paint.Join join = stroke.getStrokeJoin();
+        stroke.setStrokeJoin(Paint.Join.ROUND);
+        canvas.drawPath(path, fill);
+        int held = pad.dpadMask();
+        int[] bit = { TouchControl.Sdl.BUTTON_DPAD_UP, TouchControl.Sdl.BUTTON_DPAD_RIGHT, TouchControl.Sdl.BUTTON_DPAD_DOWN,
+                TouchControl.Sdl.BUTTON_DPAD_LEFT };
+        float[][] arm = { {0, -1}, {1, 0}, {0, 1}, {-1, 0} };
+        int lit = 0xFFDDE3EA;
+        for (int i = 0; i < 4; i++) {
+            float ax = arm[i][0], ay = arm[i][1];
+            if ((held & (1 << bit[i])) != 0) {  // the pressed arm: a light fill between the centre square and the tip
+                rect.set(Math.min(g.cx + ax * w, g.cx + ax * r) - (ax == 0 ? w : 0), Math.min(g.cy + ay * w, g.cy + ay * r) - (ay == 0 ? w : 0),
+                        Math.max(g.cx + ax * w, g.cx + ax * r) + (ax == 0 ? w : 0), Math.max(g.cy + ay * w, g.cy + ay * r) + (ay == 0 ? w : 0));
+                int fc = fill.getColor(), fa = fill.getAlpha();
+                fill.setColor(lit);
+                fill.setAlpha((int) (alpha * 0.55f));
+                canvas.drawRect(rect, fill);
+                fill.setColor(fc);
+                fill.setAlpha(fa);
+            }
+            // the arrow, pointing out, 0.68 r from the centre
+            float tx = g.cx + ax * r * 0.68f, ty = g.cy + ay * r * 0.68f, s = w * 0.55f;
+            path.reset();
+            path.moveTo(tx + ax * s, ty + ay * s);
+            path.lineTo(tx - ax * s * 0.6f + ay * s, ty - ay * s * 0.6f + ax * s);
+            path.lineTo(tx - ax * s * 0.6f - ay * s, ty - ay * s * 0.6f - ax * s);
+            path.close();
+            int fc = fill.getColor(), fa = fill.getAlpha();
+            fill.setColor(text.getColor());
+            fill.setAlpha(text.getAlpha());
+            canvas.drawPath(path, fill);
+            fill.setColor(fc);
+            fill.setAlpha(fa);
+        }
+        // the outline last, over the lit arms
+        path.reset();
+        path.moveTo(g.cx - w, g.cy - r);
+        path.lineTo(g.cx + w, g.cy - r);
+        path.lineTo(g.cx + w, g.cy - w);
+        path.lineTo(g.cx + r, g.cy - w);
+        path.lineTo(g.cx + r, g.cy + w);
+        path.lineTo(g.cx + w, g.cy + w);
+        path.lineTo(g.cx + w, g.cy + r);
+        path.lineTo(g.cx - w, g.cy + r);
+        path.lineTo(g.cx - w, g.cy + w);
+        path.lineTo(g.cx - r, g.cy + w);
+        path.lineTo(g.cx - r, g.cy - w);
+        path.lineTo(g.cx - w, g.cy - w);
+        path.close();
+        canvas.drawPath(path, stroke);
+        canvas.drawCircle(g.cx, g.cy, c, stroke);
+        stroke.setStrokeJoin(join);
     }
 
     private void drawLabel(Canvas canvas, String label, float cx, float cy, float size) {

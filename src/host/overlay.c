@@ -141,7 +141,7 @@ static const char *const NINTENDO_LETTER[4] = {"B", "A", "Y", "X"};  /* indexed 
 static const char *const XBOX_LETTER[4] = {"A", "B", "X", "Y"};
 /* Keyboard keys: the first key of the real mapping (main_sdl.c button_of_scancode): Enter, Esc, C, Q, E, arrows/WASD. Buttons
  * the game has no key for (Y, Start, Select, ZL, ZR) get placeholder keys for the prompt bar to confirm. */
-static const char *const KEY_NAME[OVG_COUNT] = {"Enter", "Esc", "C", "V", "Q", "E", "Shift", "Ctrl", "Bksp", "Space", "", "", "", "WASD", "IJKL"};
+static const char *const KEY_NAME[OVG_COUNT] = {"Enter", "Esc", "C", "V", "Q", "E", "Shift", "Ctrl", "Bksp", "Space", "", "", "", "WASD", "IJKL", "", ""};
 
 typedef struct { int kind; const char *text; uint32_t fill, txt; int w; } gspec;  /* kind: 0 circle, 1 capsule/keycap, 2 other */
 enum { G_CIRCLE, G_CAP, G_KEY, G_DPAD, G_STICK, G_START, G_SELECT, G_PLUS, G_MINUS };
@@ -151,7 +151,8 @@ static float cap_text_size(int h) { return h * 0.5f; }
 static gspec glyph_spec(int h, int style, int b) {
     gspec s = {G_CIRCLE, "", COL_DARK, COL_WHITE, h};
     int face = b <= OVG_Y, trig = b >= OVG_L && b <= OVG_ZR;
-    if (b >= OVG_DPAD && b <= OVG_DPAD_LR) { s.kind = G_DPAD; return s; }
+    if (style == CTRLUI_KEYBOARD && (b == OVG_DPAD_L || b == OVG_DPAD_R)) { s.kind = G_KEY; s.text = ""; s.fill = COL_KEY; s.txt = COL_KEYTXT; s.w = h; return s; }  /* an arrow key, the arrow drawn */
+    if ((b >= OVG_DPAD && b <= OVG_DPAD_LR) || b == OVG_DPAD_L || b == OVG_DPAD_R) { s.kind = G_DPAD; return s; }
     if (style == CTRLUI_KEYBOARD) {
         if (b == OVG_DPAD || b == OVG_DPAD_UD || b == OVG_DPAD_LR) { s.kind = G_DPAD; return s; }
         s.kind = G_KEY;
@@ -220,15 +221,17 @@ static void draw_dpad(ov_canvas *c, float x, float y, float h, int style, int b)
         g_rrect(c, cx - arm / 2 - e, y - e, arm + 2 * e, t + 2 * e, h * .08f, col);
         g_rrect(c, x - e, cy - arm / 2 - e, t + 2 * e, arm + 2 * e, h * .08f, col);
     }
-    if (b != OVG_DPAD) {  /* active axis: that arm pair is drawn light, with an outward chevron at each end */
-        int ud = b == OVG_DPAD_UD;
+    if (b != OVG_DPAD) {  /* active axis: that arm pair is drawn light, with an outward chevron at each end (one arm: OVG_DPAD_L / _R) */
+        int ud = b == OVG_DPAD_UD, only = b == OVG_DPAD_L ? -1 : b == OVG_DPAD_R ? 1 : 0;
         float l = h * .09f, tipd = h * .5f - h * .12f;
         float tip = h * .3f;  /* the two arm tips of the active axis are light, the centre stays dark */
         for (int sg = -1; sg <= 1; sg += 2) {
+            if (only && sg != only) continue;
             float tlo = sg < 0 ? 1.5f : h - tip - 1.5f;
             g_rrect(c, ud ? cx - arm / 2 + 1.5f : x + tlo, ud ? y + tlo : cy - arm / 2 + 1.5f, ud ? arm - 3 : tip, ud ? tip : arm - 3, h * .06f, hi);
         }
         for (int sg = -1; sg <= 1; sg += 2) {
+            if (only && sg != only) continue;
             float tx = cx + (ud ? 0 : sg * tipd), ty = cy + (ud ? sg * tipd : 0);
             float bx = tx - (ud ? 0 : sg * l), by = ty - (ud ? sg * l : 0);
             g_seg(c, tx, ty, bx + (ud ? -l : 0), by + (ud ? 0 : -l), h * .09f, body);
@@ -270,6 +273,12 @@ int ov_glyph_raw(ov_canvas *c, int xi, int yi, int hi, int style, int b) {
         g_rrect(c, x, y, w, h, h * .22f, COL_KEYEDGE);
         g_rrect(c, x + 1, y + 1, w - 2, h - 2 - h * .06f, h * .2f, s.fill);  /* keycap with a darker lower edge */
         g_text_centered(c, cx, cy - h * .03f, ts, s.text, s.txt);
+        if (b == OVG_DPAD_L || b == OVG_DPAD_R) {  /* the arrow key: a shaft and a head pointing that way */
+            float sg = b == OVG_DPAD_L ? -1.f : 1.f, l = h * .26f, hd = h * .14f, ay = cy - h * .03f;
+            g_seg(c, cx - sg * l, ay, cx + sg * l, ay, h * .08f, s.txt);
+            g_seg(c, cx + sg * l, ay, cx + sg * (l - hd), ay - hd, h * .08f, s.txt);
+            g_seg(c, cx + sg * l, ay, cx + sg * (l - hd), ay + hd, h * .08f, s.txt);
+        }
         break;
     case G_START: case G_SELECT: case G_CAP: {
         uint32_t edge = style == CTRLUI_XBOX ? GC(0x9c, 0xa0, 0xaa) : COL_RIM;

@@ -106,8 +106,23 @@ fi
 for so in $(echo "$LIST" | grep '\.so$'); do
   # The language packs (src/runtime/lang_*.c: one NUL-terminated block that starts "# ffd-langpack ") are the translators' text, not
   # build paths: cut them out before the search, so "Vata:\n" style text can't trip the strict drive-letter pattern (Fable S4 12-13).
-  S=$(python3 -c 'import sys
-d=open(sys.argv[1],"rb").read()
+  # The ELF symbol hash tables (.hash / .gnu.hash, found by name AND type in the section headers) are binary hash words, never text:
+  # zero them first (same length), so hash bytes that happen to read "c:\K" can't trip it either (v0.5.0 RC 12-15). Only those two
+  # sections; the pattern stays as strict. A section header that does not parse stops python -> no strings -> FAIL below (fail closed).
+  S=$(python3 -c 'import sys,struct
+d=bytearray(open(sys.argv[1],"rb").read())
+if d[:4]==b"\x7fELF" and d[4] in (1,2) and d[5]==1:
+    w=d[4]==2
+    shoff,=struct.unpack_from("<Q" if w else "<I",d,0x28 if w else 0x20)
+    shentsize,shnum,shstrndx=struct.unpack_from("<HHH",d,0x3a if w else 0x2e)
+    hdr=[struct.unpack_from("<IIQQQQ" if w else "<IIIIII",d,shoff+k*shentsize)[:6] for k in range(shnum)]
+    sto=hdr[shstrndx][4]
+    for nm,typ,fl,ad,off,size in hdr:
+        n=bytes(d[sto+nm:d.index(b"\0",sto+nm)])
+        if (n,typ) in ((b".hash",5),(b".gnu.hash",0x6ffffff6)):
+            if off+size>len(d): raise SystemExit("section past the end of file")
+            d[off:off+size]=bytes(size)
+d=bytes(d)
 i=d.find(b"# ffd-langpack ")
 while i>=0:
     e=d.find(b"\0",i); e=len(d) if e<0 else e

@@ -22,6 +22,9 @@
 #include "ff.h"
 #include "../gfx/gl1.h"
 #include "wsaxis.h"
+#include "mapedge.h"
+#include "edgeload.h"
+#include "entrance.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -53,6 +56,11 @@ int64_t ff_eng_ref_ns(void) {
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec;
 }
+int64_t ff_eng_game_clock_ns(void) {  /* what imp_clock_gettime(0) reads before quantising */
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec + rt_ff_offset_ns();
+}
 int ff_eng_playtime(int64_t *ms) {  /* GameClass+0x1a130 (int32 ms, saved) */
     uint64_t gc = game_class();
     if (!gc) return 0;
@@ -67,6 +75,7 @@ void ff_eng_set_playtime(int64_t ms) {
 /* ------------------------------------------------------------------ widescreen */
 static float g_ws_aspect;  /* 0 off, -1 = the window's shape, else width / height */
 static int g_ws_frame;     /* this frame's logical width when a screen opted in, else 0 */
+static int g_mapedge_pass; /* DrawMapField's wider / zoomed pass is drawing (map edges outdoors, mapedge.h) */
 static float g_wide_now;   /* the factor last given to gl1_set_wide */
 static int g_ws_frame_h;   /* order B: this frame's field view height when narrower than 5:3, else 0 */
 static float g_wide_now_y; /* the factor last given to gl1_set_wide_y */
@@ -209,6 +218,7 @@ static void layout_sync(int dx) {
     cmdlay_save(rt_save_compact());  /* step 6c: latched with the save scene's row widgets (ctrlui_hooks.c) */
     cmdlay_cfgbody();
     cmdlay_name();
+    cmdlay_jobpop();
     /* a resize / Picture size change (ui dx, dy or the full margin): items, widget table, enemy rows; the docked battle lists are rebuilt
      * (Fable 2.4: before, only an exact-match item resync ran, on a ui dx or a dy-only change) */
     static int last_dx = -1, last_fdx;
@@ -228,6 +238,7 @@ static void layout_scope(int on) { cmdlay_scope(on, ws_ui_dx()); }
  * (gl1_set_canvas), the full-screen fills reach them (FillRect hook), the pillar art is dropped (SetFixViewPort). */
 void rt_enhance_frame_begin(void) {
     g_ws_frame = 0; g_wide_now = 0; g_ws_fx = 0; g_ws_fy = 0; g_ws_frame_h = 0; g_wide_now_y = 0;
+    if (gl1_pixel_frame()) enh_recompute();  /* a Picture size change that waited for the field message (owner 42) */
     if (!g_enh_on) { layout_sync(0); return; }
     int dw, dh;
     gl1_window_size(&dw, &dh);
@@ -355,6 +366,19 @@ static void gfx_matrix_g(ctx_t *c, uint64_t gfx, int op, float tx) { gfx_matrix_
 static void gfx_matrix(ctx_t *c, int op, float tx) { gfx_matrix_g(c, c->x[19], op, tx); }
 void rt_gfx_matrix(ctx_t *c, uint64_t gfx, int op, float tx) { gfx_matrix_g(c, gfx, op, tx); }  /* controller-UI battle band (ctrlui_hooks.c) */
 void rt_gfx_translate(ctx_t *c, uint64_t gfx, float tx, float ty) { gfx_matrix_gy(c, gfx, 1, tx, ty); }
+void rt_gfx_scale(ctx_t *c, uint64_t gfx, float sx, float sy) {  /* MtxGraphics3D::Scale 0x3717c4 (gfx, sx, sy, sz = 1) (finding 22b) */
+    uint64_t x[32], sp = c->sp;
+    vreg_t v[32];
+    memcpy(x, c->x, sizeof x);
+    memcpy(v, c->v, sizeof v);
+    c->x[0] = gfx;
+    for (int i = 0; i < 4; i++) { c->v[i].d[0] = 0; c->v[i].d[1] = 0; }
+    c->v[0].f[0] = sx; c->v[1].f[0] = sy; c->v[2].f[0] = 1.0f; c->v[3].f[0] = 1.0f;
+    call_indirect(c, IMG(0x3717c4));
+    memcpy(c->x, x, sizeof x);
+    memcpy(c->v, v, sizeof v);
+    c->sp = sp;
+}
 
 /* MtxGraphics3D::Scale 0x3717c4 (gfx, sx, sy, sz, w) with the registers saved around it */
 #define EN_EXTRA 40  /* owner 12-08: 16:9 moved too little with s = dx; k = dx + 40, still clamped by the formation's left edge */
@@ -469,8 +493,32 @@ static unsigned char g_fm_pad[64];  /* the original text's blank runs: page pads
 static int g_fm_npad;
 static char *g_fm_tb;
 static char *g_fm_test_name;  /* TEST FFD_TEST_FMSG_FILE "@Name" */  /* the 1 KiB typing buffer (0x3c5680) */
+#define FM_CUI_IN 26  /* #16: 42 - 16, the controller look's text inset change */
 static int fm_shift(void) { return -(80 + g_fm_dx); }  /* old box left 80 -> new box left -dx */
 static int fm_text_w(void) { return 640 + 2 * g_fm_dx - 2 * FM_MARGIN; }
+/* #47 (owner 12-15, B99): the line width is the box's text area. The controller look draws the text 16 in from the box (#16) instead of 42, so
+ * its lines wrap and align on the box width - 32 (latched per message with the look: g_fm_cui), every line 26 left; the classic look keeps
+ * the game's 42 margins. Narrow box: 396 (+ 52). */
+static int g_fm_cui;
+static int fm_wrap_w(void) { return (g_fm_dx >= 0 ? fm_text_w() : 640 - 160 - 2 * FM_MARGIN) + (g_fm_cui ? 2 * FM_CUI_IN : 0); }
+/* #47: the game's wrap breaks between any two characters when the font is in a CJK mode (CalcWordEnd: font language 0 / 6 / 7 / 8), and
+ * inside words with Latin text ("energ" / "y!"). English / French text (GameClass +0xc 1 / 2; Spanish runs as 1) is always split with the
+ * font in its word mode: the font's language (MtxFont +0xa0) is set for the split (SetMessage's CalcStrLineCount .. CreateStrParseMessage)
+ * and put back after it. Normally a no-op (the font already matches). */
+static uint64_t g_fm_font;
+static int32_t g_fm_font_lang;
+static void fm_word_guard_end(void) { if (g_fm_font) { wr32(g_fm_font + 0xa0, g_fm_font_lang); g_fm_font = 0; } }
+static void fm_word_guard(void) {
+    fm_word_guard_end();
+    uint64_t app = rd64(IMG(0x465268)), gc = app ? rd64(app) : 0, font = app ? rd64(app + 8) : 0;  /* g_myApplet: App, its font */
+    if (!gc || !font) return;
+    int gl = rd32(gc + 0xc), fl = rd32(font + 0xa0);
+    if ((gl == 1 || gl == 2) && fl != gl && (fl == 0 || (fl >= 6 && fl <= 8))) {
+        g_fm_font = font; g_fm_font_lang = fl;
+        wr32(font + 0xa0, gl);
+        rt_log("widetext: field message split in word mode (font language %d, text %d)\n", fl, gl);
+    }
+}
 static int fm_hook(ctx_t *c, uint64_t addr) {
     static char buf[4096];
     switch (addr) {
@@ -490,8 +538,13 @@ static int fm_hook(ctx_t *c, uint64_t addr) {
         if (test_n > 0) c->x[2] = c->x[19] = (uint64_t)(uintptr_t)test_text;
         g_fm_dx = bm_wide_on() && !(test_getenv("FFD_TEST_FIELD_NARROW") && atoi(test_getenv("FFD_TEST_FIELD_NARROW")) > 0) ? ws_ui_dx() : -1;  /* TEST: the old box, for before shots */
         enh_recompute();  /* Fable N1: a narrow message ends the hold above */
-        if (g_fm_dx < 0) return 1;
-        c->x[22] = (uint64_t)(uint32_t)fm_text_w();
+        g_fm_cui = ctrlui_active();
+        fm_word_guard();
+        if (g_fm_dx < 0) {
+            if (g_fm_cui && (int32_t)c->x[22] == 396) c->x[22] = (uint64_t)(uint32_t)fm_wrap_w();  /* ja / ko keep -1 (no wrap) */
+            return 1;
+        }
+        c->x[22] = (uint64_t)(uint32_t)fm_wrap_w();
         {
             uint64_t gd = rd64(rd64(rd64(c->x[23])) + 0x44c90);
             int per = gd ? (int)*(uint8_t *)(uintptr_t)(gd + 0x70) : 3;
@@ -505,6 +558,7 @@ static int fm_hook(ctx_t *c, uint64_t addr) {
         if (g_fm_dx >= 0 && c->x[2] == c->x[19] && tw_reflow((const char *)(uintptr_t)c->x[2], buf, sizeof buf)) c->x[2] = (uint64_t)(uintptr_t)buf;
         return 1;
     case 0x3c471c: {  /* the lines of this message: field +0x370, count w21 */
+        fm_word_guard_end();
         if (g_fm_dx < 0) return 1;
         char **ln = (char **)(uintptr_t)rd64(c->x[20] + 0x370);
         int n = (int)(int32_t)c->x[21];
@@ -542,9 +596,38 @@ static int fm_hook(ctx_t *c, uint64_t addr) {
         return 1;
     }
     }
+    /* #16 (M, F1 measured 12-14): the speaker name sat 0.7..2.3 units left of its tag's centre (the game centres by its own width measure,
+     * wider than the drawn glyphs). Controller look: drawn left-anchored at the same centre x with the renderer's drawn-width centring
+     * (padui_centre_text), off again right after the draw (0x3c539c). 1.1.3: enhance113.c 0xaea30 / 0xaea34. */
+    static int nt_ct;
+    if (addr == 0x3c5398 && ctrlui_active()) { c->x[5] = (c->x[5] & ~(uint64_t)7) | 1; padui_centre_text(1); nt_ct = 1; }
+    if (addr == 0x3c539c) { if (nt_ct) { nt_ct = 0; padui_centre_text(0); } return 1; }
+    if (addr == 0x3c4abc) {  /* StartMessageSelect: the Yes / No (DIVERGE, inn, Moogle) list x23 = max(8, 600 - w), the window w + 4 wide.
+        * B75 (12-14, controller look): its right edge = the message window's (80..560 narrow, -dx..640+dx wide); else the old + dx */
+        int w = (int32_t)c->x[21], right = g_fm_dx < 0 ? 560 : 640 + g_fm_dx;
+        if (ctrlui_active()) c->x[23] = (uint64_t)(uint32_t)(right - (w + 4));
+        else if (g_fm_dx >= 0) c->x[23] = (uint64_t)(uint32_t)((int32_t)c->x[23] + g_fm_dx);
+        return 1;
+    }
+    /* #16 (owner 12-14, "match the menus"): in the controller look the message text sits 16 units in from the box (the game: 42, x 122 in
+     * the 80..560 box). #47 (12-15): the lines also wrap and align on that wider area (fm_wrap_w), so every line moves 26 left: left lines
+     * start 16 in, right-aligned lines end 16 in, centred lines stay centred. DrawMessageText's line x (x3 at 0x3c5590, x22 at 0x3c563c the
+     * typed line). The look is the one the message was laid out with (g_fm_cui). 1.1.3: enhance113.c hk_fmsg 0xaec32 / 0xaeca6. */
+    if ((addr == 0x3c5590 || addr == 0x3c563c) && g_fm_cui) {
+        int r = addr == 0x3c5590 ? 3 : 22;
+        c->x[r] = (uint64_t)(uint32_t)((int32_t)c->x[r] - FM_CUI_IN);
+    }
+    /* the centred / right-aligned lines' width (the game: 396 / 397): the wrap width */
+    if ((addr == 0x3c556c || addr == 0x3c5614) && (g_fm_dx >= 0 || g_fm_cui)) {
+        int w = fm_wrap_w(), ra = addr == 0x3c556c ? 23 : 8, rb = addr == 0x3c556c ? 22 : 9;
+        c->x[ra] = (uint64_t)(uint32_t)w;
+        c->x[rb] = (uint64_t)(uint32_t)(w + 1);
+        return 1;
+    }
     if (g_fm_dx < 0) return addr >= 0x3c4000 && addr < 0x3c6000;
     switch (addr) {
     case 0x3c5434: case 0x3c5818:  /* DrawWindow(x2 = x + 80, w4 = 480) */
+        gl1_pixel_hold();  /* laid out for this canvas: a Picture size change waits (owner 42) */
         c->x[2] = (uint64_t)(uint32_t)((int32_t)c->x[2] + fm_shift());
         c->x[4] = (uint64_t)(uint32_t)(640 + 2 * g_fm_dx);
         return 1;
@@ -552,8 +635,6 @@ static int fm_hook(ctx_t *c, uint64_t addr) {
         c->x[1] = (uint64_t)(uint32_t)((int32_t)c->x[1] + fm_shift());
         c->x[3] = (uint64_t)(uint32_t)(640 + 2 * g_fm_dx - 4);
         return 1;
-    case 0x3c556c: c->x[23] = (uint64_t)(uint32_t)fm_text_w(); c->x[22] = (uint64_t)(uint32_t)(fm_text_w() + 1); return 1;
-    case 0x3c5614: c->x[8] = (uint64_t)(uint32_t)fm_text_w(); c->x[9] = (uint64_t)(uint32_t)(fm_text_w() + 1); return 1;
     case 0x3c5590: c->x[3] = (uint64_t)(uint32_t)((int32_t)c->x[3] + fm_shift()); return 1;
     case 0x3c563c: c->x[22] = (uint64_t)(uint32_t)((int32_t)c->x[22] + fm_shift()); return 1;
     case 0x3c5680: {  /* the typed part of the line: the game's stack buffer is 128 bytes, a wide CJK line can be longer */
@@ -568,7 +649,6 @@ static int fm_hook(ctx_t *c, uint64_t addr) {
     case 0x3c568c: if (g_fm_tb) c->x[2] = (uint64_t)(uintptr_t)g_fm_tb; return 1;
     case 0x3c535c: c->x[2] = (uint64_t)(uint32_t)((int32_t)c->x[2] + fm_shift()); return 1;
     case 0x3c5398: c->x[3] = (uint64_t)(uint32_t)((int32_t)c->x[3] + fm_shift()); return 1;
-    case 0x3c4abc: c->x[23] = (uint64_t)(uint32_t)((int32_t)c->x[23] + g_fm_dx); return 1;  /* the Yes / No list */
     case 0x3c527c: case 0x3c57d4: c->v[0].f[0] -= (float)fm_shift(); return 1;  /* 544 + 80 + dx: 16 from the wide box's right */
     }
     return 0;
@@ -586,6 +666,18 @@ void rt_title_pre(ctx_t *c, uint64_t addr) {
 }
 
 void rt_enhance_pre(ctx_t *c, uint64_t addr) {
+    if (addr == 0x3c068c || addr == 0x3c06f0) {  /* owner 12-15 (0-1700 walk-in cut at the old screen edge): DrawChara's split draw (a chara
+        * half in deep snow / grass: top solid, feet see-through) scissors to SetScissor(gfx, x1 0, y w2, w3 640, h w4), the original screen.
+        * On a wide view the scissor spans the wide frame (and a tall one, order B, the view's height), so the sprite is not cut there. */
+        if (g_ws_frame > 640) { int dx = (g_ws_frame - 640) / 2; c->x[1] = (uint64_t)(uint32_t)(-dx); c->x[3] = (uint64_t)(uint32_t)(640 + 2 * dx); }
+        if (g_ws_frame_h > 384) {  /* tall view (16:10, 4:3, tall pixel-perfect): the solid top (y 0) starts dy higher; both halves end dy lower
+            * (v0.5.0 N1: the see-through feet, y = split line, h = 384 - split, were cut at the old bottom edge) */
+            int dy = (g_ws_frame_h - 384) / 2;
+            if ((int32_t)c->x[2] == 0) { c->x[2] = (uint64_t)(uint32_t)(-dy); c->x[4] = (uint64_t)(uint32_t)((int32_t)c->x[4] + dy); }
+            else c->x[4] = (uint64_t)(uint32_t)((int32_t)c->x[4] + dy);
+        }
+        return;
+    }
     if (textfit_pre(c, addr)) return;
     if (addr >= 0x3c4000 && addr < 0x3c6000 && fm_hook(c, addr)) return;
     if (addr == 0x397c48) {  /* StartBottomMessage entry */
@@ -846,6 +938,23 @@ void rt_enhance_pre(ctx_t *c, uint64_t addr) {
         int fdx = ws_dx();  /* a fill: the whole width */
         if (dy) { fill_flat(c, c->x[19], -fdx, -dy, 640 + 2 * fdx, dy, 0x182038ffu); fill_flat(c, c->x[19], -fdx, 384, 640 + 2 * fdx, dy, 0x182038ffu); }
     }
+    if ((addr == 0x3ca9f8 || addr == 0x3caa40) && ctrlui_active()) {  /* B75 (12-14, controller look): the money window (inn, shop talk) starts at
+        * the message window's left (80 narrow, -dx wide; the game's 40), its text moves with it */
+        /* owner finding 24: the window fits its text (the "%d Gil" string x20, right-aligned by the game, anchor 0x14) with the 16 side
+         * inset on both sides (at least 80 wide); the text's right end 16 in from the window's right edge */
+        static int right;
+        int left = g_fm_dx < 0 ? 80 : -g_fm_dx;
+        if (addr == 0x3ca9f8) {
+            /* #16 (M): the string width ends with the last glyph's advance, ~4 units of space past its ink (measured 3.7..4.6 units at
+             * five shapes: ink 16 from the left edge, 20 from the right); leave it out so both sides read 16 (1.1.3: enhance113.c) */
+            enum { MONEY_SLACK = 4 };
+            int w = rt_str_width(c, c->x[20]) + 32 - MONEY_SLACK;
+            if (w < 80) w = 80;
+            c->x[2] = (uint32_t)left; c->x[4] = (uint32_t)w;
+            right = left + w - 16 + MONEY_SLACK;
+        } else c->x[3] = (uint32_t)right;
+        return;
+    }
     if (!dx) return;
     switch (addr) {
     case 0x3ca79c: {  /* FieldClass::DrawTimer: w21 = the window x (558 = right edge 640 - 82; it slides in from the centre 279): at the right edge +dx,
@@ -890,7 +999,7 @@ void rt_enhance_pre(ctx_t *c, uint64_t addr) {
     case 0x40fc64:  /* DrawWorldMap: DrawWindow(388, 44, 252, 292) = the right panel's frame (w2 = x); its widgets move with AddItem */
         /* owner decision 12-08: the gap between the moved panes (384 - dx .. 388 + dx) gets the flat menu edge colour, the colour
          * DrawMenuBG has at its edges (0xff382018 as color4b = ToRGBA 0x182038ff) and the other menus show in their margins */
-        fill_flat(c, c->x[19], 384 - dx, 0, 4 + 2 * dx, 384, 0x182038ffu);
+        if (!padui_worldmap_on()) fill_flat(c, c->x[19], 384 - dx, 0, 4 + 2 * dx, 384, 0x182038ffu);  /* B69: the controller look's panel windows start at 384 - dx */
         if (ws_dx() > dx) {  /* ORCH 12-13 (W, 3818x2032): wider than 16:9 the panes stop at the 16:9 box; the margins beyond it get the same flat
                               * colour (black left of the map before). The panel frame's own bleed is stopped in DrawWindow (case 0x3e1998) */
             int fdx = ws_dx(), dy = ws_dy();
@@ -943,11 +1052,171 @@ static void scr_effects_note(uint64_t field, float sx, float sy) {
     if (g_scr_n && g_enh_log) { static int last; if (last != g_scr_n) rt_log("field zoom: %d screen-coordinate effect object(s) at unit scale\n", g_scr_n); last = g_scr_n; }
 }
 
+/* the map extends its edges (mapedge.h): outdoor tileset with a black / empty outside chip, not 3D, no far picture, no wrapping layer,
+ * not on the exclusion list; FFD_MAPEDGE_LOG prints the inputs once per map */
+static int g_mapedge_kept;  /* the sides of the current map that keep the game's outside (mapedge_kept_sides) */
+static int mapedge_map_on(uint64_t f) {
+    uint64_t rec = rd64(f + 0xdc40), gc = game_class();
+    int n = (int)rd32(f + 0xdc38), wrap = 0;
+    for (int i = 0; rec && i < n && i < 8; i++) wrap |= rd8(rec + (uint64_t)i * 0x28 + 3) || rd8(rec + (uint64_t)i * 0x28 + 4);
+    int scen = gc ? (int)rd32(gc + 0x19fe0) : -1, excl = gc && mapedge_excluded(scen, (int)rd32(f + 0xdc10));
+    int on = rec && gc && mapedge_map_ok(rd32(f + 0xaf0) == 1, rd8(f + 0xdaf8), wrap, (int)rd32(f + 0xdab0), (int)rd32(f + 0xdc20), scen, (int)rd32(f + 0xdc10));
+    g_mapedge_kept = on ? mapedge_kept_sides(scen, (int)rd32(f + 0xdc10)) : 0;
+    static int last = -1, lastv = -1, logon = -1;
+    if (logon < 0) logon = getenv("FFD_MAPEDGE_LOG") != NULL;
+    if (logon && ((int)rd32(f + 0xdc10) != last || (int)rd32(f + 0xaf0) != lastv)) {  /* TEST (a map entry or a view-mode switch) */
+        last = (int)rd32(f + 0xdc10); lastv = (int)rd32(f + 0xaf0);
+        char r[64] = "";
+        for (int i = 0, k = 0; rec && i < n && i < 4; i++) k += snprintf(r + k, sizeof r - (size_t)k, " %d%s%s", (int)rd32(rec + (uint64_t)i * 0x28 + 8),
+                                                                     rd8(rec + (uint64_t)i * 0x28 + 3) ? "wx" : "", rd8(rec + (uint64_t)i * 0x28 + 4) ? "wy" : "");
+        rt_log("mapedge: map %d %dx%d set %d chip %#x view %d far %d rates%s -> %s\n", last, (int)rd32(f + 0xdc18), (int)rd32(f + 0xdc1c), (int)rd32(f + 0xdab0),
+               (int)rd32(f + 0xdc20), (int)rd32(f + 0xaf0), rd8(f + 0xdaf8), r, on ? "clamp" : excl ? "as the game (excluded)" : "as the game");
+    }
+    return on;
+}
+
+/* GetCurrentChipAnime's kinds: 0 loops (divides by the frame count n), 1 goes back and forth (by 2 * (n - 1)), others frame 0 */
+static int enh_anime_ok(uint32_t kind, int n) { return kind > 1 || n >= 1 + (int)kind; }
+static float enh_f32(uint32_t u) { float v; memcpy(&v, &u, 4); return v; }
 int rt_enhance(ctx_t *c, uint64_t off) {
-    static int in_mapfield, in_fill, in_fill8, in_bsd, in_binit, in_bcmd, in_btlbg, in_btgt, in_world, in_wplace, in_finit, in_dmm, in_imic, in_dmi;
+    static int in_drawchara, in_mapfield, in_fill, in_fill8, in_bsd, in_binit, in_bcmd, in_btlbg, in_btgt, in_world, in_wplace, in_finit, in_dmm, in_imic, in_dmi;
     switch (off) {
     case 0x3e82a0: textfit_layout_entry(c); return 0;  /* GameClass::DrawLayoutData(gfx, id, dx, dy): the record id (textfit.c) */
+    case 0x3be308: {  /* FieldClass::GetUpdateChipIDOfPosition(field, layer w1, col w2, row w3): map edges outdoors (mapedge.h) */
+        if (!g_mapedge_pass) return 0;
+        uint64_t f = c->x[0];
+        int layer = (int)(uint32_t)c->x[1], col = (int)(uint32_t)c->x[2], row = (int)(uint32_t)c->x[3];
+        if (layer < 0 || layer >= (int)rd32(f + 0xdc38)) return 0;
+        {   /* findings 25 / 26, B83 (owner 12-14): every cell past the edge from the game's own tiles (edgeload.h); the B65 clamp below only
+             * until the tables are ready, and on the 3D-view maps (mapedge_3d_ok). Sheet sets f + 0xdab0 + 0x10 i, view mode f + 0xaf0 */
+            uint64_t gc = game_class();
+            int w = (int)rd32(f + 0xdc18), h = (int)rd32(f + 0xdc1c);
+            uint32_t cell;
+            int r = gc && rd32(f + 0xaf0) != 1 && (col < 0 || row < 0 || col >= w || row >= h) ?
+                    edge_cell((int)rd32(gc + 0x19fe0), (int)rd32(f + 0xdc10), layer, w, h, col, row, (int)rd32(f + 0xdab0), (int)rd32(f + 0xdac0), &cell) : 0;
+            if (r == 1) {  /* Fable S1: an animated chip (info +0xc == 1) takes its current frame, as the game does inside the map
+                            * (0x3be40c: GetCurrentChipAnimeOfChipID 0x3be7fc, a leaf that divides by the frame count and speed) */
+                uint64_t info = cell ? rd64(rd64(rd64(f + 0xdaf0) + 8 * (uint64_t)(cell >> 8)) + 8 * (uint64_t)(cell & 0xff)) : 0;
+                if (info && rd32(info + 0xc) == 1 && enh_anime_ok(rd32(info + 0x10), (int)rd32(info + 0x14))) {
+                    uint64_t a[2] = {f, cell};
+                    cell = (uint32_t)guest_call(c, IMG(0x3be7fc), 2, a);
+                }
+                c->x[0] = cell;
+                return 1;
+            }
+            if (r == 3) return 0;  /* the game's own outside */
+        }
+        if (!mapedge_map_on(f)) return 0;
+        if (mapedge_clamp((int)rd32(rd64(f + 0xdc40) + (uint64_t)layer * 0x28 + 8), (int)rd32(f + 0xdc18), (int)rd32(f + 0xdc1c), g_mapedge_kept, &col, &row)) {
+            c->x[2] = (uint64_t)(uint32_t)col; c->x[3] = (uint64_t)(uint32_t)row;
+        }
+        return 0;
+    }
+    case 0x3bfed0: {  /* FieldClass::DrawChara(field, gfx, chara record): an actor parked outside the map is not drawn there (mapedge.h) */
+        if (in_drawchara) return 0;
+        {   static int wl = -1;  /* TEST FFD_WRAP_LOG=1: actors on an x-wrapping layer (finding 27) */
+            if (wl < 0) wl = test_getenv("FFD_WRAP_LOG") != NULL;
+            uint64_t f = c->x[0], ch = c->x[2], rec = rd64(f + 0xdc40); int L = (int)rd32(ch + 8);
+            static int cnt;
+            if (wl && rec && L >= 0 && L < (int)rd32(f + 0xdc38) && rd8(rec + (uint64_t)L * 0x28 + 3) && cnt++ < 400)
+                rt_log("wrap: actor %#llx x %d+%d layer %d ls %d scroll %.1f half %.1f mapW %d\n", (unsigned long long)(ch - f), (int)rd32(ch + 0x34), (int)rd32(ch + 0x54), L,
+                       (int)rd32(rd64(f + 0xdba8) + (uint64_t)L * 0x30), enh_f32(rd32(f + 0xfc14)), enh_f32(rd32(f + 0xc)), (int)rd32(f + 0xdc18) * 32);
+        }
+        if (!g_mapedge_pass) return 0;
+        uint64_t f = c->x[0], ch = c->x[2];
+        int x = (int)rd32(ch + 0x34) + (int)rd32(ch + 0x54), y = (int)rd32(ch + 0x58);
+        if (ch == f + 0xc68) {  /* the player (record 0): B67 (records f + 0xc68 + 200 i, look index f + 0x9d78, GetCharaOfLook) */
+            int look = (int)rd32(f + 0x9d78);
+            uint64_t lr = f + 0xc68 + (uint64_t)(int64_t)look * 200;
+            if (look > 0 && look < 0x40 && mapedge_player_parked(look, (int)rd32(ch + 0x54), (int)rd32(ch + 0x58), (int)rd32(lr + 0x54), (int)rd32(lr + 0x58))) {
+                if (getenv("FFD_MAPEDGE_LOG")) { static int lm = -1; if (lm != (int)rd32(f + 0xdc10)) { lm = (int)rd32(f + 0xdc10); rt_log("mapedge: map %d player at %d,%d off the camera (look %d), not drawn\n", lm, (int)rd32(ch + 0x54), (int)rd32(ch + 0x58), look); } }
+                return 1;
+            }
+        }
+        ent_out eo = {0, 0, 0, 256};
+        {   /* B68 (entrance.h): scripted walk-ins. A scene: one of the map's events (count f + 0xf3d8, stack depth *(f + 0xf420), root frames
+             * **(*(f + 0xf418) + 8 i), IsRootEventActive / IsEventSync) active and not parallel;
+             * the walk queue: int[32] at f + 0x7a68 + 0x80 * slot (record +0x50), next index +0x84, count +0x88 */
+            int idx = (int)((ch - (f + 0xc68)) / 200), ev = 0, n = (int)rd32(f + 0xf3d8);
+            uint64_t run = rd64(f + 0xf420), stk = rd64(f + 0xf418), lsa = rd64(f + 0xdba8);
+            for (int i = 0; run && stk && i < n && i < 512 && !ev; i++)  /* a blocking scene: stack in use, root frame active (+0 = 1), not parallel (+0x10 = 0) */
+                if ((int32_t)rd32(run + 4u * (uint64_t)i) > 0) { uint64_t fr = rd64(rd64(stk + 8u * (uint64_t)i)); ev = fr && rd32(fr) == 1 && rd32(fr + 16) == 0; }
+            int L = (int)rd32(ch + 8), slot = (int)rd32(ch + 0x50), qi = (int)rd32(ch + 0x84), qn = (int)rd32(ch + 0x88), cmd = -1, n1 = -1;
+            if (slot >= 0 && slot < 64 && qi >= 1 && qi <= qn && qn <= 32) {
+                uint64_t q = f + 0x7a68 + 0x80u * (uint64_t)slot;
+                cmd = (int)rd32(q + 4u * (uint64_t)(qi - 1)); n1 = 1;
+                for (int j = qi; j < qn && (int)rd32(q + 4u * (uint64_t)j) == cmd; j++) n1++;
+            }
+            if (idx > 0 && idx < ENT_N && (ch - (f + 0xc68)) % 200 == 0 && lsa && L >= 0 && L < (int)rd32(f + 0xdc38) &&
+                rd32(f + 0xaf0) != 1) {  /* Fable N5: not in the 3D view (view mode 1), whose picture is not the 2D camera's */
+                float fx = enh_f32(rd32(f + 0xfc14)), fy = enh_f32(rd32(f + 0xfc18));
+                ent_in a = {idx, x, y, (int)rd32(ch + 0x74), (int)rd32(ch + 0x78), cmd, n1,
+                            x - (int)rd32(lsa + (uint64_t)L * 0x30) - (int)fx, y - (int)rd32(lsa + (uint64_t)L * 0x30 + 4) - (int)fy, (int)fx, (int)fy,
+                            (int)rd32(f + 0xdc18) * 32, (int)rd32(f + 0xdc1c) * 32, ev, 0, 0};
+                a.done = rd32(ch + 0x88) <= rd32(ch + 0x84) && rd32(ch + 0x68) <= rd32(ch + 0x44);  /* B97: MoveCharaEvent 0x3b7c84's "walk over" */
+                if (ev && (g_ent.s[idx].mode == 0 || g_ent.s[idx].mode == 4)) {  /* B86: a step-on event (boot 6) whose rect holds its cell: the map's
+                                                                                 * event headers (*(FieldClass+0xf3e0), count +0xf3d8; id BE16 +0, rect +2..+5, boot +8) */
+                    uint64_t arr = rd64(f + 0xf3e0);  /* a pointer to the array (GetEventData 0x3cf800: ldr x8, [x0, #0xf3e0]; ldr x0, [x8, w1, sxtw #3]) */
+                    int n = arr ? (int)rd32(f + 0xf3d8) : 0, cx = x / 32, cy = y / 32, id = (int)(rd32(ch) & 0xffff);
+                    for (int i = 0; i < n && i < 512 && !a.door; i++) {
+                        uint64_t hp = rd64(arr + 8u * (uint64_t)i);
+                        if (!hp || rd8(hp + 8) != 6 || (rd8(hp) << 8 | rd8(hp + 1)) == id) continue;
+                        int ex = rd8(hp + 2), ey = rd8(hp + 3), ew = rd8(hp + 4), eh = rd8(hp + 5);
+                        a.door = cx >= ex && cx < ex + (ew ? ew : 1) && cy >= ey && cy < ey + (eh ? eh : 1);
+                    }
+                }
+                int m0 = g_ent.s[idx].mode, w0 = g_ent.s[idx].why;
+                eo = ent_actor(&a);
+                if (w0 != g_ent.s[idx].why && test_getenv("FFD_ENT_LOG")) rt_log("ent: map %d frame %d actor %d eid %d rejected (%s) at %d,%d rel %d,%d\n", g_ent.map, g_ent.frame, idx, (int)rd32(ch),
+                                                                                   g_ent.s[idx].why == 1 ? "seen before" : g_ent.s[idx].why == 3 ? "on a map exit" : "camera moving", x, y, a.relx, a.rely);
+                {   static int el = -1;  /* TEST FFD_ENT_LOG=1: walk-in mode changes */
+                    if (el < 0) el = test_getenv("FFD_ENT_LOG") != NULL;
+                    if (el && g_ent.frame % 120 == 0) rt_log("entin: frame %d actor %d at %d,%d rel %d,%d half %d,%d ev %d state %d act %d slot %d qi %d qn %d\n", g_ent.frame, idx, x, y, a.relx, a.rely, a.halfw, a.halfh, ev, a.state, a.action, slot, qi, qn);
+                    if (el && m0 != g_ent.s[idx].mode) rt_log("ent: map %d frame %d actor %d eid %d mode %d -> %d at %d,%d rel %d,%d ev %d state %d act %d cmd %d n1 %d e %d tick %d\n", g_ent.map, g_ent.frame, idx, (int)rd32(ch), m0,
+                                                              g_ent.s[idx].mode, x, y, a.relx, a.rely, ev, a.state, a.action, cmd, n1, g_ent.s[idx].e, g_ent.tick);
+                }
+                if (eo.skip) return 1;
+            }
+        }
+        if (mapedge_map_on(f) && mapedge_actor_outside(x, y, (int)rd32(f + 0xdc18), (int)rd32(f + 0xdc1c), g_mapedge_kept)) {
+            if (getenv("FFD_MAPEDGE_LOG")) { static uint64_t last; if (last != ch) { last = ch; rt_log("mapedge: map %d actor %#llx at %d,%d outside, not drawn\n", (int)rd32(f + 0xdc10), (unsigned long long)(ch - f), x, y); } }
+            return 1;
+        }
+        {   /* finding 27: an actor on a wrapping layer, the copy nearest the view's centre (mapedge_wrap_shift; the layer scroll at
+             * *(f + 0xdba8) + 0x30 * layer (x, y), the view offset at f + 0xfc14 / 0xfc18 (floats), the map at f + 0xdc18 / 0xdc1c cells) */
+            uint64_t rec = rd64(f + 0xdc40), lsa = rd64(f + 0xdba8);
+            int L = (int)rd32(ch + 8);
+            if (!rec || !lsa || L < 0 || L >= (int)rd32(f + 0xdc38)) return 0;
+            float fx = enh_f32(rd32(f + 0xfc14)), fy = enh_f32(rd32(f + 0xfc18));
+            int sx = rd8(rec + (uint64_t)L * 0x28 + 3) ? mapedge_wrap_shift((int)fx, (int)rd32(f + 0xdc18) * 32) : 0;
+            int sy = rd8(rec + (uint64_t)L * 0x28 + 4) ? mapedge_wrap_shift((int)fy, (int)rd32(f + 0xdc1c) * 32) : 0;
+            if (!sx && !sy && !eo.dx && !eo.dy && eo.alpha >= 256) return 0;
+            uint64_t la = lsa + (uint64_t)L * 0x30;
+            int lx = (int)rd32(la), ly = (int)rd32(la + 4), px = (int)rd32(ch + 0x54), py = (int)rd32(ch + 0x58), al = (int)rd32(ch + 0x6c);
+            float nx = fx - (float)sx, ny = fy - (float)sy;
+            wr32(la, lx + sx); wr32(la + 4, ly + sy); memcpy((void *)(uintptr_t)(f + 0xfc14), &nx, 4); memcpy((void *)(uintptr_t)(f + 0xfc18), &ny, 4);
+            wr32(ch + 0x54, px + eo.dx); wr32(ch + 0x58, py + eo.dy); wr32(ch + 0x6c, al * eo.alpha / 256);  /* B68: draw offset / fade (+0x6c = the alpha DrawChara passes on) */
+            call_body(c, off, &in_drawchara);
+            wr32(la, lx); wr32(la + 4, ly); memcpy((void *)(uintptr_t)(f + 0xfc14), &fx, 4); memcpy((void *)(uintptr_t)(f + 0xfc18), &fy, 4);
+            wr32(ch + 0x54, px); wr32(ch + 0x58, py); wr32(ch + 0x6c, al);
+            return 1;
+        }
+    }
     case 0x3b0328: {  /* FieldClass::SceneDraw(field, gfx): the field opts in to the wide frame */
+        gl1_tint_map((int)rd32(c->x[0] + 0xdc10));  /* TEST FFD_TINT_LOG: the map id */
+        {   /* B68 walk-ins (entrance.h): the camera = the scroll of the first layer without an auto-scroll rate (+0x10 / +0x14; a sky or
+             * snow layer drifts on its own) */
+            uint64_t lsa = rd64(c->x[0] + 0xdba8), la = 0; int nl = (int)rd32(c->x[0] + 0xdc38);
+            for (int i = 0; lsa && i < nl && i < 8 && !la; i++) if (!rd32(lsa + 0x30u * (uint64_t)i + 0x10) && !rd32(lsa + 0x30u * (uint64_t)i + 0x14)) la = lsa + 0x30u * (uint64_t)i;
+            int look = (int)rd32(c->x[0] + 0x9d78); uint64_t lr = c->x[0] + 0xc68 + 200u * (uint64_t)(look >= 0 && look < 64 ? look : 0);
+            ent_new_frame((int)rd32(c->x[0] + 0xdc10), (la ? (int)rd32(la) : 0) - (int)rd32(lr + 0x54), (la ? (int)rd32(la + 4) : 0) - (int)rd32(lr + 0x58), look); }
+        {   static int el = -1; if (el < 0) el = test_getenv("FFD_ENT_LOG") != NULL;  /* TEST: the running events and their root frames */
+            uint64_t f = c->x[0], run = rd64(f + 0xf420), stk = rd64(f + 0xf418); int n = (int)rd32(f + 0xf3d8);
+            if (el && (g_ent.frame < 40 || g_ent.frame % 30 == 0) && run && stk) { char b[512]; int k = 0;
+                for (int i = 0; i < n && i < 256 && k < 480; i++) if ((int32_t)rd32(run + 4u * (uint64_t)i) > 0) {
+                    uint64_t fr = rd64(rd64(stk + 8u * (uint64_t)i));
+                    k += snprintf(b + k, sizeof b - (size_t)k, " %d:%d/%d/%d", i, (int)rd32(run + 4u * (uint64_t)i), fr ? (int)rd32(fr) : -9, fr ? (int)rd32(fr + 16) : -9); }
+                b[k] = 0; rt_log("evs: frame %d%s\n", g_ent.frame, b); } }
         if (g_enh_log) {  /* B28 item 1: FieldClass+0xaf0 (view mode, 1 = 3D) per map */
             static int last_map = -1, last_vm = -1;
             int map = rd32(c->x[0] + 0xdc10), vm = rd32(c->x[0] + 0xaf0);
@@ -993,7 +1262,9 @@ int rt_enhance(ctx_t *c, uint64_t off) {
             wrf(field + 0x10, zh);
             set_wide_y(vh / 384.0f);
         }
+        g_mapedge_pass = 1;  /* map edges outdoors (mapedge.h): only in this wider / zoomed pass */
         call_body(c, off, &in_mapfield);
+        g_mapedge_pass = 0;
         g_scr_n = 0;
         g_far_sx = g_far_sy = 0;
         if (zoom != 1.0f && prims) {  /* the batch fill (+0x14 = vertices this frame): a new peak per cap is logged; FULL = tiles dropped */
@@ -1035,6 +1306,16 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         /* Order B: the same rule on y for windows narrower than 5:3 (y <= 0 reaches -dy, y + h >= 384 reaches 384 + dy);
          * the shared grid (wsaxis.h) makes the strips. The bleed guards stop both axes. */
         int *inside = off == 0x372c4c ? &in_fill : &in_fill8;
+        /* owner 12-14 (map 2116 teal block): an effect's full-screen fill (MtxEfcData::Draw, a screen tint around the effect's origin,
+         * -800 .. 800 here) covers one original screen; on the wide / zoomed field view it stopped short (right / bottom). Any effect fill at
+         * least a screen big grows by 4000 units each way: it covers every view, the viewport clips it (1.1.3: enhance113.c hk_fill5) */
+        static int no_tint_fix = -1;  /* TEST FFD_NO_TINT_FIX=1: the game's rect (the tint sweep's before) */
+        if (no_tint_fix < 0) no_tint_fix = test_getenv("FFD_NO_TINT_FIX") != NULL;
+        if (!no_tint_fix && off == 0x372c4c && !*inside && c->x[30] - IMG(0) == 0x36cb64 && (int32_t)c->x[3] >= 640 && (int32_t)c->x[4] >= 384) {
+            c->x[1] = (uint64_t)(uint32_t)((int32_t)c->x[1] - 4000); c->x[2] = (uint64_t)(uint32_t)((int32_t)c->x[2] - 4000);
+            c->x[3] = (uint64_t)(uint32_t)((int32_t)c->x[3] + 8000); c->x[4] = (uint64_t)(uint32_t)((int32_t)c->x[4] + 8000);
+            return 0;
+        }
         if (*inside || g_in_money || g_band_nobleed || g_bmsg_nofill || g_raw_fill || g_wide_now > 1.0f || g_wide_now_y > 1.0f) return 0;
         /* BACKLOG #9: a menu page moved down (padui_menu_off_u) reaches that much further up and down (the strip above the moved box) */
         int32_t dx = g_ws_frame && g_ws_fx > 640.0f ? (int32_t)ceilf((g_ws_fx - 640.0f) * 0.5f) : 0, dy = ws_dy() + padui_menu_off_u();
@@ -1042,7 +1323,7 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         int32_t x = (int32_t)c->x[1], y = (int32_t)c->x[2], w = (int32_t)c->x[3], h = (int32_t)c->x[4];
         if (off == 0x372c4c && !(ws_touch_l(x) && ws_touch_r(x, w)) && dx > ws_ui_dx()) dx = ws_ui_dx();  /* owner 12-11: a plain fill on one edge is part of a window
                                                                                          * (16:9 box); a full-width one is a background */
-        if (!ws_fill_hit(x, y, w, h, dx, dy)) return 0;
+        if (!ws_fill_hit(x, y, w, h, dx, dy) || cmdlay_pick_fill(x, y, w, h)) return 0;
         uint64_t from = c->x[30] - IMG(0);
         if (g_enh_log) rt_log("enh: fill%s %d %d %d %d from %#llx\n", off == 0x372c4c ? "" : "4", x, y, w, h, (unsigned long long)from);
         /* ORCH 12-13 (W, owner settings): DrawMagic's (0, 140, 640, 196) and DrawJob's (0, 160, 640, 176) dark fills sit behind the list
@@ -1176,6 +1457,13 @@ int rt_enhance(ctx_t *c, uint64_t off) {
     }
     case 0x3e1998: {  /* GameClass::DrawWindow(gfx, x, y, w, h, a): a battle window touching a screen edge bleeds to the wide edge
                        * (the nine-piece frame stretches, its corners keep their size) */
+        {   static int dl = -1;  /* TEST FFD_DW_LOG=1 (#16 pass): each DrawWindow rect + caller once */
+            if (dl < 0) dl = test_getenv("FFD_DW_LOG") != NULL;
+            if (dl) { static uint64_t seen[256]; static int ns; uint64_t from = c->x[30] - IMG(0);
+                uint64_t key = from * 1000003u ^ ((uint64_t)(uint32_t)c->x[2] << 40) ^ ((uint64_t)(uint32_t)c->x[3] << 20) ^ (uint64_t)(uint32_t)c->x[4] ^ ((uint64_t)(uint32_t)c->x[5] << 50);
+                int k = 0; for (; k < ns && seen[k] != key; k++) {}
+                if (k == ns && ns < 256) { seen[ns++] = key; rt_log("dw: %d %d %d %d from %#llx\n", (int)(int32_t)c->x[2], (int)(int32_t)c->x[3], (int)(int32_t)c->x[4], (int)(int32_t)c->x[5], (unsigned long long)from); } }
+        }
         int dx = ws_ui_dx();  /* owner 12-11: battle windows stop at the centred 16:9 box (supersedes the 12-08 controller-mode 22 cap) */
         static int in_dw;
         if (!in_dw && c->x[30] - IMG(0) == 0x40fc7c && ws_dx() > dx) {  /* DrawWorldMap's right panel frame, already moved +dx (0x40fc64): its

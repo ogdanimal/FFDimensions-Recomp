@@ -7,13 +7,13 @@ void padui_pointer(void);  /* src/runtime/padui.c */
 #include <stdlib.h>
 #include <string.h>
 
-static int ntap, tap_f[16], nte, te_from[16], te_to[16], te_step[16], nhold, hold_a[16], hold_b[16], ndump, dump_f[8], ref_w, ref_h;
-static float tap_x[16], tap_y[16], te_x[16], te_y[16], hold_x[16], hold_y[16], hold_dx[16], hold_dy[16];
+static int ntap, tap_f[128], nte, te_from[16], te_to[16], te_step[16], nhold, hold_a[16], hold_b[16], ndump, dump_f[8], ref_w, ref_h;
+static float tap_x[128], tap_y[128], te_x[16], te_y[16], hold_x[16], hold_y[16], hold_dx[16], hold_dy[16];
 static const char *dump_file[8];
 
 int proto_script_option(const char *opt, const char *val) {
     if (!val) return 0;
-    if (!strcmp(opt, "--tap") && ntap < 16) {
+    if (!strcmp(opt, "--tap") && ntap < 128) {
         if (sscanf(val, "%d:%f:%f", &tap_f[ntap], &tap_x[ntap], &tap_y[ntap]) == 3) ntap++;
     } else if (!strcmp(opt, "--tapevery") && nte < 16) {  /* repeatable */
         if (sscanf(val, "%d:%d:%d:%f:%f", &te_from[nte], &te_to[nte], &te_step[nte], &te_x[nte], &te_y[nte]) == 5 && te_step[nte] > 0) nte++;

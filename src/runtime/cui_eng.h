@@ -35,8 +35,18 @@
     X(CUI_APP_TRIG, 0x30, 0x24)  /* 2 */ \
     /* BATTLE */ \
     X(CUI_BATTLE_6DE8, 0x6de8, 0x63c4)  /* 3 */ \
+    X(CUI_BATTLE_6DFC, 0x6dfc, 0x63d8)  /* finding 15 (B): 3 = the results are up (BattleScaduleWinDraw runs) */ \
+    X(CUI_BATTLE_6DF4, 0x6df4, 0x63d0)  /* finding 23 (B80): the result state, 2 = the spoils page */ \
+    X(CUI_BATTLE_7E30, 0x7e30, 0x73d8)  /* finding 23 (B77): the spoils' item ids (10; counts + 0x28) */ \
+    X(CUI_BATTLE_7E0C, 0x7e0c, 0x73b4)  /* finding 15: the AP won (> 0: the top results window has a third row; B) */ \
     X(CUI_BATTLE_6E0D, 0x6e0d, 0x63e9)  /* 1 */ \
     X(CUI_BATTLE_6E18, 0x6e18, 0x63f4)  /* 1 */ \
+    X(CUI_BATTLE_EQLIST, 0x6e68, 0x6424)  /* finding 10 (B): the battle equip change's JobsMenuEquipList */ \
+    X(CUI_BATTLE_6E70, 0x6e70, 0x6428)  /* #16 B5: the equip change's menu holder (DrawBattleMenuEquipChange: its MenuWidget at +EQMENU_W) */ \
+    X(CUI_EQMENU_W, 0x190, 0x104)  /* #16 B5: ... the MenuWidget inside it */ \
+    X(CUI_EQLIST_HAND, 0xb0, 0x98)  /* its current hand (0 R, 1 L) */ \
+    X(CUI_EQLIST_TX, 0x58, 0x4c)  /* #16 B5: its TouchUp's tap x (item-local float) */ \
+    X(CUI_MIITEM_LOOK, 0xa4, 0x94)  /* #16: JobsMenuMemberInfoItem's look (0 DrawMemberInfo, 1 Sub, 2 Sub2) */ \
     X(CUI_BATTLE_6E20, 0x6e20, 0x63f8)  /* 1 */ \
     X(CUI_BATTLE_6E34, 0x6e34, 0x6408)  /* 1 */ \
     X(CUI_BATTLE_6E40, 0x6e40, 0x6410)  /* 1 */ \
@@ -100,9 +110,11 @@
     X(CUI_GAME_BATTLE, 0x44d80, 0x40518)  /* 3 */ \
     X(CUI_GAME_4D968, 0x4d968, 0x48544)  /* 3 */ \
     X(CUI_GAME_4DE00, 0x4de00, 0x488a4)  /* 1 */ \
+    X(CUI_GAME_343E8, 0x343e8, 0x32010)  /* owner 12-14 (B): the command-ability records (GetCommandAbilityData 0x3e27ac / 0xc3648), +0 = name */ \
     X(CUI_GAME_4DE60, 0x4de60, 0x488dc)  /* 1 */ \
     X(CUI_GAME_4DEE8, 0x4dee8, 0x48934)  /* 1 */ \
     X(CUI_GAME_4DEF0, 0x4def0, 0x48938)  /* 14 */ \
+    X(CUI_GAME_4DEF4, 0x4def4, 0x4893c)  /* 1 (finding 18b: the dialog type, 1 = Yes / No) */ \
     X(CUI_GAME_4E0C8, 0x4e0c8, 0x48a58)  /* 14 */ \
     X(CUI_GAME_4E0EC, 0x4e0ec, 0x48a7c)  /* 4 */ \
     X(CUI_GAME_4E0F8, 0x4e0f8, 0x48a88)  /* 2 */ \
@@ -118,10 +130,12 @@
     X(CUI_ITEM_2C, 0x2c, 0x20)  /* 7 */ \
     X(CUI_ITEM_30, 0x30, 0x24)  /* 9 */ \
     X(CUI_ITEM_34, 0x34, 0x28)  /* 6 */ \
+    X(CUI_ITEM_4C, 0x4c, 0x40)  /* W v0.1.5: MenuItem content height (CalcScrollMin: scroll while it exceeds +0x34; 1.1.3 = the -0xc shift of +0x28..+0x50) */ \
     X(CUI_ITEM_50, 0x50, 0x44)  /* 2 */ \
     X(CUI_ITEM_54, 0x54, 0x48)  /* 2 */ \
     X(CUI_ITEM_78, 0x78, 0x6c)  /* 1 */ \
     X(CUI_ITEM_A4, 0xa4, 0x94)  /* 6 */ \
+    X(CUI_ITEM_74, 0x74, 0x68)  /* B69: JobsMenuButton label colour (SetColor 0x3ac744; 1.1.3 `ldr r2, [r4, #0x68]` 0x9e194) */ \
     X(CUI_ITEM_A8, 0xa8, 0x98)  /* 7 */ \
     X(CUI_ITEM_AC, 0xac, 0x9c)  /* 1 */ \
     X(CUI_ITEM_B0, 0xb0, 0xa0)  /* 1 */ \
@@ -141,6 +155,7 @@
     /* MENU */ \
     X(CUI_MENU_10, 0x10, 0x10)  /* 21 */ \
     X(CUI_MENU_14, 0x14, 0x14)  /* 2 */ \
+    X(CUI_MENU_20, 0x20, 0x20)  /* W v0.1.5: the main menu's selected entry (DrawMainMenu's pick title; fields below 0x300 match, B50) */ \
     X(CUI_MENU_28, 0x28, 0x28)  /* 1 */ \
     X(CUI_MENU_30, 0x30, 0x30)  /* issue #6: the field target pick's keypad cursor (member index; checked on both engines) */ \
     X(CUI_MENU_38, 0x38, 0x38)  /* 1 */ \
@@ -228,7 +243,8 @@ enum { CUI_IMG_MYAPPLET, CUI_IMG_TD_SLIDEPAD, CUI_IMG_TD_SCROLLBAR, CUI_IMG_TD_L
        CUI_IMG_LIST_ROW_ADJ /* W #11: s_ListRowCountAdj (B58) */, CUI_IMG_COUNT };
 enum { CUI_FN_HAND_DRAW, CUI_FN_SET_VIEW_ENABLE_ITEM, CUI_FN_RESERVE_SE, CUI_FN_DRAW_STRING, CUI_FN_FONT_SIZE,
        CUI_FN_DRAW_WINDOW /* W #11 */, CUI_FN_RESET_WIDGET /* W #11 */, CUI_FN_TITLE_SELECT_MODE /* W #11 */,
-       CUI_FN_MENU_SCROLL_CURSOR /* W #11 */, CUI_FN_LAYOUT_CURSOR /* W #11 */, CUI_FN_COUNT };
+       CUI_FN_MENU_SCROLL_CURSOR /* W #11 */, CUI_FN_LAYOUT_CURSOR /* W #11 */,
+       CUI_FN_SET_COLOR /* W v0.1.5 */, CUI_FN_DRAW_LAYOUT /* W v0.1.5 */, CUI_FN_JOB_MASTER /* W v0.1.5 */, CUI_FN_COUNT };
 #ifdef FFD_V113
 /* ---- 1.1.3 side (guest = flat 32-bit map at g_base, hooks = g32 *; implementations of the non-inline parts: src/v113/cui_eng113.c) */
 /* TD_*: the vtable slot holds the Thumb function address (bit 0 set; hookmap rows, V) */
@@ -285,6 +301,7 @@ uint64_t cui_site(int id);
 void cui_hook_invoke(cui_hook_t c, int hf);
 void cui_gfx_matrix(cui_hook_t c, uint64_t gfx, int op, float tx);
 void cui_gfx_translate(cui_hook_t c, uint64_t gfx, float tx, float ty);
+void cui_gfx_scale(cui_hook_t c, uint64_t gfx, float sx, float sy);
 void gl1_window_size(int *w, int *h);
 static inline void cui_window_size(int *w, int *h) { gl1_window_size(w, h); }
 int rt_ws_dx(void);
@@ -319,6 +336,9 @@ static const uint32_t cui_fn120[CUI_FN_COUNT] = {
     0x3e098c,  /* W #11: GameClass::SetTitleSceneSelectMode(gc) */
     0x40ffa4,  /* W #11: MenuClass::DrawScrollCursor(menu, gfx): the menu's small up / down arrows */
     0x3e8064,  /* W #11: GameClass::DrawLayoutCursor(gc, gfx, kind 1 up / 2 down, x, y): one of those arrows */
+    0x3ad5b4,  /* W v0.1.5: GameClass::setColor(gc, rgba) */
+    0x3e82a0,  /* W v0.1.5: GameClass::DrawLayoutData(gc, gfx, id, dx, dy) */
+    0x40290c,  /* W v0.1.5: MenuClass::check_jobMaster(menu, member, job) */
 };
 /* call a guest function on the current guest thread; cui_call_nested from inside a hook: the registers are restored afterwards */
 static inline uint64_t cui_call(int fn, int nargs, const uint64_t *args) { return guest_call(ctx_current(), IMG(cui_fn120[fn]), nargs, args); }
@@ -401,9 +421,11 @@ static inline void cui_hook_invoke(cui_hook_t c, int hf) {
 /* engine matrix stack / window metrics (enhance.c, gl1.c): op 0 push, 1 translate x, 2 pop */
 void rt_gfx_matrix(ctx_t *c, uint64_t gfx, int op, float tx);
 void rt_gfx_translate(ctx_t *c, uint64_t gfx, float tx, float ty);
+void rt_gfx_scale(ctx_t *c, uint64_t gfx, float sx, float sy);
 void gl1_window_size(int *w, int *h);
 static inline void cui_gfx_matrix(cui_hook_t c, uint64_t gfx, int op, float tx) { rt_gfx_matrix(c, gfx, op, tx); }
 static inline void cui_gfx_translate(cui_hook_t c, uint64_t gfx, float tx, float ty) { rt_gfx_translate(c, gfx, tx, ty); }
+static inline void cui_gfx_scale(cui_hook_t c, uint64_t gfx, float sx, float sy) { rt_gfx_scale(c, gfx, sx, sy); }
 static inline void cui_window_size(int *w, int *h) { gl1_window_size(w, h); }
 static inline int cui_ws_dx(void) { return rt_ws_dx(); }
 static inline int cui_ws_dy(void) { return rt_ws_dy(); }  /* order B: the battle UI sits dy lower (flush with the bottom edge) */

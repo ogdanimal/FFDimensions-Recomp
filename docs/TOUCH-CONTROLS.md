@@ -15,7 +15,7 @@ apply; this file covers what is different in FFD.
 | `FfdActivity` | Attaches the overlay over SDL's surface in `onCreate`; `onResume` / `onPause`, focus loss releases every button; `dispatchKeyEvent` / `dispatchGenericMotionEvent` tell it a gamepad was used (Auto mode). |
 | `src/host/touch_android.c` (libmain) | The JNI: each change of the pad state becomes **SDL gamepad events** (`SDL_PushEvent`, thread-safe) with their own joystick id. Mode, size and "F1 open" come from the engine that is running. |
 | `src/v113/main_win.c` `ffd113_touch_info` | The same answers from libffd113 while 1.1.3 plays; `launcher.c` hands it to touch_android.c (`touch_set_info`) around `ffd113_main`. |
-| Settings (`settings.ini`) | `touch_controls=off|auto|on` (default auto), `touch_size=70|85|100|115|130|150` (default 100); F1 > Controls rows "Touch controls" / "Touch controls size" (Android only). |
+| Settings (`settings.ini`) | `touch_controls=off|auto|on` (default auto), `touch_size=70|85|100|115|130|150` (default 100), `touch_movement=stick|dpad` (default stick, v0.3.0); F1 > Controls rows "Touch controls" / "Touch controls size" / "Touch movement" (Android only). |
 
 ## What is different from the N64 version
 
@@ -39,6 +39,21 @@ apply; this file covers what is different in FFD.
   the original's default (FFD's stick dead zone setting still applies).
 - **F1.** While F1 is open the pad hides and lets every touch through (F1 is touch-driven); the handle opens F1 by sending Back.
 
+- **Touch-look battles (v0.1.5, BACKLOG #14).** In a battle in the touch look the game's own right-hand column (commands, then the
+  target list) sits where A/B/X/Y are at 16:9, so the overlay hides A/B/X/Y there (not drawn, not hit; a held one is released). The
+  stick, shoulders, menu, FF and Back stay, so a stick / shoulder press still flips auto to the controller look, where they come back.
+  Native flag: padui_touch_battle() (scene 4 and not ctrlui_active, set each tick on the game thread) via TOUCH_INFO_FACEHIDE /
+  NativeTouch.isFaceHidden(), polled with the menu flag. The layout editor always shows them.
+
+- **D-pad (v0.3.0, issue #7, asbel12).** F1 > Controls > Touch movement = D-pad draws a d-pad in the stick's place (same position,
+  edit layout and size): a cross in the buttons' style (dark body, light outline, an arrow per arm, the held arms lit). It sends
+  real SDL d-pad buttons (`SDL_GAMEPAD_BUTTON_DPAD_*` = 11..14, `TouchControl.Sdl.BUTTON_DPAD_*`, static-asserted in
+  touch_android.c) on `TOUCH_PAD_ID`, no axes, so menus and battles get d-pad presses with no analog drift. Eight ways: past a
+  dead centre (0.28 of the radius) a direction counts when the thumb's offset along it is over sin(22.5 deg) of its distance, so
+  sliding between two arms presses both (a diagonal); the thumb may run past the rim. `TouchPad.setDpad` (a finger on it is dropped
+  on a switch), polled with the size (`TOUCH_INFO_DPAD` / `nativeIsDpad`; 1.1.3: `ffd113_touch_info(5)`). Default Stick: nothing
+  changes for existing players.
+
 - **Auto.** As in the original: hidden at start when a gamepad is attached (built-in pads count), shown at the first touch, hidden
   again when the pad is used; FFD adds a device listener, so a pad connected later hides it too. The touch that brings the pad back
   is the game's (Fable N15, 12-13): the player aimed at the picture, so that gesture goes to the game and the pad only shows.
@@ -61,3 +76,10 @@ Mac: Toggle with Tab / right trigger / F1 off, both engines; Hold unchanged.
 1.2.0: Auto hides it when the built-in pad is in use and brings it back at a touch; A / B / the stick work in the main menu and the
 item list; the handle opens F1 and the pad hides; F1 > Controls rows change Always / size 130 % live; a tap away from the controls
 reaches the game; a real pad press in Always leaves it shown. 1.1.3: the pad shows, the handle opens 1.1.3's F1 and the pad hides.
+
+## Checked: d-pad (RP5, cov app, 12-15)
+
+Real touches on the panel (tools/mac/devtools/rp5touch.py). 1.2.0: Touch movement = D-pad shows the d-pad in the stick's place; held
+right walks right, a finger slid to up-right walks diagonally (padui `up+right on field`); main menu: one press = one row; battle: one
+press moves the command hand one row; F1 > Controls > Touch movement switched live both ways (Stick -> D-pad -> walk left -> Stick);
+150 % scales it; Stick (default) unchanged. 1.1.3 (androidroute): the d-pad shows and walks on the world map.

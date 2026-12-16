@@ -5,6 +5,7 @@
 #include "g32.h"
 #include "proto_game.h"
 #include "../runtime/rewards.h"
+#include "../runtime/testhooks.h"
 
 #include <stdlib.h>
 
@@ -182,15 +183,49 @@ static int hk_hit(g32 *c, gaddr pc, void *u) {
 
 /* ---- hold to run (src/runtime/rewards.h; 1.2.0 rewards.c run_hook): FieldClass::MoveCharaControl 0xa5ab9 marks the player's own walk;
  * CalcCharaAnimeSpeed 0xa7451 (frames of one tile step) is halved inside it while run is held, unless faster than the normal walk
- * (field table GC+0x40474, byte +0x11e; a ride). */
+ * (field table GC+0x40474, byte +0x11e; a ride). The wrapper runs always: the issue #8 step guard after the body. */
 static int g_in_ctrl, g_in_speed;
+static int walk_frames(void) { gaddr gc = game_class(), tab = gc ? gld32(gc + 0x40474) : 0; return tab ? (int)gld8(tab + 0x11e) : 0; }
+
+/* issue #8 step guard (1.2.0 rewards.c step_guard, B95): CheckMovePass 0xa5195 (dx = dy = 0, flags +0x48 | 0xc40 for the test),
+ * SetCharaPosition 0xa54fd (the 6-argument one), CheckSyncEventActive 0xb5fa9; controlled chara FieldClass+0x8bc4, map +0xbf00,
+ * view mode +0xa5c, control lock / UI suspend +0xc350 / +0xc354, vehicle var0[4] +0xc6a4. The chara record is the same as 1.2.0's. */
+static void step_guard(g32 *c, gaddr f, gaddr ch) {
+    int mode = stepguard_mode();
+    if (!mode || !f || !ch || ch != gld32(f + 0x8bc4)) return;
+    stepguard_cell cur = {(int)gld32(f + 0xbf00), (int)gld32(ch + 8), (int)gld32(ch + 0xc), (int)gld32(ch + 0x10), (int)gld32(ch + 0x14) >> 5, (int)gld32(ch + 0x5c)};
+    int ride = gld32(f + 0xc6a4) != 0;  /* B95 5: script var0[4] = the vehicle, 0 on foot */
+    int skip = gld32(f + 0xa5c) == 1 || (int)gld32(f + 0xc350) > 0 || (int)gld32(f + 0xc354) > 0 || ride;
+    if (!skip) { uint32_t a = f; skip = (int)g32_call(c, IMG32(0xb5fa9), 1, &a) != 0; }
+    if (!stepguard_need_test(skip, &cur)) return;
+    uint32_t flags = gld32(ch + 0x48);
+    gst32(ch + 0x48, flags | 0xc40);
+    uint32_t t[7] = {f, ch, (uint32_t)cur.layer, (uint32_t)cur.x, (uint32_t)cur.y, 0, 0};
+    int r = (int)g32_call(c, IMG32(0xa5195), 7, t);
+    gst32(ch + 0x48, flags);
+    int centred = (gld32(ch + 0x54) & 31) == 16 && (gld32(ch + 0x58) & 31) == 16;
+    if (stepguard_log_on()) g32_log("step: map %d cell %d,%d layer %d height %d pass %d centred %d flags %#x\n", cur.map, cur.x, cur.y, cur.layer, cur.h, r, centred, flags);
+    if ((flags & 0xc40) != 0xc40 && stepguard_log_once(cur.map))
+        g32_log("step guard: map %d the player walks with collision flags %#x (no wall test) at %d,%d\n", cur.map, flags, cur.x, cur.y);
+    stepguard_cell back;
+    int move = stepguard_result(r, centred, &cur, &back);
+    if (r == 1 && centred && (move || stepguard_log_once(cur.map) || stepguard_log_on()))
+        g32_log("step guard: %s from %d,%d (map %d layer %d, flags %#x)%s\n", move ? "moved back" : "blocked cell, not moved", cur.x, cur.y, cur.map, cur.layer,
+                flags, move ? "" : mode < 2 ? " [log only]" : " [no earlier cell on this map]");
+    if (!move) return;
+    uint32_t p[7] = {f, ch, (uint32_t)back.layer, (uint32_t)back.x, (uint32_t)back.y, (uint32_t)back.dir, (uint32_t)back.h};
+    g32_call(c, IMG32(0xa54fd), 7, p);
+    g32_log("step guard: now at %d,%d\n", (int)gld32(ch + 0xc), (int)gld32(ch + 0x10));
+}
 static int hk_run_ctrl(g32 *c, gaddr pc, void *u) {
     (void)u;
-    if (!run_active() || g_in_ctrl) return G32_HOOK_CONTINUE;
+    if (g_in_ctrl) return G32_HOOK_CONTINUE;
     uint32_t a[2] = {c->r[0], c->r[1]};
     g_in_ctrl = 1;
-    g32_call(c, pc | 1u, 2, a);
+    uint32_t ret = (uint32_t)g32_call(c, pc | 1u, 2, a);
     g_in_ctrl = 0;
+    step_guard(c, a[0], a[1]);
+    c->r[0] = ret;
     return G32_HOOK_RETURN;
 }
 static int hk_run_speed(g32 *c, gaddr pc, void *u) {
@@ -202,11 +237,24 @@ static int hk_run_speed(g32 *c, gaddr pc, void *u) {
     g_in_speed = 1;
     int f = (int)g32_call(c, pc | 1u, 2, a);
     g_in_speed = 0;
-    gaddr gc = game_class(), tab = gc ? gld32(gc + 0x40474) : 0;
-    int walk = tab ? (int)gld8(tab + 0x11e) : 0, v = f >= walk ? run_scale_frames(f) : f;
-    if (tlog) g32_log("run: speed %d frames %d -> %d (walk %d)\n", (int)a[1], f, v, walk);
+    int walk = walk_frames(), v = run_active() && f >= walk ? run_scale_frames(f) : f;
+    if (tlog && run_active()) g32_log("run: speed %d frames %d -> %d (walk %d)\n", (int)a[1], f, v, walk);
     c->r[0] = (uint32_t)v;
     return G32_HOOK_RETURN;
+}
+
+/* ---- issue #8 (B93; 1.2.0 rewards.c stale_step_hook): MoveCharaActionOfWalk 0xa6561 / OfJump 0xa664d (field r0, chara r1): a finished
+ * 2-frame step (counter +0x44 past the frames +0x68) is not re-run while the held direction is blocked: it would move the hero into the wall */
+static int hk_stale_step(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    gaddr ch = c->r[1];
+    if (!ch) return G32_HOOK_CONTINUE;
+    int k = (int)gld32(ch + 0x44), n = (int)gld32(ch + 0x68);
+    static int tl = -1, off = -1;  /* TEST: FFD_STEP_LOG=1 logs each re-run of a finished step; FFD_STEP_FIX_OFF=1 lets it run (the bug) */
+    if (tl < 0) { tl = test_getenv("FFD_STEP_LOG") != NULL; off = test_getenv("FFD_STEP_FIX_OFF") != NULL; }
+    if (tl && k > n) g32_log("step: re-run chara %#x counter %d frames %d at %d,%d%s\n", (unsigned)ch, k, n, (int)gld32(ch + 0x54), (int)gld32(ch + 0x58),
+                             n <= 2 && !off ? " (skipped)" : "");
+    return n <= 2 && k > n && !off ? G32_HOOK_RETURN : G32_HOOK_CONTINUE;
 }
 
 /* ---- crash guards (1.2.0 rewards.c guard_hook; owner 12-12, always on, only where the game would read through NULL).
@@ -415,6 +463,8 @@ void rewards113_install(void) {
     g32_hook_call(IMG32(0xa7d29), hk_guard_mapinfo, NULL, "FieldClass::LoadMapInfo(guard)");
     g32_hook_call(IMG32(0xb74e9), hk_guard_script, NULL, "FieldClass::MoveScript(guard)");
     g32_hook_call(IMG32(0xa7451), hk_run_speed, NULL, "FieldClass::CalcCharaAnimeSpeed(run)");
+    g32_hook_call(IMG32(0xa6561), hk_stale_step, NULL, "FieldClass::MoveCharaActionOfWalk(issue #8)");
+    g32_hook_call(IMG32(0xa664d), hk_stale_step, NULL, "FieldClass::MoveCharaActionOfJump(issue #8)");
     g32_hook_call(IMG32(0x83f55), hk_slow, NULL, "BattleClass::AddSlowlyStone(invincible)");
     g32_hook_call(IMG32(0x83795), hk_dead, NULL, "BattleClass::DeadBtlCharacter(invincible)");
     g32_hook_call(IMG32(0x96585), hk_damage, NULL, "BattleClass::ReflectionDamageOne(invincible)");

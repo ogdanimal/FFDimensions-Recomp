@@ -1,0 +1,12 @@
+/* Wide-view map edges from the game's own tiles (owner 12-14, findings 25 / 26; docs/decomp/B80-EDGE-FILL.md): the edgefill tables
+ * (edgefill.c, B82) built once per launch on a background thread from the user's own main.obb, and the per-cell answer both engines'
+ * GetUpdateChipIDOfPosition hooks use. Until the tables are ready (or if the build fails) the hooks keep the B65 behaviour. */
+#pragma once
+#include <stdint.h>
+
+void edge_start(const char *obb_path);  /* once, after the engine knows its obb; TEST FFD_NO_EDGEFILL=1: never built */
+
+/* a cell outside the map (col / row in cells) on layer `layer` (the layer record index), map W x H cells, set0 / set1 = the tile sets of
+ * the map's two chip sheets (-1 = none). B83 (every edge; replaces the B65 clamp): 1 = draw *cell (slot << 8 | index; 0 = empty),
+ * 3 = draw what the game draws outside (no clamp), 0 = no tables yet (the caller keeps the B65 rule). Not for 3D-view maps. */
+int edge_cell(int scen, int map, int layer, int w, int h, int col, int row, int set0, int set1, uint32_t *cell);

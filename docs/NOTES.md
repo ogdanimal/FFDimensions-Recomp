@@ -1978,7 +1978,8 @@ All of it is controller look only (`ctrlui_active()`; `g_cui_on` gates the gener
   1.1.3 sites pending (B).
 - Owner 12-14 "Drop it" (the prompt bar's black band): in the controller look the hints are one small line at the bottom right straight over
   the picture (promptbar.c: clear canvas, outlined labels, ws_hint_h = 4 % of the height), above the window's bottom inset (g_ws_hint_inset,
-  set per frame by main_sdl.c from the SDL safe area; Android at least 5 %, the RP5's Game Assistant strip). Menu pages are centred in the
+  set per frame by main_sdl.c from the SDL safe area; [CORRECTED v0.1.5: the Android 5 % minimum for a "Game Assistant strip" is gone,
+  the strip was our own window, BACKLOG #13]). Menu pages are centred in the
   full window again (ws_menu_off_px): moved up only as far as the hint line needs room below the page (none on desktop). Battle unchanged.
 - Owner 12-14 ("push the characters further back", FF6PR): the party stands k units right in the controller look (B61: x = code literals,
   home 400 / 412 + slot * 12, step 376 / 400 + slot * 12). k puts the top member's sprite at 69.3 % of the picture width (W measured FF6PR:
@@ -2023,3 +2024,282 @@ All of it is controller look only (`ctrlui_active()`; `g_cui_on` gates the gener
   1.1.3 btl_window_fill (FillRect called from DrawWindow 0xc2c10, lr 0xc2cc0 / 0xc2ce2) skips the edge rule. Full-screen fills keep it.
   Checked true 2400x1080 both engines: band, lists, help, target info, banner, message box, victory Gil/EXP + NEXT/EXP/AP, Received an
   item, game over (back to the title).
+- v0.1.5 (owner 12-14, found in v0.1.4): on screens TALLER than 16:9 (16:10, 4:3-shaped windows; dy > 0) the battle skill / item list's
+  window sat dy below its rows (rows above an empty window running off the bottom). The window's DrawWindow (0x38886c) runs inside
+  BattleDraw's dy translate (order B) but was given BAND_YI (= BAND_Y + dy): now BAND_Y. Rows (lists, untranslated) keep BAND_YI. Checked
+  2048x1536 / 1920x1200 / 2576x1449 / 1920x1080 / 4:3 (1.2.0, 3-spell + Item lists) and 2048x1536 / 2576x1449 (1.1.3).
+- v0.1.5 BACKLOG #15 (owner 12-14 "touch UI with a controller, you can't move up or down"; ORCH option A): controller_ui=off ran no
+  controller-UI hook (g_cui_on 0), so on touch-only pages (member pick, Config, Row) the pad moved the game's cursor or padui's outline
+  but no hand. Now a pad / key press in off sets ctrlui_off_pad (ctrlui.c): 1.2.0 g_cui_on = mode != off || off_pad, 1.1.3
+  cui113_poll installs / enables the hooks the same way; a touch / click clears it (touch-only off stays the original path).
+  ctrlui_active() stays 0 (touch-look paths); padui pad_nav() lets the hand hooks run (list hand 0x3f4f8c and MainDraw hand 0x3d8c70
+  moved before the ctrlui_active gate; rt_ctrlui off branch: member-pick row hand 0x3ae7fc follows +0x38, name column hand hidden).
+  autocheck: offpad (hand moves) + offtouch (no hooks without pad input). Config: the game's own row hand still stays on its row.
+- v0.1.5 BACKLOG #14 (ORCH option a): Android overlay hides A/B/X/Y in touch-look battles (padui_touch_battle -> TOUCH_INFO_FACEHIDE ->
+  NativeTouch.isFaceHidden -> TouchPad.setFaceHidden); RP5 before/after shots sent to the owner. docs/TOUCH-CONTROLS.md.
+- v0.1.5 BACKLOG #13 (RP5 bottom black strip, rows 1026-1079): NOT the Game Assistant (its identical layer is transparent over the
+  original Square Enix app). Our window lacked FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS, so the DecorView painted a black legacy navigation-bar
+  background over the 54 px bottom inset (bar hidden or not); it only showed because the touch overlay view makes our window draw over
+  SDL's surface (experiment: no overlay -> no black). FfdActivity.onCreate now sets the flag + transparent bar colours, as the original
+  app has it. RP5-verified in both looks. The 12-13 "Game Assistant" conclusion was wrong. Follow-up for ORCH: the Android 5 % minimum
+  bottom inset (main_sdl.c hint_bottom_inset, wsaxis.h) was based on it: removed (ORCH 12-14), only the SDL safe area counts now.
+- v0.1.5 (ORCH 12-14): the Android navigation bar sometimes came up at a launch and stayed (gesture handle over the picture, ~1 in 9 RP5
+  runs). FfdActivity re-asserts immersive (hide systemBars, BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE) in onResume and on focus gain; SDL's
+  handling stays. RP5: 10 launches (cold, HOME + relaunch, HOME + cold) nav layer 0 each; notification shade, Files app + Back: 0; a bottom
+  swipe shows the bar, gone 5 s later. The Game Assistant panel return was not scripted (system overlay): manual check.
+- v0.1.5 owner finding 6 (Windows, scaling=pixel, 3818x2032): the battle target hand sat below each battler (and moved with window size /
+  fullscreen). With pixel scaling the canvas has dx and dy at once; DrawTargetCursor's hand then landed dy low (enemies and allies). ctrlui_hooks.c
+  case 0x397850 lifts it by dy when dx > 0. Plain tall windows (dx 0) and fit scaling were right. Checked: 1.2.0 Sol / Diana / Glaive + enemies
+  at 3818x2032 pixel vs 1920x1080 fit, 5 members, 1.1.3 allies pixel vs fit.
+- v0.1.5 owner 12-14 (battle Item list, controller look): (a) owner: "centred on its own row, the hand next to it": the full-width
+  "Equipment" header label stays centred and the hand on that row moves to 38 units before the label's start (ctrlui_head_note /
+  ctrlui_head_hand_dx; 1.2.0 CTRLUI_PRE 0x3f4db0 note + 0x3f5018 DrawMoveCursor x, band lists only; 1.1.3 textfit113 hk_head 0xd04b0 note,
+  hk_headhand at DrawMoveCursor 0xd0706 (r1 x, r6 list), gated on the list; 0xd067e is SetScissor, not the hand); (b) DrawSkillInfoWindow's two help windows have the band list's width (translate x
+  band_left() at 0x385580, w 624+2dx at 0x387c00 / 0x387ec0; 1.1.3 0x81c1c / 0x81f02); not a double offset: they kept the game's 640;
+  (c) items (BattleClass+0x6e18 != 2): the "MP cur" pair goes (0x387c7c / 0x387cb8; 1.1.3 0x81ca2 / 0x81cd8), spells keep it.
+  Checked both engines at 16:9 2576x1449, 1.2.0 at 2048x1536 + 3818x2032 pixel; spell lists unchanged.
+- v0.1.5 owner finding 7: battle Item > Equipment (the equipment change, BattleClass+0x6e18 == 5) has the same list pitch (42) as the skill (2)
+  / item (3) lists, so bl_to_band docked it: its rows and hand sat under the game's own window. The band dock (0x3f4980) and the list window
+  (0x38886c) now apply to states 2 and 3 only; a docked list reaching state 5 is restored. Both engines: equip, pick, Remove, back.
+- v0.1.5 owner finding 9: the battle action-name banner's name sat high: the window is drawn 4 units off the top (y 4) but its icon and name
+  stayed centred on the game's 0..32 window. Now the window draws at y 0 inside a translate by 4 pushed at its DrawWindow (0x3873b0, gfx =
+  arg 1) and popped after the name's DrawString (0x3874a0; 1.1.3 0x815ac). Long names (w > 640) keep the game's banner, unchanged.
+  Checked 2576x1449, 3818x2032 pixel, 2048x1536; 1.1.3 Fire.
+- v0.1.5 owner finding 10 (battle equipment change, controller look; owner OK on the mock; both engines, 1.1.3 0x9f5fa / 0x9f656, hand index by call order): R-Hand /
+  L-Hand label panels off (0x3ae044), the other hand's tab dim (SetColor 0x3ae098; current = EquipList+0xb0), list inner frame off (+0xac 0
+  in states 4/5); LB / RB glyphs beside the tab window (promptbar.c, padui_equip_glyphs), LB / RB tap the OTHER tab (padui equip_change; the
+  battle L/R queue handler steps aside in states 4/5). Offsets CUI_BATTLE_EQLIST (0x6e68 / 0x6424), CUI_EQLIST_HAND (0xb0 / 0x98) from B.
+  Also (B's lead): after an equip from a scrolled list, padui's focus cell 0 went out of view (the game restores the scroll a tick later):
+  a focused cell out of view for 4 idle ticks is re-picked (default_focus).
+- v0.1.5 B69 (2): the chapter prompt between scenarios (MoveConnectCertify, "Next chapter / Save") loses its JobsMenuListControl row frames
+  in the controller look (0x3f4c08 / 0x3f4d6c gate: padui_rowless_list). Shot: --map 1400:9:1:1:0:0 (B70). 1.2.0 checked; 1.1.3 shares the
+  code path (not reached headless). B69 (1) world-map viewer: first mock rejected by the owner (12-14); redo as style-A windows (patch of
+  mock 1 in M's scratchpad wmv-mock1.patch, not committed).
+- v0.1.5 B69 (1) world-map viewer, controller look (owner OK on mock 2, 12-14), both engines: the right panel = two style-A windows from
+  the map's right edge to the screen edge (DrawWorldMap's DrawWindow 0x40fc78 / 1.1.3 0xe66cc, run from enhance113 hk_wm_panel: one hook
+  per pc): a tab window (y 0..44) with the Town / Dungeon tabs frameless, the other tab's label grey (JobsMenuButton +0x74 / 1.1.3 +0x68),
+  LB / RB glyphs at its ends (padui_equip_glyphs); the list window (44..320) with the place list laid out inside it every frame
+  (wm_layout in MenuWidget::Draw: one column, names left after the game's hand, 8 rows), row frames + inner frame + the drag bar off, the
+  small down arrow (+0xb0) below the rows (0x3f5118, float y). The enhance gap strip is not drawn in this look. Hints paired (fa5ff0c).
+  Real names: scenario 11's world map (`--map 1350:1:180:72:0:11 --field-mode 1700:0x30007`; 1.1.3 `--mode`). Found: on 1.1.3 the
+  headless LB / RB tab tap does not switch lists, with or without this change (pre-existing, reported to ORCH).
+- v0.1.5 (owner 12-14): the target-select hint's D-pad shows the arm to press now: targeting enemies "Allies" with Right lit, targeting
+  allies "Enemies" with Left lit (mirrored in a back attack; padui_target_side_dir from the side pill -5 / -3). New glyphs OVG_DPAD_L / _R
+  (one arm lit; keyboard: an arrow keycap). No side pill (a one-side target) = no side hint, as before. Host + padui: both engines.
+- v0.1.5 (owner 12-14, "replace Change with Row"): command-ability 4's name pointer (record +0, GameClass+0x343e8 stride 0x30 / 1.1.3
+  +0x32010 stride 0x28; B) is pointed at the game's own system_message 457 each tick (padui_tick, every look; reloads re-patched), only where
+  the game's word means "change": en Change -> Row, es Cambiar -> Fila, ja チェンジ -> 整列, ko 체인지 -> 정렬; fr "Position" and zh 换列 / 換列
+  already say row and stay. Also changes the name where the Status / Magic pages read the record. No battle help line for commands (B).
+- v0.1.5 owner finding 15 (battle results, controller look; owner OK on the mock, moved left at their request), both engines:
+  BattleScaduleWinDraw 0x3888a8 / 1.1.3 0x82750 (B): the two windows as one group at the band's left margin (band_left(), clear of the
+  party sprites at 16:9, 4:3, 21:9, 32:9 and 3818x2032 pixel), each sized to its rows (top: 2 or 3 rows by the AP won +0x7e0c / 0x73b4,
+  h 20(k-1)+32; table: rows = the last row drawn, h 20n+32), 8 apart, no edge bleed; labels / names at x + 16 (the game's x | 16 breaks
+  for a negative x); "NEXT" (480) right before "EXP" (478) so the header reads "NEXT EXP" over the to-next column; the band's empty enemy
+  window is hidden while BattleClass+0x6dfc == 3 (results up; the game draws no command menu then). 1.1.3: k_pre rows with B's stack-slot
+  maps; the Gil label's y is read before the row-y site (66 -> 56 in the case). Shot: FFD_CANVAS=pixel@1600 scene.sh ... 3818x2032 party5
+  --battle 1700:2 --btl-win 2200:1 --shot 3000 (1.1.3: world-strong, --battle 3600:2, Y = AUTO at 4800, shot 6200).
+- v0.1.5 B74 (12-14): on 1.1.3 LB / RB in the world-map viewer never switched Town / Dungeon (taps too, whenever any widescreen / pixel /
+  zoom hook ran): enhance113.c hk_wm_places re-called CreateWorldMapPlaceList(this, tab) with 1 argument, so the tab was dropped and Town
+  was rebuilt. 2 arguments now (B found it reading our source; M had logged the result reaching ExecWorldMap). Checked: RB -> Dungeon, LB -> Town.
+- v0.1.5 owner finding 12 (the chapter prompt between scenarios, controller look), both engines: DrawConnectCertify 0x3b5dd4 / 1.1.3
+  0xa495c. The choice list ("Next chapter / Save", 48 pitch in a 100-high window) gets pitch 32 (+0xd4, text +0xdc 16) and its window
+  sized to the rows (n * 32 + 4, equal margins, measured ±1 unit), its foot 4 above the message window; the message (DrawStringR at 111, 304,
+  top-left) is centred in its window (320, 338, left + vcentre anchor with W's padui_centre_text). Grey box edges at the far left of the
+  owner's shot: not reproduced on the Mac (16:9, 4:3, 3818x2032 pixel); asked for the shot.
+- v0.1.5 B69 leftovers (from W's queue, 12-14), controller look, both engines: the save / load slots lose their DrawEdge frame (DrawSaveSlot
+  0x3eec60 / 1.1.3 0xcbfb2, y w2) and the drag bar (DrawWidget's DrawScrollBar 0x4062a8, ctrlui_w.c: the save list branch) for the small
+  up / down arrows (scroll w2, content w3, view w4); DrawJob's grid cell frames off (0x40ad74 / 0xe28aa); the config slider's track frame off
+  (JobsMenuHolizontalBar 0x418bd8 / 0xed742); the field Item / Magic target pick: the member list's own window off (JobsMenuItemListControl
+  0x3f61b0 / 1.1.3 0xd1616 + 0xd15da, gated on the pick widget MenuClass+0xc18) and walk W9's unlit row frames now on 1.1.3 too (0x9fd46).
+  Checks: the Item page list has no DrawItem boxes in the controller look already (0x40ca10 hook made no visible change: dropped). Left as is:
+  the config page's row / column lines (not DrawEdge; not in the brief), the main menu / Job member rows' frames, the lit target row frame.
+- v0.1.5 owner finding 19 (12-14), the Job page's choice box (Change jobs / Max JLV up), controller look, both engines: layout records 0x43 /
+  0x45 / 0x46 patched while the Job page (menu mode 1) is up (cmdlay_jobpop, pristine copy restored otherwise): the box on the grid window's
+  top (160) and right edge (640), 2 rows of 32 with 4 above / below, width per language (176; fr 232), labels left-anchored 40 into the box
+  (record anchor byte +15 = 0x11), the hand 34 before them (DrawCursor 0x40b794 / 1.1.3 0xe2da2). Record format (DrawLayoutData 0x3e8c40):
+  +3 text id, +5 x, +7 y, +11 w, +13 h (BE16), +15 anchor. Also (ORCH): the field target pick's X hint reads "Single" while All is on
+  (MenuClass+0x2b4, both engines), "All" otherwise, as in battle.
+- v0.1.5 owner finding 20 (12-14), member lists in the controller look (main menu, Job, Row, Item / Magic pick), both engines: no member
+  band frames (JobsMenuMemberInfoItem row DrawBorderWindow 0x3ae8b4 off in every list; 1.1.3 already skips 0x9fd46), no list inner window
+  (0x3f61b0 when the widget is MenuClass+0xc10 or +0xc18, padui_pick_widget), no portrait boxes (DrawMemberInfo DrawWindowFrame 0x3ef724 /
+  0x3ef754, 1.1.3 0xcc70a / 0xcc742, y off screen). Empty slots draw nothing. The back row still reads: the game shifts the sprite right.
+- v0.1.5 owner finding 21 (12-14, option A): with Pixel-perfect on, the Window size / Resolution row says what the game picture becomes
+  when the whole-number scale rounds it: "1920 x 1080 → 1280 x 768 (adjusted for pixel perfect)" (640k x 384k, k = floor(min(W/640,
+  H/384)) of the drawable size, back in the row's units on HiDPI); no note at an exact fit; "(too small for pixel perfect)" when k < 2.
+  A long value steps its font down (to 0.6x at most) to stay between < and >. host/settings_ui.c, all platforms.
+- v0.1.5 B75 shared edges (12-14, controller look, both engines): (2) the Yes / No / DIVERGE / inn / Moogle list's right edge = the
+  message window's (StartMessageSelect x = right - (w + 4); 1.2.0 enhance.c 0x3c4abc, 1.1.3 0xae27c), (3) the money window starts at
+  the message window's left (DrawMoneyWindow 0x3ca9f8 / 0x3caa40, 1.1.3 0xb2422 / 0xb2456), (4) battle name tab: not drawn in the
+  controller look since #11 P4, nothing to do, (5) the spoils list window spans its header (BattleResultDraw 0x385678 -> 0, 640;
+  1.1.3 0x7fe64). Checked 4:3 / 16:9 / 3440x1440 on 1.2.0; 1.1.3 by smoke (no 1.1.3 inn / drop fixture).
+- v0.2.0 owner finding 22b (12-14), the Magic page's type list in the controller look, both engines: "[hand] White Magic [E]". The names
+  move 16 left (DrawMagic label DrawString 0x40d8a4 / 1.1.3 0xe4770, via textfit113's hk_magic), the equipped E (DrawIcon id 0x92,
+  0x40d950 / 0xe4750) follows its name at 0.75 scale through a push / translate / scale / pop (0x40d954 / 0xe4754; cui_gfx_scale =
+  MtxGraphics3D::Scale 0x3717c4 / 1.1.3 0x72710). B76 sites. en / fr checked.
+- v0.2.0 owner 22b follow-up + 22a (Magic page, 12-14): the type list's hand 4 right (DrawCursor 0x40d9ac / 1.1.3 0xe47c0), names at
+  E_SLOT 12 so the hand sits inside the frame; the spell grid (hand 0x40d36c, circles 0x40d2b0 / 0xe42f8, names 0x40d334 / 0xe4350)
+  4 right; both lists' rows 4 lower (first row ~8 below the frame top, B72).
+- v0.2.0 owner finding 22a (12-14): ONE list top inset, 16 units from a list window's top edge to its first row's text box (= the side
+  inset; B72 M4), controller look, both engines: Magic grid + type list (MG_DY 6), Item / Equipment candidates / Ability right list /
+  shop buy + sell (B78: the first-row y from the layout record, + 4: 1.2.0 0x40c4c4 0x40e3bc 0x40b9bc 0x4087cc 0x409270; 1.1.3 0xe36c6
+  r0, 0xe4faa [sp+0x7c], 0xe2f38 [sp+0x84], 0xe08b4 [sp+0x5c], 0xe121e [sp+0x74]). Ink gap 9.5 units everywhere (the font's cap sits
+  6.5 below its box). Battle lists unchanged (docked, fill their windows).
+- v0.2.0 owner finding 24 (12-14), inn / shop talk / DIVERGE / Moogle, controller look, both engines: the Yes / No list at the classic
+  pitch 32 (StartMessageSelect's widget after it is filled, 0x3c4bf4 / 1.1.3 0xae398 r1: pitch, text dy 20, h = 32 n + 8, bottom kept),
+  the Gil window sized to its text + 16 each side (min 80), the text right-aligned 16 in (DrawMoneyWindow), the field message's first
+  line 6 higher = the list top inset (DrawMessageText 0x3c54bc w21 / 0xaeb4c r4). Also fixed: the 1.1.3 B75 Yes / No x hook compared
+  the address, not the offset (never ran).
+- v0.2.0 owner finding 23 (12-14, approved), the spoils after a battle, controller look, both engines: one block at the menus' left edge
+  (x 0, no edge bleed), y 40 like the results: header 32 high, the list sharing its edge, sized to its rows (pitch 32, LIST_TOP 16,
+  icon + name 16 in, count right-aligned 16 in). Rows per column from the party window's top (4 at 16:9, 5 at 3818 pixel, 6 at 4:3);
+  past that a second column (200 wide each, block 400, clear of the sprites); past two columns a small down arrow and A shows the rest
+  (IsBtlWait 0x3848b0 / 1.1.3 0x7f402: ticks = 8 keeps waiting once), the next A closes. Sites B80 (1.1.3 0x7fe0e 0x7fe42 0x7fe64
+  0x7ff14 0x7ff3e 0x7ff58). Real 1.1.3 drop shot taken (B77 pokes).
+- v0.2.0 #16 (owner 12-14): controller-look menu pages sit evenly between the window top and the hint text (wsaxis.h ws_menu_off_px;
+  16:9 17 / 17 units, 3818 pixel 28 / 28; was 25 / 10), both engines (shared header); touch / hit mapping follows the same offset.
+  The battle results move to the menus' left edge (RES_X 0, no edge bleed), lined up with the spoils block. B72 §9 M1 values updated.
+- v0.2.0 #16 (M, U17 world-map viewer): wider than 16:9 (B 2400x1080, D 3818x2032) the controller look's Town / Dungeon tab window bled a
+  frameless blue band out to the screen edge: enhance.c turns the edge bleed off only for the game's own panel call (lr 0x40fc7c), and the
+  tab window is a nested DrawWindow from the 0x40fc78 hook. The hook now sets g_band_nobleed around it. 1.1.3 was already right (hk_wm_panel
+  sets it before cui113_pre_at). Measured: tab right = list right at A..E on 1.2.0, and 1.1.3 B equals 1.2.0 B.
+- tools/enhance/uimeasure.py (#16 measuring aid, Pillow + numpy): finds the classic windows in a shot (frame line next to window blue; a
+  canvas edge counts as a line), reports their edges, margins, text rows (top, baseline, left inset, centring) and the hand, in units for a
+  B72 §9 shape. Two windows with a shared edge measure gap 0 to ~1 unit (each draws its line inside its own rect). Hand detection is a
+  guess (first wide segment): read text-row lefts with that in mind.
+- v0.2.0 #16 (M, F2 inn / shop Gil window, finding 24 follow-up): measured ink 16 units from the left edge but 20 from the right at all five
+  shapes: the string width ends with the last glyph's advance (~4 units past the ink). MONEY_SLACK 4 comes off the width and the right
+  anchor (enhance.c 0x3ca9f8 / 0x3caa40, enhance113.c hk_money_win): both sides 16 now (text centred within 0.8 units at A..E), 1.1.3 A the same.
+- v0.2.0 #16 (owner option 3, 12-14): the evened menu pages (058d449) cut the sub-page title window's top frame at 16:9 and wider (title
+  at y -20 landed ~3.3 units above the screen). padui_title_y(): the title (padui.c TT_Y and the member pick's cmdlay.c PK_TY) moves down
+  so its top is >= 4 units on screen; the page stays. Member pick capped at y -15 (its panel starts at 15): at A / B it shares the panel's
+  edge. Measured both engines: title top A / B 4.6 (member pick 1.8), C 4.3, D 7.4, E unchanged; gap to the page ~7 at A / B (14 elsewhere).
+- v0.2.0 #16 (M, B6 action banner): the contents sat 1.4..3.9 units left of the banner's centre (Potion, Counter; Goblin Punch 3.9): the
+  game centres by its own width measure, wider than the drawn glyphs. New sites 0x387450 (DrawIcon; 1.1.3 0x8156c, soft-float x r3) and
+  0x38749c (DrawString; 1.1.3 0x815a8): the name is drawn left-anchored at the wanted centre with padui_centre_text (drawn-width
+  centring), the icon placed so icon + 2 + drawn name are centred on 320 (counted from the icon's drawn edge, 2 units in); the drawn width
+  is read back at 0x3874a0. Measured: Potion -0.1..+0.18 at A..E, Goblin Punch 0.0, Counter +0.7; 1.1.3 A same as 1.2.0 (before the edge tweak).
+- v0.2.0 #16 (M, F1 name tag): the speaker name sat 0.7..2.3 units left of its tag's centre (game width measure). Controller look: drawn
+  left-anchored at the same centre with padui_centre_text (1.2.0 enhance.c 0x3c5398 + new 0x3c539c; 1.1.3 enhance113.c 0xaea30 / 0xaea34
+  observe). Measured +0.3..+0.7 at A..E; 1.1.3 E +0.5 (same as 1.2.0).
+- v0.2.0 #16 (owner via ORCH 12-14): the battle skill / item help window shares its edge with the list (translate at 0x385580 lost its -2;
+  was ~2 units above). §9 B3 / B4 get M2 = 0. Measured 1.2.0 A..E: help bottom to list top = the double-line reading of a shared edge
+  (0.4..1.1), same as name tab to help. Shared code (ctrlui_hooks.c) for 1.1.3; not shot there.
+- v0.2.0 #16 (owner 12-14, "match the menus"): controller look, field message text 16 units in from the box (was 42: x 122 in the 80..560
+  box). Left lines -26, right-aligned +26, centred unchanged; wrap width unchanged, so the same line breaks in every language (checked en
+  2- / 3-line with and without a name tag, ja, es: every line moved exactly 26, same count and baselines). Name tag left = box left still
+  (B75); next-page arrow and hint pills unchanged. 1.2.0 enhance.c 0x3c5590 / 0x3c563c (typed line); 1.1.3 enhance113.c 0xaec32 /
+  0xaeca6 (new hook). Measured 15.6..16.4 at A and E, both engines, mid-typing too.
+- v0.2.0 #16 (owner via ORCH 12-14): the battle skill / item list rows start from the band window's own left at every shape (bl_to_band:
+  item x = game x + band_left, was + band_left + dx = the 4:3 position): label 34.7..36.2 from the frame at A..E and 3818 pixel (was 57..80
+  at 16:9 and wider). The centred "Equipment" header moves dx right with it (0x3f4db0; 1.1.3 textfit113 hk_head) so it keeps its place
+  relative to the window (it sits ~18 left of the window centre at every shape, as before at 4:3). Touch follows the item x. 1.1.3 A = 1.2.0 A.
+- v0.2.0 #16 (M, B5): the battle equipment change's LB / RB pills ignored the battle's vertical offset (BAND_YI's cui_ws_dy): at 1920x1200
+  RB sat on the header's top edge, at 4:3 above the window. padui_equip_glyphs adds it: RB centred in the header at A, C, E. Shared code
+  (padui.c). Open (owner pick asked): LB is cut at the screen's left at C / E (it lives in the 16:9 margin), rows at the 4:3 x at 16:9.
+- v0.2.0 #16 (owner 12-14, B5 battle equipment change): the LB / RB pills sit inside the slot header at both ends, 8 units in from the
+  window's ends (padui_equip_glyphs, window -dx .. 640 + dx), "R-Hand" moves right to clear LB (EQ_HDR_IN 22), and the header and the
+  candidate list start with their windows at every shape (item x - dx, written each frame from the game's own x; hit tests read it).
+  Site: 1.2.0 BattleMenuDraw's inlined equip-change draw 0x3887fc (DrawBattleMenuEquipChange 0x39684c is not what the game calls),
+  1.1.3 DrawBattleMenuEquipChange 0x8e2ba (this = [sp+0x18]). Offsets CUI_BATTLE_6E70 (0x6e70 / 0x6428), CUI_EQMENU_W (0x190 / 0x104).
+  Checked 1.2.0 A..E, 1.1.3 A and E (1.1.3 starts on Dusk: empty hands, same layout).
+- v0.2.0 #16 hand rule (owner 12-14, spacing A: text 32 in, hand 22 before it; ink: label 33.5 from the frame, hand-left -> label-left
+  27.7), battle lists: band lists' rows 2 left (BL_HAND_IN), the equip change's candidate labels 4 left and its hand 4 right (EQ_LIST_IN,
+  ctrlui_hand_dx at DrawMoveCursor 0x3f5018 / 1.1.3 textfit113 hk_headhand; the list noted at 0x3f4980 in battle states 4 / 5).
+  Measured A..E: B3 34.0..34.2 / 27.8..28.1, B4 32.7..33.2 / 29.0..29.2 (potion icon ink), B5 32.7..33.3 / 26.6..27.3.
+- v0.2.0 #16 (owner 12-14, B5 swap): the battle equipment change's header shows [LB] L-Hand <item> on the left half and [RB] R-Hand <item>
+  on the right, each group (pill + 8 + label + 10 + icon + 22 + name) centred in its half of the header window (-dx .. 640 + dx) by drawn
+  widths (labels drawn with padui_centre_text, names = game width x the labels' drawn / game ratio, last frame's). Sites 1.2.0
+  JobsMenuEquipList::Draw 0x3ae0d8 / 0x3ae0dc (label), 0x3ae1a8 / 0x3ae288 (icons), 0x3ae1ec / 0x3ae2f0 (names); 1.1.3 0x9f6b4 / 0x9f6b8,
+  0x9f79e and 0x9f7f6 (one loop: rows by r6 0x58 / 0x59). Controller look only. LB = L-Hand, RB = R-Hand (padui taps that hand's half);
+  touch: TouchUp's hand index (0x3ade50 / 1.1.3 0x9f458) is the tapped half (left = L-Hand), so a tap selects the tab it lands on. Slot
+  order, cursor and equipping unchanged (hand 0 = right internally). Tested both engines at 16:9: LB, RB, a tap on each half; autocheck 8/8.
+- v0.2.0 #16 hand rule, docked battle lists (command window B1 / B6, target list B2): rows DOCK_IN 6 left of the window (list x - 6, its
+  window drawn at local 6), hand DOCK_HAND 5 nearer the label (ctrlui_hand_dx). Measured A..E: label 33.7..34.6, hand -> label 26.6..29.2
+  (was 39.8..40.6 / 31.6..34.0). Shared code; 1.1.3 checked with the batch.
+- v0.2.0 #16 hand rule, U17 world-map viewer list: place list WM_IN 15 left (and 30 wider, so its centre / scroll arrow stay), hand
+  WM_HAND 8 back right (ctrlui_hand_dx). Measured A..E: label 33.4..33.8, hand -> label 27.4..27.8 (was 48.7 / 35.9).
+- v0.2.0 #16 hand rule, U13 Job choice box (cmdlay_jobpop): label slot JP_TX 40 -> 33 and the box 7 narrower (en 169, fr 225; the hand
+  follows the label). Measured C / E (and B, D): label 33.6..33.8, hand -> label 27.4..27.8; A by eye (the tool loses the box over the grid).
+- v0.2.0 #16 hand rule, U7 Magic page: spell grid circles / names MG_DX 4 -> 0, its hand MG_DX_HAND 1; type list names E_SLOT 12 -> 22,
+  hand E_HAND 4 -> 0 (the E follows the name). Measured grid A..E: label 33.8..34.0, hand -> label 27.8..28.1 (was 37.7 / 28.8); type
+  list A / E: 33.4 / 27.0..27.2 (was 43.4 / 33.1).
+- v0.2.0 #16 hand rule, main menu command window (W's U1, done by M): CMD_PAD_L 49 -> 34 (CMD_X 409; the window 15 narrower, the party
+  list 15 wider), hand x - 26 (1.1.3 - 28; was - 22), Time / Gil values 15 right to keep their room. Measured 1.2.0 A / C / E: label
+  33.8..34.1, hand -> label 27.7..28.4 (was 48.7 / 23.8); 1.1.3 A 33.8 / 27.7. A tap on a command row still opens it. F4 (chapter choice)
+  left at 35.0..35.2 / 27.8..28.3: rows and frame come from one widget, 1.5 units over target.
+- v0.2.0 #16 hand rule, F4 chapter prompt (owner via ORCH 12-15): the choice list's own frame off (+0xac 0), its rows CC_IN 2 left, the
+  window drawn at local CC_IN from JobsMenuListControl::Draw entry 0x3f4980 (as the docked battle lists), so the frame stays at 571 - w.
+  1.1.3 hand +1 (ctrlui_hand_dx). Measured 1.2.0 A..E 33.0..33.2 / 27.8..28.2, 1.1.3 A 33.1 / 28.1 (was 35.2 / 28.1); a tap on Save
+  selects it on both engines; autocheck 8/8.
+- v0.2.0 #16 hand rule, member-portrait lists (owner 12-15, mock approved): hand-left -> portrait-left 27.7. JobsMenuMemberInfoItem::Draw
+  look 0 (DrawMemberInfo: main menu party + member pick U2, Row U3): portrait record 0x16 MI_PORTRAIT 9 right (DrawLayoutData 0x3ef774 /
+  1.1.3 0xcc760, only between the item's DrawMemberInfo call 0x3ae904 / 0x9fd92 and its return), hand unchanged. Looks 1 / 2 (Sub / Sub2:
+  Magic / Item target pick U8): the row hand (DrawCursor tail call, x set at 0x3ae9bc; hooked 0x3ae9c0 / 1.1.3 0x9fe6a, look read at the
+  +0xb8 test 0x3ae9a8 / 0x9fe30) MI_HAND 7 right (1.1.3 5). Measured A: 1.2.0 U2 / U3 / U8 27.7; 1.1.3 U8 27.7, U2 27.0. Pad: Status pick
+  Down + A opens Dusk. Autocheck 8/8.
+- v0.3.0 review nits (M, 12-15): N7 gl1_grey_capture takes only an untextured draw (B5 / U3 / U7 / U13 shots pixel-identical); N8
+  row_command_name remembers the pointer it wrote and follows the string table if it moves (the language itself only changes at a
+  restart); N9 TouchPad.setFaceHidden releases only A/B/X/Y (RP5: d-pad held on the field into a touch-look battle stays held until
+  released). N6 (report): RP5 cold start, edgefill tables ready 1767 ms into their thread (~2.4 s after process start), title menu
+  ~10.8 s later.
+- v0.3.0 issue #9 (TiredTeddybear; cause B94, docs/decomp/ISSUE9-BACKATTACK-PARTY-B94.md): in a back attack the controller look's party
+  shift (party_k, owner 12-14) moved the party LEFT (the actor pass is mirrored, x = 490 - x), off screen. party_k() is 0 in a back attack
+  (BattleClass+0x7de8 bit 2, 1.1.3 +0x7390), as the enemies' en_shift_for; party_flip follows. --force-back, party5, both engines at
+  1920x1080, 2560x1080, 2048x1536, 1600x900: every member on screen; front battles pixel-identical to before. Autocheck 8/8.
+- v0.3.0 owner playtest 12-15 (U8 / U5, controller look): the field target pick (MenuClass+0xc18, Magic and Item) without the left All
+  column (item id 1 off screen; X All in the hint bar still works) and its members stacked at the row pitch with no empty-slot gap,
+  centred vertically in the 250-high list view and horizontally in the window (list x TP_LX 77). Layout only (ctrlui_hooks.c tp_layout,
+  from MenuWidget::Draw 0x4138e4 / 1.1.3 0xe93ae): every row keeps its slot index; CalcTouchIndex hit-tests each row's own rect, so touch
+  follows; empty rows out of view. Checked: middle and end gaps, pad Down skips to the next member and A casts on it (1.2.0 + 1.1.3),
+  touch on a moved row hits its member, X All heals all; A..E; restored in the touch look. Fixtures build/fixtures/gapmid, gapend.
+- v0.3.0 owner 2nd look (12-15) on the target picks: members stay in their own slot rows (an empty slot leaves its row empty, as the main
+  menu); only the All column removed and the group centred (list x TP_LX 77). The game's cursor skips empty slots: checked gapmid / gapend
+  on 1.2.0 and 1.1.3 (Up from the first wraps to the last member, Down wraps to the first, A casts on it, a tap on an empty row does
+  nothing, a tap on a member's row hits it, X All heals all). Replaces the stacked layout of 0f96afb.
+- TEST FFD_GPU_WAIT=1 (gl1.cpp, 12-15): wait for each frame's GPU work after Submit, so the window host's FFD_SLOW "gpu" phase holds the
+  GPU execution time (Metal / Vulkan run asynchronously otherwise). Used for the owner's "towns not smooth with xbrz4x" report: at 3840x2160
+  zoom 1.5 the 4x map tile sheets (2048x2048 per sheet, full-screen layers) cost ~3-5 ms GPU still and double the walking p95 (20-24 ms vs
+  ~11 with tiles unscaled); no per-frame re-upscale / upload, same draw count. Fix options with ORCH (M-HANDOFF-1215a).
+- v0.3.0 (12-15) owner "towns not 60 fps smooth with xbrz4x" (RTX 5080, 4K): the map-layer render targets (gl1 step 1b) were RE-CREATED
+  several times per frame while walking: the scissor box's extent flips by a canvas unit with the sub-unit scroll offset (4608x5184 vs
+  4608x5192 at xbrz4x zoom 1.5), and the one shared layer depth buffer flipped between the two layers' sizes (town500: 325 target + 428
+  depth re-creations in 200 walking frames; each a ~95 MB allocation + zero fill). Fix: layer size rounded up to 16 canvas units, one depth
+  buffer per size in use (dropped after 120 unused frames). Pixel-identical (town shots walking, zoom 1.5 / off, autocheck 8/8). Mac 4K
+  GPU (FFD_GPU_WAIT): walking p95 20-24 -> 14-15 ms; still ~3-4 ms above upscale off on this Mac = shading the layers at 4x (inherent).
+- v0.5.0 (12-15) Android game icon (owner; never shipped: from the player's own files). The import keeps split_config.xhdpi.apk for the icon
+  only (android_stage: picker; installed_stage: the one-button import links it when the installed game has it); import_icon checks the
+  SHA-256 (B, gameicon.h). gameicon_apply on Android: FfdActivity.setGameIcon = setTaskDescription (recents / task switcher). After an import
+  that wrote the icon, a one-time offer (marker <data>/.shortcut-offered) "Add a home-screen shortcut" -> FfdActivity.pinGameShortcut
+  (ShortcutManager.requestPinShortcut, 72 -> 192 nearest, intent = FfdActivity MAIN/LAUNCHER so it survives app updates); also
+  F1 > Game > Home-screen shortcut... (Android, icon present). RP5 (cov app, one-button import from the installed Play game): icon extracted
+  (hash ok), offer shown once, recents icon set. The RP5's launcher (com.radikal.gamelauncher) has no pinned shortcuts: the row says so;
+  the pinned shortcut itself is untested on a launcher that supports it (stock / Pixel / Nova).
+- v0.5.0 (12-15, M) smoothness sources (B98; W owns the timing): src/runtime/interp_more.c (both engines; 1.1.3 links its own copy:
+  src/v113/CMakeLists.txt, else it calls the 1.2.0 copy whose render counter never moves). Generic per-step snapshot + blend with
+  per-value snap thresholds and guard values (a changed guard snaps its group); reads interp_core_alpha(); restored from
+  interp_core_render_end. Sources: battle sprites (13 MtxObjCtrl drawn x/y 1.2.0 +0xb8/+0xbc, 1.1.3 +0x98/+0x9c; guards flip and
+  hit-shake offset; snap > 64 px) at BattleSceneDraw (0x384fd8 / 0x7f8e8); fades at 16x (counter*16 + fraction over duration*16, the
+  game's own integer formula) at FieldClass::DrawFade (0x3c5f60 / 0xaf4dc, plain fades only) and BattleClass::ScreenEffectDraw
+  (0x387204 / 0x8133c); field chara height z +0x14 and y offset +0x38, world-map tilt +0xfa00 / zoom +0xfa14 (1.1.3 +0xd6b4 / +0xd6c8,
+  view +0xaf0 / +0xa5c) at SceneDraw. Checked: battle entry slide moves every 60 Hz frame on both engines (sheets
+  build/sheets/smooth-battle-slide*.png), field fade counter blended, smoothing off writes nothing (0 interp+ lines), autocheck 8/8.
+  Not yet exercised: height z (jump / stairs), world-map tilt / zoom, battle ScreenEffect flashes. Not done yet: damage numbers /
+  effect anchors, menu list scroll / page slide, battle intro zoom, particles.
+- v0.5.0 (12-15, M) smoothness: the battle intro (1.2.0): generator INTERP_PRE (instruction hooks, `if (g_interp_on) rt_interp_pre`)
+  at DrawBtlBg 0x386dcc (s0 = 10 - ctr: the bg zoom) / 0x386e18 (w8 = ctr*128/10: the bg alpha) and BattleSceneDraw 0x385054 (w1 = the
+  white overlay alpha), all from the counter +0x6df0 blended at its first use in a render (interp_more_note / _value: the entry hook of
+  BattleSceneDraw runs after the inner draw when enhance.c wraps it). Checked: three consecutive frames all differ with smoothing on,
+  pairs with it off (build/sheets/smooth-battle-intro.png); autocheck 8/8. 1.1.3: needs a VFP register write from a g32 hook (to do).
+  1.1.3 (same day): soft-float, so g32 call hooks set r0 right after the runtime calls: DrawBtlBg 0x80eaa (r0 = i2f(10 - ctr)),
+  0x80ee8 (ctr*128/10), BattleSceneDraw 0x7f950 ((10 - ctr)*255/10); state +0x63c4, counter +0x63cc (read from the ELF literals).
+  Checked like 1.2.0 (build/sheets/smooth-battle-intro-113.png).
+- v0.5.0 (12-15, M) owner bug: walk-ins cut at the old screen edge (0-1700 snow village, zoom 1.5). FieldClass::DrawChara's split draw
+  (a chara half in deep snow / grass: top solid, feet see-through) calls SetScissor(gfx, 0, y, 640, h) = the original screen; on a wide
+  view it now spans the wide frame (order B: the view's height): 1.2.0 ENHANCE_PRE 0x3c068c / 0x3c06f0 (enhance.c rt_enhance_pre),
+  1.1.3 call hooks 0xab672 / 0xab6d8 (enhance113.c hk_chara_scissor; bl SetScissor through the veneer 0x10450c). Found with
+  FFD_DRAWBOX=1 (sc 60 .. 1860 at 1920). entrance.h untouched. Sheet build/sheets/walkin-edge-cut.png; autocheck 10/10.
+- v0.5.0 N1 (12-15, M, Fable review 12-15b): the deep-snow / grass split draw at TALL views (16:10, 4:3, tall pixel-perfect): the
+  see-through feet half (y = split line, h = 384 - split) still ended at y 384, so feet in the bottom strip were cut. Both halves now get
+  h += dy; only the solid top (y 0) moves up by dy. 1.2.0 enhance.c rt_enhance_pre, 1.1.3 enhance113.c hk_chara_scissor. FFD_DRAWBOX on
+  0-1700 (zoom 1.5), both engines identical: 4:3 1440x1080 sc 0 655 1440 423 / 0 0 1440 657; 16:10 1728x1080 sc 0 706 1728 372 /
+  0 3 1728 706; 16:9 unchanged (0 720 1920 360 / 0 1 1920 722). Smoke both engines PASS (= f3d48ed refs).

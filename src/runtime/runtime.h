@@ -60,6 +60,7 @@ int keys_answer(int frame, int *dir, int *sub, float *mag);  /* CalcDir / CalcSu
  * touch-only screens. Directions also walk on the field (keys_dir above). Hosts map their keys/buttons to PB_*. */
 enum { PB_UP, PB_DOWN, PB_LEFT, PB_RIGHT, PB_A, PB_B, PB_X, PB_L, PB_R, PB_START, PB_Y, PB_COUNT, PB_STICK2 = PB_COUNT /* prompt bar only: the right stick glyph */ };
 void padui_button(int src, int b, int down);  /* src = KEYS_KEYBOARD / KEYS_GAMEPAD / KEYS_SCRIPT */
+void padui_freed(uint64_t p);                 /* the guest freed p: padui drops a widget it recorded at p (imports_libc / shims_libc free) */
 void padui_stick2(float x, float y);          /* right stick (step 6h): world-map viewer pan */
 void padui_stick2_key(int dir, int down);     /* keyboard I J K L = right stick up / left / down / right (dir = PB_UP..PB_RIGHT) */
 void padui_stick(float x, float y);           /* left stick: walking (keys_stick) and a d-pad for menus */
@@ -81,6 +82,7 @@ int rt_cmd_layout(void);                            /* step 4a: the main-menu si
 int rt_save_compact(void);                         /* step 6c: the compact save list is applied (latched at the save scene's widget build) */
 void ctrlui_window_color(int rgb15);                /* #11: the controller look's window colour, r << 10 | g << 5 | b (0..31) */
 int ctrlui_active(void);                             /* 1 = controller presentation now */
+void ctrlui_hold(int on);                            /* padui: 0 follow the input, 1 keep the look (a pad press may still switch to controller), 2 keep it both ways */
 void ctrlui_battle_relayout(void);                   /* Fable 2.4: rebuild the docked battle lists after a resize (ctrlui_hooks.c) */
 float rt_battle_tap_y(float y);                    /* controller UI: a battle tap mapped to the unshifted battlefield (ctrlui_hooks.c) */
 int ctrlui_glyph_style(void);                        /* CTRLUI_XBOX..KEYBOARD */
@@ -91,12 +93,22 @@ extern int g_map_loads;                      /* hooks.c: LoadMap calls so far */
 extern int g_player_pos[3];                   /* hooks.c: controlled character's layer, x, y (field; -1 = unknown) */
 /* Prompt bar (padui.c): the buttons that do something on the screen up now; label = system_message section 0 id (0 = glyph alone). */
 typedef struct { int button, sysmsg, flags; const char *text; } padui_prompt_t;  /* text: a ready label (a list row), used when sysmsg is 0 */
-enum { PP_ON = 1, PP_PLUS_R = 2 };
+enum { PP_ON = 1, PP_PLUS_R = 2, PP_PLUS_X = 4 };  /* PLUS_R / PLUS_X: a second glyph (R / X) after the first, one label for the pair */
 int padui_prompts(padui_prompt_t *out, int max);         /* returns the count (0 = no bar); max >= 6 */
 int padui_help_focus(void);                              /* Help list in controller mode: 0 = game row has the focus, 1 = the host "Controls" row has it, -1 = not on the Help list (or a host box is up) */
+int padui_touch_battle(void);               /* padui.c: battle in the touch look (#14: overlay hides A/B/X/Y) */
+const char *padui_controls_word(void);       /* padui.c: the host Controls pill word (v0.1.5) */
+int padui_equip_glyphs(float r[2][3], int *cur);  /* padui.c: finding 10, LB / RB beside the battle equip tabs */
+int padui_rowless_list(void);  /* padui.c: B69, lists without row frames in the controller look (chapter prompt) */
 int padui_help_host(void);                               /* 1 while the host Controls pill has the focus (also while its page is open) */
 extern void (*padui_controls_open)(void);                /* set by the host (controls_page.c): opens the Controls page (it installs padui_modal) */
 int padui_item_mode(void);                               /* step 4b: Item page mode for the host tag (0 Use, 1 Organize, 2 Discard), -1 = no tag */
+int padui_worldmap_on(void);
+int padui_config_page(void);
+int padui_pick_widget(void);  /* padui.c: B69, the field target pick widget is being drawn */  /* padui.c: B69, the config page (controller look) */
+int padui_target_side_dir(void);  /* padui.c: target select, -1 Left / 1 Right switches sides now, 0 none */
+int padui_worldmap_tab_dim(uint64_t item);  /* padui.c: B69, the world-map viewer's other tab (grey label) */
+int ctrlui_wm_rect(int *L, int *W);  /* ctrlui_hooks.c: B69, the world-map panel windows */  /* padui.c: the world-map viewer is up (controller look) */
 int padui_worldmap_back(uint64_t item);                 /* controller UI step 6g: the world-map viewer's Back button (JobsMenuButton) */
 int padui_config_tab(uint64_t item);                      /* controller UI step 6h: config page tabs 1 2 3 (MenuWidget 0x18d..0x18f) */
 void padui_config_row(void *ctx, uint64_t item);          /* padui.c: config option values laid out by label width (controller mode), pristine when off */
@@ -110,9 +122,27 @@ int padui_target_badge(float r[4]);                        /* padui.c: battle ta
 extern int (*padui_glyph_width)(int h, int style, int button);  /* padui.c: the host's ov_glyph_width (set by promptbar_draw; NULL in a host without the overlay) */
 void padui_title_glyph_set(float x, float y, float w, float h);  /* padui.c: the title's PRESS (A) TO START glyph slot this frame (game coords) */
 int padui_title_glyph(int win_w, int win_h, int r[4]);         /* padui.c: that slot in window pixels (once per frame), 0 = none */
+int padui_save_msg(int y, int h, int *on);
+int padui_save_msg_x(int x);
+void padui_save_label_x(int id, int x);
+void padui_save_label_ink(int id, float w);
+void padui_dialog_lab(uint64_t item);  /* padui.c, owner finding 18: the popup dialog's Yes / No label draw (its JobsMenuButton, 0 = none) */
+int padui_dialog_lab_on(void);   /* its id (1 / 2), 0 = none */
+int padui_dialog_lab_x(void);    /* its centre, button-local */
+void padui_dialog_ink(float w);
+int padui_dialog_btn(uint64_t item);
+int padui_dialog_fit(void);
+void padui_dialog_layout(int h, int tw, int lines, int titw, int win[4], int *msg_y, int *tit_y);
+/* shared centring (padui.c, owner findings 8 / 12): see the block comment there */
+float padui_centre_v(float top, float bot, float ht, float hr, float gap, float *row_top);
+void padui_centre_pair(float cx, float a, float b, float g, float *ca, float *cb);
+float padui_centre_text(int on);                         /* padui.c: the save scene's confirm text y (finding 8: message + Yes / No centred) */
 int padui_save_yn(int id);                                 /* padui.c: save-scene Yes / No drawn frameless (no pill, no icon) in controller mode */
 int ctrlui_btl_hidden(uint64_t item);
 int ctrlui_docked_cell(float w);
+int ctrlui_band_list(uint64_t l);
+void ctrlui_head_note(int cx, int tw, int left);
+int ctrlui_head_hand_dx(int row, int col);                /* ctrlui_hooks.c: a list moved into the battle band (v0.1.5) */
 int ctrlui_actor_head_top(int *top);  /* ctrlui_hooks.c: the acting member's sprite top relative to its anim point (turn marker) */  /* ctrlui_hooks.c: a battle list cell of a docked list (command / target): labels left-aligned after the hand */                     /* ctrlui_hooks.c: battle Back / group-swipe pill not drawn in controller mode (hit rect kept) */
 extern uint64_t g_draw_widget;
 int padui_frameless_button(uint64_t item);
@@ -124,6 +154,11 @@ int padui_list_hand(uint64_t list, int *col, int *row);  /* controller UI step 3
 void padui_hand_draw(ctx_t *c);                          /* controller UI step 3: end of MainDraw, the game hand at the focused item */
 #endif
 void padui_select_apply(uint64_t widget);               /* controller UI step 2d: writes the pending B result into the select-list widget (ctrlui_hooks.c) */
+const char *padui_char_word(void);
+int padui_title_pre(void *hook, int lay_id, int si, int xi, int yi, int ai);  /* padui.c finding 14: a sub-menu title draw (arg indices: str, x, y, anchor) */
+void padui_title_post(void);
+int padui_title_box(int r[4]);   /* the title window in window pixels, 0 = none this frame */
+int padui_title_fill(int x, int y, int w, int h);                      /* padui.c: "Character" (the LB / RB pair's word) in the game's language */
 const char *padui_sysmsg(int id);                        /* the game's own string in the running language, or NULL */
 /* language packs (langpack.c, GitHub issue #3): Spanish = the engine in English with the English column of each text table replaced */
 void langpack_set(int on);
@@ -133,6 +168,7 @@ int padui_scene(void);                        /* GameClass+0x175f8: 1 title, 3 f
 int padui_menu_page(void);                    /* #9: controller look on a menu / save page (not battle): the box moves down (wsaxis.h) */
 int padui_menu_off_px(int win_w, int win_h);  /* #9: that move in window pixels (0 elsewhere) */
 int padui_menu_off_touch(void);               /* #9: the move at the game's surface size (touchq: a touch moves back up by it) */
+int padui_title_y(void);                       /* #16: the sub-page title window's y (-20, its top kept >= 4 units on screen) */
 int padui_menu_off_u(void);                   /* #9: the same in game units, rounded up (the FillRect edge rule's extra top / bottom reach) */
 
 /* argument helpers for import shims */

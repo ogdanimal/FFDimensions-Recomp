@@ -16,7 +16,7 @@ package com.ffdimensions.recomp.touch;
  */
 public enum TouchControl {
 
-    /** Analog stick: the left stick (walks; moves the cursor in menus). */
+    /** Analog stick: the left stick (walks; moves the cursor in menus). Issue #7: or a d-pad in the same place (TouchPad.setDpad). */
     STICK(Kind.STICK, "", Dir.NONE, Sdl.NONE, Sdl.NONE),
 
     /*
@@ -76,6 +76,11 @@ public enum TouchControl {
         public static final int BUTTON_START = 6;
         public static final int BUTTON_LEFTSHOULDER = 9;
         public static final int BUTTON_RIGHTSHOULDER = 10;
+        // issue #7: the on-screen d-pad (the stick's place when Touch movement = D-pad)
+        public static final int BUTTON_DPAD_UP = 11;
+        public static final int BUTTON_DPAD_DOWN = 12;
+        public static final int BUTTON_DPAD_LEFT = 13;
+        public static final int BUTTON_DPAD_RIGHT = 14;
 
         // SDL_GameControllerAxis
         public static final int AXIS_LEFTX = 0;

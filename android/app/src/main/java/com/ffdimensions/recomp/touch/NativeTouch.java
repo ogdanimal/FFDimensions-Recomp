@@ -77,6 +77,21 @@ public final class NativeTouch {
      * touches through to the menu underneath. Returns false if the native library is
      * not loaded.
      */
+    /**
+     * BACKLOG #14: a battle in the touch look, where the game's own command / target column sits under A/B/X/Y: the overlay hides
+     * them. False when the native library is not loaded (or is an older one without the call).
+     */
+    public static boolean isFaceHidden() {
+        if (!available()) {
+            return false;
+        }
+        try {
+            return nativeIsFaceHidden();
+        } catch (UnsatisfiedLinkError ignored) {
+            return false;
+        }
+    }
+
     public static boolean isMenuOpen() {
         if (!available()) {
             return false;
@@ -160,6 +175,19 @@ public final class NativeTouch {
         }
     }
 
+    /** Issue #7: Settings -> Controls -> Touch movement is D-pad (the stick's place shows a d-pad). */
+    public static boolean isDpad() {
+        if (!available()) {
+            return false;
+        }
+        try {
+            return nativeIsDpad();
+        } catch (UnsatisfiedLinkError ignored) {
+            available = Boolean.FALSE;
+            return false;
+        }
+    }
+
     /** FFD (owner 12-13): fast-forward is on, so the FF button is drawn lit (toggle mode too). */
     public static boolean isFastForward() {
         if (!available()) {
@@ -174,6 +202,7 @@ public final class NativeTouch {
     }
 
     private static native boolean nativeIsFastForward();
+    private static native boolean nativeIsDpad();
     private static native int nativeGetSize();
     private static native void nativeSetState(int buttonMask, float[] axes);
 
@@ -184,6 +213,7 @@ public final class NativeTouch {
     private static native void nativeRequestMenuToggle();
 
     private static native boolean nativeIsMenuOpen();
+    private static native boolean nativeIsFaceHidden();
 
     private static native void nativeSetActive(boolean active);
 

@@ -43,15 +43,20 @@ static void row_draw(int win_w, int win_h, int focus) {
     int rh = (int)(win_h * (tall ? 0.050f : 0.057f));
     if (rh < 22) rh = 22;
     int style = ctrlui_glyph_style(), gh = rh * 4 / 5, pad = rh / 3;
+    const char *word = padui_controls_word();  /* v0.1.5: the pill says what it is */
+    float ts = gh * 0.62f;
     int gw = ov_glyph_width(gh, style, OVG_DPAD) + pad / 2 + ov_glyph_width(gh, style, OVG_A);
-    int tw = pad + gw + pad;
+    int tw = pad + gw + pad / 2 + ov_text_width(ts, word) + pad;
     ov_begin(&g_row, tw, rh, focus ? 0xe0603c20u : 0xa0100c08u);
     ov_outline(&g_row, 0, 0, tw, rh, focus ? 2 : 1, focus ? 0xffffe8c0u : 0xff504838u);  /* lit plate when focused */
     int x = pad + ov_glyph(&g_row, pad, (rh - gh) / 2, gh, style, OVG_DPAD) + pad / 2;
-    ov_glyph(&g_row, x, (rh - gh) / 2, gh, style, OVG_A);
+    x += ov_glyph(&g_row, x, (rh - gh) / 2, gh, style, OVG_A) + pad / 2;
+    ov_text(&g_row, x, (rh - ov_font_height(ts)) / 2, ts, word, 0xffffff);
     int cw = tall ? win_w : win_h * 16 / 9;
     int left = (win_w - cw) / 2 + (int)(cw * (tall ? 0.012f : 0.033f));
     int top = (int)(win_h * (tall ? 0.103f : 0.004f));
+    int tb[4];
+    if (padui_title_box(tb)) { left = tb[2] + rh * 3 / 4; top = (tb[1] + tb[3] - rh) / 2; }  /* finding 14: after the page's title window, on its middle */
     if (focus) {  /* a pointer triangle in front of the lit row (the game's own hand stays on its row 0) */
         int s = rh / 2, ax = left - s - 2 > 0 ? left - s - 2 : 0;
         static ov_canvas g_ptr;
@@ -87,7 +92,7 @@ static void page_draw(int win_w, int win_h) {
      * R = Map (489, the world-map viewer pill); all game strings */
     struct { const part_t *p; int s[3]; } rows[9] = {
         {MOVE_K, {0}}, {PA, {441}}, {PB, {440}}, {PX, {448, 484, 488}}, {PR, {489}},
-        {PY, {443, 471}}, {PS, {443, 469}}, {PLR, {448}}, {PESC, {470}},
+        {PY, {443, 471}}, {PS, {443, 469}}, {PLR, {-1}}, {PESC, {470}},  /* -1: "Character" in the controller look (owner 12-14), else Change 448 */
     };
     int n = 9, half = 5;
     int gh, gap, pad, between, kbh, pw, ph, cw[2], colw[2], glw[2];
@@ -106,7 +111,7 @@ static void page_draw(int win_w, int win_h) {
         for (int i = 0; i < n; i++) {
             int c = i / half, w = 0;
             for (int k = 0; k < 3; k++) {
-                lab[i][k] = rows[i].s[k] ? padui_sysmsg(rows[i].s[k]) : NULL;
+                lab[i][k] = rows[i].s[k] == -1 ? (ctrlui_active() ? padui_char_word() : padui_sysmsg(448)) : rows[i].s[k] ? padui_sysmsg(rows[i].s[k]) : NULL;
                 if (lab[i][k]) w += (k ? ov_text_width(ts, " / ") : 0) + ov_text_width(ts, lab[i][k]);
             }
             if (w > colw[c]) colw[c] = w;

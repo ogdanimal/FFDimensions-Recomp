@@ -7,6 +7,7 @@
 #include "win32.h"
 #include "runtime.h"
 #include "interp_core.h"
+#include "interp_more.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,6 +37,7 @@ void rt_interp(ctx_t *c, uint64_t off) {
         break;
     case 0x3adc20:  /* App::run: the logic step of this render */
         interp_core_step();
+        interp_more_step();
         g_steps++;
         break;
     case 0x3b780c:  /* FieldClass::MoveCharaControl(field, int *chara): the controlled chara */
@@ -48,6 +50,35 @@ void rt_interp(ctx_t *c, uint64_t off) {
     case 0x3b0328: {  /* FieldClass::SceneDraw(field, gfx) */
         uint64_t f = c->x[0];
         interp_core_scene_draw((uintptr_t)f, (uint8_t *)(uintptr_t)(f + FIELD_CHARA), (uint8_t *)(uintptr_t)rd64(f + FIELD_LAYERS));
+        interp_more_field((uint8_t *)(uintptr_t)f, (uintptr_t)f, FIELD_CHARA, 0xfa00, 0xfa14, 0xaf0);
+        break;
+    }
+    case 0x384fd8: {  /* BattleClass::BattleSceneDraw(battle, gfx): the 13 battlers' drawn positions (B98 battle 1) */
+        uint64_t b = c->x[0];
+        im_val_t v[13 * 5];
+        int n = 0;
+        for (int i = 0; i < 13; i++) {
+            uint64_t o = b ? rd64(b + 0x1a8 + (uint64_t)i * 0x840 + 0x648) : 0;  /* BTLACT -> MtxObjCtrl */
+            uint8_t *p = o ? (uint8_t *)(uintptr_t)o : NULL;
+            /* drawn x / y (+0xb8 / +0xbc = current + hit shake, written once per tick); the flip and the hit-shake offset are guards:
+             * a turn or a new random shake offset snaps the slot (the shake stays crisp) */
+            v[n++] = (im_val_t){p ? p + 0xb8 : NULL, IM_F32, (uint8_t)i, 64};
+            v[n++] = (im_val_t){p ? p + 0xbc : NULL, IM_F32, (uint8_t)i, 64};
+            v[n++] = (im_val_t){p ? p + 0x40 : NULL, IM_GUARD, (uint8_t)i, 0};
+            v[n++] = (im_val_t){p ? p + 0x34 : NULL, IM_GUARD, (uint8_t)i, 0};
+            v[n++] = (im_val_t){p ? p + 0x38 : NULL, IM_GUARD, (uint8_t)i, 0};
+        }
+        interp_more_blend(IM_SRC_BATTLE, (uintptr_t)b, v, n);
+        break;
+    }
+    case 0x3c5f60: {  /* FieldClass::DrawFade(field, gfx, int *fade): [0] on, [3] wipe kind (0 = plain fade), [5] counter, [6] duration */
+        uint64_t p = c->x[2];
+        if (p && rd32(p) != 0 && rd32(p + 12) == 0) interp_more_ratio((uintptr_t)p, (uint8_t *)(uintptr_t)(p + 20), (uint8_t *)(uintptr_t)(p + 24), 2);
+        break;
+    }
+    case 0x387204: {  /* BattleClass::ScreenEffectDraw(gfx, .., ScreenEffect *se, ..): [0] flags (bit 1 on), [5] counter, [6] duration */
+        uint64_t p = c->x[2];
+        if (p && (rd32(p) >> 1 & 1)) interp_more_ratio((uintptr_t)p, (uint8_t *)(uintptr_t)(p + 20), (uint8_t *)(uintptr_t)(p + 24), 2);
         break;
     }
     case 0x3f69bc: {  /* MainScene::Paint */
@@ -64,5 +95,30 @@ void rt_interp(ctx_t *c, uint64_t off) {
                g_steps, (unsigned long long)(p - g_field), rd32(p + 0x34), rd32(p + 0x54), rd32(p + 0x58), rd32(p + 12), rd32(p + 16), l);
         break;
     }
+    }
+}
+
+/* v0.5.0 (M, B98 battle 3): the battle intro (bg zoom 1.25 -> 1, bg alpha, white overlay over 10 ticks) from the blended counter. The
+ * game computes all three from the int counter against a literal 10; these instruction hooks put the fractional value in. */
+/* the intro counter +0x6df0 (0..10, +1 per tick), blended once per render at its first use */
+static int intro(uint64_t b) { interp_more_note(IM_SRC_INTRO, (uintptr_t)b, (uint8_t *)(uintptr_t)(b + 0x6df0), 2); return 1; }
+
+void rt_interp_pre(ctx_t *c, uint64_t addr) {
+    if (!g_interp_smooth) return;
+    uint64_t b;
+    switch (addr) {
+    case 0x386dcc:  /* DrawBtlBg: s0 = (float)(10 - ctr), x19 = battle */
+        b = c->x[19];
+        if (b && rd32(b + 0x6de8) == 1 && intro(b)) c->v[0].f[0] = 10.0f - interp_more_value(IM_SRC_INTRO);
+        break;
+    case 0x386e18: {  /* DrawBtlBg: w8 = ctr*128/10 (the bg alpha ramp 0x80 -> 0xff) */
+        b = c->x[19];
+        if (b && rd32(b + 0x6de8) == 1 && intro(b)) c->x[8] = (uint32_t)(int32_t)(interp_more_value(IM_SRC_INTRO) * 128.0f / 10.0f);
+        break;
+    }
+    case 0x385054:  /* BattleSceneDraw: w1 = (10 - ctr) * 255 / 10, the white overlay alpha (then min 255, max 0); x20 = battle */
+        b = c->x[20];
+        if (b && rd32(b + 0x6de8) == 1 && intro(b)) c->x[1] = (uint32_t)(int32_t)((10.0f - interp_more_value(IM_SRC_INTRO)) * 255.0f / 10.0f);
+        break;
     }
 }

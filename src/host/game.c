@@ -3,7 +3,9 @@
 #include "../gfx/gl1.h"
 
 #include "../runtime/win32.h"
+#include "../runtime/edgeload.h"
 #include "../runtime/runtime.h"
+#include "../runtime/ff.h"
 #include "../runtime/rewards.h"  /* run_hold (script key "run") */
 #include "../runtime/battle_speed.h"
 #include "../gfx/gl1.h"
@@ -68,6 +70,7 @@ int game_load(const char *lib, const char *obb, const char *raw_dir) {
     if (g_save_src[0]) copy_save(files);
     jni_set_paths(files, storage, raw_dir);
     jni_set_obb(obb);
+    edge_start(obb);  /* the wide-view edge tables, built in the background (edgeload.h) */
     if (image_load(lib) != 0) return 1;
     jni_init();
     g_ctx = ctx_new();
@@ -107,7 +110,9 @@ void game_render(void) {
      * show only the last picture. Battle speed first: it sets the clock rate (and so k) for this frame */
     rt_battle_speed_frame();
     int k = rt_ff_factor();
-    for (int extra = (k + 1) / 2 - 1; extra > 0; extra--) {
+    /* v0.5.0: with the quantised clock, as many renders as steps are owed (any display rate); else (k + 1) / 2 for a 60 Hz host frame */
+    int renders = rt_clock_active() ? (k > 1 ? rt_clock_steps_owed() : 1) : (k + 1) / 2;
+    for (int extra = renders - 1; extra > 0; extra--) {
         rt_enhance_frame_begin();
         rt_ff_render_begin();
         padui_frame();

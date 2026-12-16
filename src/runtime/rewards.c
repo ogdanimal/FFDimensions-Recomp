@@ -5,6 +5,7 @@
  * pct * rate / 100 for the one call and restore them, so nothing is scaled twice and the item drop roll is untouched. */
 #include "runtime.h"
 #include "rewards.h"
+#include "testhooks.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +21,7 @@ static uint64_t game_class(void) {
     return app ? rd64(app) : 0;
 }
 
-int rewards_is_hook(uint64_t off) { return off == 0x399ac8 || off == 0x39f1fc || off == 0x39fd44 || off == 0x3a1314 || off == 0x3b780c || off == 0x3ba3f0 || off == 0x3bb03c || off == 0x3d292c || off == 0x389d34 || off == 0x38a760 || off == 0x3a2904 || off == 0x3cf588 || off == 0x39c4f8 || off == 0x39c950 || off == 0x39c9ac || off == 0x39ca08 || off == 0x3ab008; }
+int rewards_is_hook(uint64_t off) { return off == 0x399ac8 || off == 0x39f1fc || off == 0x39fd44 || off == 0x3a1314 || off == 0x3b780c || off == 0x3ba3f0 || off == 0x3b8cbc || off == 0x3b8e74 || off == 0x3bb03c || off == 0x3d292c || off == 0x389d34 || off == 0x38a760 || off == 0x3a2904 || off == 0x3cf588 || off == 0x39c4f8 || off == 0x39c950 || off == 0x39c9ac || off == 0x39ca08 || off == 0x3ab008; }
 
 static int encounter_hook(ctx_t *c) {  /* FieldClass::GetReferenceMap(field, kind, a, b): (a, b) = (0, 0) reads the encounter ratio +0xad0 */
     static int inside, tlog = -1;
@@ -156,17 +157,63 @@ static int hit_hook(ctx_t *c, uint64_t off) {
 }
 
 /* ---- hold to run (rewards.h): MoveCharaControl 0x3b780c marks the player's own walk; CalcCharaAnimeSpeed 0x3ba3f0 (the frames of one tile
- * step, read by SetCharaAction into the chara's +0x68) is halved inside it while run is held. */
+ * step, read by SetCharaAction into the chara's +0x68) is halved inside it while run is held. The wrapper runs always (issue #8 step guard
+ * after the body); the speed is scaled only while run is held. */
 static int g_in_ctrl, g_in_speed;  /* call_indirect of a replaced function re-enters this hook: the flags let the body run */
+static int walk_frames(void) {
+    uint64_t gc = game_class(), tab = gc ? rd64(gc + 0x44c90) : 0;  /* the field table: +0x11e = the normal walk's frames */
+    return tab ? *(uint8_t *)(uintptr_t)(tab + 0x11e) : 0;
+}
+
+/* issue #8 step guard (owner 12-15, B95 docs/decomp/ISSUE8-GUARD-B95.md): after MoveCharaControl(field, chara) the hero's cell is tested
+ * once per new cell with the game's own CheckMovePass 0x3b6a14 (dx = dy = 0: can this cell be stood on; the flags +0x48 forced to the
+ * normal wall set 0xc40 for the test, then restored). A cell the map blocks (1) under the player's control, with the step over (on the
+ * cell centre): SetCharaPosition 0x3b6f38 back to the last cell a controlled step left them on that passed. Never during a script
+ * (CheckSyncEventActive 0x3d051c), a control lock / UI suspend (+0xe468 / +0xe46c), the 3D view (+0xaf0 == 1: the world maps) or a ride
+ * (var0[4] +0xe7bc != 0); a placement (map entry, script) is not a "last cell". Chara ints: [2] layer, [3] / [4] cell, [5] height * 32,
+ * [0x12] flags, [0x15] / [0x16] pixel position, [0x17] facing. */
+static void step_guard(ctx_t *c, uint64_t f, uint64_t ch) {
+    int mode = stepguard_mode();
+    if (!mode || !f || !ch || ch != rd64(f + 0x9a68)) return;
+    stepguard_cell cur = {rd32(f + 0xdc10), rd32(ch + 8), rd32(ch + 0xc), rd32(ch + 0x10), rd32(ch + 0x14) >> 5, rd32(ch + 0x5c)};
+    int ride = rd32(f + 0xe7bc) != 0;  /* B95 5: script var0[4] = the vehicle (1..5; ship, airship, chocobo ...), 0 on foot (common event 12) */
+    int skip = rd32(f + 0xaf0) == 1 || rd32(f + 0xe468) > 0 || rd32(f + 0xe46c) > 0 || ride;
+    if (!skip) { uint64_t a = f; skip = (int)guest_call(c, IMG(0x3d051c), 1, &a) != 0; }
+    if (!stepguard_need_test(skip, &cur)) return;
+    int32_t flags = rd32(ch + 0x48);
+    wr32(ch + 0x48, flags | 0xc40);
+    uint64_t t[7] = {f, ch, (uint64_t)(uint32_t)cur.layer, (uint64_t)(uint32_t)cur.x, (uint64_t)(uint32_t)cur.y, 0, 0};
+    int r = (int)guest_call(c, IMG(0x3b6a14), 7, t);
+    wr32(ch + 0x48, flags);
+    int centred = (rd32(ch + 0x54) & 31) == 16 && (rd32(ch + 0x58) & 31) == 16;
+    if (stepguard_log_on()) rt_log("step: map %d cell %d,%d layer %d height %d pass %d centred %d flags %#x\n", cur.map, cur.x, cur.y, cur.layer, cur.h, r, centred, (unsigned)flags);
+    if ((flags & 0xc40) != 0xc40 && stepguard_log_once(cur.map))  /* B93 re-trace: without them the game's own test passes every cell */
+        rt_log("step guard: map %d the player walks with collision flags %#x (no wall test) at %d,%d\n", cur.map, (unsigned)flags, cur.x, cur.y);
+    stepguard_cell back;
+    int move = stepguard_result(r, centred, &cur, &back);
+    if (r == 1 && centred && (move || stepguard_log_once(cur.map) || stepguard_log_on()))
+        rt_log("step guard: %s from %d,%d (map %d layer %d, flags %#x)%s\n", move ? "moved back" : "blocked cell, not moved", cur.x, cur.y, cur.map, cur.layer,
+               (unsigned)flags, move ? "" : mode < 2 ? " [log only]" : " [no earlier cell on this map]");
+    if (!move) return;
+    uint64_t p[7] = {f, ch, (uint64_t)(uint32_t)back.layer, (uint64_t)(uint32_t)back.x, (uint64_t)(uint32_t)back.y, (uint64_t)(uint32_t)back.dir,
+                     (uint64_t)(uint32_t)back.h};
+    guest_call(c, IMG(0x3b6f38), 7, p);
+    rt_log("step guard: now at %d,%d\n", rd32(ch + 0xc), rd32(ch + 0x10));
+}
+
 static int run_hook(ctx_t *c, uint64_t off) {
     static int tlog = -1;
     if (tlog < 0) { const char *e = getenv("FFD_RUN_LOG"); tlog = e && *e == '1'; }
     if (off == 0x3b780c) {
-        if (!run_active() || g_in_ctrl) return 0;
-        uint64_t lr = c->x[30];
+        if (g_in_ctrl) return 0;
+        uint64_t lr = c->x[30], f = c->x[0], ch = c->x[1];
         g_in_ctrl = 1;
         call_indirect(c, IMG(off));
         g_in_ctrl = 0;
+        c->x[30] = lr;
+        uint64_t ret = c->x[0];
+        step_guard(c, f, ch);
+        c->x[0] = ret;
         c->x[30] = lr;
         return 1;
     }
@@ -177,13 +224,28 @@ static int run_hook(ctx_t *c, uint64_t off) {
     call_indirect(c, IMG(off));
     g_in_speed = 0;
     c->x[30] = lr;
-    int f = (int)c->x[0], walk = 0;
-    uint64_t gc = game_class(), tab = gc ? rd64(gc + 0x44c90) : 0;  /* the field table: +0x11e = the normal walk's frames */
-    if (tab) walk = *(uint8_t *)(uintptr_t)(tab + 0x11e);
+    int f = (int)c->x[0], walk = walk_frames();
+    if (!run_active()) return 1;
     int v = f >= walk ? run_scale_frames(f) : f;  /* faster than a walk (a ride set by the script's CHARA_SPEED): unchanged */
     if (tlog) rt_log("run: speed %d frames %d -> %d (walk %d)\n", idx, f, v, walk);
     c->x[0] = (uint64_t)(uint32_t)v;
     return 1;
+}
+
+/* ---- issue #8 (B93, docs/decomp/ISSUE8-RUN-CLIP-B93.md): FieldClass::MoveCharaActionOfWalk 0x3b8cbc / OfJump 0x3b8e74 (field, chara x1).
+ * While a held direction is blocked the way the hero faces, MoveCharaAction re-runs the finished step every frame (counter +0x44 past the
+ * step's frames +0x68). With the game's steps (>= 3 frames) the re-run snaps back to the same tile centre; a 2-frame step (only our run
+ * makes them) adds 16 px and the snap puts the hero one tile on, into the wall, going right or down. Such a re-run is skipped: the step
+ * already ended on its centre. Not tied to run_active(): the stale step outlives the button. */
+static int stale_step_hook(ctx_t *c) {
+    uint64_t ch = c->x[1];
+    if (!ch) return 0;
+    int k = (int)rd32(ch + 0x44), n = (int)rd32(ch + 0x68);
+    static int tl = -1, off = -1;  /* TEST: FFD_STEP_LOG=1 logs each re-run of a finished step; FFD_STEP_FIX_OFF=1 lets it run (the bug) */
+    if (tl < 0) { tl = test_getenv("FFD_STEP_LOG") != NULL; off = test_getenv("FFD_STEP_FIX_OFF") != NULL; }
+    if (tl && k > n) rt_log("step: re-run chara %#llx counter %d frames %d at %d,%d%s\n", (unsigned long long)ch, k, n, (int)rd32(ch + 0x54), (int)rd32(ch + 0x58),
+                            n <= 2 && !off ? " (skipped)" : "");
+    return n <= 2 && k > n && !off;
 }
 
 /* ---- crash guards (owner 12-12, always on; the original crashes in these cases too, docs/COVERAGE.md round 3 map tour). Each only acts where the
@@ -288,6 +350,7 @@ void rt_level_pre(ctx_t *c, uint64_t addr) {
 int rewards_hook(ctx_t *c, uint64_t off) {
     if (off == 0x399ac8 || off == 0x39f1fc || off == 0x39fd44 || off == 0x3a1314) return hit_hook(c, off);
     if (off == 0x3b780c || off == 0x3ba3f0) return run_hook(c, off);
+    if (off == 0x3b8cbc || off == 0x3b8e74) return stale_step_hook(c);
     if (off == 0x3bb03c || off == 0x3d292c) return guard_hook(c, off);
     if (off == 0x389d34) return dead_hook(c);
     if (off == 0x38a760) return slow_hook(c);

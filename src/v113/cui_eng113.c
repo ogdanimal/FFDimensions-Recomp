@@ -42,7 +42,9 @@ static uint64_t cui_gcall(g32 *c, int fn, int nargs, const uint64_t *args) {
                   fn == CUI_FN_RESET_WIDGET ? 0xd4f81 /* W #11: MenuClass::ResetWidget 0xd4f80 */ :
                   fn == CUI_FN_TITLE_SELECT_MODE ? 0xc2205 /* W #11: GameClass::SetTitleSceneSelectMode 0xc2204 */ :
                   fn == CUI_FN_MENU_SCROLL_CURSOR ? 0xe69b1 /* W #11: MenuClass::DrawScrollCursor 0xe69b0 */ :
-                  fn == CUI_FN_LAYOUT_CURSOR ? 0xc71dd /* W #11: GameClass::DrawLayoutCursor 0xc71dc */ : 0;  /* GameClass::drawString(gc, str, x, y) 0x9ecd4 / MtxGraphics3D::GetFontSize(gfx) 0x72448 (Thumb, symbols) */  /* RESERVE_SE: SoundCtrlClass::ReserveSE(int) 0xeeef9 (V, hookmap) */  /* V: SetViewEnableItemID(list, cell), hookmap 0xd0995 (b1) */
+                  fn == CUI_FN_LAYOUT_CURSOR ? 0xc71dd /* W #11: GameClass::DrawLayoutCursor 0xc71dc */ :
+                  /* W v0.1.5, the thunks DrawMemberInfo calls: setColor (-> 0x9ec2c), DrawLayoutData(gc, gfx, id, dx, dy on the stack), check_jobMaster */
+                  fn == CUI_FN_SET_COLOR ? 0x105c2d : fn == CUI_FN_DRAW_LAYOUT ? 0x1060fd : fn == CUI_FN_JOB_MASTER ? 0x10637d : 0;  /* GameClass::drawString(gc, str, x, y) 0x9ecd4 / MtxGraphics3D::GetFontSize(gfx) 0x72448 (Thumb, symbols) */  /* RESERVE_SE: SoundCtrlClass::ReserveSE(int) 0xeeef9 (V, hookmap) */  /* V: SetViewEnableItemID(list, cell), hookmap 0xd0995 (b1) */
     if (fn == CUI_FN_RESERVE_SE && nargs >= 2 && getenv("FFD_PADUI_LOG")) g32_log("cui: ReserveSE(this %#llx, id %d)\n", (unsigned long long)args[0], (int)args[1]);
     if (!fa) { g32_log("cui: guest fn %d not known on 1.1.3 (a2b-2)\n", fn); return 0; }
     uint32_t a[8] = {0};  /* W #11: up to 8 (DrawWindow takes 7) */
@@ -150,6 +152,13 @@ static const pre_site_t k_pre[] = {
     {0x406134, 0xde99c, {{26, 5}, {-1, 0}, {-1, 0}}, NOM},
     {0x405f7c, 0xdea4a, {{26, 5}, {-1, 0}, {-1, 0}}, {{0, 3}, {-1, 0}, {-1, 0}}},  /* x float s0 -> r3 bits */
     {0x406000, 0xdeaba, {{26, 5}, {-1, 0}, {-1, 0}}, NOM},
+    {0x406004, 0xdeabe, {{26, 5}, {-1, 0}, {-1, 0}}, NOM},  /* after the label drawString (finding 8b) */
+    {0x40e6f0, 0xe52dc, NOM, NOM},  /* waiting-list dim fills: DrawEquip, DrawAbility, DrawMagic, DrawJob, DrawMainMenu (finding 13) */
+    {0x40bc60, 0xe3134, NOM, NOM},
+    {0x40d670, 0xe454e, NOM, NOM},
+    {0x40b580, 0xe2cde, NOM, NOM},
+    {0x40a204, 0xe1d4a, NOM, NOM},
+    {0x3ae8b4, 0x9fd46, NOM, NOM, SKIP},  /* JobsMenuMemberInfoItem::Draw's row DrawBorderWindow (finding 17) */
     /* item 2, save list: UpdateSaveSceneMode's AddWidget loop call (one pc, rows k = 0..3 by id in r1), rows 5 / 6 after the loop, SetScroll, DrawSaveSlot (r5 = pitch = DrawEdge h) */
     {0x3ecd50, 0xcaaa8, NOM, NOM, 0x4e20},
     {0x3ecdb8, 0xcaaa8, NOM, NOM, 0x4e21},
@@ -158,7 +167,7 @@ static const pre_site_t k_pre[] = {
     {0x3ece8c, 0xcaabe, NOM, NOM},
     {0x3ecec0, 0xcaae0, NOM, NOM},
     {0x3eebb0, 0xcbf20, {{10, 5}, {-1, 0}, {-1, 0}}, NOM},
-    {0x3eec5c, 0xcbf20, NOM, {{4, AREG(5)}, {-1, 0}, {-1, 0}}},
+    {0x3eec5c, 0xcbf20, NOM, {{4, AREG(5)}, {-1, 0}, {-1, 0}}}, {0x3eec60, 0xcbfb2, NOM, NOM},  /* + B69: the slot DrawEdge (r2 = y) */
     /* item 3, frameless rows (DrawBorderWindow / DrawLayoutData / DrawCursor with the x or y in r2 / r1: the 1.2.0 arg index is the register) */
     {0x40c51c, 0xe372c, NOM, NOM}, {0x40bb5c, 0xe3018, NOM, NOM}, {0x40d208, 0xe425e, NOM, NOM}, {0x40d7f0, 0xe4642, NOM, NOM},
     {0x40dda0, 0xe4ade, NOM, NOM}, {0x40e6ac, 0xe529a, NOM, NOM}, {0x405c4c, 0xde54c, NOM, NOM}, {0x405cb0, 0xde5a2, NOM, NOM},
@@ -167,7 +176,7 @@ static const pre_site_t k_pre[] = {
     /* DrawShopBg tab labels (centring, cui_str_width): x8 (the string table) -> vreg0 (fix); one pc, the pass in r6 (0xc8 Buy / 0xc9 Sell) */
     {0x4081c0, 0xe0444, {{8, 96}, {-1, 0}, {-1, 0}}, NOM, 0, 0, fix_shoptab, 0xc8},
     {0x4082a4, 0xe0444, {{8, 96}, {-1, 0}, {-1, 0}}, NOM, 0, 0, fix_shoptab, 0xc9},
-    {0x408874, 0xe094c, NOM, NOM}, {0x409354, 0xe12d2, NOM, NOM}, {0x3ae07c, 0x9f63a, NOM, NOM}, {0x4103e0, 0xe6d62, NOM, NOM}, {0x4105a8, 0xe6f0e, NOM, NOM},
+    {0x408874, 0xe094c, NOM, NOM}, {0x409354, 0xe12d2, NOM, NOM}, {0x3ae07c, 0x9f63a, NOM, NOM}, {0x3ae044, 0x9f5fa, NOM, NOM}, {0x40fc78, 0xe66cc, NOM, NOM},  /* B69: DrawWorldMap's panel DrawWindow (w / h / a on the stack) */ {0x3ae098, 0x9f656, NOM, NOM},  /* finding 10: label panel, label SetColor (r2) */ {0x4103e0, 0xe6d62, NOM, NOM}, {0x4105a8, 0xe6f0e, NOM, NOM},
     {0x40c1b4, 0xe3568, NOM, NOM}, {0x40c1cc, 0xe357e, NOM, NOM}, {0x40c390, 0xe3600, NOM, NOM},
     {0x3ac854, 0x9e2de, NOM, NOM}, {0x3ae9f0, 0x9fe6a, NOM, NOM}, {0x417278, 0xec302, NOM, NOM},  /* config rows' own hand (w1 = x = r1) */
     /* Lb3 config sliders (JobsMenuHolizontalBar::Draw, widget x20 -> r5): segments at the gradient FillRect (the case's h / colours are [sp..sp+0x10]), thumb icon x (s0 -> r3 bits), thumb frame x (r3) */
@@ -176,6 +185,23 @@ static const pre_site_t k_pre[] = {
     {0x418ca8, 0xed844, NOM, NOM},
     /* DrawEdge(this, id) has no x: skip the call */
     {0x40c268, 0xe3584, NOM, NOM, SKIP}, {0x40c2f8, 0xe358c, NOM, NOM, SKIP},
+    /* B69 (M, 12-14): DrawJob's grid cell DrawBorderWindow (r2 = x), the slider track DrawBorderWindow, the field target pick's item list
+     * frame (DrawWindow type 1 / DrawBorderWindow type 2); its member rows' frames are finding 17's row (0x9fd46, above) */
+    {0x40d36c, 0xe4382, NOM, NOM},  /* walk W8 on 1.1.3 (W saw it 12-14): DrawMagic's spell-grid hand (r1 = x), off while the type list has the focus */
+    {0x40d8a4, 0xe4770, NOM, NOM}, {0x40d950, 0xe4750, NOM, {{0, AREG(3)}, {1, 4}, {-1, 0}}}, {0x40d954, 0xe4754, NOM, NOM}, {0x40d9ac, 0xe47c0, NOM, NOM}, {0x40d2b0, 0xe42f8, NOM, {{0, AREG(3)}, {1, 4}, {-1, 0}}}, {0x40d334, 0xe4350, NOM, NOM},
+    {0x3c4bf4, 0xae398, {{22, 1}, {-1, 0}, {-1, 0}}, NOM}, {0x3c54bc, 0xaeb4c, {{21, 4}, {-1, 0}, {-1, 0}}, NOM},  /* finding 24 (B79): Yes / No list widget r1; message first-line y r4 */
+    /* 22a (B78): the menu lists' first-row y: Item r0, the others the stack copy of set_windowListData's buf[1] */
+    {0x40c4c4, 0xe36c6, NOM, NOM}, {0x40e3bc, 0xe4faa, {{0, FRM(0x7c)}, {-1, 0}, {-1, 0}}, NOM}, {0x40b9bc, 0xe2f38, {{0, FRM(0x84)}, {-1, 0}, {-1, 0}}, NOM},
+    {0x4087cc, 0xe08b4, {{0, FRM(0x5c)}, {-1, 0}, {-1, 0}}, NOM}, {0x409270, 0xe121e, {{0, FRM(0x74)}, {-1, 0}, {-1, 0}}, NOM},  /* finding 22b (B76): DrawMagic type label (r2 x) / E icon (x r3, y [sp]) */
+    {0x385678, 0x7fe64, NOM, NOM},
+    /* finding 23 (B80): the spoils block; bc = [sp+0x1c], slot = r6 + 10, IsBtlWait r0 / r1 (ticks) / r4 (bc) */
+    {0x385618, 0x7fe0e, {{20, FRM(0x1c)}, {-1, 0}, {-1, 0}}, NOM}, {0x385654, 0x7fe42, NOM, NOM},
+    {0x385774, 0x7ff14, {{25, 6}, {-1, 0}, {-1, 0}}, {{0, AREG(3)}, {1, 4}, {-1, 0}}}, {0x3856b4, 0x7ff3e, {{25, 6}, {-1, 0}, {-1, 0}}, NOM},
+    {0x3856d0, 0x7ff58, {{25, 6}, {-1, 0}, {-1, 0}}, NOM}, {0x3848b0, 0x7f402, {{19, 4}, {8, 1}, {0, 0}}, NOM},  /* B75: BattleResultDraw's spoils list window (r2 = x, [sp] = w) */
+    {0x409f54, 0xe1c90, NOM, NOM},  /* walk W11 on 1.1.3 (ORCH 12-14): DrawMainMenu's shared DrawLayoutData (r1 = id): Row's empty window 0x2e */
+    {0x3ef724, 0xcc70a, NOM, NOM}, {0x3ef754, 0xcc742, NOM, NOM},  /* finding 20: DrawMemberInfo's portrait boxes (DrawWindowFrame, arg 3 = y) */
+    {0x40b794, 0xe2da2, NOM, NOM},  /* finding 19: DrawJob's popup hand DrawCursor (r1 = x) */
+    {0x40ad74, 0xe28aa, NOM, NOM}, {0x418bd8, 0xed742, NOM, NOM}, {0x3f61b0, 0xd1616, NOM, NOM}, {0x3f61b0, 0xd15da, NOM, NOM},
     {0x40b640, 0xe2d04, NOM, NOM, SKIP}, {0x40b6d0, 0xe2d0a, NOM, NOM, SKIP},
     /* item 4B, main menu single list (rt_cmd_layout): the per-entry DrawEdge (skip, x = -2000) and the hand (x = r1) */
     {0x40a0bc, 0xe1d20, NOM, NOM, SKIP}, {0x40a428, 0xe1e92, NOM, NOM, SKIP}, {0x40a6c8, 0xe2006, NOM, NOM},
@@ -196,13 +222,31 @@ static const pre_site_t k_pre[] = {
     {0x38886c, 0x8e1b8, NOM, NOM}, {0x38886c, 0x8e228, NOM, NOM}, {0x385580, 0x7fd5a, NOM, NOM}, {0x385584, 0x7fd5e, NOM, NOM},
     /* FF6PR layout (B59 7c330b8): DrawSkillInfoWindow's description window h ([sp+4]), name line x (r3), description y ([sp]) */
     {0x3873b0, 0x814f0, NOM, NOM},  /* (above) */
+    {0x3874a0, 0x815ac, NOM, NOM}, {0x387450, 0x8156c, NOM, {{0, AREG(3)}, {-1, 0}, {-1, 0}}},  /* #16 B6: the banner's DrawIcon (soft-float x = r3) */ {0x38749c, 0x815a8, NOM, NOM}, {0x3ae904, 0x9fd92, NOM, NOM}, {0x3ae908, 0x9fd96, NOM, NOM}, {0x3ef774, 0xcc760, NOM, NOM},  /* #16 portrait lists: DrawMemberInfo call / after; its portrait DrawLayoutData (r2 id, r3 x) */
+    {0x3ae9a8, 0x9fe30, {{19, 4}, {-1, 0}}, NOM}, {0x3ae9c0, 0x9fe6a, NOM, NOM},  /* ... the row-hand test (r4 = the item) / its DrawCursor (x r1) */
+    {0x3ae0d8, 0x9f6b4, NOM, NOM}, {0x3ae0dc, 0x9f6b8, NOM, NOM},  /* #16 B5: JobsMenuEquipList::Draw's hand label DrawString (x r3 = 32 + 294 hand) / after it */
+    {0x3ae1a8, 0x9f79e, NOM, {{0, AREG(3)}, {-1, 0}, {-1, 0}}, 0, 0, NULL, 0x58}, {0x3ae288, 0x9f79e, NOM, {{0, AREG(3)}, {-1, 0}, {-1, 0}}, 0, 0, NULL, 0x59},  /* ... the item icon (soft-float x r3; r6 = 0x58 + hand) */
+    {0x3ae1ec, 0x9f7f6, NOM, NOM, 0, 0, NULL, 0x58}, {0x3ae2f0, 0x9f7f6, NOM, NOM, 0, 0, NULL, 0x59},  /* ... the item name DrawString (x r3) */
+    {0x3ade50, 0x9f458, {{19, 4}, {20, 5}, {-1, 0}}, NOM},  /* ... TouchUp's hand index (r4 = the list, r5 = local x / 294) */
+    {0x3887fc, 0x8e2ba, {{20, FRM(0x18)}, {-1, 0}, {-1, 0}}, NOM},  /* #16 B5: DrawBattleMenuEquipChange after its windows (this = [sp+0x18]) */  /* ... its DrawString (x r3, anchor [sp+4]) */  /* finding 9: after TopMessageDraw's DrawString (0x815a8): pop the banner translate */
     /* party x shift (owner 12-14, B61 f9d880d): home SetPlayerBasePos (r0), the step literal in MoveBasePos (r0 = 376 before the adds) and MoveActionPos (r0) */
     {0x39b700, 0x91b3c, {{8, 0}, {-1, 0}, {-1, 0}}, NOM}, {0x391e08, 0x89f0e, {{8, 0}, {-1, 0}, {-1, 0}}, NOM}, {0x3a3c30, 0x97628, {{9, 0}, {-1, 0}, {-1, 0}}, NOM},
     /* party row columns (owner: HP / MP cur/max, B ffd0c92): x r3, y [sp] */
     {0x38827c, 0x82260, NOM, NOM}, {0x3882b4, 0x82296, NOM, NOM}, {0x3882e8, 0x822ce, NOM, NOM}, {0x388330, 0x82312, NOM, NOM},
     {0x387a64, 0x81aa0, NOM, NOM}, {0x387a9c, 0x81ac8, NOM, NOM}, {0x387ad0, 0x81afa, NOM, NOM}, {0x387b18, 0x81b3e, NOM, NOM},  /* the action banner's DrawWindow (x r2, w [sp]; B60) */
+    {0x387c00, 0x81c1c, NOM, NOM}, {0x387c7c, 0x81ca2, NOM, NOM}, {0x387cb8, 0x81cd8, NOM, NOM},  /* v0.1.5: help name window width, no MP for items */
     {0x387ec0, 0x81f02, NOM, NOM}, {0x387ef8, 0x81f3a, NOM, NOM}, {0x387f30, 0x81f66, NOM, NOM},
     {0x387f48, 0x81fc0, NOM, NOM}, {0x38778c, 0x81858, NOM, NOM}, {0x3877dc, 0x81880, NOM, NOM}, {0x387898, 0x81924, NOM, NOM}, {0x387ffc, 0x8203e, NOM, NOM},
+    /* finding 15 (B): BattleScaduleWinDraw 0x82750: `this` [sp+0x50], top window x [sp+0x38] (also r2 at 0x827be), first row y [sp+0x40]
+     * (set at 0x8280c), window-2 x [sp+0x38] (0x8295a), rows' y start [sp+0x58] (0x829f8); top strings / row strings share one case each
+     * (the case acts on the anchor-0x11 labels / names only) */
+    {0x388930, 0x827be, {{19, FRM(0x50)}, {21, FRM(0x38)}, {-1, 0}}, NOM}, {0x388958, 0x8280c, {{22, FRM(0x40)}, {-1, 0}, {-1, 0}}, NOM},
+    {0x388988, 0x8281e, NOM, NOM}, {0x388988, 0x82856, NOM, NOM}, {0x388988, 0x82884, NOM, NOM}, {0x388988, 0x828b4, NOM, NOM},
+    {0x388ac8, 0x8295a, {{22, FRM(0x38)}, {-1, 0}, {-1, 0}}, NOM}, {0x388af4, 0x8298a, NOM, NOM}, {0x388b24, 0x829b6, NOM, NOM}, {0x388b54, 0x829de, NOM, NOM},
+    {0x388b8c, 0x829f8, {{19, FRM(0x58)}, {-1, 0}, {-1, 0}}, NOM},
+    {0x388bfc, 0x82a84, NOM, NOM}, {0x388bfc, 0x82ab8, NOM, NOM}, {0x388bfc, 0x82b12, NOM, NOM}, {0x388bfc, 0x82b5c, NOM, NOM}, {0x388bfc, 0x82b96, NOM, NOM},
+    /* finding 12: DrawConnectCertify 0xa495c: the choice list's MenuWidget::Draw (r0 = widget), the message DrawStringR (r2 x, r3 y, [sp] anchor) and after it */
+    {0x3b5e38, 0xa4996, NOM, NOM}, {0x3b5ebc, 0xa4a1a, NOM, NOM}, {0x3b5ec0, 0xa4a1e, NOM, NOM},
     {0x38869c, 0x82660, NOM, NOM}, {0x388700, 0x826a4, NOM, NOM}, {0x388724, 0x826c0, NOM, NOM},
     {0x394034, 0x8beb0, {{19, FRM(0x18)}, {21, 4}, {-1, 0}}, NOM},
     {0x3940c4, 0x8bf14, {{19, FRM(0x18)}, {-1, 0}, {-1, 0}}, NOM, 0, 0, fix_cmdarrow},
@@ -228,11 +272,24 @@ static const pre_site_t k_pre[] = {
      * 0xde580, dy r3; the row mark 0xde5a2 is part 1's row above) */
     {0x405abc, 0xde434, NOM, NOM}, {0x405bd4, 0xde5ac, {{28, 0}, {-1, 0}, {-1, 0}}, NOM}, {0x405bdc, 0xde4f0, {{28, 0}, {-1, 0}, {-1, 0}}, NOM}, {0x405c8c, 0xde580, NOM, NOM},
     {0x409214, 0xe11f0, NOM, NOM}, {0x4092e8, 0xe145a, {{11, 2}, {-1, 0}, {-1, 0}}, NOM},
+    /* W v0.1.5 main-menu party rows (owner: job + JLV / AP in the middle, HP / MP always): GameClass::DrawMemberInfo's mode test (`cmp r0, #0`
+     * 0xcc5b8: mode r0 = [sp+0x28], member [sp+0x1c], dx [sp+0x40], dy r4) and the join after both blocks (0xcc69e) */
+    {0x3ef4c0, 0xcc5b8, {{19, FRM(0x1c)}, {20, FRM(0x40)}, {21, 4}, {24, 0}}, NOM}, {0x3ef6b8, 0xcc69e, NOM, NOM},
+    /* finding 8: DrawStringMultiLine after the block measure: y [sp+0x28], wrap width [sp+0x14], x r4, line anchor 8 | a [sp+0x20]
+     * (1.2.0: w19, w25, w20, w23); the height is read by the case at [sp+0x30] (1.2.0 [sp]) */
+    {0x3e88c8, 0xc7936, {{19, FRM(0x28)}, {25, FRM(0x14)}, {20, 4}, {23, FRM(0x20)}}, NOM},
+    {0x409a20, 0xe1856, NOM, NOM},  /* DrawItemDetail's DrawWindow (B75) */
+    {0x3e8400, 0xc75d2, NOM, NOM},  /* DrawLayoutData's DrawWindow (#16 U1: w on the stack) */
+    {0x40db14, 0xe4876, NOM, NOM}, {0x40db18, 0xe487a, NOM, NOM},  /* DrawMagic's title (finding 14) */
+    {0x407fc4, 0xe028c, NOM, NOM}, {0x407fc8, 0xe0290, NOM, NOM},  /* DrawShopBg's shop name (finding 14) */
+    {0x3ac788, 0x9e1e2, NOM, NOM}, {0x3ac78c, 0x9e1e6, NOM, NOM},  /* JobsMenuButton label DrawString (finding 18) */
+    {0x3dc124, 0xbe888, NOM, NOM, SKIP}, {0x3dc180, 0xbe8f0, NOM, NOM, SKIP}, {0x3dc1a0, 0xbe914, NOM, NOM}, {0x3dc1a4, 0xbe918, NOM, NOM},  /* DialogDraw (finding 18b, N1) */
+    {0x3e8900, 0xc7974, NOM, NOM}, {0x3e8904, 0xc7978, NOM, NOM},  /* its per-line DrawString and after it */
     {0x409454, 0xe13a8, NOM, {{1, 4}, {-1, 0}, {-1, 0}}}, {0x4094b0, 0xe13fc, NOM, NOM}, {0x4094d4, 0xe141c, NOM, NOM}, {0x40950c, 0xe1448, NOM, NOM},
     {0x3fc0cc, 0xd5ebe, NOM, NOM}, {0x40c078, 0xe33e4, NOM, NOM}, {0x40ce34, 0xe3ea8, NOM, NOM}, {0x40db40, 0xe4894, NOM, NOM}, {0x40e7cc, 0xe5388, NOM, NOM},
     {0x40a310, 0xe1de8, NOM, NOM},
     {0x3f50b8, 0xd0794, {{20, FRM(0x54)}, {-1, 0}, {-1, 0}}, {{0, AREG(3)}, {-1, 0}, {-1, 0}}},
-    {0x3f5118, 0xd07f4, {{20, FRM(0x54)}, {-1, 0}, {-1, 0}}, {{0, AREG(3)}, {-1, 0}, {-1, 0}}},
+    {0x3f5118, 0xd07f4, {{20, FRM(0x54)}, {-1, 0}, {-1, 0}}, {{0, AREG(3)}, {1, 4}, {-1, 0}}},  /* + B69: float y = [sp] */
     {0x388368, 0x8234a, NOM, {{0, AREG(3)}, {-1, 0}, {-1, 0}}},
     {0x3884e4, 0x824c6, NOM, NOM}, {0x388520, 0x824f8, NOM, NOM}, {0x3885bc, 0x82578, NOM, NOM}, {0x388614, 0x825c8, NOM, NOM},
     {0x3971e8, 0x8e944, {{21, 5}, {-1, 0}, {-1, 0}}, NOM},
@@ -278,7 +335,7 @@ static int hk_pre(g32 *c, gaddr pc, void *user) {
     if (jump) { c->r[15] = (uint32_t)pc + 4; return G32_HOOK_JUMP; }  /* past the 4-byte Thumb bl */
     return G32_HOOK_CONTINUE;
 }
-extern int g_enh113_touchrect;  /* enhance113.c: its hk_touchrect owns 0x7be7e (widescreen on); else the k_pre loop hooks it */
+extern int g_enh113_touchrect, g_enh113_wmpanel, g_fit113_magic;  /* + B69: hk_wm_panel owns 0xe66cc (widescreen on) */  /* enhance113.c: its hk_touchrect owns 0x7be7e (widescreen on); else the k_pre loop hooks it */
 /* a k_pre row whose pc another module's hook owns (one hook per pc): that hook calls this */
 void cui113_pre_at(g32 *c, uint32_t pc113) { hk_pre(c, IMG32(pc113), (void *)(uintptr_t)pc113); }
 /* placeholders for the hook helpers of later Lb steps (sites, guest calls from a case, gfx matrix): logged once, no effect */
@@ -304,6 +361,7 @@ void cui_hook_invoke(cui_hook_t c, int hf) {
 /* MtxGraphics3D::PushMatrix 0x725a1 (gfx) / Translate 0x72679 (gfx, x, y, z: soft-float r1..r3) / PopMatrix 0x725dd (gfx); g32_call restores the registers */
 static uint32_t fb(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
 void cui_gfx_matrix(cui_hook_t c, uint64_t gfx, int op, float tx) { (void)tx; uint32_t a[4] = {(uint32_t)gfx, 0, 0, 0}; g32_call(c, IMG32(op == 0 ? 0x725a1 : 0x725dd), 1, a); }
+void cui_gfx_scale(cui_hook_t c, uint64_t gfx, float sx, float sy) { uint32_t a[5] = {(uint32_t)gfx, fb(sx), fb(sy), fb(1.0f), fb(1.0f)}; g32_call(c, IMG32(0x72711), 5, a); }  /* MtxGraphics3D::Scale 0x72710 (thumb; w on the stack) */
 void cui_gfx_translate(cui_hook_t c, uint64_t gfx, float tx, float ty) { uint32_t a[4] = {(uint32_t)gfx, fb(tx), fb(ty), 0}; g32_call(c, IMG32(0x72679), 4, a); }
 void *cui_cur_hook(void) { return proto_ctx(); }
 int g_band_nobleed;
@@ -329,7 +387,7 @@ static void install_hooks(void) {
     for (unsigned i = 0; i < sizeof k_pre / sizeof k_pre[0]; i++) {
         unsigned j = 0;
         while (j < i && k_pre[j].pc113 != k_pre[i].pc113) j++;
-        if (j < i || k_pre[i].pc113 == 0xd062a || (k_pre[i].pc113 == 0x7be7e && g_enh113_touchrect)) continue;  /* rows sharing a pc: one hook; 0xd062a is hk_listhand's, 0x7be7e enhance113's hk_touchrect */
+        if (j < i || k_pre[i].pc113 == 0xd062a || (k_pre[i].pc113 == 0xe66cc && g_enh113_wmpanel) || (k_pre[i].pc113 == 0xe4770 && g_fit113_magic) || (k_pre[i].pc113 == 0x7be7e && g_enh113_touchrect)) continue;  /* rows sharing a pc: one hook; 0xd062a is hk_listhand's, 0x7be7e enhance113's hk_touchrect */
         g32_hook_call(IMG32(k_pre[i].pc113 | 1u), hk_pre, (void *)(uintptr_t)k_pre[i].pc113, "ctrlui look (mid-function site)");
         g32_invalidate(IMG32(k_pre[i].pc113) & ~1u, 4);
     }
@@ -344,8 +402,9 @@ void cui113_install(void) {
     if (g_on) install_hooks();
 }
 /* every host frame (main thread, not inside a guest call): follow the live setting */
+int ctrlui_off_pad_on(void);
 static void cui113_poll(void) {
-    int want = g_settings.controller_ui != CTRLUI_OFF;
+    int want = g_settings.controller_ui != CTRLUI_OFF || ctrlui_off_pad_on();  /* #15: off + a pad in use (ctrlui.c) */
     if (want == g_on) return;
     if (want) install_hooks();
     else padui_release_all();

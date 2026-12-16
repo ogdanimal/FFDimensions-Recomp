@@ -20,9 +20,11 @@
  * calls Java getKeyEvent (once per tick, MainScene::Run), see padui_tick().
  */
 #include "runtime.h"
+#include "testhooks.h"
 #include "wsaxis.h"
 #include "font.h"
 #include "../gfx/gl1.h"
+#include "cmdlay.h"
 #include "cui_eng.h"
 
 #include <math.h>
@@ -105,7 +107,8 @@ void padui_release_all(void) {
     keys_release_all();
 }
 
-void padui_pointer(void) { g_show = 0; ctrlui_input_pointer(); }
+void ctrlui_off_pad(int on);
+void padui_pointer(void) { g_show = 0; ctrlui_off_pad(0); ctrlui_input_pointer(); }
 
 void (*padui_modal)(int b);
 void (*padui_controls_open)(void);
@@ -117,12 +120,65 @@ typedef struct { uint64_t widget, lr; } obs_t;
 static obs_t g_obs[2][64];
 static int g_nobs[2], g_cur;  /* g_obs[g_cur] = widgets of the tick running now / last run */
 
+/* BACKLOG #14 (v0.1.5, ORCH): a battle in the touch look: the game's right column (commands, targets) is where the on-screen A/B/X/Y sit at
+ * 16:9, so the Android overlay hides them (touch_android.c TOUCH_INFO_FACEHIDE). Set on the game thread, read on the UI thread. */
+static _Atomic int g_touch_battle;
+int padui_touch_battle(void) { return g_touch_battle; }
+static uint64_t game_ptr(void);
+/* owner 12-14 ("can we replace Change with Row?"): the battle command that swaps a member's row is command-ability 4 "Change" (チェンジ);
+ * its record's name (+0, read by SetBtlPlayerCommand, the Status and Magic pages; B) points at the game's own row word (system_message 457, the
+ * main menu's entry in the running language) instead, in every look. Checked every tick: boot data and a language change reload the records. */
+static void row_command_name(void) {
+    uint64_t g = game_ptr();
+    if (!g) return;
+    uint64_t recs = cui_rd_ptr(g + cui_off(CUI_GAME_343E8)), tab = cui_rd_ptr(g + cui_off(CUI_GAME_4DE00));
+    if (!recs || !tab) return;
+#ifdef FFD_V113
+    uint64_t r4 = recs + 4 * 0x28;
+#else
+    uint64_t r4 = recs + 4 * 0x30;
+#endif
+    uint64_t row = cui_rd_ptr(tab + cui_ptr_size * 457ull), cur = cui_rd_ptr(r4);
+    /* review N8: the pointer we wrote. If the string table moves while the record keeps our old pointer (a reload of the table but not
+     * the records), the record follows the new table without reading the old string (it may be freed). The language itself only
+     * changes at a restart (F1: "applies after a restart"), so this is a guard. */
+    static uint64_t written;
+    if (row && written && cur == written && row != written) { cui_wr_ptr(r4, row); written = row; return; }
+    if (!row || !cur || cur == row || !*cui_cstr(row)) return;
+    /* only where the game's own name means "change" (en Change, es Cambiar, ja チェンジ, ko 체인지); fr "Position" and zh 换列 / 換列 ("switch
+     * row") already say row and stay (ORCH 12-14: the game's words unless they mean "change"). 457 per language (12-14 run): en Row, es Fila,
+     * ja 整列, ko 정렬 (the main menu's row entry) */
+    static const char *const chg[] = {"Change", "Cambiar", "\xe3\x83\x81\xe3\x82\xa7\xe3\x83\xb3\xe3\x82\xb8", "\xec\xb2\xb4\xec\x9d\xb8\xec\xa7\x80"};
+    int hit = 0;
+    for (unsigned i = 0; i < sizeof chg / sizeof chg[0]; i++) if (!strcmp(cui_cstr(cur), chg[i])) hit = 1;
+    if (!hit) return;
+    static int logged;
+    if (!logged++) rt_log("padui: command 4 '%s' -> '%s' (system_message 457)\n", cui_cstr(cur), cui_cstr(row));
+    cui_wr_ptr(r4, row);
+    written = row;
+}
 void padui_tick(void) {
+    row_command_name();
+    g_touch_battle = padui_scene() == 4 && !ctrlui_active();
     g_tick++;
     g_cur ^= 1;
     g_nobs[g_cur] = 0;
 }
 
+/* 12-15 (a crash ORCH found, world-map viewer: Down, then RB; Windows 0xC0000005 in widget_targets reading 0x10000002c, from classify):
+ * the widgets recorded by MenuWidget::Update (rt_observe) can be freed later in the same tick (RB rebuilds the viewer's list), and padui
+ * then walked a freed widget's item list: on Windows the freed block was reused (a wild pointer), on Linux it usually still held the
+ * old values (no crash, stale targets). The guest's free / operator delete (imports_libc.c imp_free, shims_libc.c) report the pointer
+ * here and a recorded widget it matches is dropped (0, skipped by every reader). */
+void padui_freed(uint64_t p) {
+    if (!p) return;
+    for (int k = 0; k < 2; k++)
+        for (int i = 0; i < g_nobs[k]; i++)
+            if (g_obs[k][i].widget == p) {
+                g_obs[k][i].widget = 0;
+                if (g_log) rt_log("padui: recorded widget %#llx freed (tick %s), frame %d\n", (unsigned long long)p, k == g_cur ? "now" : "before", g_hook_frame);
+            }
+}
 void rt_observe(cui_hook_t c, uint64_t off) {
     (void)off;  /* only MenuWidget::Update for now */
     int n = g_nobs[g_cur];
@@ -286,6 +342,7 @@ static int worldmap_live(void) {
     uint64_t g = game_ptr();
     return g && ctrlui_active() && cui_rd8(g + cui_off(CUI_GAME_MENU)) && !cui_rd8(g + cui_off(CUI_GAME_4DEF0)) && !cui_rd8(g + cui_off(CUI_GAME_4E0C8)) && cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_10)) == 0x10;
 }
+int padui_worldmap_on(void) { return worldmap_live(); }
 static int nav_skip(const target_t *t) {
     if (t->kind == T_ITEM && worldmap_live()) return 1;
     if (t->kind == T_ITEM && ctrlui_active() && t->item && ctrlui_btl_hidden(t->item)) return 1;
@@ -387,12 +444,18 @@ static int itemlist_children(uint64_t it, float x, float y, float w, float h) {
     int count = cui_rd32(it + cui_off(CUI_ITEM_AC)), n = 0;
     if (!arr || count < 1 || count > 64) return 0;
     float ox = x + cui_rdf(it + cui_off(CUI_ITEM_50)), oy = y + cui_rdf(it + cui_off(CUI_ITEM_54));
+    /* the field Item / Magic target pick (menu mode 3 / 4): its rows are the party slots (JobsMenuMemberInfoItem, member at +0xa8) */
+    uint64_t gp = game_ptr();
+    int mm = gp && cui_rd8(gp + cui_off(CUI_GAME_MENU)) ? (int)cui_rd32(gp + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_10)) : -1;
+    int tgt_pick = !g_formation && (mm == 3 || mm == 4);
     for (int k = 0; k < count; k++) {
         uint64_t c = cui_rd_ptr(arr + cui_ptr_size * (uint64_t)k);
         if (!c || !cui_rd8(c + cui_off(CUI_ITEM_C))) continue;
         float cx = ox + cui_rdf(c + cui_off(CUI_ITEM_28)), cy = oy + cui_rdf(c + cui_off(CUI_ITEM_2C)), cw = cui_rdf(c + cui_off(CUI_ITEM_30)), ch = cui_rdf(c + cui_off(CUI_ITEM_34));
         if (g_log > 2) rt_log("padui:   item-list child %d: %.0f,%.0f %.0fx%.0f vis %d\n", k, cx, cy, cw, ch, cui_rd8(c + cui_off(CUI_ITEM_D)));
         if (cw <= 0 || ch <= 0) continue;
+        if (tgt_pick && !cui_rd_ptr(c + cui_off(CUI_ITEM_A8))) continue;  /* owner finding 16: an empty party slot (no member) is no stop: with Sol
+                                                                           * alone the pad moved the selection onto the empty rows and A did nothing */
         int vis = cy >= y - 1 && cy + ch <= y + h + 1;
         int tmode = 3;
 #ifdef FFD_V113
@@ -446,6 +509,7 @@ static void drop_containers(void) {
  * Back, ...). */
 static void name_row(uint64_t g, int on);
 static void save_yn_row(uint64_t g, int on);
+static void dialog_yn_row(uint64_t g, int on);
 #define LABEL_K 0.81f  /* button / DrawWidget labels are drawn at ~0.81 of the game string width (fitted at 16:9 on Original / Arrange, On / Off) */
 static int g_name_w[2];  /* measured label widths of Reset to default (0x162) / Accept (0x163), drawString hook; 0 = not yet */
 static int g_syn_w[2];  /* measured label widths of the save-scene Yes / No (drawString hook), 0 = not yet */
@@ -488,7 +552,19 @@ static void keypad_shadow(uint64_t g) {
     }
 }
 
+static int classify_screen(void);
+/* owner 12-15: the look is held everywhere but on the free field (ctrlui.c ctrlui_hold): a switch to touch made in a battle, a menu, a
+ * shop, a choice, a save list or on the title shows once the player is back on the field or world map; a switch to the pad shows at once */
 static int classify(void) {
+    int cx = classify_screen();
+    static int off = -1;  /* TEST FFD_LOOK_HOLD_OFF=1: no hold (before shots) */
+    if (off < 0) off = test_getenv("FFD_LOOK_HOLD_OFF") != NULL;
+    uint64_t g = game_ptr();
+    int config = g && cui_rd8(g + cui_off(CUI_GAME_MENU)) && cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_10)) == 8;  /* the Config page (mode 8) */
+    ctrlui_hold(off ? 0 : config ? 2 : cx != CX_FIELD);
+    return cx;
+}
+static int classify_screen(void) {
     uint64_t g = game_ptr();
     g_nt = 0;
     g_fb_names[0] = 0;
@@ -511,7 +587,7 @@ static int classify(void) {
          * that ended may have freed it, and its memory may be in use again) */
         int live = 0;
         for (int i = 0; menu && !live && i < g_nobs[g_cur]; i++)
-            for (uint64_t node = cui_rd_ptr(g_obs[g_cur][i].widget + cui_off(CUI_WIDGET_20)); node && !live; node = cui_rd_ptr(node))
+            for (uint64_t node = g_obs[g_cur][i].widget ? cui_rd_ptr(g_obs[g_cur][i].widget + cui_off(CUI_WIDGET_20)) : 0; node && !live; node = cui_rd_ptr(node))
                 live = cui_rd_ptr(node + cui_off(CUI_NODE_ITEM)) == g_form_list;
         if (live && cui_rd32(g_form_list + cui_off(CUI_ITEM_54)) != 0) {  /* the menu (and its list) is still there */
             cui_wr32(g_form_list + cui_off(CUI_ITEM_54), 0);
@@ -537,6 +613,7 @@ static int classify(void) {
     }
     for (int i = 0; i < g_nobs[g_cur]; i++) {
         obs_t *o = &g_obs[g_cur][i];
+        if (!o->widget) continue;  /* freed since it was recorded (padui_freed) */
         int ci = caller_of(o->lr), cls = ci < 0 ? C_UNKNOWN : k_callers[ci].cls;
         if (cls == C_MENU || (cls == C_UNKNOWN && menu)) cls = menu_fb ? C_FB : C_KP;
         if (cls == C_UNKNOWN) {
@@ -557,6 +634,7 @@ static int classify(void) {
     }
     name_row(g, menu && mode == 0xf && !dialog && !save);  /* owner 12-08 (W16): Reset to default next to Accept in controller mode */
     save_yn_row(g, save && cui_rd32(g + cui_off(CUI_GAME_4E0EC)) == 10);  /* owner 12-08 night: Yes | No on one row */
+    dialog_yn_row(g, padui_dialog_fit());  /* owner finding 18: the popup's Yes / No centred on its window */
     shop_tab_row(g, menu && mode == 13 && !dialog && !save);  /* gap step: Buy / Sell zones follow the compact labels */
     if (menu_fb && !dialog && !save) {  /* name entry, config, formation, world map: also the menu's touch zones */
         nfb++;
@@ -648,7 +726,59 @@ static void name_row(uint64_t g, int on) {
  * the en group (hand + Yes + No) is centred on 508. y 165 = the old Yes row. The test resume tap x 945 (1280 ref; RP5 1418) lands at zone
  * x 482.7 (16:9) / 523.3 (4:3): inside the old Yes (480..632) and the new one (437..527). Frameless there (padui_save_yn), so the
  * narrower rects only change where the labels and the hits are; zone table rewritten like name_row, restored when controller mode goes off. */
+/* ---- shared (owner findings 8 / 12): centre a message block and a choice row in a window, both axes. The game's own measures place them
+ * (DrawStringMultiLine's block height for the vertical), but the drawn width comes from the renderer (gl1_text_centre_w): the game's width
+ * measure runs ~0.65 units per glyph wider than what is drawn (and keeps trailing spaces), so a game-centred line sits left of centre.
+ *   padui_centre_v      vertical: window inside [top, bot], the message's glyph box ht, the choice row's label band hr (0: no row), the gap
+ *                       between them; returns the message's glyph top, *row_top the label band's top
+ *   padui_centre_pair   horizontal: two labels' drawn widths a / b with a gap g between them, centred on cx: their centres
+ *   padui_centre_text   around one string draw: (1) before (the caller draws it left-anchored at the wanted centre x), (0) after: the
+ *                       renderer centred its glyphs on that x; returns the drawn width in units (0 before the first draw) */
+float padui_centre_v(float top, float bot, float ht, float hr, float gap, float *row_top) {
+    float grp = ht + (hr > 0 ? gap + hr : 0), t = (top + bot - grp) * 0.5f;
+    if (row_top) *row_top = t + ht + gap;
+    return t;
+}
+void padui_centre_pair(float cx, float a, float b, float g, float *ca, float *cb) {
+    float l = cx - (a + g + b) * 0.5f;
+    *ca = l + a * 0.5f; *cb = l + a + g + b * 0.5f;
+}
+float padui_centre_text(int on) {
+    if (on) { gl1_text_centre(1); return 0; }
+    float w = gl1_text_centre_w();
+    gl1_text_centre(0);
+    return w;
+}
+
+/* owner finding 8 (0fb436b): the save scene's confirm (record 0x141's message at y 64 in the window 0x13a (48, h 230), Yes / No at y 165)
+ * left the text pinned to the top and the lines left-aligned. In the controller look (mode 10 only: resume, load, overwrite) the message
+ * and the Yes / No row are one group centred in the window: glyphs from y + 2.2 to y + h - 1.3 (h = DrawStringMultiLine's measure), a
+ * SVM_GAP gap, then the labels (zone y + 10 .. + 24.5); every line and the label pair "Yes ... No" (hand not counted; the hand slot 36 is
+ * part of the 56 gap) centred on the window. Measured on the 16:9 shot: window inside 376.5 .. 638.2 x 48.4 .. 276. */
+static int save_yn_up(void);
+#define SVM_REC_Y 64
+#define SVM_GAP 16
+#define SVM_ROW_GAP 56.f /* Yes's end to No's start: 20 + the hand slot 36 */
+#define SVM_CX 507.35f   /* the window's centre (inside 376.5 .. 638.2) */
+static int g_svm_r;  /* the Yes / No row's y for the measured message (0: the 165 default) */
+static float g_syn_ink[2], g_syn_c[2], g_syn_zc[2];  /* the labels' drawn widths, wanted centres, their zones' centres */
+int padui_save_msg(int y, int h, int *on) {
+    uint64_t g = game_ptr();
+    *on = 0;
+    if (!g || !ctrlui_active() || !cui_rd8(g + cui_off(CUI_GAME_4E0C8)) || h <= 0 || h > 200) return y;
+    if (!save_yn_up()) return y;  /* the other save-scene modes keep the game's layout */
+    *on = 1;
+    float rt, t = padui_centre_v(48.4f, 276.f, (float)h - 3.5f, 14.5f, SVM_GAP, &rt);
+    g_svm_r = (int)lroundf(rt - 10.f);
+    return y - SVM_REC_Y + (int)lroundf(t - 2.2f);
+}
+int padui_save_msg_x(int x) { return x - 396 + (int)lroundf(SVM_CX); }  /* the message lines' centre x (record x 396) */
+/* the label draw (DrawWidget 0x406000) at x = its zone's centre + the widget's draw offset (8 here: MenuClass page dx): that offset, so the
+ * zones are placed with it (save_yn_row) and the renderer-centred label lands on its wanted centre */
+static float g_syn_off = 8.f;
+void padui_save_label_x(int id, int x) { int i = id - 0x142; if ((i == 0 || i == 1) && g_syn_zc[i] > 0) { float o = (float)x - g_syn_zc[i]; if (o > -40.f && o < 40.f) g_syn_off = o; } }
 void padui_save_label_w(int id, int w) { if ((id == 0x142 || id == 0x143) && w > 0) g_syn_w[id - 0x142] = (int)lroundf(w * LABEL_K); }
+void padui_save_label_ink(int id, float w) { if ((id == 0x142 || id == 0x143) && w > 1.f && w < 300.f) g_syn_ink[id - 0x142] = w; }
 static int32_t g_syn_r[2][3];  /* the rects we wrote (x, y, w), to recognise our own entries */
 static void save_yn_row(uint64_t g, int on) {
     /* default (labels not measured yet): Yes (437,165 90) | No (527,165 60). Measured: the block [hand slot 36][Yes] 20 [hand slot 36][No] is
@@ -656,11 +786,15 @@ static void save_yn_row(uint64_t g, int on) {
      * points (zone x 482.7 at 16:9, 523.3 at 4:3) and stays inside the old Yes (480..632) there; No starts where Yes ends. */
     int32_t yx = 437, yw = 90, nx = 527, nw = 60;
     if (g_syn_w[0] > 0 && g_syn_w[1] > 0) {
-        float wy = (float)g_syn_w[0], wn = (float)g_syn_w[1], blk = 29.f + wy + 20.f + 36.f + wn;  /* the hand art shows from ~29 before its label */
-        float ly = 507.5f - blk * 0.5f + 29.f, cy = ly + wy * 0.5f - 7.f, cn = ly + wy + 20.f + 36.f + wn * 0.5f - 7.f;
+        /* owner 12-14 (finding 8 sheet): the labels "Yes ... No" (not the hand) centred on the window, by their drawn widths once known;
+         * each zone's centre is the widget's draw offset left of its label's centre (the label is drawn at zone centre + offset) */
+        float wy = g_syn_ink[0] > 0 ? g_syn_ink[0] : (float)g_syn_w[0], wn = g_syn_ink[1] > 0 ? g_syn_ink[1] : (float)g_syn_w[1];
+        padui_centre_pair(SVM_CX, wy, wn, SVM_ROW_GAP, &g_syn_c[0], &g_syn_c[1]);
+        float cy = g_syn_c[0] - g_syn_off, cn = g_syn_c[1] - g_syn_off;
         float hy = fmaxf(fmaxf(cy - 481.7f, 524.3f - cy), wy * 0.5f + 6.f);
         yx = (int32_t)lroundf(cy - hy); yw = (int32_t)lroundf(2.f * hy);
-        nx = yx + yw; nw = (int32_t)lroundf(2.f * (cn - (float)nx)); if (nw < (int32_t)wn + 12) nw = (int32_t)wn + 12;
+        nx = yx + yw; nw = (int32_t)lroundf(2.f * (cn - (float)nx));
+        if (nw < (int32_t)wn + 12) { nw = (int32_t)wn + 12; nx = (int32_t)lroundf(cn - (float)nw * 0.5f); }  /* still centred on its label */
     }
     uint64_t m = g + cui_off(CUI_GAME_MENU);
     for (int k = 0; k < 32; k++) {
@@ -671,13 +805,169 @@ static void save_yn_row(uint64_t g, int on) {
         int i = id - 0x142, ours = r[0] == g_syn_r[i][0] && r[1] == g_syn_r[i][1] && r[2] == g_syn_r[i][2];
         if (on && ctrlui_active()) {
             if ((r[0] == 480 && r[2] == 152) || ours) {
-                r[0] = i ? nx : yx; r[1] = 165; r[2] = i ? nw : yw;
+                r[0] = i ? nx : yx; r[1] = g_svm_r > 0 ? g_svm_r : 165; r[2] = i ? nw : yw;
+                g_syn_zc[i] = (float)r[0] + (float)r[2] * 0.5f;
                 g_syn_r[i][0] = r[0]; g_syn_r[i][1] = r[1]; g_syn_r[i][2] = r[2];
             }
         } else if (ours) {
             r[0] = 480; r[1] = i ? 219 : 162; r[2] = 152;
         }
     }
+    if (!on) g_svm_r = 0;
+}
+
+/* owner findings 18 / 18b: the game's popup dialog (DialogDraw: window 96..544 x 96..256, title y 112, message centred at y 144 (160 with
+ * a title), StartDialog's Yes / No = JobsMenuButtons ids 1 / 2, type 3, at x 136 / 352, 152 wide, y 204, label at half the width). In the
+ * controller look, for the Yes / No type (GameClass+0x4def4 == 1): the title and message and the Yes / No row are one group (the save
+ * confirm's 16 gap, 8b) in a window fitted to it, centred on the canvas: the height from the text's measured block (DrawStringMultiLine,
+ * ctrlui_w.c 0x3e88c8) with equal top / bottom margins, the width from the widest of the text, the title and the Yes / No group plus equal
+ * side margins (DLG_MIN_W .. the game's 448). Every line and "Yes ... No" are centred by their drawn widths (8b gap; the hand slot is part
+ * of it). All in canvas units, so it scales with the UI. The game's rects come back when the look is off. */
+#define DLG_CX 320.f
+#define DLG_CY 192.f
+#define DLG_MV 22.f      /* top / bottom margin, frame inner edge to glyphs (tuned on the shots) */
+#define DLG_MH 24.f      /* side margin */
+#define DLG_MIN_W 262.f  /* the save confirm's window width */
+#define DLG_EDGE 3.f     /* DrawWindow's frame: its inner edge is this far inside the rect */
+#define DLG_LAB_T 9.45f  /* a button label's glyph top below the button's y (measured, 16:9) */
+#define DLG_LAB_H 15.3f  /* its glyph band */
+static int g_dlg_lab;          /* the dialog label being drawn (id 1 / 2), 0 = none */
+static float g_dlg_ink[2];     /* their drawn widths */
+static float g_dlg_r[2][3];    /* the x / w / y we wrote */
+static float g_dlg_row_y = -1; /* the buttons' y (the fitted layout), -1 = the game's 204 */
+static float g_dlg_half;       /* that button's half width (the label's centre, button-local) */
+void padui_dialog_lab(uint64_t item) { g_dlg_lab = item ? padui_dialog_btn(item) : 0; g_dlg_half = g_dlg_lab ? cui_rdf(item + cui_off(CUI_ITEM_30)) * 0.5f : 0; }
+int padui_dialog_lab_on(void) { return g_dlg_lab; }
+int padui_dialog_lab_x(void) { return (int)lroundf(g_dlg_half); }
+void padui_dialog_ink(float w) { if ((g_dlg_lab == 1 || g_dlg_lab == 2) && w > 1.f && w < 300.f) g_dlg_ink[g_dlg_lab - 1] = w; }
+int padui_dialog_btn(uint64_t item) {  /* the popup dialog's Yes (1) / No (2), else 0 */
+    uint64_t g = game_ptr();
+    if (!g || !item || !cui_rd8(g + cui_off(CUI_GAME_4DEF0))) return 0;
+    uint64_t w = cui_rd_ptr(g + cui_off(CUI_GAME_4DEE8));
+    if (!w || cui_rd32(item + cui_off(CUI_ITEM_A4)) != 3) return 0;
+    int id = (int)cui_rd32(item + cui_off(CUI_ITEM_8));
+    if (id != 1 && id != 2) return 0;
+    for (uint64_t node = cui_rd_ptr(w + cui_off(CUI_WIDGET_20)); node; node = cui_rd_ptr(node))
+        if (cui_rd_ptr(node + cui_off(CUI_NODE_ITEM)) == item) return id;
+    return 0;
+}
+int padui_dialog_fit(void) {  /* the Yes / No popup is up and laid out by us */
+    uint64_t g = game_ptr();
+    return g && ctrlui_active() && cui_rd8(g + cui_off(CUI_GAME_4DEF0)) && cui_rd32(g + cui_off(CUI_GAME_4DEF4)) == 1;
+}
+static void wrf(uint64_t a, float v) { uint32_t u; memcpy(&u, &v, 4); cui_wr32(a, (int32_t)u); }
+static float dlg_pair(float c[2]) {  /* the label centres; returns the group's width with Yes's hand slot */
+    float wy = g_dlg_ink[0] > 0 ? g_dlg_ink[0] : 30.f, wn = g_dlg_ink[1] > 0 ? g_dlg_ink[1] : 22.f;
+    padui_centre_pair(DLG_CX, wy, wn, SVM_ROW_GAP, &c[0], &c[1]);
+    return 36.f + wy + SVM_ROW_GAP + wn;
+}
+static void dialog_yn_row(uint64_t g, int on) {
+    uint64_t w = cui_rd_ptr(g + cui_off(CUI_GAME_4DEE8));
+    if (!w || !cui_rd8(g + cui_off(CUI_GAME_4DEF0))) { g_dlg_row_y = -1; return; }
+    float c[2];
+    dlg_pair(c);
+    float bw = 2.f * floorf(fminf(152.f, c[1] - c[0]) * 0.5f);  /* even: the label origin (int)(w / 2) is exact */
+    for (uint64_t node = cui_rd_ptr(w + cui_off(CUI_WIDGET_20)); node; node = cui_rd_ptr(node)) {
+        uint64_t it = cui_rd_ptr(node + cui_off(CUI_NODE_ITEM));
+        int id = it ? padui_dialog_btn(it) : 0;
+        if (!id) continue;
+        float *r = g_dlg_r[id - 1], x = cui_rdf(it + cui_off(CUI_ITEM_28)), ww = cui_rdf(it + cui_off(CUI_ITEM_30)), y = cui_rdf(it + cui_off(CUI_ITEM_2C));
+        int ours = x == r[0] && ww == r[1] && y == r[2];
+        if (on) {
+            if (!ours && !((id == 1 && x == 136.f) || (id == 2 && x == 352.f))) continue;  /* not the StartDialog layout: leave it */
+            r[0] = c[id - 1] - bw * 0.5f; r[1] = bw; r[2] = g_dlg_row_y >= 0 ? g_dlg_row_y : 204.f;
+            wrf(it + cui_off(CUI_ITEM_28), r[0]); wrf(it + cui_off(CUI_ITEM_30), r[1]); wrf(it + cui_off(CUI_ITEM_2C), r[2]);
+        } else if (ours) {
+            wrf(it + cui_off(CUI_ITEM_28), id == 1 ? 136.f : 352.f); wrf(it + cui_off(CUI_ITEM_30), 152.f); wrf(it + cui_off(CUI_ITEM_2C), 204.f);
+            r[0] = r[1] = r[2] = -1;
+        }
+    }
+}
+/* the fitted layout, at the message's measure: h / tw / lines = DrawStringMultiLine's block (height, game width, lines), titw = the title's
+ * game width (0 = none). Out: the window rect, the message block's top (the y DrawStringMultiLine draws its first line at), the title's y;
+ * the buttons are placed for this frame's MenuWidget::Draw (after the message in DialogDraw) */
+void padui_dialog_layout(int h, int tw, int lines, int titw, int win[4], int *msg_y, int *tit_y) {
+    float pitch = lines > 0 ? (float)(h + 2) / (float)lines : 18.f, tb = titw > 0 ? pitch : 0.f;
+    float ht = (float)h + tb - 3.5f, grp = ht + SVM_GAP + DLG_LAB_H;  /* glyphs: block top + 2.2 .. top + h - 1.3 (8b); the labels' glyph band */
+    float c[2], pair = dlg_pair(c), m = DLG_EDGE + DLG_MV;  /* m: frame line to glyphs, both ends */
+    float cw = fmaxf(fmaxf((float)tw, (float)titw), pair), ww = fminf(448.f, fmaxf(DLG_MIN_W, cw + 2.f * (DLG_MH + DLG_EDGE)));
+    win[0] = (int)lroundf(DLG_CX - ww * 0.5f); win[2] = (int)lroundf(ww);
+    win[1] = (int)lroundf(DLG_CY - (grp + 2.f * m) * 0.5f);  /* DrawWindow's lines: top at y, bottom at y + h - 2.1 (measured) */
+    win[3] = (int)lroundf(grp + 2.f * m + 2.1f);
+    float gt = (float)win[1] + m;  /* the group's top (glyph top) */
+    *tit_y = (int)lroundf(gt - 2.2f);
+    *msg_y = (int)lroundf(gt - 2.2f + tb);
+    g_dlg_row_y = gt + ht + SVM_GAP - DLG_LAB_T;  /* the labels' glyph top is DLG_LAB_T below the button's y */
+    uint64_t g = game_ptr();
+    if (g) dialog_yn_row(g, 1);
+}
+
+/* owner finding 14: every sub-menu page's title sits in a title window like the member pick's (cmdlay.c PK_*: x as its, y -20, h 30, the
+ * title's game width + 12 each side), the text centred in it by its drawn width (padui_centre_text). The titles are layout text records
+ * (Job 0x47, Ability 0x89, Item 0x92, Equipment 0xa6, Status 0xd2, Help 0x17a, Config 0x19c / 0x19d / 0x207: y 0, h 24 above the page)
+ * and DrawMagic's title string (lay_id -1); the member pick's own title text (0x31, its window is record 0x2f) is centred the same way.
+ * Controller look, a menu page (not a dialog / the save scene). The window is drawn just before the title text. */
+#define TT_Y padui_title_y()
+#define TT_H 30
+#define TT_PAD 12
+static int g_tt_on, g_tt_win[4], g_tt_frame = -100;
+/* #16 (owner option 3, 12-14): the title window's y, -20 above the page, but its top never less than 4 units below the screen's top edge:
+ * the evened page offset (ws_menu_off_px) leaves only ~17 units above a 16:9 page, so at -20 the window lost its top frame (A, B). The page
+ * does not move; the gap from the title to the page shrinks there. Also the member pick's title (cmdlay.c PK_TY). */
+#define TT_MIN_TOP 4.0f
+int padui_title_y(void) {
+    int w = cui_surface_w(), h = cui_surface_h();
+    if (w <= 0 || h <= 0) return -20;
+    float oy, s = ws_box(w, h, NULL, &oy);
+    if (s <= 0.0f) return -20;
+    float top = (oy + (float)padui_menu_off_px(w, h)) / s;  /* the page's y 0 below the screen's top edge, in units */
+    int y = (int)ceilf(TT_MIN_TOP - top);
+    return y > -20 ? y : -20;
+}
+static int title_rec(int id) {
+    return id == 0x47 || id == 0x89 || id == 0x92 || id == 0xa6 || id == 0xd2 || id == 0x17a || id == 0x19c || id == 0x19d || id == 0x19e || id == 0x207;  /* 0x19c + page: Config 1-3 (0x19e: owner 12-15, page 3 had none) */
+}
+int padui_title_fill(int x, int y, int w, int h) {
+    return g_hook_frame - g_tt_frame <= 1 && x >= g_tt_win[0] - 2 && x + w <= g_tt_win[0] + g_tt_win[2] + 2 && y >= g_tt_win[1] - 2 && y + h <= g_tt_win[1] + g_tt_win[3] + 2;
+}
+int padui_title_pre(void *hook, int lay_id, int si, int xi, int yi, int ai) {
+    cui_hook_t c = (cui_hook_t)hook;
+    uint64_t g = game_ptr();
+    if (!g || !ctrlui_active() || !cui_rd8(g + cui_off(CUI_GAME_MENU)) || cui_rd8(g + cui_off(CUI_GAME_4DEF0)) || cui_rd8(g + cui_off(CUI_GAME_4E0C8))) return 0;
+    uint64_t anc = cui_hook_arg(c, ai);
+    if (lay_id == 0x31) {  /* the member pick's title (x = its window's centre already): centred by drawn width */
+        if (cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_10)) != 0 || cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_40)) != 1) return 0;
+        cui_hook_set_arg(c, ai, (anc & ~(uint64_t)7) | 1);
+        padui_centre_text(1);
+        return g_tt_on = 1;
+    }
+    if (lay_id >= 0 && !title_rec(lay_id)) return 0;
+    uint64_t str = cui_hook_arg(c, si);
+    int w = str ? cui_str_width(c, str) : 0;
+    if (w <= 0 || w > 600) return 0;
+    uint64_t gfx = cui_rd_ptr(g + cui_off(CUI_GAME_172F8));
+    if (!gfx) return 0;
+    int x0 = cmdlay_title_x(), ww = w + 2 * TT_PAD;
+    g_tt_win[0] = x0; g_tt_win[1] = TT_Y; g_tt_win[2] = ww; g_tt_win[3] = TT_H; g_tt_frame = g_hook_frame;
+    uint64_t sp = cui_hook_sp(c), a[7] = {g, gfx, (uint64_t)(uint32_t)x0, (uint64_t)(uint32_t)TT_Y, (uint64_t)(uint32_t)ww, (uint64_t)TT_H, 0xff};
+    cui_hook_set_sp(c, (sp - 0x80) & ~(uint64_t)15);  /* the call's stack arguments (1.1.3: y / anchor) stay intact */
+    cui_call_nested(c, CUI_FN_DRAW_WINDOW, 7, a);
+    cui_hook_set_sp(c, sp);
+    cui_hook_set_arg(c, xi, (uint64_t)(uint32_t)(x0 + ww / 2));
+    cui_hook_set_arg(c, yi, (uint64_t)(uint32_t)(TT_Y + TT_H / 2));
+    cui_hook_set_arg(c, ai, (anc & ~(uint64_t)0x17) | 0x11);  /* left (the renderer centres the glyphs on x), vertically centred */
+    padui_centre_text(1);
+    return g_tt_on = 1;
+}
+void padui_title_post(void) { if (g_tt_on) { g_tt_on = 0; padui_centre_text(0); } }
+static void to_window(float vx, float vy, float *px, float *py);
+int padui_title_box(int r[4]) {  /* the last frame's title window in window pixels (l, t, r, b): the Help list's host Controls pill goes after it */
+    if (g_hook_frame - g_tt_frame > 1) return 0;
+    float x0, y0, x1, y1;
+    to_window((float)g_tt_win[0], (float)g_tt_win[1], &x0, &y0);
+    to_window((float)(g_tt_win[0] + g_tt_win[2]), (float)(g_tt_win[1] + g_tt_win[3]), &x1, &y1);
+    r[0] = (int)x0; r[1] = (int)y0; r[2] = (int)x1; r[3] = (int)y1;
+    return x1 > x0 && y1 > y0;
 }
 
 /* gap step: the shop's Buy / Sell tab zones (0x2710 (176,26 231x44) / 0x2711 (407,26 231x44), mode 13) follow the compact labels drawn by
@@ -729,6 +1019,8 @@ static void set_focus(int i) {
  * title rows get GameClass+0x16a0c (the row whose second tap runs it, drawn with the hand by TitleSceneDraw). The two fields are the
  * truth: when the game or a mouse tap changes them, the focus follows (cui_sync). */
 #define CFG_PAD 6.0f
+#define CFG_WORD_IN 4.0f   /* owner 46: "Fast" (type-8, right-aligned) ends this far inside its box */
+#define CFG_HAND_MIN 34.0f /* the hand (27.7 before its label, ink ~22) + 6 clear of the text before it */
 #define CFG_GAP 56.0f  /* label end -> next label start: ~20 clear (2-3 characters) + the hand at label - 36 */
 static struct { uint64_t it; float x, w, ax, aw; } g_cfgv[48];
 static int g_ncfgv;
@@ -748,8 +1040,15 @@ static int title_item(const target_t *t) {
     for (uint64_t node = cui_rd_ptr(w + cui_off(CUI_WIDGET_20)); node; node = cui_rd_ptr(node)) if (cui_rd_ptr(node + cui_off(CUI_NODE_ITEM)) == t->item) return 1;
     return 0;
 }
+/* owner 12-14 (v0.1.5, BACKLOG #15: "touch UI with a controller, you can't move up or down"): in the touch look the pad's focus on
+ * touch-only pages moved only a thin outline while the game's own hand stayed put (member pick, Config). The hand follows the pad focus
+ * in every look once the pad is in use (ctrlui_off_pad: set by a pad / key press, cleared by a touch / click). */
+int ctrlui_off_pad_on(void);
+void ctrlui_off_pad(int on);
+static int pad_nav(void) { return ctrlui_active() || ctrlui_off_pad_on(); }
+int padui_pad_nav(void) { return pad_nav(); }  /* ctrlui_hooks.c: the member pick's hand in the touch look (#15) */
 static void cui_focus_write(const target_t *t) {
-    if (!ctrlui_active()) return;
+    if (!pad_nav()) return;
     if (t->kind == T_CELL && (t->mode == 1 || t->mode == 2) && cui_rd32(t->item + cui_off(CUI_ITEM_F8)) != t->cell) cui_wr32(t->item + cui_off(CUI_ITEM_F8), t->cell);
     if (title_item(t) && cui_rd32(game_ptr() + cui_off(CUI_GAME_16A0C)) != t->id) cui_wr32(game_ptr() + cui_off(CUI_GAME_16A0C), t->id);
     /* walk W3 (12-08): Config rows are select-first: the widget's current item (MenuWidget+0x10, owner) must be the tapped item or
@@ -757,7 +1056,7 @@ static void cui_focus_write(const target_t *t) {
     if (g_config && t->kind == T_ITEM && t->owner && cui_rd_ptr(t->owner + cui_off(CUI_OWNER_ITEM)) != t->item) cui_wr_ptr(t->owner + cui_off(CUI_OWNER_ITEM), t->item);
 }
 static void cui_sync(void) {
-    if (!ctrlui_active() || g_ctx_kind != CX_FALLBACK) return;
+    if (!pad_nav() || g_ctx_kind != CX_FALLBACK) return;
     int fi = focus_index();
     if (fi < 0) return;
     target_t *t = &g_t[fi];
@@ -777,10 +1076,10 @@ static void cui_sync(void) {
 
 /* JobsMenuListControl::Draw (ctrlui_hooks.c, 0x3f4f8c): the list holding the focus draws the game's hand at the focused cell */
 int padui_list_hand(uint64_t list, int *col, int *row) {
-    if (!ctrlui_active() || g_ctx_kind != CX_FALLBACK || padui_modal) return 0;
+    if (!pad_nav() || g_ctx_kind != CX_FALLBACK || padui_modal) return 0;
     int fi = focus_index();
     if (fi < 0 || g_t[fi].kind != T_CELL || g_t[fi].item != list) return 0;
-    if (worldmap_live()) { g_hand_drawn = 1; return 0; }  /* walk W19: the lit row + the game's map hand are the cursor */
+    /* walk W19 had no list hand (the lit row was the cue); B69 (owner 12-14): the rows have no frames now, the hand marks the row */
     int cols = cui_rd32(list + cui_off(CUI_ITEM_A8));
     if (cols < 1) cols = 1;
     *col = g_t[fi].cell % cols;
@@ -792,7 +1091,7 @@ int padui_list_hand(uint64_t list, int *col, int *row) {
 /* end of MainDraw (ctrlui_hooks.c, 0x3d8c70): the game's hand (GameClass::DrawMoveCursor 0x3e918c, the art and bounce of every list hand)
  * 16 px left of the focused item's left edge (as the title rows do), centred vertically. Lists and title rows draw their own, the item-use list (mode 3) too. */
 void padui_hand_draw(cui_hook_t c) {
-    if (!ctrlui_active() || padui_modal) return;
+    if (!pad_nav() || padui_modal) return;
     target_t *t = NULL;
     if (g_ctx_kind == CX_KEYPAD && g_shadow_on) t = &g_shadow;
     else if (g_ctx_kind == CX_FALLBACK) {
@@ -979,6 +1278,19 @@ static void to_surface(float vx, float vy, float *px, float *py) {
     int ox = (int)(((float)cui_surface_w() - s * 640.0f) * 0.5f), oy = (int)(((float)cui_surface_h() - s * 384.0f) * 0.5f);
     *px = (float)ox + vx * (float)vpw / 640.0f;
     *py = (float)oy + vy * (float)vph / 384.0f;
+}
+
+/* finding 10 (v0.1.5): the battle equipment change (BattleClass+0x6e18 4 = R-Hand, 5 = L-Hand, B): its JobsMenuEquipList's current hand */
+static int equip_change(int *cur) {
+    uint64_t g = game_ptr();
+    if (!g || cui_rd32(g + cui_off(CUI_GAME_175F8)) != 4) return 0;
+    uint64_t bc = g + cui_off(CUI_GAME_BATTLE);
+    int st = (int)cui_rd32(bc + cui_off(CUI_BATTLE_6E18));
+    if (st != 4 && st != 5) return 0;
+    uint64_t el = cui_rd_ptr(bc + cui_off(CUI_BATTLE_EQLIST));
+    if (!el) return 0;
+    *cur = (int)cui_rd32(el + cui_off(CUI_EQLIST_HAND)) ? 1 : 0;
+    return 1;
 }
 
 /* a game point -> window pixels for a host overlay (qty_arrows, the focus frame): to_surface plus the menu page's move (BACKLOG #9). Taps
@@ -1253,7 +1565,7 @@ static int field_pill(uint32_t id, float r[4]) {
     for (int i = 0; i < g_nobs[g_cur]; i++) {
         obs_t *o = &g_obs[g_cur][i];
         int ci = caller_of(o->lr);
-        if (ci < 0 || strcmp(k_callers[ci].name, "MoveMainProcess")) continue;
+        if (!o->widget || ci < 0 || strcmp(k_callers[ci].name, "MoveMainProcess")) continue;
         for (uint64_t node = cui_rd_ptr(o->widget + cui_off(CUI_WIDGET_20)); node; node = cui_rd_ptr(node)) {
             uint64_t it = cui_rd_ptr(node + cui_off(CUI_NODE_ITEM));
             if (!it || cui_rd32(it + cui_off(CUI_ITEM_8)) != id) continue;
@@ -1292,6 +1604,15 @@ int padui_target_hint(float *hx, float *hy, int *xl, int *sl) {
     to_surface(gx, gy, hx, hy);
     return 1;
 }
+/* owner 12-14: the direction that switches sides now (-1 Left, 1 Right, 0 none): to the enemies from the ally list (pill -5) = the enemies'
+ * screen side (left; right in a back attack), to the allies (pill -3) = the other one */
+int padui_target_side_dir(void) {
+    int s = side_pill();
+    if (s < 0) return 0;
+    uint64_t g = game_ptr();
+    int mirrored = g ? (cui_rd32(g + cui_off(CUI_GAME_BATTLE) + cui_off(CUI_BATTLE_7DE8)) >> 2) & 1 : 0, enemy_side = mirrored ? 1 : -1;
+    return g_t[s].id == -5 ? enemy_side : -enemy_side;
+}
 /* the pill's window rect for the host's X badge (promptbar.c); 0 = none */
 int padui_target_badge(float r[4]) {
     int k = target_pill();
@@ -1322,6 +1643,14 @@ static int main_menu_grid(void) {
     return cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_10)) == 0 && cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_14)) == 0 && cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_40)) == 0;
 }
 
+/* the main menu page (MenuClass mode 0): its entry list (+0x40 == 0) or the member pick (+0x40 == 1), where MenuSelectFunc reads X
+ * (0x200000) as Change: MenuClass+0x5f0 ^= 1 (HP / MP <-> JLV / AP in the rows, and the job models re-read); nothing else there reads it */
+static int main_menu_page(void) {
+    uint64_t g = game_ptr();
+    if (!g || !cui_rd8(g + cui_off(CUI_GAME_MENU)) || cui_rd8(g + cui_off(CUI_GAME_4DEF0)) || cui_rd8(g + cui_off(CUI_GAME_4E0C8))) return 0;
+    uint64_t m = g + cui_off(CUI_GAME_MENU);
+    return cui_rd32(m + cui_off(CUI_MENU_10)) == 0 && cui_rd32(m + cui_off(CUI_MENU_40)) <= 1;
+}
 
 /* ---- controller UI step 2c: battle keys (docs/NOTES.md "Controller UI step 2c"; B32 Q33-Q37)
  * Only with ctrlui_active() in a battle (scene 4, no menu / dialog). BattleClass = GameClass + 0x44d80; the drawer item (+0x6e40)
@@ -1417,6 +1746,7 @@ static void battle_ctl(int *p) {
         rt_log("padui: battle Start = pause (key bit 0), frame %d\n", g_hook_frame);
         p[PB_START] = 0;
     }
+    { int cur; if (equip_change(&cur)) { g_bl_pend[0] = g_bl_pend[1] = -1; return; } }  /* finding 10: LB / RB switch hands there (input path below) */
     /* L / R: act once the other will not join (or on release) */
     static const int pb[2] = {PB_L, PB_R};
     int held[2] = {hl, hr}, fire[2] = {0, 0};
@@ -1648,9 +1978,39 @@ void padui_frame(void) {
     if (!any) {
         if (!held_all()) g_last_log[0] = 0;
         if (cx == CX_FALLBACK && focus_index() < 0) { int d = default_focus(); if (d >= 0) set_focus(d); }
+        {   /* finding 10 follow-up (B): a list re-Created under the focus (the battle equip change after an equip: the game restores its scroll a
+             * tick after padui re-picked cell 0) leaves the focused cell out of view and no hand: after a few idle ticks re-pick (the list's
+             * selection, else the first visible cell). Not at once: a pad scroll makes its target visible within a tick or two. */
+            static int hid;
+            int fi = focus_index();
+            if (cx == CX_FALLBACK && fi >= 0 && g_t[fi].kind == T_CELL && !g_t[fi].vis) {
+                if (++hid >= 4) { int d = default_focus(); if (d >= 0 && g_t[d].vis) { set_focus(d); rt_log("padui: focused cell out of view, re-picked, frame %d\n", g_hook_frame); } hid = 0; }
+            } else hid = 0;
+        }
         if (cx == CX_FALLBACK) cui_sync();
         if (cx == CX_FALLBACK) select_sync();
         return;
+    }
+    ctrlui_off_pad(1);  /* #15: controller_ui=off + a pad: the hand hooks follow the pad from now on (a touch clears it) */
+    {   /* finding 10: LB / RB switch hands in the battle equipment change: a tap on the OTHER hand's tab (tapping the current one would
+         * unequip it, B), as the touch look's tab tap (JobsMenuEquipList TouchUp: local x / 294) */
+        int cur;
+        if ((p[PB_L] || p[PB_R]) && equip_change(&cur)) {
+            int want = p[PB_R] ? 1 : 0;
+            float tx = want ? 441.0f : 147.0f;
+            if (ctrlui_active()) {  /* #16 B5: LB = L-Hand (left half), RB = R-Hand (right half); the header spans -dx .. 640 + dx */
+                want = p[PB_L] ? 1 : 0;
+                float H = (640.0f + 2.0f * (float)cui_ws_dx()) * 0.5f;
+                tx = -(float)cui_ws_dx() + (want ? 0.5f : 1.5f) * H;
+            }
+            if (want != cur && cui_touch_ok() && g_tap_up_tick < 0) {
+                to_surface(tx, 76.0f + (float)cui_ws_dy(), &g_tap_x, &g_tap_y);  /* #16: the battle is dy lower on tall shapes */
+                rt_log("padui: %s = the %s tab, frame %d\n", p[PB_L] ? "LB" : "RB", want ? "L-Hand" : "R-Hand", g_hook_frame);
+                cui_touch(0, g_tap_x, g_tap_y);
+                g_tap_up_tick = g_tick + 2;
+            }
+            p[PB_L] = p[PB_R] = 0;
+        }
     }
     if (p[PB_A] && battle_bottom_msg()) {  /* issue #2: A = a tap on the battle message box (any screen padui thinks it is on), as a touch pages it */
         if (cui_touch_ok() && g_tap_up_tick < 0) {
@@ -1728,6 +2088,7 @@ void padui_frame(void) {
         if (p[PB_R] && menu_zone_button(PB_R)) p[PB_R] = 0;
         if (p[PB_Y] && main_menu_grid()) trig |= KB_SOFT2;  /* owner 12-08 night: Y also closes the main menu from its top level (open / close toggle) */
         if (p[PB_B] || p[PB_START]) trig |= KB_SOFT2;
+        if (p[PB_X] && main_menu_page() && ctrlui_active()) p[PB_X] = 0;  /* owner v0.1.5: no Change (member display toggle) in the controller look: the rows show every field */
         if (p[PB_X]) trig |= KB_SOFT1;
         if (p[PB_L]) trig |= KB_PREV;
         if (p[PB_R]) trig |= KB_NEXT;
@@ -1811,6 +2172,11 @@ static const struct { int id; uint64_t modes; int key; } k_pills[] = {
  * lines (type 4, TitleScene widget +0x169e8) and the type-5 rows of the list in the party widget MenuClass+0xc10 (member-pick name column,
  * Job popup; B42 Q-w5). The game hand shows the focus. */
 uint64_t g_draw_widget;  /* the MenuWidget whose Draw is running (ctrlui_hooks.c 0x4138e4, controller mode), else 0 */
+int padui_pick_widget(void) {  /* B69: the widget being drawn is the field target pick (MenuClass+0xc18, walk W9), controller look */
+    uint64_t g = game_ptr();
+    return g && ctrlui_active() && g_draw_widget && cui_rd8(g + cui_off(CUI_GAME_MENU)) && (g_draw_widget == cui_rd_ptr(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_C18)) ||
+           g_draw_widget == cui_rd_ptr(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_C10)));  /* + finding 20: the member list (main menu, Job, Row) */
+}
 static int widget_has(uint64_t w, uint64_t it) {
     if (!w) return 0;
     for (uint64_t node = cui_rd_ptr(w + cui_off(CUI_WIDGET_20)); node; node = cui_rd_ptr(node)) if (cui_rd_ptr(node + cui_off(CUI_NODE_ITEM)) == it) return 1;
@@ -1881,6 +2247,36 @@ void padui_config_row(void *ctx, uint64_t item) {
     total += (float)(n - 1) * (CFG_GAP - 2.f * CFG_PAD);
     for (int a = 0; a < n; a++) for (int b = a + 1; b < n; b++)  /* left to right by the pristine x */
         if (g_cfgv[cfgv_find(row[b])].x < g_cfgv[cfgv_find(row[a])].x) { uint64_t t = row[a]; row[a] = row[b]; row[b] = t; float f = tw[a]; tw[a] = tw[b]; tw[b] = f; }
+    /* owner playtest 46 (12-15): the speed rows (Battle speed / Battle messages, 1..6) have the game's own end words beside them, type-8
+     * text items on the row ("Fast" right-aligned in its box, its text ending 4 before the box's right; "Slow" left-aligned at its box's
+     * left). The 56 pitch ran the 6 into "Slow": there the labels share the room between the two words in n + 1 equal gaps (en ~42, so
+     * the hand, 27.7 before its label, stays ~14 clear of the word or number before it) */
+    float wl = -1e9f, wr = 1e9f;
+    for (uint64_t node = cui_rd_ptr(g_draw_widget + cui_off(CUI_WIDGET_20)); node; node = cui_rd_ptr(node)) {
+        uint64_t it = cui_rd_ptr(node + cui_off(CUI_NODE_ITEM));
+        float iy = it ? cui_rdf(it + cui_off(CUI_ITEM_2C)) : 0.f;
+        if (!it || cui_rd32(it + cui_off(CUI_ITEM_A4)) != 8 || iy < y0 - 0.5f || iy > y0 + 24.f) continue;
+        float ix = cui_rdf(it + cui_off(CUI_ITEM_28)), iw = cui_rdf(it + cui_off(CUI_ITEM_30));
+        if (ix + iw <= lo + 1.f) wl = fmaxf(wl, ix + iw - CFG_WORD_IN);  /* "Fast" */
+        else if (ix >= hi - 1.f) wr = fminf(wr, ix);                     /* "Slow" */
+    }
+    if (wl > -1e8f && wr < 1e8f) {
+        float sum = 0.f;
+        for (int i = 0; i < n; i++) sum += tw[i];
+        float gap = (wr - wl - sum) / (float)(n + 1);
+        if (gap >= CFG_HAND_MIN) {
+            float t = wl;
+            for (int i = 0; i < n; i++) {
+                int k = cfgv_find(row[i]);
+                t += gap;
+                float rx = roundf(t - CFG_PAD), w = tw[i] + 2.f * CFG_PAD;
+                cui_wrf(row[i] + cui_off(CUI_ITEM_28), rx); cui_wrf(row[i] + cui_off(CUI_ITEM_30), w);
+                g_cfgv[k].ax = rx; g_cfgv[k].aw = w;
+                t += tw[i];
+            }
+            return;
+        }
+    }
     /* centre: the block [visible hand slot 29][labels] on the value column; measured at 16:9 the column (divider .. window edge) is centred
      * ~5.9 units left of the game's own pill span, so the labels' centre = span centre - 5.9 + 29 / 2 */
     float x = roundf((lo + hi) * 0.5f + 8.6f - total * 0.5f);
@@ -1905,10 +2301,16 @@ int padui_frameless_button(uint64_t item) {
      * frames; the page tabs 0x18d..0x18f are skipped elsewhere */
     if (type == 6 && cui_rd8(g + cui_off(CUI_GAME_MENU)) && cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_10)) == 8 && !(cui_rd32(item + cui_off(CUI_ITEM_8)) >= 0x18d && cui_rd32(item + cui_off(CUI_ITEM_8)) <= 0x18f)) return 1;
     if (type == 7 && cui_rd8(g + cui_off(CUI_GAME_MENU)) && g_draw_widget && g_draw_widget == cui_rd_ptr(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_C18))) return 1;
+    /* B69 (owner 12-14): the world-map viewer's Town / Dungeon tabs (type-5 ids 1 / 2) as plain text in the tab window */
+    if (type == 5 && worldmap_live() && (cui_rd32(item + cui_off(CUI_ITEM_8)) == 1 || cui_rd32(item + cui_off(CUI_ITEM_8)) == 2)) return 1;
     return 0;
 }
 
 /* step 6h: the config page tabs 1 2 3 (MenuWidget ids 0x18d..0x18f, mode 8) sit under the prompt bar; the header shows the page, so their draw is skipped (hit rects stay) */
+int padui_config_page(void) {  /* B69: the config page is up (menu mode 8), controller look */
+    uint64_t g = game_ptr();
+    return g && ctrlui_active() && cui_rd8(g + cui_off(CUI_GAME_MENU)) && cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_10)) == 8;
+}
 int padui_config_tab(uint64_t item) {
     uint64_t g = game_ptr();
     if (!g || !ctrlui_active() || !cui_rd8(g + cui_off(CUI_GAME_MENU)) || cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_10)) != 8) return 0;
@@ -1994,27 +2396,84 @@ static const char *page_word(void) {
     }
 }
 
+/* v0.1.5 (ORCH 12-14): the word on the Help list's host "Controls" pill (icon-only read as a leftover; no game string), languages as
+ * page_word(), Spanish from the language pack (English engine) */
+const char *padui_controls_word(void) {
+    switch (font_language) {
+    case 0: return "\u64cd\u4f5c\u65b9\u6cd5";
+    case 2: return "Commandes";
+    case 6: case 7: return "\u64cd\u4f5c";
+    case 8: return "\uc870\uc791";
+    default: return langpack_active() ? "Controles" : "Controls";
+    }
+}
+
 /* walk W19: world-map viewer zoom in / zoom out / scroll (no game strings), languages as page_word() */
 static const char *wm_word(int k) {
-    static const char *w[][3] = {
-        {"\u62e1\u5927", "\u7e2e\u5c0f", "\u79fb\u52d5"},          /* 0 ja */
-        {"Zoom in", "Zoom out", "Scroll"},                                  /* 1 en */
-        {"Zoom avant", "Zoom arri\u00e8re", "D\u00e9placer"},             /* 2 fr */
-        {"\u653e\u5927", "\u7f29\u5c0f", "\u79fb\u52a8"},          /* 6 zh-Hans */
-        {"\u653e\u5927", "\u7e2e\u5c0f", "\u79fb\u52d5"},          /* 7 zh-Hant */
-        {"\ud655\ub300", "\ucd95\uc18c", "\uc774\ub3d9"},          /* 8 ko */
+    static const char *w[][4] = {  /* [3] = the Y/X pair's word (B69) */
+        {"\u62e1\u5927", "\u7e2e\u5c0f", "\u79fb\u52d5", "\u62e1\u5927/\u7e2e\u5c0f"},          /* 0 ja */
+        {"Zoom in", "Zoom out", "Scroll", "Zoom"},                                  /* 1 en */
+        {"Zoom avant", "Zoom arri\u00e8re", "D\u00e9placer", "Zoom"},             /* 2 fr */
+        {"\u653e\u5927", "\u7f29\u5c0f", "\u79fb\u52a8", "\u7f29\u653e"},          /* 6 zh-Hans */
+        {"\u653e\u5927", "\u7e2e\u5c0f", "\u79fb\u52d5", "\u7e2e\u653e"},          /* 7 zh-Hant */
+        {"\ud655\ub300", "\ucd95\uc18c", "\uc774\ub3d9", "\ud655\ub300/\ucd95\uc18c"},          /* 8 ko */
     };
     int l = font_language == 0 ? 0 : font_language == 2 ? 2 : font_language == 6 ? 3 : font_language == 7 ? 4 : font_language == 8 ? 5 : 1;
     return w[l][k];
 }
 
 /* walk W7: the header's portrait tabs and edge arrows are hidden in controller mode; LB / RB (KeyRepeat 0x82 / 0x208, B42 Q-w6) switch members:
- * "LB RB Change" (448, as on the Help Controls page) */
-static void member_lr(padui_prompt_t *out, int *n) {
+ * "LB RB Character" */
+const char *padui_char_word(void) {
+    /* owner 12-14 (finding 13): the LB / RB pair's word "Character"; the game has no word for character / member (only Party 344 / 452),
+     * so host words, in the game's languages as wm_word (also the Help Controls page's LB RB row) */
+    static const char *w[] = {"\u30ad\u30e3\u30e9\u30af\u30bf\u30fc", "Character", "Personnage", "\u89d2\u8272", "\u89d2\u8272", "\uce90\ub9ad\ud130"};
+    int l = font_language == 0 ? 0 : font_language == 2 ? 2 : font_language == 6 ? 3 : font_language == 7 ? 4 : font_language == 8 ? 5 : 1;
+    return w[l];
+}
+static void member_lr(padui_prompt_t *out, int *n) {  /* one pair "LB RB Character" (no lone LB) */
     uint64_t g = game_ptr();
     if (!g || !ctrlui_active()) return;
-    out[(*n)++] = (padui_prompt_t){PB_L, 0};
-    out[(*n)++] = (padui_prompt_t){PB_R, 448};
+    out[(*n)++] = (padui_prompt_t){PB_L, 0, PP_PLUS_R, padui_char_word()};
+}
+
+/* B69 (v0.1.5): lists whose JobsMenuListControl row frames go in the controller look besides battle / YES_NO (ctrlui_hooks.c 0x3f4c08): the
+ * chapter prompt between scenarios (MoveConnectCertify). (The world-map viewer is being redone as style-A windows: owner 12-14.) */
+int padui_rowless_list(void) {
+    return ctrlui_active() && (worldmap_live() || strstr(g_fb_names, "MoveConnectCertify") != NULL);
+}
+
+/* finding 10: the LB / RB glyph boxes beside the equipment change's tabs (window px: x, y centre, height) for the host overlay; 0 = not up */
+int padui_worldmap_tab_dim(uint64_t item) {  /* B69: the tab that is not the current list (MenuClass+0xc48: 0 Town, 1 Dungeon) */
+    if (!worldmap_live()) return 0;  /* (no type test: the frameless draw runs with the type set to 0) */
+    uint32_t id = cui_rd32(item + cui_off(CUI_ITEM_8));
+    if ((id != 1 && id != 2) || cui_rdf(item + cui_off(CUI_ITEM_2C)) > 10.0f) return 0;
+    return (int)id != cui_rd32(game_ptr() + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_C48)) + 1;
+}
+float ctrlui_eq_pill_right(int h);  /* ctrlui_hooks.c: #16 B5 */
+int padui_equip_glyphs(float r[2][3], int *cur) {
+    float x0, y0, x1, y1;
+    int L, W;
+    if (ctrlui_active() && worldmap_live() && ctrlui_wm_rect(&L, &W)) {  /* B69: the world-map viewer's tab window: LB / RB at its ends */
+        *cur = cui_rd32(game_ptr() + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_C48)) == 1;
+        to_window((float)(L + 34), 22.0f, &r[0][0], &r[0][1]);
+        to_window((float)(L + W - 34), 22.0f, &r[1][0], &r[1][1]);
+        to_window(0.0f, 0.0f, &x0, &y0); to_window(0.0f, 14.0f, &x1, &y1);
+        r[0][2] = r[1][2] = y1 - y0;
+        return 1;
+    }
+    if (!ctrlui_active() || !equip_change(cur)) return 0;
+    /* #16: the battle screen is drawn dy lower on shapes taller than 16:9 (BattleDraw's translate, ctrlui_hooks.c BAND_YI): the pills follow
+     * (at 1920x1200 / 4:3 the RB pill sat on / above the header window's top edge) */
+    float py = 76.0f + (float)cui_ws_dy();
+    /* #16 (owner 12-14): each pill right before its own hand's label, the groups centred in their halves (ctrlui_hooks.c ctrlui_eq_pill_right):
+     * LB (k 0) = L-Hand (hand 1) on the left, RB (k 1) = R-Hand (hand 0) on the right; LB's x is its right end, RB's its left end (~20 wide) */
+    to_window(ctrlui_eq_pill_right(1), py, &r[0][0], &r[0][1]);
+    to_window(ctrlui_eq_pill_right(0) - 20.0f, py, &r[1][0], &r[1][1]);
+    *cur = 1 - *cur;  /* the host dims pill k == cur: the current hand's own pill (LB is hand 1's) */
+    to_window(0.0f, 0.0f, &x0, &y0); to_window(0.0f, 14.0f, &x1, &y1);
+    r[0][2] = r[1][2] = y1 - y0;
+    return 1;
 }
 
 int padui_prompts(padui_prompt_t *out, int max) {
@@ -2027,6 +2486,15 @@ int padui_prompts(padui_prompt_t *out, int max) {
     int purchase = cui_rd8(g + cui_off(CUI_GAME_4D968)), save = cui_rd8(g + cui_off(CUI_GAME_4E0C8));
     uint64_t m = g + cui_off(CUI_GAME_MENU);
     float r[4];
+    if (dialog && !purchase && g_ctx_kind == CX_FALLBACK && !strncmp(g_fb_names, "DialogExec", 10)) {
+        /* v0.1.5 (ORCH): the game's dialogs (Really discard?, suspend, ...) had no hint row: A Select, and B Back where there is a second
+         * (No) button (B is No there: padui sends the game's Back) */
+        int two = 0;
+        for (int i = 0; i < g_nt; i++) if (g_t[i].kind == T_ITEM && g_t[i].id == 2 && g_t[i].vis) two = 1;
+        ADD(PB_A, 441);
+        if (two) ADD(PB_B, 440);
+        return n;
+    }
     if (dialog || purchase || g_ctx_kind == CX_FIELD) return 0;
     if (sel_list(NULL)) {  /* controller UI step 2d: field YES_NO / DIVERGE list; B = the last row (No / Leave, its own text) when allowed */
         ADD(PB_A, 441);
@@ -2042,27 +2510,37 @@ int padui_prompts(padui_prompt_t *out, int max) {
         switch (mode) {
         case 0:  /* main menu: X changes the member display while the entry list is up (MenuSelectFunc state 0) */
             ADD(PB_A, 441); ADD(PB_B, 440);
-            if (main_menu_grid() || cui_rd32(m + cui_off(CUI_MENU_40)) == 1) ADD(PB_X, 448);  /* + walk W1: the member pick (+0x40 == 1) */
+            if (!ctrlui_active() && (main_menu_grid() || cui_rd32(m + cui_off(CUI_MENU_40)) == 1)) ADD(PB_X, 448);  /* + walk W1: the member pick (+0x40 == 1); none in the controller look since v0.1.5 */
             break;
         case 1:  /* job: state 2 has Change jobs (A, string 106) and, for a member with several jobs, Change (left / right, 448) */
             ADD(PB_A, zone_by_id(m, 0x189, r) ? 106 : 441); ADD(PB_B, 440);
             if (zone_by_id(m, 0x188, r)) ADD(PB_LEFT, 448);
             member_lr(out, &n);
             break;
-        case 6:  /* status: left / right flips the page (the pill is Change 448 or Ability 24) */
+        case 6:  /* status: left / right flips the page (the game's pill: Change 448 or Ability 24). Owner 12-15 ("replace Change with Status"):
+                  * the hint names the page it goes to, in the game's words: Abilities page (zone 0x188) -> Status 28, Status page (0x190) ->
+                  * Abilities 152 (the pages' own titles; same ids in 1.1.3 and every language) */
             ADD(PB_A, 441); ADD(PB_B, 440);
-            if (zone_by_id(m, 0x188, r)) ADD(PB_LEFT, 448);
-            else if (zone_by_id(m, 0x190, r)) ADD(PB_LEFT, 24);
+            if (zone_by_id(m, 0x188, r)) ADD(PB_LEFT, 28);
+            else if (zone_by_id(m, 0x190, r)) ADD(PB_LEFT, 152);
             member_lr(out, &n);
             break;
         case 4:  /* magic; walk W9: in the target pick of a spell that can target all (+0x40 == 2, +0x2c4), X / Left / Right toggle All (MagicFunc) */
             ADD(PB_A, 441); ADD(PB_B, 440);
-            if (cui_rd32(m + cui_off(CUI_MENU_40)) == 2 && cui_rd32(m + cui_off(CUI_MENU_2C4))) ADD(PB_X, 0x1c6);
-            else member_lr(out, &n);
+            if (cui_rd32(m + cui_off(CUI_MENU_40)) == 2 && cui_rd32(m + cui_off(CUI_MENU_2C4))) {
+                /* ORCH 12-14: as in battle, "X Single" while All is on (MenuClass+0x2b4 = 1 after the toggle), "X All" otherwise */
+                if (cui_rd8(m + cui_off(CUI_MENU_2B4))) out[n++] = (padui_prompt_t){PB_X, 0, 0, "Single"};
+                else ADD(PB_X, 0x1c6);
+            } else member_lr(out, &n);
             break;
-        case 2: case 5:  /* ability, equipment: X = Row (needs the Row button present) */
+        case 2: case 5:  /* ability, equipment: X = the list's sort order (zone 0x18a: +0x2d4 = (n + 1) % 3; needs the button present) */
             ADD(PB_A, 441); ADD(PB_B, 440);
-            if (zone_by_id(m, 0x18a, r)) ADD(PB_X, 457);
+            /* owner 12-14: "Sort". String 457 means sort in ja / fr / zh / ko (整列, Trier, 整理, 정렬) but reads "Row" in English, which is
+             * the party row elsewhere (the Row page keeps 457): the English engine shows a host word (Spanish from the language pack) */
+            if (zone_by_id(m, 0x18a, r)) {
+                if (font_language == 1) out[n++] = (padui_prompt_t){PB_X, 0, 0, langpack_active() ? "Ordenar" : "Sort"};
+                else ADD(PB_X, 457);
+            }
             if (equip_button_live(0xa8)) ADD(PB_Y, 145);    /* step 2e: Optimize (record 0xa8 -> string 145) */
             if (equip_button_live(0xa9)) ADD(PB_START, 146);  /* Remove all (record 0xa9 -> 146) */
             member_lr(out, &n);
@@ -2087,9 +2565,14 @@ int padui_prompts(padui_prompt_t *out, int max) {
             break;
         case 0x10:  /* world map viewer (step 6f; walk W19): B Back, LB RB = the other tab's name (490 Town / 491 Dungeon), Y zoom in,
                      * X zoom out, right stick scroll (no game string for those: host words). No A: the row selection follows the focus. */
+            /* B69 (owner 12-14): "LB/RB Town/Dungeon", "Y/X Zoom", "B Back", stick Scroll: pairs, no lone LB */
+            if (worldmap_live()) {
+                static char td[96];
+                snprintf(td, sizeof td, "%s/%s", padui_sysmsg(490) ? padui_sysmsg(490) : "Town", padui_sysmsg(491) ? padui_sysmsg(491) : "Dungeon");
+                out[n++] = (padui_prompt_t){PB_L, 0, PP_PLUS_R, td};
+            }
+            out[n++] = (padui_prompt_t){PB_Y, 0, PP_PLUS_X, wm_word(3)};
             ADD(PB_B, 440);
-            if (worldmap_live()) { ADD(PB_L, 0); ADD(PB_R, cui_rd32(m + cui_off(CUI_MENU_C48)) == 1 ? 490 : 491); }
-            out[n++] = (padui_prompt_t){PB_Y, 0, 0, wm_word(0)}; out[n++] = (padui_prompt_t){PB_X, 0, 0, wm_word(1)};
             out[n++] = (padui_prompt_t){PB_STICK2, 0, 0, wm_word(2)};
             break;
         case 8:  /* config (step 6g): A Select, B Back, L / R page, Left / Right = sliders / values (walk W6: "Page" in the game's language, "Change") */
@@ -2162,7 +2645,7 @@ void padui_draw(void) {
     if (noframe < 0) noframe = getenv("FFD_PADUI_NOFRAME") != NULL;
     int hand = g_hand_drawn;  /* controller UI step 3: the game's hand was drawn this frame (set by the hooks / cui_sync), no outline on top */
     g_hand_drawn = 0;
-    if (noframe || !g_show || padui_modal || (hand && ctrlui_active())) return;  /* a host box is on top (its text would sit under the frame; gl1 itself can take many overlay images per frame) */
+    if (noframe || !g_show || padui_modal || hand) return;  /* the hand marks it (every look since #15) */  /* a host box is on top (its text would sit under the frame; gl1 itself can take many overlay images per frame) */
     target_t *t;
     if (g_ctx_kind == CX_KEYPAD && g_shadow_on) t = &g_shadow;
     else {
@@ -2171,6 +2654,12 @@ void padui_draw(void) {
         if (fi < 0 || !g_t[fi].vis) return;
         t = &g_t[fi];
         if (ctrlui_active() && title_item(t)) return;  /* walk W15: the title rows show the game's hand; no outline box around the row */
+        if (ctrlui_active() && t->kind == T_ITEM && t->mode == 3 && t->owner) {  /* owner finding 17: the field Item / Magic target pick's member rows
+                                                                                * (mode 3 / 4) show the game's hand; no outline (it also cut through the row above) */
+            uint64_t g = game_ptr();
+            int mm = g && cui_rd8(g + cui_off(CUI_GAME_MENU)) ? (int)cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_10)) : -1;
+            if (mm == 3 || mm == 4) return;
+        }
     }
     float x0, y0, x1, y1;
     to_window(t->x, t->y, &x0, &y0);

@@ -141,6 +141,7 @@ HOST_REPLACE = {
     # hold to run (rewards.c run_hook, owner 12-12): return at once unless run is held / Always run
     0x3b780c,  # FieldClass::MoveCharaControl(int*): the player's own walk control
     0x3ba3f0,  # FieldClass::CalcCharaAnimeSpeed(int): the frames of one tile step (halved inside MoveCharaControl while running)
+    0x3b8cbc, 0x3b8e74,  # FieldClass::MoveCharaActionOfWalk / OfJump(int *chara): a finished 2-frame step is not re-run (issue #8, B93)
     # crash guards (rewards.c guard_hook, owner 12-12, always on; act only where the game would read through NULL)
     0x3bb03c,  # FieldClass::LoadMapInfo(char*, bool): after it, a layer flag whose array was not allocated is cleared (scenario 4 map 2)
     0x3d292c,  # FieldClass::MoveScript(char*, int*): op 0x5A on an event without a character is skipped (scenario 6 map 625)
@@ -167,6 +168,8 @@ HOST_OBSERVE = {
 ENHANCE_HOOKS = {
     0x3b0328,  # FieldClass::SceneDraw(gfx): the field opts in to a wide frame
     0x3beb1c,  # FieldClass::DrawMapField(gfx, zoom): the field pass, drawn through a widened viewport at view width W
+    0x3be308,  # FieldClass::GetUpdateChipIDOfPosition(layer, col, row): map edges outdoors, the cell clamped to the map (mapedge.h)
+    0x3bfed0,  # FieldClass::DrawChara(gfx, chara, matrix): on those maps an actor parked outside the map is not drawn (mapedge.h)
     0x376a58,  # MtxObjCtrl::Draw(gfx): field zoom-out: screen-coordinate event effects (title cards) drawn at unit scale
     0x36cd44,  # MtxEfcCtrl::Draw(gfx, matrix): the same effects' visuals (DrawMapAll)
     0x372c4c,  # MtxGraphics3D::FillRect(x, y, w, h): the full-screen fades/flashes/wipes cover the wide picture
@@ -207,10 +210,14 @@ INTERP_HOOKS = {
     0x3f69bc,  # MainScene::Paint: draw (step 1: log)
     0x3b1bd4,  # FieldClass::LoadMap: a new map, the blend history restarts
     0x3b0328,  # FieldClass::SceneDraw(field, gfx): the field is drawn this render: snapshot, then the blended values for the draw
+    0x384fd8,  # BattleClass::BattleSceneDraw(battle, gfx): battle sprites (interp_more.c, v0.5.0 M)
+    0x3c5f60,  # FieldClass::DrawFade(field, gfx, int *fade): the fade counter at 16x (interp_more_ratio)
+    0x387204,  # BattleClass::ScreenEffectDraw(.., .., ScreenEffect *): the battle fades / flashes at 16x
 }
 
 # Instruction-level hooks: `if (g_enh_on) rt_enhance_pre(c, addr);` just before the instruction (registers may be edited).
 ENHANCE_PRE = {
+    0x3c068c, 0x3c06f0,  # FieldClass::DrawChara: SetScissor(gfx, 0, y, 640, h) around the split draw (a chara in deep snow / grass): the wide view's width (owner 12-15)
     0x3ac788, 0x3ac7ec,  # JobsMenuButton::Draw: bl DrawString / DrawStringMultiLine (the label): text fit (textfit.c, owner 12-13)
     0x3ac78c, 0x3ac7f0,  # JobsMenuButton::Draw: after them: fit off
     0x3e8500, 0x3e8504, 0x3e8728, 0x3e872c,  # DrawLayoutData: the other record string calls (types 5 / 12; multi-line), and after them
@@ -232,6 +239,7 @@ ENHANCE_PRE = {
     0x3c568c,  # DrawMessageText: DrawString(the typed part): the same 1 KiB buffer
     0x3c535c,  # DrawMessageName: DrawWindow x (x + 80): the wide box's left
     0x3c5398,  # DrawMessageName: DrawString x
+    0x3c539c,  # #16: after DrawMessageName's DrawString: the drawn-width centring off
     0x3c527c,  # DrawMessage: DrawIcon(down arrow) x 544.0: the wide box's right
     0x3c57d4,  # DrawMessageIcon: the same arrow (x + 544)
     0x3c4abc,  # StartMessageSelect: the Yes / No list x (max(8, 600 - w)): + dx, beside the wide box's right end
@@ -343,6 +351,13 @@ SAVEUI_PRE = {
 
 # Owner 12-14: always-on instruction hooks `rt_title_pre(c, addr);` (src/runtime/enhance.c): the title's cloud icon (dead Square Enix cloud
 # save transfer) is not drawn and cannot be tapped, in every look.
+# Motion smoothing, instruction-level (interp.c rt_interp_pre, v0.5.0 M): `if (g_interp_on) rt_interp_pre(c, addr);` just before the instruction
+INTERP_PRE = {
+    0x386dcc,  # DrawBtlBg: fmul s0 = (float)(10 - intro ctr) * .25: s0 from the blended counter (battle intro zoom)
+    0x386e18,  # DrawBtlBg: add w1 = ctr*128/10 + 0x80 (bg alpha): w8 from the blended counter
+    0x385054,  # BattleSceneDraw: bl MATH_MIN(255, w1 = (10 - ctr)*255/10) (the white overlay alpha): w1 from the blended counter
+}
+
 TITLE_PRE = {
     0x3dbe7c,  # TitleSceneDraw: DrawImage(cloud.png, 572, 4, 64, 64): x (s0) off screen
     0x3daf30,  # GameClass::TitleScene: the icon's tap test 572 < x: the bound (s2) out of reach
@@ -365,9 +380,18 @@ CTRLUI_PRE = {
     0x38886c,  # #11 (owner 12-13): BattleMenuDraw's skill / item list window DrawWindow(0, 56, 640, 216): into the band with the list
     0x38827c, 0x3882b4, 0x3882e8, 0x388330, 0x387a64, 0x387a9c, 0x387ad0, 0x387b18,  # party rows: HP / MP columns + labels + MP max (owner 12-13 night)
     0x39b700, 0x399f8c, 0x39a138, 0x391e08, 0x3a7904, 0x3a7b10, 0x390b64, 0x3a3c24, 0x3a3c2c, 0x3a591c, 0x3a5924, 0x3a60a0, 0x3a60a8, 0x3a5448, 0x3a4fcc,  # party x shift (owner 12-14, B61)
-    0x3873b0,  # FF6PR layout: the action-name banner's DrawWindow, sized to its text
+    0x3ae904, 0x3ae908, 0x3ef774, 0x3ae9a8, 0x3ae9c0,  # #16 (M, owner 12-15): member-portrait lists at hand spacing A
+    0x3ae0d8, 0x3ae0dc, 0x3ae1a8, 0x3ae288, 0x3ae1ec, 0x3ae2f0, 0x3ade50,  # #16 (M, B5 owner): equip header groups swapped + centred; touch by half
+    0x3887fc,  # #16 (M, B5): BattleMenuDraw's inlined equip-change draw after its two windows: the header / list items move with the window
+    0x387450, 0x38749c,  # #16 (M, B6): the banner's DrawIcon / DrawString: icon + name centred on the window by the drawn width
+    0x3873b0, 0x3874a0,  # FF6PR layout: the action-name banner's DrawWindow, sized to its text; finding 9: its text centred (translate popped after the name)
     0x387ec0, 0x387ef8, 0x387f30,  # FF6PR layout (owner 12-13 night): DrawSkillInfoWindow's description as a one-line help window
     0x385580, 0x385584,  # #11 (owner 12-13): BattleSceneDraw's DrawSkillInfoWindow call: translated to the top (the skill / item list is in the band)
+    0x3ae044, 0x3ae098,  # finding 10 (v0.1.5): battle equip change: the R-Hand / L-Hand label panels off, the other hand's tab dim
+    0x3b5e38, 0x3b5ebc, 0x3b5ec0,  # finding 12: the chapter prompt (DrawConnectCertify): choice list pitch / window, message centred
+    0x388930, 0x388958, 0x388ac8, 0x388af4, 0x388b24, 0x388b54, 0x388b8c, 0x388bfc, 0x388988, 0x3889f0, 0x388a60,  # finding 15: the battle results windows (one centred group, sized to their rows)
+    0x40fc78, 0x3f5118,  # B69: DrawWorldMap's right panel windows; the place list's down arrow below its rows
+    0x3f4db0, 0x3f5018, 0x387c00, 0x387c7c, 0x387cb8,  # v0.1.5 (owner 12-14): band list header label noted + the hand moved next to it; help windows at the band width; no MP line for items
     0x3e9d60,  # #11 P3: DrawBorderWindow's mode test: mode 0 (frame only), no highlight slab under the hand
     0x387f48, 0x387ffc, 0x388648, 0x38778c, 0x3877dc, 0x387898, 0x387bbc, 0x38869c, 0x3886a0, 0x388700, 0x388724,  # fix 5 step 1: the battle bottom band (party / enemy windows, ctrlui_hooks.c)
     0x394034, 0x3940c4, 0x3971e8, 0x3f4980, 0x37f984, 0x38555c, 0x3f50b8, 0x3f5118, 0x388368, 0x3884e4, 0x388520, 0x3885bc, 0x388614,  # fix 5 step 3: enemy window in target select, arrows, gauge pad; step 2: dock the command / target list into band slot 3 (ctrlui_hooks.c dock_list), list frame no bleed, touch rects
@@ -390,6 +414,15 @@ CTRLUI_PRE = {
     0x3fae04, 0x40b7c4, 0x40c080, 0x40cf48, 0x40db44,  # entries
     0x3fc0cc, 0x40c078, 0x40ce10, 0x40ce34, 0x40db40, 0x40e7cc,  # exits (ret / tail b)
     0x4062a8,  # MenuClass::DrawWidget's DrawScrollBar call: small arrows instead of the drag bar on those pages
+    0x3ef4c0,  # GameClass::DrawMemberInfo's mode test (cbz w24): the HP / MP block always on the controller-look main-menu rows (v0.1.5)
+    0x3ef6b8,  # its join after the HP / MP and JLV / AP blocks: the JLV / AP records drawn too
+    0x3e88c8,  # GameClass::DrawStringMultiLine after the block measure (w19 = y, [sp] = height): the save scene's confirm centred (finding 8)
+    0x3e8900, 0x3e8904,  # its per-line DrawString and after it: each line's glyphs centred by the renderer (finding 8b)
+    0x409a20,  # DrawItemDetail's DrawWindow: x / w = the list it covers (B75)
+    0x3e8400,  # DrawLayoutData's DrawWindow(gfx, x w2, y, w w4, h): a window ending at 639 ends at 640 (#16 U1, main menu)
+    0x40db14, 0x40db18, 0x407fc4, 0x407fc8,  # DrawMagic's title / DrawShopBg's shop name DrawString and after: in the title window (finding 14)
+    0x3ac788, 0x3ac78c,  # JobsMenuButton::Draw's label DrawString and after it: the popup's Yes / No centred by drawn width (finding 18)
+    0x3dc124, 0x3dc180, 0x3dc1a0, 0x3dc1a4,  # DialogDraw's window, title, message and after it: the Yes / No popup fitted to its text (finding 18b, N1)
     # second pass: shop buy list (DrawShopItemBuy): entry, the row loop's cmp / top, the row draws (DrawString, DrawIcon, DrawValueString, DrawCursor)
     0x408768, 0x4088b0, 0x4088b8, 0x4089b0, 0x4089e0, 0x408a00, 0x408a2c,
     # shop sell list (DrawShopItemSeal): entry, the cell loop's cmp, the row draws (DrawIcon, DrawString, DrawValueString, DrawCursor)
@@ -401,6 +434,8 @@ CTRLUI_PRE = {
     0x40619c,  # DrawWidget: the DrawButton frame call (w2 = x)
     0x405f7c,  # DrawWidget: the DrawIcon call (s0 = x)
     0x406000,  # DrawWidget: the label drawString call (w3 = x)
+    0x406004,  # after it: the save Yes / No label's drawn width (finding 8b)
+    0x40e6f0, 0x40bc60, 0x40d670, 0x40b580, 0x40a204,  # waiting-list dim fills (Equip, Ability, Magic, Job, main menu under Row): grey text instead (finding 13)
     # GameClass::DrawScrollBar 0x3ea2c0: no end caps, the track runs the full height
     0x3ea424,  # the track draw: y = the bar's y, height = the whole bar
     0x3ea494,  # the top cap draw (s1 = y): off screen
@@ -420,10 +455,16 @@ CTRLUI_PRE = {
     0x3f8584,  # B41: page 0's row 0x1aa value frame (type-7 JobsMenuButton, y w6) moves up with its label
     # step 6c: compact save list (6 rows of 44): AddWidget row 1-4 y / h (0x3ecd50 0x3ecdb8 0x3ece20 0x3ece88), rows 5-6 added after the 4th (0x3ece8c),
     # SetScroll pitch (0x3ecec0), DrawSaveSlot row y pitch (0x3eebb0) and DrawEdge height (0x3eec5c)
-    0x3ecd50, 0x3ecdb8, 0x3ece20, 0x3ece88, 0x3ece8c, 0x3ecec0, 0x3eebb0, 0x3eec5c,
+    0x3ecd50, 0x3ecdb8, 0x3ece20, 0x3ece88, 0x3ece8c, 0x3ecec0, 0x3eebb0, 0x3eec5c, 0x3eec60,
     0x385278, 0x38527c,  # owner 12-08: BattleDraw's DrawBtlBg call: push + translate up by band_up() before, pop after
     0x3880c4,  # step 6j: DrawPlayerParamWindow's per-member DrawBorderWindow (w4 = width): widened by the wide margin over the hidden drawer's space
     0x40a6c8,  # step 4a: the main-menu cursor DrawCursor(w1 = rec x - 8, ...): the hand moved 22 left, off the left-aligned label
+    0x40d8a4, 0x40d950, 0x40d954, 0x40d9ac, 0x40d2b0, 0x40d334, 0x3c4bf4, 0x3c54bc, 0x40c4c4, 0x40e3bc, 0x40b9bc, 0x4087cc, 0x409270,  # finding 22b: DrawMagic type label / equipped E icon (+ after it: pop)
+    0x385618, 0x385654, 0x3856b4, 0x3856d0, 0x385774, 0x3848b0,  # finding 23: the spoils block + its A paging (IsBtlWait)
+    0x385678,  # B75: BattleResultDraw's spoils list window full width
+    0x3ef724, 0x3ef754,  # finding 20: DrawMemberInfo's portrait boxes
+    0x40b794,  # finding 19: DrawJob's popup hand x
+    0x40ad74, 0x418bd8, 0x3f61b0,  # B69 (+ the Item target-pick box): DrawJob's grid cell frames, the config slider's track frame: off screen
     0x40b640, 0x40b6d0,  # walk W13: DrawJob popup row frames (DrawBorderWindow, records 0x45 / 0x46), off screen
     0x409f54,  # walk W11: DrawMainMenu's DrawLayoutData(w1 = 0x2e / 0x30 / 0x2c, x w2): Row's empty Back-pill window (0x2e) off screen
     0x40ecb4, 0x40ef58,  # walk W12: DrawStatus page 2 table cells (equipment rows / command rows, DrawBorderWindow x w2): frameless
@@ -733,6 +774,8 @@ class Gen:
                 out.append(f"    rt_level_pre(c, {a:#x});")
             if a in SAVEUI_PRE:
                 out.append(f"    rt_saveui_pre(c, {a:#x});")
+            if a in INTERP_PRE:
+                out.append(f"    if (g_interp_on) rt_interp_pre(c, {a:#x});")
             if a in TITLE_PRE:
                 out.append(f"    rt_title_pre(c, {a:#x});")
             if a in ENHANCE_PRE:

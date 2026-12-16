@@ -7,7 +7,7 @@
 #pragma once
 #include <stdint.h>
 
-void rewards_set(int exp_pct, int gil_pct, int jp_pct);  /* settings_apply_enhancements; 50..400 */
+void rewards_set(int exp_pct, int gil_pct, int jp_pct);  /* settings_apply_enhancements; 50..400, or 0 = Off (no battle EXP / Gil / AP) */
 extern int g_reward_pct[3];  /* exp, gil, jp in percent */
 int rewards_active(void);    /* any rate != 100 */
 /* the game's percentage p scaled by our rate q (percent): p * q / 100, at least 1 when p > 0 */
@@ -57,6 +57,19 @@ void run_hold(int src, int on);
 void run_always_set(int on);
 int run_active(void);
 int run_scale_frames(int frames);  /* halved (odd counts alternate down / up), at least 1 */
+
+/* issue #8 step guard (owner 12-15, docs/decomp/ISSUE8-GUARD-B95.md): the engine hooks (rewards.c / rewards113.c, inside the
+ * MoveCharaControl wrapper) call these; the state is shared. A cell is the hero's (map, layer, x, y). */
+typedef struct { int map, layer, x, y, h, dir; } stepguard_cell;
+int stepguard_mode(void);  /* 0 off, 1 log only, 2 on (default; TEST FFD_STEP_GUARD=off|log) */
+int stepguard_log_on(void);  /* TEST FFD_STEP_LOG: every test and its result */
+/* the hero under control this frame (skip: a script, a lock, the 3D view or a ride: nothing is tested and the cell counts as placed);
+ * returns 1 when this cell must be tested now (once per cell) */
+int stepguard_need_test(int skip, const stepguard_cell *cur);
+/* the CheckMovePass result of that test (0 pass, 1 the map blocks, 2 a chara) and whether the hero stands on the cell centre;
+ * returns 1 when the hero is to be put back on *back (the last cell a step under control left them on that passed) */
+int stepguard_result(int result, int centred, const stepguard_cell *cur, stepguard_cell *back);
+int stepguard_log_once(int map);  /* 1 for the first guard line on this map (the normal log gets one per map) */
 
 /* Level cap (owner, v0.1.1): 99 (default: the original), 150 or 255. The game's level table (GameClass+0x213f8 in 1.2.0) holds 99
  * 9-byte records (HP s16 BE at +2, MP s16 BE at +4, stat u8 at +6, threshold u32 BE at +7 = the total EXP of level i + 1); it is

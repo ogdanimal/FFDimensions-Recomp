@@ -1,6 +1,7 @@
 /* Bionic libc / libm / pthread shims for the guest. Arguments arrive in the guest context (AAPCS64). */
 #define _GNU_SOURCE
 #include "win32.h"
+#include "ff.h"
 #include "imports.h"
 
 #include <errno.h>
@@ -270,7 +271,7 @@ void imp_android_set_abort_message(ctx_t *c) { rt_log("[abort message] %s\n", S(
 void imp_malloc(ctx_t *c) { RET(malloc(A(0))); }
 void imp_calloc(ctx_t *c) { RET(calloc(A(0), A(1))); }
 void imp_realloc(ctx_t *c) { RET(realloc(P(0), A(1))); }
-void imp_free(ctx_t *c) { free(P(0)); }
+void imp_free(ctx_t *c) { padui_freed(A(0)); free(P(0)); }  /* padui_freed: a recorded widget freed in the tick (padui.c) */
 void imp_posix_memalign(ctx_t *c) {
     void *p = NULL;
 #ifdef _WIN32
@@ -412,8 +413,10 @@ void imp_clock_gettime(ctx_t *c) {
         r = 0;
     } else r = clock_gettime(host_clock(A(0)), &ts);
     int64_t ff = rt_ff_offset_ns();  /* fast-forward (enhance.c); 0 unless it was ever used */
-    if (ff) {
+    int quant = !g_fixed_clock && (A(0) == 0 || A(0) == 5);  /* v0.5.0 even pacing: the step gate's clock in 33.333 ms cells (ff.c) */
+    if (ff || quant) {
         int64_t ns = (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec + ff;
+        if (quant) ns = rt_clock_quantise(ns);
         ts.tv_sec = (time_t)(ns / 1000000000ll);
         ts.tv_nsec = (long)(ns % 1000000000ll);
     }

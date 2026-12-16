@@ -25,6 +25,8 @@ typedef struct {
     /* "Remove <other version> game files" (pressed twice; never the playing version, never saves) */
     int (*save_import)(char *msg, size_t mn);  /* v0.1.2 (#4) "Import save...": picker, checks, staged for the next start (import.c) */
     int (*save_export)(char *msg, size_t mn);  /* "Export save...": a save dialog, the current save.bin written there */
+    int (*display_rates)(int out[], int max);  /* v0.5.0 Frame rate row: the rates this display can run (Hz); NULL = no row */
+    float (*display_hz)(void);        /* the display's current refresh (Hz), 0 unknown */
     int (*game_helper)(int kind);     /* owner 12-12 cheats (HELPER_*): 1 done, 0 not now (only on the field, nothing else running), -1 failed */
 } settings_host_t;
 enum { HELPER_REFILL, HELPER_ADD_GIL };

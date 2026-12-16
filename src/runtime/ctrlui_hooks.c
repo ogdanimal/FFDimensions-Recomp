@@ -5,6 +5,8 @@
 #include "runtime.h"
 #include "cui_eng.h"
 #include "wsaxis.h"
+#include "../gfx/gl1.h"
+#include "cmdlay.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -44,8 +46,8 @@ static int bar_up(void) {
     int up = (int)(over / sc + 0.999f);
     return up > 40 ? 40 : up;
 }
-/* owner 12-13 night (the FF6 Pixel Remaster layout): the band sits BAND_LIFT units off the bottom edge (also clears the RP5's
- * game-assistant strip, 54 px of 1080); the battlefield itself is not moved (bar_up, 0 with no prompt bar) */
+/* owner 12-13 night (the FF6 Pixel Remaster layout): the band sits BAND_LIFT units off the bottom edge (the owner-approved
+ * margin; v0.1.5: not a workaround, the RP5 strip was ours, BACKLOG #13); the battlefield itself is not moved (bar_up, 0 with no prompt bar) */
 #define BAND_LIFT 20
 static int band_up(void) { return bar_up() + BAND_LIFT; }
 #define BAND_UP band_up()
@@ -58,7 +60,51 @@ static int band_up(void) { return bar_up() + BAND_LIFT; }
  * empty while waiting; the enemy window takes what the party window (PARTY_W: name .. status columns, 360 + margins) leaves */
 #define CMD_W 124  /* owner 12-14: "Black Magic" at full size: labels left-aligned after the hand (textfit), ~82 units of room */
 #define ENEMY_W 140  /* owner 12-13 night ("even out the spacing"): the enemy window keeps 140, the party window gets the rest (404 .. 440) */
+/* #16 hand rule (owner 12-14, spacing A: text 32 in, hand 22 before it; in ink: label 33.5 from the frame, hand-left to label-left 27.7):
+ * BL_HAND_IN moves a band list's rows (hand and labels: the list's own spacing is already 28) 2 left; the equip change's candidate list
+ * moves its labels EQ_LIST_IN left and its hand back right by the same (its hand sat 31.3 before the label) */
+#define DOCK_IN 6   /* #16 hand rule (owner spacing A): a docked list's rows (command / target) start this far left of its window */
+#define DOCK_HAND 5  /* ... and its hand comes this much closer to the label (the docked rows had the hand 32..33 before the label) */
+#define WM_IN 15    /* #16 hand rule: the world-map viewer's place list */
+#define WM_HAND 8
+static uint64_t g_wm_list;
+#define MI_PORTRAIT 9   /* #16: member-list portraits (look 0): hand-left -> portrait-left 18.8 + 9 */
+#ifdef FFD_V113
+#define MI_HAND 5       /* #16: target-pick hand (looks 1 / 2); 1.1.3's hand sits ~2 further right (measured 12-15) */
+#else
+#define MI_HAND 7       /* #16: target-pick hand (looks 1 / 2) */
+#endif
+static int g_mi_draw, g_mi_look;
+#define BL_HAND_IN 2
+#define EQ_LIST_IN 4
+static uint64_t g_eq_list;  /* the equip change's candidate list this frame (0x3887fc), for its hand (ctrlui_hand_dx) */
+static int is_docked(uint64_t list);
+static uint64_t g_cc_list;  /* #16: the chapter prompt's choice list (0x3b5e38) */
+int ctrlui_hand_dx(uint64_t list) {
+    if (!ctrlui_active() || !list) return 0;
+    if (list == g_eq_list) return EQ_LIST_IN;
+    if (list == g_wm_list) return WM_HAND;
+#ifdef FFD_V113
+    if (list == g_cc_list) return 1;  /* #16: 1.1.3's chapter-prompt hand sits 1 further left (measured 12-15) */
+#endif
+    return is_docked(list) ? DOCK_HAND : 0;
+}
+/* #16 (owner 12-14, B5): the equip header's two groups on their own sides and centred in their halves: [LB] L-Hand <icon> <item> on the
+ * left half, [RB] R-Hand <icon> <item> on the right (hand 1 = L-Hand, hand 0 = R-Hand; vis = 1 - hand). The header item sits at the window's
+ * left (0x3887fc), so its local x runs 0 .. 640 + 2 dx; each group = pill (EQ_PILL) + 8 + label + 10 + icon + item name (icon -> name 22,
+ * the game's), placed by drawn widths: the labels are drawn with the renderer's drawn-width centring (padui_centre_text), the names' drawn
+ * width = game width x the labels' drawn / game ratio; widths are the last frame's (names are stable while the screen is up). */
+#define EQ_PILL 20
+static struct { float wl[2], wn[2], ratio; int has[2], seen[2], lab_i, lab_on, frame; } g_eqh = {{40, 40}, {80, 80}, 0.85f, {1, 1}, {0, 0}, -1, 0, -1};
+static float eqh_L0(int h) {  /* the label's left (header-local) for hand h */
+    float H = (640.0f + 2.0f * (float)cui_ws_dx()) * 0.5f, vis = (float)(1 - h);
+    float G = EQ_PILL + 8.0f + g_eqh.wl[h] + (g_eqh.has[h] ? 10.0f + 22.0f + g_eqh.wn[h] : 0.0f);
+    return vis * H + (H - G) * 0.5f + EQ_PILL + 8.0f;
+}
+float ctrlui_eq_pill_right(int h) { return -(float)cui_ws_dx() + eqh_L0(h) - 8.0f; }  /* game x of hand h's pill right end (padui) */
+int ctrlui_eq_swap(void) { return ctrlui_active(); }
 static int band_left(void) { return -cui_ws_dx() + 4; }
+int ctrlui_band_dx(void) { return cui_ws_dx(); }  /* #16: the band window's extra width each side (textfit113.c's header) */
 static void band_rects(int *el, int *ew, int *pl, int *pw) {
     int dx = cui_ws_dx(), avail = 624 + 2 * dx;
     *el = band_left() + CMD_W + 4;
@@ -108,7 +154,8 @@ static void dock_rows(int *n, int *pitch) {
 static void dock_list_at(uint64_t list, int cl, int cw) {
     int n, pitch;
     dock_rows(&n, &pitch);
-    cui_wrf(list + O(CUI_ITEM_28), (float)cl); cui_wrf(list + O(CUI_ITEM_2C), (float)BAND_YI);
+    /* #16 hand rule: the rows sit DOCK_IN left of the window (drawn at local DOCK_IN, 0x3f4980), so the labels are 32 in (were 38) */
+    cui_wrf(list + O(CUI_ITEM_28), (float)(cl - DOCK_IN)); cui_wrf(list + O(CUI_ITEM_2C), (float)BAND_YI);
     cui_wrf(list + O(CUI_ITEM_30), (float)cw); cui_wrf(list + O(CUI_ITEM_34), (float)(n * pitch + 4));  /* one row per party row (the band is above the prompt bar); the window (109 high) is drawn at the list's Draw entry */
     cui_wrf(list + O(CUI_ITEM_D0), (float)cw); cui_wrf(list + O(CUI_ITEM_D8), (float)cw * 0.5f);
     cui_wrf(list + O(CUI_ITEM_D4), (float)pitch); cui_wrf(list + O(CUI_ITEM_DC), (float)pitch * 0.5f);
@@ -254,6 +301,20 @@ static void title_prompt(cui_hook_t c) {
 /* the name tab in target select: the menu is rebuilt there without the command mode's name button, so add the same button (as
  * SetBtlPlayerCommand 0x393ff0..0x394030 builds it: new 0xc0, ctor(3, 7, -1, [BattleClass+0x6e20]+8, ...), AddItem) at the tab's place. The ctor's 8th
  * argument goes on the stack: a scratch slot below sp, so InitTargetCursor's own frame is untouched */
+#define E_SLOT 22      /* #16 hand rule (spacing A; was 12): finding 22b: the type names move 22 left (they were 0x18 past the E slot); owner (hand clipped): the hand moves E_HAND right */
+#define E_HAND 0       /* the type list's hand (#16 spacing A: was 4, the names moved 10 more left; the hand stays inside the frame) */
+#define MG_DX 0        /* ... and the spell grid's circles / names (#16 hand rule, spacing A: was 4; labels 33.5 in) */
+#define MG_DX_HAND 1   /* ... its hand (was MG_DX 4): 22 before the circle, inside the frame */
+#define MG_DY 6        /* finding 22a: the Magic page's spell grid and type list rows 6 lower: their window starts at y 140, the first row's text box
+                        * at 156 = 16 below it (LIST_TOP: the one top inset every 22a list uses, = the side inset, B72 M4) */
+#define LIST_TOP 16
+#define MSG_UP 6       /* finding 24 (3): the field message text 6 higher (its first line at LIST_TOP) */
+#define IL_DY 4        /* the menu lists (Item, Equipment candidates, Ability, shops): their first row 12 -> 16 below the frame */
+#define E_GAP 1        /* one space (the icon art has its own left margin) */
+#define E_K 0.75f      /* the E at the text's cap height */
+#define E_DY 1.0f      /* baseline */
+static float g_e_x;
+static uint64_t g_e_gfx;
 static __attribute__((unused)) void target_tab(cui_hook_t c) {
     uint64_t f = field_class();
     if (!f) return;
@@ -296,6 +357,98 @@ static __attribute__((unused)) void target_tab(cui_hook_t c) {
 /* cosmetic (12-08): the focused row of a battle list (frames hidden since 6e, the hand alone marked it) gets a bar like the party window's selected
  * row: FillRect(gfx, x, y, w, h, top-left, top-right, bottom-left, [sp] bottom-right) over the cell (DrawBorderWindow's x1 gfx, w2..w5 rect), drawn
  * before the row text; the stack colour goes in a scratch slot below sp (the caller's [sp] holds DrawBorderWindow's own arguments) */
+/* B69 (owner 12-14): the world-map viewer's right panel in the controller look: the windows drawn at 0x40fc78 (tab window y 0..44, list window
+ * 44..308, from the map's right edge 384 - dx to the screen edge); its widgets' items are put inside them each frame before they draw (their hit
+ * rects follow): the Town / Dungeon tabs share the tab window between the LB / RB glyphs, the place list fills the list window (one column, left
+ * text after the hand). The rects are written absolutely, so a rebuilt list (tab switch) gets them on its first draw. */
+static struct { int frame, L, W; } g_wm = {-1, 0, 0};
+int ctrlui_wm_rect(int *L, int *W) {  /* the panel windows' left / width this frame (or the last: the overlay runs after the draw) */
+    if (g_wm.frame < 0 || g_hook_frame - g_wm.frame > 2) return 0;
+    *L = g_wm.L; *W = g_wm.W;
+    return 1;
+}
+static void wm_layout(uint64_t w) {
+    int L = g_wm.L, W = g_wm.W, tw = (W - 80) / 2;
+    for (uint64_t node = cui_rd_ptr(w + O(CUI_WIDGET_20)); node; node = cui_rd_ptr(node)) {
+        uint64_t it = cui_rd_ptr(node + O(CUI_NODE_ITEM));
+        if (!it) continue;
+        uint32_t id = cui_rd32(it + O(CUI_ITEM_8));
+        float y = cui_rdf(it + O(CUI_ITEM_2C)), h = cui_rdf(it + O(CUI_ITEM_34));
+        if ((id == 1 || id == 2) && y < 10.0f && h == 40.0f) {  /* the tabs */
+            cui_wrf(it + O(CUI_ITEM_28), (float)(L + 40 + (int)(id - 1) * tw)); cui_wrf(it + O(CUI_ITEM_30), (float)tw);
+        } else if (id == 2 && h > 100.0f) {  /* the place list */
+            float lw = (float)(W - 16 + 2 * WM_IN);  /* #16: as much wider as it moved left, so its centre (the scroll arrow) stays */
+            /* #16 hand rule: rows WM_IN further left (labels 32 in, were 47), the hand WM_HAND back right (ctrlui_hand_dx) */
+            cui_wrf(it + O(CUI_ITEM_28), (float)(L + 8 - WM_IN)); cui_wrf(it + O(CUI_ITEM_2C), 48.0f);
+            g_wm_list = it;
+            cui_wrf(it + O(CUI_ITEM_30), lw); cui_wrf(it + O(CUI_ITEM_34), 256.0f);  /* 8 rows (the scroll arrow below them, in the window) */
+            cui_wrf(it + O(CUI_ITEM_D0), lw); cui_wrf(it + O(CUI_ITEM_D8), lw * 0.5f);
+        }
+    }
+}
+
+/* owner 12-15 (U8 / U5, controller look): the field target pick (MenuClass+0xc18, Magic and Item) loses its left "All" column (the item id 1
+ * at x 2..144: off screen; X / All in the hint bar still works, the game's own key), and its member list (a JobsMenuItemListControl at x 144,
+ * 494 x 250: 5 slot rows of 50 fill it, evenly) is centred in the 640 window: the group (hand .. the MP numbers: list-local 13.9 .. 472.5)
+ * at list x TP_LX. Owner (12-15, 2nd look): each member stays in its own slot row (an empty slot leaves its row empty, as the main menu), so
+ * the rows are the game's. Layout only; the game's values come back in the touch look. */
+#define TP_LX 77.0f
+static struct { uint64_t w, list, all; float lx, ax; int applied; } g_tp;
+static void tp_layout(uint64_t w, uint64_t gc) {
+    uint64_t m = gc + O(CUI_GAME_MENU);
+    if (!(cui_rd32(m) & 0xff) || w != cui_rd_ptr(m + O(CUI_MENU_C18))) return;
+    uint64_t list = 0, all = 0;
+    for (uint64_t node = cui_rd_ptr(w + O(CUI_WIDGET_20)); node; node = cui_rd_ptr(node)) {
+        uint64_t it = cui_rd_ptr(node + O(CUI_NODE_ITEM)), vt = it ? cui_rd_ptr(it) : 0;
+        if (!vt) continue;
+        if (cui_rd_ptr(vt + O(CUI_VT_TOUCHDOWN)) == cui_img(CUI_IMG_TD_ITEMLIST)) list = it;
+        else if (cui_rd32(it + O(CUI_ITEM_8)) == 1) all = it;
+    }
+    if (!list) return;
+    if (g_tp.w != w || g_tp.list != list || g_tp.all != all) {  /* a new pick: the game's own values */
+        g_tp.w = w; g_tp.list = list; g_tp.all = all; g_tp.applied = 0;
+        g_tp.lx = cui_rdf(list + O(CUI_ITEM_28)); g_tp.ax = all ? cui_rdf(all + O(CUI_ITEM_28)) : 0.0f;
+    }
+    if (!ctrlui_active()) {
+        if (g_tp.applied) {
+            cui_wrf(list + O(CUI_ITEM_28), g_tp.lx);
+            if (all) cui_wrf(all + O(CUI_ITEM_28), g_tp.ax);
+            g_tp.applied = 0;
+        }
+        return;
+    }
+    cui_wrf(list + O(CUI_ITEM_28), TP_LX);
+    if (all) cui_wrf(all + O(CUI_ITEM_28), -3000.0f);
+    g_tp.applied = 1;
+}
+
+/* finding 15: the battle results group (BattleScaduleWinDraw) */
+#define CC_IN 2.0f  /* #16 hand rule: the chapter prompt's rows (label 35 -> 33 from the frame; whole units: the window x is an int) */
+static int g_cc_centre;  /* finding 12: the chapter prompt's message is being drawn centred */
+#define SP_Y 40        /* owner finding 23 (approved 12-14): the spoils block's top (the results' y) */
+#define SP_W1 372      /* its width with one column (the results') */
+#define SP_CW 200      /* owner 12-14: past the max rows a second column; each column 200 wide (block 400, clear of the party sprites) */
+#define SP_P 32        /* row pitch */
+#define SP_TY 16       /* the first row's text 16 below the list's top (LIST_TOP) */
+#define SP_X 0         /* owner: not at the screen edge: the menus' left edge (the 640 box's left) */
+static int sp_max(void) { int m = (BAND_YI - 8 - (SP_Y + 32) - 20) / SP_P; return m < 1 ? 1 : m; }  /* rows that end 8 above the party window */
+#define SP_MAX sp_max()
+static int g_sp_n, g_sp_page;  /* the rows filled (slots in use), latched at the header; the page shown (owner: A shows the rest past 2 columns) */
+static int sp_cols(void) { return g_sp_n > SP_MAX ? 2 : 1; }
+#define SP_W (sp_cols() == 2 ? 2 * SP_CW : SP_W1)
+static int sp_on(void) { return 1; }  /* owner approved 12-14 (was the FFD_F23 mock gate) */
+static int sp_rows(uint64_t bc) { int n = 0; for (int i = 0; i < 10; i++) if ((int32_t)cui_rd32(bc + O(CUI_BATTLE_7E30) + 4u * (uint32_t)i) >= 1) n = i + 1; return n; }
+#define RES_X ((uint32_t)0)  /* owner 12-14: at the menus' left edge, as the spoils (SP_X; was band_left(); centred covered the party sprites) */
+static struct { int frame, h1, y2, rows, last; } g_res = {-1, 72, 128, 0, -1};
+static int res_up(void) {
+    uint64_t f = field_class();
+    return f && cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) == 4 && cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_BATTLE) + O(CUI_BATTLE_6DFC)) == 3;
+}
+static int res_slots(void) {
+    uint64_t pp = cui_rd_ptr(cui_img(CUI_IMG_ACTIVEPARTY_GOT));
+    int k = pp ? (int)cui_rd32(pp) : 5;
+    return k < 1 || k > 5 ? 5 : k;
+}
 static void list_sel_bar(cui_hook_t c) {
     uint64_t sv[32], sp = cui_hook_sp(c);
     cui_regs_save(c, sv, sizeof sv / sizeof sv[0]);
@@ -446,17 +599,43 @@ static uint64_t tgt_show(uint64_t w, int cur) {  /* returns the cursor's row */
     return 0;
 }
 
+int padui_pad_nav(void);
 int rt_ctrlui(cui_hook_t c, uint64_t off) {
-    if (!ctrlui_active()) return 0;
     uint64_t item = cui_hook_arg(c, 0), f = field_class();
+    if (!ctrlui_active()) {
+        /* owner 12-14 (v0.1.5, BACKLOG #15): touch look + a pad in use. The member pick (Job / Ability / Magic / Equipment / Status): the
+         * pad moved the game's member (+0x38) but the hands stayed on the touch selection. The row hand follows the pad (0x3ae7fc below) and
+         * the name column's touch hand (type 5, +0xb4) is not drawn, as in the controller look */
+        if (!f || !item || !padui_pad_nav()) return 0;
+        if (off == 0x3ac178) {
+            static int in_off;
+            uint64_t gc = f - O(CUI_GAME_FIELD), m = gc + O(CUI_GAME_MENU);
+            uint32_t ty = cui_rd32(item + O(CUI_ITEM_A4)), mode = cui_rd32(m + O(CUI_MENU_10));
+            int pick = ty == 5 && mode == 0 && cui_rd32(m + O(CUI_MENU_40)) == 1;
+            int cfg = ty == 7 && mode == 8;  /* v0.1.5 (ORCH): Config's row labels (type 7, +0xb4 = the current row): the game's row hand off, ours (padui) marks the focus: one hand */
+            if (in_off || !(cui_rd32(m) & 0xff) || (!pick && !cfg)) return 0;
+            uint8_t cur = cui_rd8(item + O(CUI_ITEM_B4)), nocur = 0;
+            uint64_t lr64 = cui_hook_lr(c);
+            cui_wr8(item + O(CUI_ITEM_B4), nocur);
+            in_off = 1;
+            cui_hook_call_orig(c, off);
+            in_off = 0;
+            cui_wr8(item + O(CUI_ITEM_B4), cur);
+            cui_hook_set_lr(c, lr64);
+            return 1;
+        }
+        if (off != 0x3ae7fc) return 0;
+    }
     if (!f || !item) return 0;
     switch (off) {
     case 0x4187e4:  /* #11 P4: JobsMenuScrollBar::Draw (item x0): in a battle the fat drag bar beside the skill / item list is not drawn; the list's own
                      * small blinking arrows (+0xb0, set where its pitch is halved) show that it scrolls. Touch drags on the bar's rect still work */
-        return cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) == 4;
+        return cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) == 4 || padui_worldmap_on();  /* + B69 the world-map place list */
     case 0x4138e4:  /* MenuWidget::Draw: step 2c, the battle drawer widget (BattleClass = GameClass + 0x44d80, widget at +0x6e38), only in a battle */
         { uint64_t gc = f - O(CUI_GAME_FIELD);
           if ((cui_rd32(gc + O(CUI_GAME_175F8)) == 4 && item == cui_rd_ptr(gc + O(CUI_GAME_BATTLE) + O(CUI_BATTLE_6E38))) || padui_config_tab(item)) return 1;  /* + step 6h config page tabs */
+          if (g_wm.frame == g_hook_frame) wm_layout(item);  /* B69: the world-map panel's tabs and place list in the two windows */
+          tp_layout(item, gc);  /* owner 12-15: the Magic / Item target pick without the All column, its member rows centred */
           /* walk batch A: run the draw with g_draw_widget = this widget, so JobsMenuButton::Draw knows whose rows it draws (no parent link) */
           static int bypass;
           if (bypass) { bypass = 0; return 0; }
@@ -482,11 +661,17 @@ int rt_ctrlui(cui_hook_t c, uint64_t off) {
         uint32_t type = cui_rd32(item + O(CUI_ITEM_A4)), zero = 0;
         uint8_t cur = cui_rd8(item + O(CUI_ITEM_B4)), nocur = 0;
         uint64_t lr64 = cui_hook_lr(c);
+        padui_dialog_lab(item);  /* owner finding 18: the popup's Yes / No label is centred by the renderer (ctrlui_w.c 0x3ac788); before the type goes 0 */
         cui_wr32(item + O(CUI_ITEM_A4), (int32_t)zero);
         if (type == 5) cui_wr8(item + O(CUI_ITEM_B4), nocur);  /* walk W1: the name column's hand never followed the pad (touch only): one hand, on the party rows (0x3ae7fc) */
+        int dim = padui_worldmap_tab_dim(item);  /* B69: the world-map viewer's other tab: its label grey (SetColor 0x3ac744 reads +0x74) */
+        uint32_t col = cui_rd32(item + O(CUI_ITEM_74));
+        if (dim) cui_wr32(item + O(CUI_ITEM_74), (int32_t)0x808080ffu);
         inside = 1;
         cui_hook_call_orig(c, off);
         inside = 0;
+        padui_dialog_lab(0);
+        if (dim) cui_wr32(item + O(CUI_ITEM_74), (int32_t)col);
         cui_wr32(item + O(CUI_ITEM_A4), (int32_t)type);
         if (type == 5) cui_wr8(item + O(CUI_ITEM_B4), cur);
         cui_hook_set_lr(c, lr64);
@@ -534,7 +719,7 @@ int rt_ctrlui(cui_hook_t c, uint64_t off) {
         uint64_t gfx = off == 0x397850 ? cui_rd_ptr(f - O(CUI_GAME_FIELD) + O(CUI_GAME_172F8)) : cui_hook_arg(c, 1), lr = cui_hook_lr(c);  /* DrawTargetCursor(battle, i, j): the game's gfx */
         if (!gfx) return 0;
         cui_gfx_matrix(c, gfx, 0, 0);
-        cui_gfx_translate(c, gfx, 0, (float)-up);
+        cui_gfx_translate(c, gfx, 0, (float)(-up - (off == 0x397850 && cui_ws_dx() > 0 ? cui_ws_dy() : 0)));  /* owner 12-14 finding 6: with pixel scaling the canvas has dx AND dy at once; the target hand (DrawTargetCursor) then sat dy below its battler (enemies and allies; pixel mode only, moving with window size / fullscreen): it goes up by dy there. Plain tall windows (dx 0) were right */
         inside = 1;
         cui_hook_call_orig(c, off);
         inside = 0;
@@ -553,6 +738,7 @@ static int g_sv_pend;
 /* the compact layout is chosen when the save scene builds its row widgets (first AddWidget) and kept until the next build, so the widgets,
  * the scroll pitch, the drawn rows and the text records always agree, also when controller_ui=auto switches in between */
 static int g_sv_on;
+static int g_yn_lab;  /* finding 8b: the save Yes / No label being drawn (0x406000 .. 0x406004) */
 int rt_save_compact(void) { return g_sv_on; }
 
 /* look flip in a battle (ORCH 12-11): the command list (SetBtlPlayerCommand, 0x394034) and the target list (InitTargetCursor, 0x3971e8) take the
@@ -628,7 +814,34 @@ static void win_fill(cui_hook_t c, int top_pct, int bot_pct) {  /* FillRect(gfx,
 enum { BL_X, BL_Y, BL_W, BL_H, BL_D0, BL_D4, BL_D8, BL_DC, BL_N };
 static const int k_bl_ids[BL_N] = {CUI_ITEM_28, CUI_ITEM_2C, CUI_ITEM_30, CUI_ITEM_34, CUI_ITEM_D0, CUI_ITEM_D4, CUI_ITEM_D8, CUI_ITEM_DC};
 static struct { uint64_t l; float v[BL_N]; uint32_t ac; } g_bl[8];
+static uint64_t g_banner_gfx;  /* finding 9: the banner translate pushed at 0x3873b0 */
+/* #16 (M, B6 measured 12-14): the game centres the banner contents by its own width measure (icon path: (638 - (icon + name)) / 2 on 319,
+ * name left-anchored after the icon + 2; name only: anchor centre on 320), and that measure runs wider than the drawn glyphs: the drawn
+ * contents sat 1.4..3.9 units left of the window centre. Now the name is drawn by the renderer's drawn-width centring (padui_centre_text)
+ * and the icon placed so icon + 2 + drawn name are centred on 320; the drawn width is the last draw's (the game width until then). */
+static float g_banner_ink;   /* the name's drawn width at the last draw (units) */
+static int g_banner_sw, g_banner_icon, g_banner_ct;  /* the game width it belongs to; this draw has an icon; centring on */
+static float g_banner_tx;    /* the name's centre x when an icon leads */
+static int g_cur_banner_sw;  /* the game width of this draw's name (set at the window, 0x3873b0) */
 static int bl_find(uint64_t l) { for (int i = 0; i < 8; i++) if (g_bl[i].l == l) return i; return -1; }
+/* owner 12-14 (v0.1.5): a list moved into the band (bl_to_band): its centred cell (the item list's full-width "Equipment" header) is drawn
+ * left-aligned after the hand as its other rows (textfit.c / textfit113.c) */
+int ctrlui_band_list(uint64_t l) { return ctrlui_active() && l && bl_find(l) >= 0; }
+/* v0.1.5 (owner 12-14, "centred on its own row, the hand next to it"): the band list's centred header label ("Equipment") is noted where the
+ * game draws it (centre x, width, the cell's left; list-local units, this frame), and the hand on that header row (row 0, column 0) moves so
+ * it sits the usual 38 units before the label's start, as on the rows (label at cell left + 38) */
+static struct { int frame, cx, tw, left; } g_head = {-1, 0, 0, 0};
+void ctrlui_head_note(int cx, int tw, int left) { g_head.frame = g_hook_frame; g_head.cx = cx; g_head.tw = tw; g_head.left = left; }
+int ctrlui_head_hand_dx(int row, int col) {  /* consumed by the list's one hand draw (B66b: a later list never sees another's header) */
+    int ok = row == 0 && col == 0 && g_head.frame == g_hook_frame && g_head.tw > 0;
+    g_head.frame = -1;
+    return ok ? (g_head.cx - g_head.tw / 2) - (g_head.left + 38) : 0;
+}
+int ctrlui_band_any(void) {  /* 1.1.3 (textfit113 hk_head): no list pointer at its header call; a band list is up in this battle */
+    if (!ctrlui_active()) return 0;
+    for (int i = 0; i < 8; i++) if (g_bl[i].l) return 1;
+    return 0;
+}
 static int mp_column(uint64_t l, int on);
 static void bl_to_band(uint64_t l) {
     int i = bl_find(l);
@@ -645,7 +858,9 @@ static void bl_to_band(uint64_t l) {
     float w = (float)(624 + 2 * dx), cols = o[BL_D0] > 1.0f ? (float)(int)(o[BL_W] / o[BL_D0] + 0.5f) : 2.0f, p = o[BL_D4] * 0.5f;
     if (cols < 1.0f) cols = 1.0f;
     (void)w; (void)cols;  /* the game's own x / width / cell width stay (wider cells pushed the text away from the hand) */
-    cui_wrf(l + O(CUI_ITEM_28), o[BL_X] + (float)(band_left() + dx)); cui_wrf(l + O(CUI_ITEM_2C), (float)BAND_YI);
+    /* #16 (owner via ORCH 12-14): the rows start from the band window's own left (band_left = 4 - dx), as at 4:3, so the text sits 32 in at
+     * every shape; was band_left + dx (the 4:3 position: 58 units in at 16:9). The touch rects follow the item x. */
+    cui_wrf(l + O(CUI_ITEM_28), o[BL_X] + (float)(band_left() - BL_HAND_IN)); cui_wrf(l + O(CUI_ITEM_2C), (float)BAND_YI);
     cui_wrf(l + O(CUI_ITEM_34), 109.0f);
     cui_wr32(l + O(CUI_ITEM_AC), 0);  /* no inner frame: the band window (0x38886c) is its window */
     cui_wrf(l + O(CUI_ITEM_D4), p); cui_wrf(l + O(CUI_ITEM_DC), p * 0.5f);
@@ -724,6 +939,10 @@ static void party_flip(void) {
     g_party_k = want;
 }
 static int party_k(void) {
+    /* issue #9 (B94): a back attack mirrors the actor pass (screen x = 490 - x), so +k would move the party LEFT, off screen: none then,
+     * as the enemies' shift (enhance.c en_shift_for). BattleClass+0x7de8 bit 2 is set before the homes are written (AppearBtlCharacter) */
+    { uint64_t f = field_class();
+      if (f && (cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_BATTLE) + O(CUI_BATTLE_7DE8)) >> 2) & 1) return 0; }
     const char *e = getenv("FFD_PARTY_K");
     int dx = cui_ws_dx(), k = e ? atoi(e) : (int)((640.0f + 2.0f * (float)dx) * 0.693f + 0.5f) - dx - 388;
     int mx = 640 + dx - 4 - (412 + 4 * 12) - 32;
@@ -764,18 +983,77 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
             g_info_gfx = cui_hook_arg(c, 1); g_info_pushed = 1;
             g_band_nobleed = 1;  /* owner 12-14 (W, 20:9): its two windows keep their fill inside the frame (frame only), as the band's */
             cui_gfx_matrix(c, g_info_gfx, 0, 0);
-            cui_gfx_translate(c, g_info_gfx, 0.0f, (float)(BAND_Y - 2 - (300 + HELP_H)));  /* FF6PR: directly above the band list */
+            cui_gfx_translate(c, g_info_gfx, (float)band_left(), (float)(BAND_Y - (300 + HELP_H)));  /* FF6PR: directly above the band list; v0.1.5: from the band's left edge;
+                                                                                                   * #16 (owner via ORCH 12-14): sharing its top edge (the help belongs to its list; was 2 above) */
         }
         return;
     }
     if (addr == 0x38886c) {  /* owner 12-13: the skill / item list's window DrawWindow(gc, gfx, 0, 56, 640, 216, 0xa0) (BattleMenuDraw 0x388740) follows the
                               * list into the band: the band's left edge, y, full width, 109 high */
-        if (ctrlui_active()) {
+        uint64_t f7 = field_class();
+        int st7 = f7 ? (int)cui_rd32(f7 - O(CUI_GAME_FIELD) + O(CUI_GAME_BATTLE) + O(CUI_BATTLE_6E18)) : 0;
+        if (ctrlui_active() && (st7 == 2 || st7 == 3)) {  /* finding 7: not the equipment change (5) */
             int el, ew, pl, pw;
             band_rects(&el, &ew, &pl, &pw);
-            cui_hook_set_arg(c, 2, (uint32_t)band_left()); cui_hook_set_arg(c, 3, (uint32_t)BAND_YI);
+            /* BAND_Y, not BAND_YI: BattleMenuDraw runs inside BattleDraw's dy translate (order B), so dy is added there; BAND_YI (+dy) put the
+             * window dy below its rows on screens taller than 16:9 (owner 12-14, v0.1.4: the rows above an empty window) */
+            cui_hook_set_arg(c, 2, (uint32_t)band_left()); cui_hook_set_arg(c, 3, (uint32_t)BAND_Y);
             cui_hook_set_arg(c, 4, (uint32_t)(624 + 2 * cui_ws_dx())); cui_hook_set_arg(c, 5, 109);
             g_band_nobleed = 1; g_bl_nobleed = 1;  /* owner 12-14 (W, 20:9): no fill past the frame; back on after the list's rows (0x3f4f8c) */
+        }
+        return;
+    }
+    /* v0.1.5 (owner 12-14): DrawSkillInfoWindow's name window DrawWindow(0, 275, 640, 25) at the band list's width (x from the translate); for
+     * items the "MP cur" pair (DrawString x 226 at 0x387c7c, the value x 298 at 0x387cb8) goes: an item costs no MP (the name stays) */
+    if (addr == 0x3f5118 && padui_worldmap_on() && g_wm.frame == g_hook_frame) {  /* B69: JobsMenuListControl::Draw's down arrow DrawIcon (float y = the
+                              * list's bottom; 1.1.3 soft-float [sp]): in the world-map panel below the last row (the list window leaves room), not over it */
+        cui_hook_set_argf(c, 1, cui_hook_argf(c, 1) + 12.0f);
+        return;
+    }
+    if (addr == 0x40fc78) {  /* B69 (owner 12-14): DrawWorldMap's right panel DrawWindow(388 + dx, 44, 252, 292) in the controller look = two
+                              * style-A windows from the map's right edge (384 - dx: no gap strip) to the screen edge: a tab window (y 0..44) and
+                              * the list window (44..336; the hint line sits below it) */
+        if (!padui_worldmap_on()) return;
+        int x = (int32_t)cui_hook_arg(c, 2), dx = x - 388, L = 384 - dx, W = 640 + dx - L;
+        uint64_t a[7] = {cui_hook_arg(c, 0), cui_hook_arg(c, 1), (uint64_t)(uint32_t)L, 0, (uint64_t)(uint32_t)W, 44, cui_hook_arg(c, 6)};
+        uint64_t sv[8];
+        cui_regs_save(c, sv, 8);
+        int nb = g_band_nobleed;
+        g_band_nobleed = 1;  /* #16 (M, U17 at B / D): the tab window keeps its fill inside its frame like the list window (enhance.c turns the
+                              * bleed off only for the game's own call, lr 0x40fc7c; this nested call bled a frameless band to the screen edge) */
+        cui_call_nested(c, CUI_FN_DRAW_WINDOW, 7, a);
+        g_band_nobleed = nb;
+        cui_regs_restore(c, sv, 8);
+        cui_hook_set_arg(c, 2, (uint32_t)L); cui_hook_set_arg(c, 3, 44); cui_hook_set_arg(c, 4, (uint32_t)W); cui_hook_set_arg(c, 5, 276);  /* 8 rows from 48, the scroll arrow below them (0x3f5118), 4 below it */
+        g_wm.frame = g_hook_frame; g_wm.L = L; g_wm.W = W;  /* the widgets drawn next (MenuWidget::Draw 0x40fc84) are laid out in these windows */
+        return;
+    }
+    if (addr == 0x387c00 || addr == 0x387c7c || addr == 0x387cb8) {
+        if (!g_info_pushed) return;
+        if (addr == 0x387c00) { cui_hook_set_arg(c, 4, (uint32_t)(624 + 2 * cui_ws_dx())); return; }
+        uint64_t f = field_class();
+        if (f && cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_BATTLE) + O(CUI_BATTLE_6E18)) != 2) cui_hook_set_arg(c, 3, (uint32_t)-2000);
+        return;
+    }
+    /* v0.1.5 (owner 12-14): JobsMenuListControl::Draw's centred header label (the battle item list's full-width "Equipment" cell: DrawString x
+     * = w25 + w / 2, anchor 0x12; x20 = the list) stays centred; in a band list it is noted for the hand (ctrlui_head_note) */
+    if (addr == 0x3f4db0) {
+        if (ctrlui_band_list(cui_hook_reg(c, 20))) {
+            /* #16: the rows start at the band window's left (bl_to_band), the list keeps the game's width: the centred header moves dx right
+             * so it stays centred on the (2 dx wider) window */
+            int x = (int)(int32_t)cui_hook_arg(c, 3) + ctrlui_band_dx();
+            cui_hook_set_arg(c, 3, (uint64_t)(uint32_t)x);
+            ctrlui_head_note(x, cui_str_width(c, cui_hook_arg(c, 2)), (int)(int32_t)cui_hook_reg(c, 25));
+        }
+        return;
+    }
+    /* ... and DrawMoveCursor(gc, x w1, y w2, type) after the rows (x24 = row, [sp+0x40] = column) */
+    if (addr == 0x3f5018) {
+        int hd = ctrlui_hand_dx(cui_hook_reg(c, 20));
+        if (hd) cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) + hd));
+        if (ctrlui_band_list(cui_hook_reg(c, 20))) {
+            int dx = ctrlui_head_hand_dx((int)(int32_t)cui_hook_reg(c, 24), (int)cui_rd32(cui_hook_sp(c) + 0x40));
+            if (dx) cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) + dx));
         }
         return;
     }
@@ -783,7 +1061,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
      * its skill-name line (DrawString y 308 at 0x387ef8) goes (the name is in the list), the description (tail call at 0x387f30, y w4 336) moves up */
     if (addr == 0x387ec0 || addr == 0x387ef8 || addr == 0x387f30) {
         if (!g_info_pushed) return;
-        if (addr == 0x387ec0) cui_hook_set_arg(c, 5, HELP_H);
+        if (addr == 0x387ec0) { cui_hook_set_arg(c, 5, HELP_H); cui_hook_set_arg(c, 4, (uint32_t)(624 + 2 * cui_ws_dx())); }  /* v0.1.5: the band list's width */
         else if (addr == 0x387ef8) cui_hook_set_arg(c, 3, (uint32_t)-2000);
         else cui_hook_set_arg(c, 4, 300 + (HELP_H - 18) / 2);
         return;
@@ -795,12 +1073,118 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         uint64_t f = field_class();
         if (!f) return;
         uint64_t bc = f - O(CUI_GAME_FIELD) + O(CUI_GAME_BATTLE);
-        int tw = cui_str_width(c, bc + O(CUI_BATTLE_7C6D)) + ((int32_t)cui_rd32(bc + O(CUI_BATTLE_7D74)) >= 1 ? 22 : 0);
+        g_cur_banner_sw = cui_str_width(c, bc + O(CUI_BATTLE_7C6D));
+        int tw = g_cur_banner_sw + ((int32_t)cui_rd32(bc + O(CUI_BATTLE_7D74)) >= 1 ? 22 : 0);
         if (tw <= 0) return;
         int w = tw + 64;
         if (w < 160) w = 160;
         if (w > 640) return;
-        cui_hook_set_arg(c, 2, (uint32_t)(320 - w / 2)); cui_hook_set_arg(c, 3, 4); cui_hook_set_arg(c, 4, (uint32_t)w);
+        cui_hook_set_arg(c, 2, (uint32_t)(320 - w / 2)); cui_hook_set_arg(c, 4, (uint32_t)w);
+        /* owner finding 9 (v0.1.5): the banner sits 4 units off the top edge; its icon and name (y 16, centred on the game's 0..32 window)
+         * move with it through a translate (window y 0 inside it), so the text is centred in the banner; popped after the name (0x3874a0) */
+        g_banner_gfx = cui_hook_arg(c, 1);
+        cui_gfx_matrix(c, g_banner_gfx, 0, 0); cui_gfx_translate(c, g_banner_gfx, 0.0f, 4.0f);
+        cui_hook_set_arg(c, 3, 0);
+        return;
+    }
+    if (addr == 0x3887fc) {  /* #16 (owner 12-14, B5; BattleMenuDraw's inlined equip-change draw after its two windows, x20 = this): the battle equipment change's slot header and candidate list start with their windows
+        * (0..640, bleeding to -dx..640+dx) at every shape, as the band lists: list items x - dx; the header items also leave room for the LB
+        * pill inside the window (padui_equip_glyphs: LB / RB 8 in from the window's ends). Written each frame from the game's own x (an item
+        * the game re-Creates per hand gets a fresh one); hit tests read the same x. */
+        if (!ctrlui_active()) return;
+        static struct { uint64_t it; float orig, set; } eq[4];
+        uint64_t mh = cui_rd_ptr(cui_hook_reg(c, 20) + O(CUI_BATTLE_6E70));
+        if (!mh) return;
+        int dx = cui_ws_dx(), k = 0;
+        uint64_t hdr = cui_rd_ptr(cui_hook_reg(c, 20) + O(CUI_BATTLE_EQLIST));  /* the slot header = the battle's JobsMenuEquipList */
+        for (uint64_t node = cui_rd_ptr(mh + O(CUI_EQMENU_W) + O(CUI_WIDGET_20)); node && k < 4; node = cui_rd_ptr(node), k++) {
+            uint64_t it = cui_rd_ptr(node + O(CUI_NODE_ITEM));
+            if (!it) continue;
+            float x = cui_rdf(it + O(CUI_ITEM_28));
+            if (eq[k].it != it || x != eq[k].set) { eq[k].it = it; eq[k].orig = x; }
+            eq[k].set = eq[k].orig - (float)dx + (it == hdr ? 0.0f : -(float)EQ_LIST_IN);
+            cui_wrf(it + O(CUI_ITEM_28), eq[k].set);
+        }
+        return;
+    }
+    /* #16 B5: JobsMenuEquipList::Draw (x20 = the list): 0x3ae0d8 a hand's label DrawString (x w3 = w27 + 32, anchor w5 0x12; hand = w27 / 294),
+     * 0x3ae0dc after it; 0x3ae1a8 / 0x3ae288 the R / L item icon DrawIcon (float x s0: 70 / 364); 0x3ae1ec / 0x3ae2f0 the R / L item name
+     * DrawString (x w3: 92 / 386, the second a tail call) */
+    if ((addr == 0x3ae0d8 || addr == 0x3ae0dc || addr == 0x3ae1a8 || addr == 0x3ae288 || addr == 0x3ae1ec || addr == 0x3ae2f0) && ctrlui_eq_swap()) {
+        if (addr == 0x3ae0d8) {
+            int h = ((int)(int32_t)cui_hook_arg(c, 3) - 32) / 294;  /* x = 32 + 294 hand (1.2.0 w27 + 0x20; 1.1.3 [sp+0x50]) */
+            if (h < 0 || h > 1) return;
+            if (h == 0 && g_eqh.frame != g_hook_frame) {  /* a new draw: last frame's items decide the groups' widths */
+                g_eqh.frame = g_hook_frame; g_eqh.has[0] = g_eqh.seen[0]; g_eqh.has[1] = g_eqh.seen[1]; g_eqh.seen[0] = g_eqh.seen[1] = 0;
+            }
+            float L0 = eqh_L0(h);
+            cui_hook_set_arg(c, 3, (uint64_t)(uint32_t)(int)lroundf(L0 + g_eqh.wl[h] * 0.5f));
+            cui_hook_set_arg(c, 5, (cui_hook_arg(c, 5) & ~(uint64_t)7) | 1);
+            int gw = cui_str_width(c, cui_hook_arg(c, 2));
+            g_eqh.lab_i = h; g_eqh.lab_on = gw > 0 ? gw : 1;
+            padui_centre_text(1);
+        } else if (addr == 0x3ae0dc) {
+            if (!g_eqh.lab_on) return;
+            float w = padui_centre_text(0);
+            if (w > 0.0f) { g_eqh.wl[g_eqh.lab_i] = w; g_eqh.ratio = w / (float)g_eqh.lab_on; }
+            g_eqh.lab_on = 0;
+        } else if (addr == 0x3ae1a8 || addr == 0x3ae288) {
+            int h = addr == 0x3ae1a8 ? 0 : 1;
+            cui_hook_set_argf(c, 0, eqh_L0(h) + g_eqh.wl[h] + 10.0f);
+        } else {
+            int h = addr == 0x3ae1ec ? 0 : 1;
+            g_eqh.seen[h] = 1;
+            int gw = cui_str_width(c, cui_hook_arg(c, 2));
+            if (gw > 0) g_eqh.wn[h] = (float)gw * g_eqh.ratio;
+            cui_hook_set_arg(c, 3, (uint64_t)(uint32_t)(int)lroundf(eqh_L0(h) + g_eqh.wl[h] + 10.0f + 22.0f));
+        }
+        return;
+    }
+    /* #16 hand rule, member-portrait lists (owner 12-15, mock approved): JobsMenuMemberInfoItem::Draw (x19 = the item, +0xa4 = its look:
+     * 0 = DrawMemberInfo (main menu party / member pick, Row), 1 / 2 = DrawMemberInfoSub / Sub2 (Magic / Item target pick)). Look 0: the
+     * portrait (layout record 0x16, DrawLayoutData x w3 at 0x3ef774, only while an item draws it: 0x3ae904 .. 0x3ae908) MI_PORTRAIT right;
+     * the row hand (+0xb8: DrawCursor tail call 0x3ae9f0, x w1 = 0 set at 0x3ae9bc; hooked at 0x3ae9c0 while x19 is still the item) stays
+     * 6 from the frame. Looks 1 / 2: the hand MI_HAND right. Both: hand-left ->
+     * portrait-left ~27.7 */
+    if (addr == 0x3ae904 || addr == 0x3ae908) { g_mi_draw = addr == 0x3ae904 && ctrlui_active(); return; }
+    if (addr == 0x3ef774) { if (g_mi_draw && cui_hook_arg(c, 2) == 0x16) cui_hook_set_arg(c, 3, (uint32_t)((int32_t)cui_hook_arg(c, 3) + MI_PORTRAIT)); return; }
+    if (addr == 0x3ae9a8) { g_mi_look = (int)cui_rd32(cui_hook_reg(c, 19) + O(CUI_MIITEM_LOOK)); return; }  /* the row-hand test (+0xb8): x19 = the item (1.1.3: r4 is gone by the call) */
+    if (addr == 0x3ae9c0) {
+        if (ctrlui_active() && g_mi_look != 0) cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) + MI_HAND));
+        return;
+    }
+    if (addr == 0x3ade50 && ctrlui_eq_swap()) {  /* #16 B5: JobsMenuEquipList::TouchUp's hand index (w20 = local x / 294): the half of the header
+        * the tap is in (its own width), left = L-Hand (1), right = R-Hand (0) */
+        uint64_t l = cui_hook_reg(c, 19);
+        float x = cui_rdf(l + O(CUI_EQLIST_TX)), H = (640.0f + 2.0f * (float)cui_ws_dx()) * 0.5f;
+        if (x >= 0.0f && x < 2.0f * H) cui_hook_set_reg(c, 20, x < H ? 1u : 0u);
+        return;
+    }
+    if (addr == 0x387450 && g_banner_gfx) {  /* #16 B6: the banner's DrawIcon (float x): icon + 2 + drawn name centred on 320 */
+#ifdef FFD_V113
+        int iw = (int)cui_rd32(cui_hook_sp(c) + 0x34);
+#else
+        int iw = (int)cui_rd32(cui_hook_sp(c) + 4);
+#endif
+        int sw = g_cur_banner_sw;
+        float ink = (g_banner_sw == sw && g_banner_ink > 0.0f) ? g_banner_ink : (float)sw;
+        /* the item icons start ~2 units into their box (transparent edge, measured on the Potion icon): centre from the drawn edge */
+        float x = 320.0f - ((float)iw - 2.0f + 2.0f + ink) * 0.5f - 2.0f;
+        cui_hook_set_argf(c, 0, x);
+        g_banner_tx = x + (float)iw + 2.0f + ink * 0.5f; g_banner_icon = 1;
+        return;
+    }
+    if (addr == 0x38749c && g_banner_gfx) {  /* #16 B6: the banner's name: left anchor at the wanted centre, the renderer centres its glyphs there */
+        uint64_t anc = cui_hook_arg(c, 5);
+        cui_hook_set_arg(c, 3, (uint64_t)(uint32_t)(int)lroundf(g_banner_icon ? g_banner_tx : 320.0f));
+        cui_hook_set_arg(c, 5, (anc & ~(uint64_t)7) | 1);
+        padui_centre_text(1); g_banner_ct = 1;
+        return;
+    }
+    if (addr == 0x3874a0) {  /* after TopMessageDraw's DrawString (both the icon and the plain path): pop the banner translate */
+        if (g_banner_ct) { float w = padui_centre_text(0); if (w > 0.0f) { g_banner_ink = w; g_banner_sw = g_cur_banner_sw; } g_banner_ct = 0; }
+        g_banner_icon = 0;
+        if (g_banner_gfx) { cui_gfx_matrix(c, g_banner_gfx, 2, 0); g_banner_gfx = 0; }
         return;
     }
     /* owner 12-14 ("push the characters further back", FF6PR): the party stands k units further right in the controller look (B61: x is a code
@@ -848,6 +1232,20 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
     switch (addr) {
     case 0x3f4f8c:  /* JobsMenuListControl::Draw after the rows: the docked list's frame is done, bleed rule back on */
         if (is_docked(cui_hook_reg(c, 20)) || g_bl_nobleed) { g_band_nobleed = 0; g_bl_nobleed = 0; }
+        /* step 3, at the `if (+0xb1)` test (x20 = list, w8 = +0xb1): the list holding padui's focus draws the game hand at the focused cell
+         * (x24 = row, [sp+0x40] = column are what the loop left for the +0xf8 cell; written here for lists with no selection). Every look
+         * since BACKLOG #15 (padui_list_hand decides: the pad in use) */
+        { int col, row;
+          if (padui_list_hand(cui_hook_reg(c, 20), &col, &row)) {
+              cui_hook_set_reg(c, 8, 1);
+              cui_hook_set_reg(c, 24, (uint32_t)row);
+              uint32_t cc = (uint32_t)col;
+              cui_wr32(cui_hook_sp(c) + 0x40, (int32_t)cc);
+          } }
+        break;
+    case 0x3d8c70:  /* GameClass::MainDraw after DialogDraw, before the wipe: step 3, the hand at the focused item of touch-only screens (every look
+                     * since BACKLOG #15: padui_hand_draw decides) */
+        padui_hand_draw(c);
         break;
     case 0x388648: case 0x387bbc:  /* DrawPlayerParamWindow's / ...TargetMode's epilogue (the ret): pops the translate pushed at its entry (also if the controller UI flipped meanwhile) */
         if (g_band_pushed) { g_band_pushed = 0; g_band_nobleed = 0; cui_gfx_matrix(c, g_band_gfx, 2, 0); }
@@ -880,7 +1278,12 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         if (rt_cmd_layout()) cui_hook_set_arg(c, 2, (uint32_t)-2000);
         return;
     case 0x40a6c8:  /* the main-menu hand: x (w1 = record x - 8) 22 more to the left so it sits before the label, not on it */
-        if (rt_cmd_layout()) cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) - 22));
+#ifdef FFD_V113
+#define MM_HAND 28  /* 1.1.3's hand x comes 2 further right (measured 12-14) */
+#else
+#define MM_HAND 26
+#endif
+        if (rt_cmd_layout()) cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) - MM_HAND));  /* #16 hand rule: was 22 */
         return;
     /* step 6c (LAYOUT / STATE, not gated by ctrlui_active: g_sv_on is the latch chosen at the first AddWidget): the compact save list, 6 rows of SAVE_P. AddWidget(w0 menu, w1 id, w2 x, w3 y, w4 w, w5 h, w6 type): row k was at y0 + 88k */
     case 0x3ecd50: g_sv_on = ctrlui_active(); if (g_sv_on) cui_hook_set_arg(c, 5, SAVE_P); break;
@@ -910,12 +1313,82 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
     case 0x3ecec0: if (g_sv_on) cui_hook_set_arg(c, 2, SAVE_P); break;  /* SetScroll pitch */
     case 0x3eebb0: if (g_sv_on) cui_hook_set_reg(c, 10, SAVE_P); break;  /* DrawSaveSlot: row y = slot * pitch - scroll */
     case 0x3eec5c: if (g_sv_on) cui_hook_set_arg(c, 4, SAVE_P); break;  /* DrawSaveSlot: DrawEdge height */
+    case 0x3eec60: if (g_sv_on) cui_hook_set_arg(c, 2, (uint32_t)-2000); break;  /* B69 (12-14): ... and the slot's DrawEdge frame itself goes (y w2; classic: hand only) */
     }
     if (!ctrlui_active()) return;
     switch (addr) {
     /* fix 5 step 1: the battle band. DrawPlayerParamWindow 0x387f48 (party window (168,275,472,109) + rows + columns, all literals relative to 168): the whole
      * function is drawn through one translate to the slot's left, the window itself resized to the slot (bleed off); DrawEnemyParamWindow 0x388654 (window
      * (0,275,168,109), name x 6, count x 162 right-aligned) is placed in slot 1, the count right after the name */
+    /* finding 15 (owner 12-14, B72 look): BattleScaduleWinDraw 0x3888a8 (the results after a win; B): the two windows (x 0 or 268, y 40 372x72 and
+     * y 128 372x132, 5 rows fixed) as one group at the band's left margin (owner: clear of the party sprites), each sized to its rows (16 above the first / below the last
+     * text centre), 8 apart; "NEXT" (sys 480, right-anchored at 148 over nothing) right before "EXP" (478, at 248, over the to-next numbers),
+     * so the pair reads "NEXT EXP" over its column. Row count = the last row drawn the frame before (empty slots still advance). */
+    /* finding 12 (owner 12-14, the chapter prompt between scenarios, FieldClass::DrawConnectCertify 0x3b5dd4): the choice list (x 475, y 192,
+     * 143 x 100, rows 48 apart: the two labels sat far apart, the window taller than its content) gets the classic pitch 32, its window sized
+     * to the rows with equal margins (n * 32 + 4) and its foot kept 4 above the message window (292); the message (DrawStringR(gfx, str,
+     * 111, 304, anchor 9 top-left, wrap 418) in the window (69, 292, 502, 92)) is centred in its window both ways (padui_centre_text: drawn at
+     * the centre x, the renderer centres its glyphs). */
+    case 0x3b5e38: {  /* MenuWidget::Draw(widget x0, gfx): the choice list */
+        if (!padui_rowless_list() || padui_worldmap_on()) break;
+        for (uint64_t node = cui_rd_ptr(cui_hook_arg(c, 0) + O(CUI_WIDGET_20)); node; node = cui_rd_ptr(node)) {
+            uint64_t l = cui_rd_ptr(node + O(CUI_NODE_ITEM));
+            int n = l ? (int)cui_rd32(l + O(CUI_ITEM_C0)) : 0;
+            if (!l || n < 1 || n > 6 || cui_rdf(l + O(CUI_ITEM_D4)) < 30.0f) continue;
+            float h = (float)(n * 32 + 4);
+            cui_wrf(l + O(CUI_ITEM_D4), 32.0f); cui_wrf(l + O(CUI_ITEM_DC), 16.0f);
+            cui_wrf(l + O(CUI_ITEM_2C), 292.0f - 4.0f - h); cui_wrf(l + O(CUI_ITEM_34), h);
+            /* 12b (owner): its right edge = the message window's (69 + 502). #16 hand rule: the rows CC_IN left of the window, which
+             * 0x3f4980 draws (the list's own frame off) at local CC_IN */
+            cui_wrf(l + O(CUI_ITEM_28), 571.0f - cui_rdf(l + O(CUI_ITEM_30)) - CC_IN);
+            cui_wr32(l + O(CUI_ITEM_AC), 0);
+            g_cc_list = l;
+        }
+        break; }
+    case 0x3b5ebc:  /* the message: centred in (69, 292, 502, 92) */
+        if (!padui_rowless_list()) break;
+        cui_hook_set_arg(c, 2, 320); cui_hook_set_arg(c, 3, 338);
+        cui_hook_set_arg(c, 4, (cui_hook_arg(c, 4) & ~(uint64_t)0xff) | 0x11);  /* left + vertical centre; the renderer centres the glyphs on x */
+        padui_centre_text(1);
+        g_cc_centre = 1;
+        break;
+    case 0x3b5ec0: if (g_cc_centre) { g_cc_centre = 0; padui_centre_text(0); } break;
+    case 0x388930: {  /* top DrawWindow: x21 = x, x19 = this */
+        int k = (int32_t)cui_rd32(cui_hook_reg(c, 19) + O(CUI_BATTLE_7E0C)) > 0 ? 3 : 2;
+        g_res.h1 = 20 * (k - 1) + 32; g_res.frame = g_hook_frame;
+        cui_hook_set_reg(c, 21, RES_X); cui_hook_set_arg(c, 2, RES_X); cui_hook_set_arg(c, 5, (uint32_t)g_res.h1);
+        g_band_nobleed = 1;  /* at the band's margin the window is past the 16:9 box: no edge bleed (cleared at the next site) */
+        break; }
+    case 0x388958: cui_hook_set_reg(c, 22, 56); g_band_nobleed = 0; break;  /* the first row's y (56 with AP, 66 without in the 72-high window) */
+    case 0x388ac8: {  /* bottom DrawWindow: x22 = x */
+        int n = g_res.rows > 0 ? g_res.rows : res_slots();
+        g_res.y2 = 40 + g_res.h1 + 8;
+        cui_hook_set_reg(c, 22, RES_X); cui_hook_set_arg(c, 2, RES_X); cui_hook_set_arg(c, 3, (uint32_t)g_res.y2); cui_hook_set_arg(c, 5, (uint32_t)(20 * n + 32));
+        g_band_nobleed = 1;
+        g_res.last = -1;
+        break; }
+    case 0x388af4: {  /* "NEXT" (x w2 = x + 148, right-anchored) right before "EXP" */
+        uint64_t gc = field_class() - O(CUI_GAME_FIELD), tab = cui_rd_ptr(gc + O(CUI_GAME_4DE00)), exp = tab ? cui_rd_ptr(tab + cui_ptr_size * 478ull) : 0;
+        int we = exp ? cui_str_width(c, exp) : 0;
+        if (we > 0) cui_hook_set_arg(c, 2, (uint32_t)((int)RES_X + 248 - we - 8));
+        cui_hook_set_arg(c, 3, (uint32_t)(g_res.y2 + 16));
+        g_band_nobleed = 0;
+        break; }
+    case 0x388b24: case 0x388b54: cui_hook_set_arg(c, 3, (uint32_t)(g_res.y2 + 16)); break;  /* "EXP", "AP" */
+    case 0x388b8c: cui_hook_set_reg(c, 19, (uint32_t)(g_res.y2 + 36)); break;  /* the rows' y (160) */
+    case 0x388988: case 0x3889f0: case 0x388a60:
+        if ((cui_hook_arg(c, 4) & 0xff) != 0x11) break;
+        cui_hook_set_arg(c, 2, (uint32_t)((int)RES_X + 16));
+        if ((int32_t)cui_hook_arg(c, 3) == 66) cui_hook_set_arg(c, 3, 56);  /* 1.1.3: the Gil label's y is taken before 0x8280c (no-AP 66 -> 56) */
+        break;  /* Gil / EXP / AP labels (anchor 0x11; 1.1.3 maps all its top strings here): the game's x | 16 is
+                              * not x + 16 for a negative x (the band's margin in widescreen) */
+    case 0x388bfc: {  /* a row's name: the last row drawn (and its x, as the labels); 1.1.3 maps all its row strings here: names = anchor 0x11 */
+        if ((cui_hook_arg(c, 4) & 0xff) != 0x11) break;
+        cui_hook_set_arg(c, 2, (uint32_t)((int)RES_X + 16));
+        int slot = ((int32_t)cui_hook_arg(c, 3) - (g_res.y2 + 36)) / 20;
+        if (slot > g_res.last) g_res.last = slot;
+        g_res.rows = g_res.last + 1;
+        break; }
     case 0x387f48: {  /* entry: x1 = gfx */
         int el, ew, pl, pw; band_rects(&el, &ew, &pl, &pw);
         g_band_gfx = cui_hook_arg(c, 1); g_band_pushed = 1; g_band_nobleed = 1;
@@ -945,6 +1418,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         break; }
     case 0x38869c: {  /* the enemy DrawWindow(0, 275, 168, 109) */
         int el, ew, pl, pw; band_rects(&el, &ew, &pl, &pw);
+        if (res_up()) { cui_hook_set_arg(c, 2, (uint32_t)-2000); break; }  /* finding 15: no enemies left, the empty window goes during the results */
         cui_hook_set_arg(c, 2, (uint32_t)el); cui_hook_set_arg(c, 3, (uint32_t)BAND_Y); cui_hook_set_arg(c, 4, (uint32_t)ew); g_band_nobleed = 1;
         break; }
     case 0x388700: {  /* the enemy name DrawString(gc, str x1, x w2 = 6, y, anchor): at the window's left padding */
@@ -985,7 +1459,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         cui_hook_set_arg(c, 0, bcv); cui_hook_set_arg(c, 1, gfv); cui_hook_set_lr(c, cui_site(CUI_SITE_ENEMY_WIN));
         cui_hook_invoke(c, CUI_HF_DRAW_ENEMY_PARAM);
         cui_regs_restore(c, sv, sizeof sv / sizeof sv[0]);
-        target_info(c, bcv, gfv);
+        (void)target_info;  /* owner 12-14 (v0.1.5): no target info window (the party window already shows HP / MP); the command slot stays empty */
         break; }
     /* the docked list's blinking scroll arrows (DrawImage(gfx, s0 = x, mtx, y w2, id w3 ...), x20 = list) at the right edge inside the window, up arrow at the
      * first row, down arrow at the last */
@@ -1031,8 +1505,26 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
           uint64_t l = cui_hook_arg(c, 0), f = field_class();
           if (l && f && !is_docked(l) && cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) == 4) {
               float p = cui_rdf(l + O(CUI_ITEM_D4));
-              if (bl_find(l) >= 0 || (p >= 40.0f && p <= 44.0f)) bl_to_band(l);
+              int st = (int)cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_BATTLE) + O(CUI_BATTLE_6E18));
+              /* owner finding 7 (v0.1.5): only the skill (2) and item (3) lists go into the band; the equipment change (5, Item > Equipment)
+               * keeps the game's own screen (its rows sat under its window) */
+              if (st == 2 || st == 3) { if (bl_find(l) >= 0 || (p >= 40.0f && p <= 44.0f)) bl_to_band(l); }
+              else if (bl_find(l) >= 0) bl_restore(l);
+              if (st == 4 || st == 5) g_eq_list = l;  /* #16 hand rule: the equip change's candidate list (its hand, ctrlui_hand_dx) */
+              if ((st == 4 || st == 5) && cui_rd32(l + O(CUI_ITEM_AC)) == 2) cui_wr32(l + O(CUI_ITEM_AC), 0);  /* finding 10: no inner frame (the game re-Creates the list per hand) */
           }
+        }
+        if (g_cc_list && cui_hook_arg(c, 0) == g_cc_list && padui_rowless_list() && !padui_worldmap_on()) {  /* #16: the chapter prompt's window */
+            uint64_t l = g_cc_list, sv[32];
+            int w = (int)cui_rdf(l + O(CUI_ITEM_30)), h = (int)cui_rdf(l + O(CUI_ITEM_34));
+            cui_regs_save(c, sv, sizeof sv / sizeof sv[0]);
+            cui_hook_set_arg(c, 0, sv[1]); cui_hook_set_lr(c, cui_site(CUI_SITE_LIST_DRAW));
+            cui_hook_invoke(c, CUI_HF_RESET_SCISSOR);
+            cui_hook_set_arg(c, 0, cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET))));
+            cui_hook_set_arg(c, 2, (uint32_t)(int)lroundf(CC_IN)); cui_hook_set_arg(c, 3, 0); cui_hook_set_arg(c, 4, (uint32_t)w); cui_hook_set_arg(c, 5, (uint32_t)h); cui_hook_set_arg(c, 6, 0xa0);
+            cui_hook_set_lr(c, cui_site(CUI_SITE_LIST_DRAW));
+            cui_hook_invoke(c, CUI_HF_DRAW_WINDOW);
+            cui_regs_restore(c, sv, sizeof sv / sizeof sv[0]);
         }
         if (is_docked(cui_hook_arg(c, 0))) {
             int cw = (int)cui_rdf(cui_hook_arg(c, 0) + O(CUI_ITEM_30));  /* the docked list's own width */
@@ -1042,7 +1534,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
             g_band_nobleed = 1;
             cui_hook_set_arg(c, 0, sv[1]); cui_hook_set_lr(c, cui_site(CUI_SITE_LIST_DRAW));  /* the widget's scissor (the item rect) would cut the 109 high window */
             cui_hook_invoke(c, CUI_HF_RESET_SCISSOR);
-            cui_hook_set_arg(c, 0, cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)))); cui_hook_set_arg(c, 2, 0); cui_hook_set_arg(c, 3, 0); cui_hook_set_arg(c, 4, (uint32_t)cw); cui_hook_set_arg(c, 5, 109); cui_hook_set_arg(c, 6, 0xa0);
+            cui_hook_set_arg(c, 0, cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)))); cui_hook_set_arg(c, 2, DOCK_IN); cui_hook_set_arg(c, 3, 0); cui_hook_set_arg(c, 4, (uint32_t)cw); cui_hook_set_arg(c, 5, 109); cui_hook_set_arg(c, 6, 0xa0);
             cui_hook_set_lr(c, cui_site(CUI_SITE_LIST_DRAW));
             cui_hook_invoke(c, CUI_HF_DRAW_WINDOW);
             cui_regs_restore(c, sv, sizeof sv / sizeof sv[0]);
@@ -1058,19 +1550,6 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         if (x <= 0 && ((y <= 0 && h >= 384) || (y == 38 && h >= 346)) && x + w > 600 && x + w < 700) cui_hook_set_argf(c, 2, (float)cl - x);
         else if (y >= 274 && w == 142 && h == 110 && x >= 498) cui_hook_set_argf(c, 0, -3000.0f);
         break; }
-    case 0x3f4f8c:  /* JobsMenuListControl::Draw, at the `if (+0xb1)` test (x20 = list, w8 = +0xb1): step 3, the list holding padui's focus draws the game hand
-                     * at the focused cell (x24 = row, [sp+0x40] = column are what the loop left for the +0xf8 cell; written here for lists with no selection) */
-        { int col, row;
-          if (padui_list_hand(cui_hook_reg(c, 20), &col, &row)) {
-              cui_hook_set_reg(c, 8, 1);
-              cui_hook_set_reg(c, 24, (uint32_t)row);
-              uint32_t cc = (uint32_t)col;
-              cui_wr32(cui_hook_sp(c) + 0x40, (int32_t)cc);
-          } }
-        break;
-    case 0x3d8c70:  /* GameClass::MainDraw after DialogDraw, before the wipe: step 3, the hand at the focused item of touch-only screens */
-        padui_hand_draw(c);
-        break;
     case 0x3c5854:  /* MoveMessageSelect, right after its MenuWidget::Update: x20 = the list widget (FieldClass+0xfc00); step 2d: B = the last row */
         padui_select_apply(cui_hook_reg(c, 20));
         break;
@@ -1097,11 +1576,24 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
     case 0x408164: case 0x408238: case 0x408874: case 0x409354:  /* step 6a: shop tab frames (DrawShopBg) / buy and sell row frames: DrawBorderWindow w2 = x */
         cui_hook_set_arg(c, 2, (uint32_t)-2000);
         break;
-    case 0x3ae07c:  /* JobsMenuEquipList::Draw: the slot row bar (its label cell 0x3ae044 stays) */
+    case 0x3ae07c:  /* JobsMenuEquipList::Draw: the slot row bar */
+    case 0x3ae044:  /* finding 10 (v0.1.5): ... and its R-Hand / L-Hand label cell (a touch button panel): plain text tabs */
     case 0x4103e0: case 0x4105a8:  /* DrawAbilityWindow: the Ability page slot bars */
         cui_hook_set_arg(c, 2, (uint32_t)-2000);
         break;
     /* step 4b: Item page mode pills: the frame of the mode pill (two DrawBorderWindow calls) and the mode hand are not drawn; the host tag shows the mode */
+    case 0x3ae098: {  /* finding 10: JobsMenuEquipList::Draw's label SetColor(gfx, w2) per hand (w27 = i * 294, x20 = the list, +0xb0 = current hand):
+                       * the other hand's tab dim, the current one as the game colours it (grey when it cannot equip) */
+#ifdef FFD_V113
+        static int n10, fr10 = -1;  /* 1.1.3 0x9f656: no register holds the hand index; the loop colours hand 0 then hand 1, once per draw */
+        if (fr10 != g_hook_frame) { fr10 = g_hook_frame; n10 = 0; }
+        int i = n10++ & 1;
+#else
+        int i = (int)(int32_t)cui_hook_reg(c, 27) / 294;
+#endif
+        uint64_t f10 = field_class(), el = f10 ? cui_rd_ptr(f10 - O(CUI_GAME_FIELD) + O(CUI_GAME_BATTLE) + O(CUI_BATTLE_EQLIST)) : 0;
+        if (el && i != (int)(cui_rd32(el + O(CUI_EQLIST_HAND)) ? 1 : 0)) cui_hook_set_arg(c, 2, 0x808080ffu);
+        break; }
     case 0x40c268: case 0x40c2f8:
         cui_hook_set_arg(c, 2, (uint32_t)-2000);
         break;
@@ -1115,6 +1607,14 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
                                     * (FieldClass+0xfc08) loses its row frames, so its text rows sit in the list's own window; other lists keep theirs */
         { uint64_t f = field_class(); if (f && cui_hook_reg(c, 20) && cui_hook_reg(c, 20) == cui_rd_ptr(f + O(CUI_FIELD_FC08))) cui_hook_set_arg(c, 2, (uint32_t)-2000);
           /* step 6e: in a battle (scene 4) every JobsMenuListControl row (command, skill, item, target lists) loses its frame / gradient */
+          else if (padui_rowless_list()) {  /* B69: chapter prompt list, world-map viewer place list (+ its small scroll arrows) */
+              cui_hook_set_arg(c, 2, (uint32_t)-2000);
+              if (padui_worldmap_on()) {
+                  uint64_t l = cui_hook_reg(c, 20);
+                  cui_wr8(l + O(CUI_ITEM_B0), 1);
+                  cui_wr32(l + O(CUI_ITEM_AC), 0);  /* no inner frame: the panel window is its window */
+              }
+          }
           else if (f && cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) == 4) {
               int col, row;  /* the pad's focused cell (rows w22, columns x28 at the item cells' call 0x3f4d6c) gets the party window's selected-row bar */
               if (addr == 0x3f4d6c && padui_list_hand(cui_hook_reg(c, 20), &col, &row) && (int32_t)cui_hook_reg(c, 22) == row && (int32_t)cui_hook_reg(c, 28) == col && 0) list_sel_bar(c);  /* #11 P3: hand only, no bar */
@@ -1217,9 +1717,11 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         if (ctrlui_active() && (mode == 1 || mode == 2 || mode == 4 || mode == 5 || mode == 6)) { uint32_t one = 1; cui_wr32(m + O(CUI_MENU_44), (int32_t)one); }
         break; }
     case 0x3ae8b4: {  /* walk W9: JobsMenuMemberInfoItem::Draw's row DrawBorderWindow (x w2, style w7): in the field target pick (widget MenuClass+0xc18)
-                       * the unlit rows lose their frame; lit rows (the target, or all of them in All mode) keep it as the selection mark */
+                       * no row frame. Owner finding 17: the lit row's 1-px frame went too (it overlapped the row above); the hand is the only
+                       * cursor, on every row in All mode. 1.1.3 (0x9fd46) drew a frame on every slot, the empty ones too */
         uint64_t f = field_class();
-        if (ctrlui_active() && f && (int32_t)cui_hook_arg(c, 7) == 0 && g_draw_widget && g_draw_widget == cui_rd_ptr(f - O(CUI_GAME_FIELD) + O(CUI_GAME_MENU) + O(CUI_MENU_C18))) cui_hook_set_arg(c, 2, (uint32_t)-2000);
+        (void)f;
+        if (ctrlui_active()) cui_hook_set_arg(c, 2, (uint32_t)-2000);  /* owner finding 20 (12-14): every member list (main menu, Job, Row, ...) loses its band frames too */
         break; }
     case 0x409f54:  /* walk W11: DrawMainMenu, DrawLayoutData(gc, id w1, x w2, y w3): Row (mode 7) draws the empty window 0x2e where the touch
                      * Back pill was (its art is hidden since step 6j): off screen in controller mode */
@@ -1236,11 +1738,158 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
                        * state: while the type list has the focus (MenuClass+0x40 == 0) it was a second hand on the dimmed grid; off screen then */
         uint64_t f = field_class();
         if (ctrlui_active() && f && cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_MENU) + O(CUI_MENU_40)) == 0) cui_hook_set_arg(c, 1, (uint32_t)-2000);
+        else if (ctrlui_active()) { cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) + MG_DX_HAND)); cui_hook_set_arg(c, 2, (uint32_t)((int32_t)cui_hook_arg(c, 2) + MG_DY)); }  /* finding 22a: with the grid rows */
         break; }
+    /* owner finding 22b (12-14): the Magic page's type list: "[hand] White Magic [E]". The names move into the E's slot (list x + 0x1f, they were at
+     * + 0x37), the equipped E follows its name one space after it, scaled to the text's cap height. B76: the label DrawString 0x40d8a4 (x w2, y w3)
+     * runs before its row's E DrawIcon 0x40d950 (id 0x92, x s0, y s1); the scale is a translate + scale around the icon, popped right after it */
+    case 0x40d8a4:
+        if (ctrlui_active()) {
+            int x = (int32_t)cui_hook_arg(c, 2) - E_SLOT;
+            cui_hook_set_arg(c, 2, (uint32_t)x); cui_hook_set_arg(c, 3, (uint32_t)((int32_t)cui_hook_arg(c, 3) + MG_DY));
+            g_e_x = (float)(x + cui_str_width(c, cui_hook_arg(c, 1)) + E_GAP);
+        }
+        break;
+    case 0x40d950:
+        if (ctrlui_active() && g_e_x > 0) {
+#ifdef FFD_V113  /* the k_pre arg map sends float 1 (y) to [sp]: arg 1 reads it, the gfx is r1 */
+            g_e_gfx = cui_hook_reg(c, 1);
+#else
+            g_e_gfx = cui_hook_arg(c, 1);
+#endif
+            cui_gfx_matrix(c, g_e_gfx, 0, 0);
+            cui_gfx_translate(c, g_e_gfx, g_e_x, cui_hook_argf(c, 1) + E_DY + MG_DY);
+            cui_gfx_scale(c, g_e_gfx, E_K, E_K);
+            cui_hook_set_argf(c, 0, 0.0f); cui_hook_set_argf(c, 1, 0.0f);
+        }
+        break;
+    case 0x40d9ac:  /* DrawMagic's type-list hand DrawCursor (x w1, y w2): inside the frame (owner, 22b follow-up), + the 22a top inset */
+        if (ctrlui_active()) { cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) + E_HAND)); cui_hook_set_arg(c, 2, (uint32_t)((int32_t)cui_hook_arg(c, 2) + MG_DY)); }
+        break;
+    case 0x3c54bc:  /* owner finding 24 (3): DrawMessageText's first-line y (w21 = window y + the top margin, before the centring offset): the field
+                     * message's text box 6 higher, 16 below the frame top as the lists (LIST_TOP; its ink was 16 below, the lists' 9.5). Not centred */
+        if (ctrlui_active()) cui_hook_set_reg(c, 21, (uint64_t)(uint32_t)((int32_t)cui_hook_reg(c, 21) - MSG_UP));
+        break;
+    case 0x3c4bf4: {  /* owner finding 24 (12-14): StartMessageSelect's Yes / No (DIVERGE, inn, Moogle) list widget x22 is built: pitch 48
+                       * (+0xd4), text dy 24 (+0xdc, centred), h = 48 n + 4, y = 292 - h. Controller look: the classic pitch 32, the text centred in
+                       * it, h = 32 n + 8 (4 above / below), the bottom kept on the message window (292); x / right edge stay (B75) */
+        if (!ctrlui_active()) break;
+        uint64_t l = cui_hook_reg(c, 22);  /* 1.1.3 (B79): 0xae398, the widget in r1 (k_pre maps it) */
+        float oh = cui_rdf(l + O(CUI_ITEM_34));
+        int n = ((int)(oh + 0.5f) - 4) / 48;
+        if (n < 1 || n > 6) break;
+        int h = 32 * n + 8;
+        cui_wrf(l + O(CUI_ITEM_D4), 32.0f); cui_wrf(l + O(CUI_ITEM_D8), 32.0f); cui_wrf(l + O(CUI_ITEM_DC), 20.0f);  /* dy 20: the row centre 4 + 16 below the window top (measured) */
+        cui_wrf(l + O(CUI_ITEM_2C), cui_rdf(l + O(CUI_ITEM_2C)) + oh - (float)h); cui_wrf(l + O(CUI_ITEM_34), (float)h);
+        break; }
+    case 0x40c4c4: case 0x40e3bc: case 0x40b9bc: case 0x4087cc: case 0x409270:
+        /* finding 22a (B78): the menu lists take their first row's y once from a layout record (GetLayoutDataParam(rec, 3) in w0, right after the
+         * call): Item 0x8e (per row), Equipment candidates 0xa3, Ability right list 0x87, shop buy 0x153 / sell 0x157. + IL_DY moves rows, row
+         * boxes, icons, counts and the hand (not the frame): the first row's text 12 -> 16 below the frame (LIST_TOP). 1.1.3: r0 for Item, the
+         * stack copy (set_windowListData's buf[1]) for the others */
+        if (ctrlui_active()) cui_hook_set_reg(c, 0, (uint64_t)(uint32_t)((int32_t)cui_hook_reg(c, 0) + IL_DY));
+        break;
+    case 0x40d2b0:  /* finding 22a: DrawMagic's spell-grid circles DrawIcon (y s1) */
+        if (ctrlui_active()) { cui_hook_set_argf(c, 0, cui_hook_argf(c, 0) + MG_DX); cui_hook_set_argf(c, 1, cui_hook_argf(c, 1) + MG_DY); }
+        break;
+    case 0x40d334:  /* ... and the spell names DrawString(str, x w2, y w3) */
+        if (ctrlui_active()) { cui_hook_set_arg(c, 2, (uint32_t)((int32_t)cui_hook_arg(c, 2) + MG_DX)); cui_hook_set_arg(c, 3, (uint32_t)((int32_t)cui_hook_arg(c, 3) + MG_DY)); }
+        break;
+    case 0x40d954:
+        if (g_e_gfx) { cui_gfx_matrix(c, g_e_gfx, 2, 0); g_e_gfx = 0; }
+        break;
+    case 0x385678:  /* B75 (12-14): BattleResultDraw's spoils list DrawWindow(gfx, 48 w2, 53, 544 w4, 200): the full width under its header
+                     * (DrawWindow 0, 0, 640 x 32 at 0x385618), the contents stay */
+        if (ctrlui_active() && sp_on()) {  /* finding 23 : the list sized to its rows under the header block */
+            int n = g_sp_n;
+            cui_hook_set_arg(c, 2, SP_X); cui_hook_set_arg(c, 3, SP_Y + 32); cui_hook_set_arg(c, 4, SP_W);
+            g_band_nobleed = 1;  /* at x 0 the edge rule would stretch it to the screen edge (cleared at the first row) */
+            cui_hook_set_arg(c, 5, (uint32_t)((n > SP_MAX ? SP_MAX : n) * SP_P + 20));  /* 16 above the first row, 16 below the last (text ~20) */
+        } else if (ctrlui_active()) { cui_hook_set_arg(c, 2, 0); cui_hook_set_arg(c, 4, 640); }
+        break;
+    case 0x3848b0: {  /* finding 23 (B80): IsBtlWait's A test (x19 = BattleClass; 1.2.0 w0 bit 0 = pressed, w8 = the ticks; 1.1.3 r0 == 0 = pressed,
+                       * r1 = ticks): on the spoils page (results phase 3, state 2) with a second page to show, the first A turns the page (w8 = 8 keeps
+                       * waiting), the next closes as before */
+        uint64_t bc = cui_hook_reg(c, 19);
+        if (!bc) break;
+        if (cui_rd32(bc + O(CUI_BATTLE_6DFC)) != 3 || cui_rd32(bc + O(CUI_BATTLE_6DF4)) != 2) { g_sp_page = 0; break; }
+#ifdef FFD_V113
+        int pressed = (uint32_t)cui_hook_reg(c, 0) == 0;
+#else
+        int pressed = (int)(cui_hook_reg(c, 0) & 1);
+#endif
+        if (ctrlui_active() && pressed && (int32_t)cui_hook_reg(c, 8) < 1 && g_sp_page == 0 && g_sp_n > 2 * SP_MAX) { g_sp_page = 1; cui_hook_set_reg(c, 8, 8); }
+        break; }
+    case 0x385618:  /* finding 23 : the "Received an item." header DrawWindow(gfx, 0 w2, 0 w3, 640 w4, 32 w5): the block's top at the results' y */
+        if (ctrlui_active() && sp_on()) { g_sp_n = sp_rows(cui_hook_reg(c, 20)); cui_hook_set_arg(c, 2, SP_X); cui_hook_set_arg(c, 3, SP_Y); cui_hook_set_arg(c, 4, SP_W); g_band_nobleed = 1; }
+        break;
+    case 0x385654:  /* ... its label DrawString(str, 320 w2, 16 w3, centred): centred in the block */
+        if (ctrlui_active() && sp_on()) { cui_hook_set_arg(c, 2, (uint32_t)(SP_X + SP_W / 2)); cui_hook_set_arg(c, 3, SP_Y + 16); g_band_nobleed = 0; }
+        break;
+    case 0x3856b4: case 0x3856d0: case 0x385774: {  /* the row's name DrawString (x w3, y w4) / count DrawValueString (x w2, y w3) / icon (x s0, y s1);
+                                                     * slot index = x25 + 10; one column, pitch SP_P, the count right-aligned 16 in */
+        if (!(ctrlui_active() && sp_on())) break;
+        g_band_nobleed = 0;
+        int i = (int)(int64_t)cui_hook_reg(c, 25) + 10;
+        int j = i - g_sp_page * 2 * SP_MAX, col = j / SP_MAX, row = j % SP_MAX, cw = sp_cols() == 2 ? SP_CW : SP_W1;
+        if (j < 0 || col >= 2) { if (addr == 0x385774) cui_hook_set_argf(c, 0, -2000.0f); else cui_hook_set_arg(c, addr == 0x3856d0 ? 2 : 3, (uint32_t)-2000); break; }  /* TODO paging */
+        int y = SP_Y + 32 + row * SP_P + SP_TY, x = SP_X + col * cw + 16;
+        if (addr == 0x3856b4) {
+            cui_hook_set_arg(c, 3, (uint32_t)(x + 16)); cui_hook_set_arg(c, 4, (uint32_t)y);
+            if (g_sp_page == 0 && j == 2 * SP_MAX - 1 && g_sp_n > 2 * SP_MAX) {  /* the last row shown and more follow: the small down arrow at the foot */
+                uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)));
+                uint64_t a[5] = {gc, cui_hook_arg(c, 1), 2, (uint64_t)(uint32_t)(SP_X + SP_W / 2 - 4), (uint64_t)(uint32_t)(SP_Y + 32 + SP_MAX * SP_P + 20 - 16)};
+                if (gc) cui_call_nested(c, CUI_FN_LAYOUT_CURSOR, 5, a);
+            }
+        }
+        else if (addr == 0x3856d0) { cui_hook_set_arg(c, 2, (uint32_t)(SP_X + (col + 1) * cw - 16)); cui_hook_set_arg(c, 3, (uint32_t)y); }
+        else { cui_hook_set_argf(c, 0, (float)x); cui_hook_set_argf(c, 1, (float)y); }
+        break; }
+    case 0x3ef724: case 0x3ef754:  /* owner finding 20 (12-14): DrawMemberInfo's portrait boxes (DrawWindowFrame(gfx, x 153 / 28 w2, y w3, 72 x 56 / 54 x 54): y off screen): the sprite
+                                    * stands on the window (controller look) */
+        if (ctrlui_active()) cui_hook_set_arg(c, 3, (uint32_t)-2000);
+        break;
+    case 0x3f61b0:  /* B69 (12-14): JobsMenuItemListControl::Draw's own window (frame type 1, DrawWindow(0, 0, w, h)) of the field Item /
+                     * Magic target pick's member list (widget MenuClass+0xc18, walk W9): the box inside the page window goes */
+        if (padui_pick_widget()) cui_hook_set_arg(c, 2, (uint32_t)-2000);
+        break;
+    case 0x40b794:  /* finding 19: DrawJob's popup hand DrawCursor(gc, x w1, y w2, ..): the labels start 40 into the box (cmdlay_jobpop),
+                     * the hand 34 before them (as the other classic lists) */
+        if (cmdlay_jobpop_on()) cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) - 34));
+        break;
+    case 0x418bd8:  /* B69 (12-14): JobsMenuHolizontalBar::Draw's track frame (DrawBorderWindow, x w2) around the config slider's segments: off */
+    case 0x40ad74:  /* B69 (12-14, classic: no frames, hand only): DrawJob's grid cell frames (DrawBorderWindow, x w2) off; icons, levels and the hand stay */
     case 0x40b640: case 0x40b6d0:  /* walk W13: DrawJob's popup (state +0x40 == 0): DrawBorderWindow(gfx, mtx, x w2, ...) of the Change jobs (record
                                      * 0x45) / Max JLV up (0x46) rows: off screen; the popup window (record 0x43), labels and hand stay */
         if (ctrlui_active()) cui_hook_set_arg(c, 2, (uint32_t)-2000);
         break;
+    /* owner finding 13 (option D, "any other lists like this"): the dim fill a screen draws over a list that waits while the hand is elsewhere is
+     * not drawn; the text inside its box is grey (0x808080, the game's "Remove" grey) instead, icons and windows stay bright (gl1_grey_capture).
+     * DrawEquip candidate list (0x7f, 276 wide: it stopped short of the right column, two-toned; 1.1.3 0xe52dc), DrawAbility list (0x7f, 0xf8 wide;
+     * 0xe3134), DrawMagic spell window 0x9b in state 0 (0x80; 0xe454e), DrawJob grid 0x44 in state 0 (0x80; 0xe2cde), DrawMainMenu command
+     * column 0x2d under Row (mode 7, 0x80; 0xe1d4a) */
+    case 0x40e6f0: case 0x40bc60: case 0x40d670: case 0x40b580: case 0x40a204:
+        if (ctrlui_active()) gl1_grey_capture();
+        break;
+    case 0x3e8400:  /* #16 U1 (B72 section 9): DrawLayoutData's DrawWindow(gfx, x w2, y w3, w w4, h w5, 255): the main menu's command and info
+                     * records (490 + 149) end at 639, one short of the page's right edge (the party window and every other page end at 640) */
+        /* #16 U2 / M1: the same one short on a centred window: the member pick at 4:3 is 8 + 623 (margins 8 / 9) -> 8 .. 632 */
+        if (ctrlui_active()) {
+            int32_t x = (int32_t)cui_hook_arg(c, 2), w = (int32_t)cui_hook_arg(c, 4);
+            if (x + w == 639 || (x > 0 && 2 * x + w == 639)) cui_hook_set_arg(c, 4, (uint32_t)(w + 1));
+        }
+        /* #16 U18: the save / load list (0 .. 375) and its info column (376 ..) share an edge (M2: 0 between menu windows) */
+        if (ctrlui_active() && (int32_t)cui_hook_arg(c, 2) == 0 && (int32_t)cui_hook_arg(c, 4) == 375) cui_hook_set_arg(c, 4, 376);
+        break;
+    case 0x409a20: {  /* B75 (owner rule: windows that belong together share their edges): DrawItemDetail's DrawWindow(gc, x w1, y, w w3, h)
+                       * (104, 112, 416 x 202; 1.1.3 0xe1856) over the list it covers: x / w = that list's (Item page 0..640, shop 96..640), so
+                       * the edge rule widens it with the list at wide shapes; the contents (x 128 .. ~500) stay */
+        uint64_t f = field_class();
+        if (!ctrlui_active() || !f) break;
+        int mode = (int)cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_MENU) + O(CUI_MENU_10));
+        if (mode == 3) { cui_hook_set_arg(c, 1, 0); cui_hook_set_arg(c, 3, 640); }
+        else if (mode == 13) { cui_hook_set_arg(c, 1, 96); cui_hook_set_arg(c, 3, 544); }
+        break; }
     case 0x40619c:  /* DrawButton(gfx, mtx, x w2, y w3, w, h, ...) */
         if (padui_pill_hidden(cui_rd32(cui_hook_reg(c, 26))) || padui_frame_hidden(cui_rd32(cui_hook_reg(c, 26))) || padui_save_yn(cui_rd32(cui_hook_reg(c, 26)))) cui_hook_set_arg(c, 2, (uint32_t)-2000);  /* + walk W16: frame only; save Yes / No */
         break;
@@ -1252,9 +1901,19 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
     case 0x405f7c:  /* DrawIcon-style call, x = s0 */
         if (padui_pill_hidden(cui_rd32(cui_hook_reg(c, 26))) || padui_save_yn(cui_rd32(cui_hook_reg(c, 26)))) cui_hook_set_argf(c, 0, -1000.0f);
         break;
+    case 0x406004:  /* after the label drawString: the Yes / No label's drawn width (finding 8b) */
+        if (g_yn_lab) { padui_save_label_ink(g_yn_lab, padui_centre_text(0)); g_yn_lab = 0; }
+        break;
     case 0x406000:  /* drawString(gfx, mtx, str, x w3, y w4, anchor) */
         if (padui_pill_hidden(cui_rd32(cui_hook_reg(c, 26)))) cui_hook_set_arg(c, 3, (uint32_t)-2000);
-        if (padui_save_yn(cui_rd32(cui_hook_reg(c, 26)))) padui_save_label_w(cui_rd32(cui_hook_reg(c, 26)), cui_str_width(c, cui_hook_arg(c, 2)));  /* gap step: Yes / No label widths, per language */
+        if (padui_save_yn(cui_rd32(cui_hook_reg(c, 26)))) {
+            int id = (int)cui_rd32(cui_hook_reg(c, 26));
+            padui_save_label_w(id, cui_str_width(c, cui_hook_arg(c, 2)));  /* gap step: Yes / No label widths, per language */
+            /* finding 8b: left-anchored at its x, the renderer centres the glyphs there and reports the drawn width (0x406004) */
+            padui_save_label_x(id, (int)(int32_t)cui_hook_arg(c, 3));  /* x = its zone's centre + the widget's draw offset */
+            cui_hook_set_arg(c, 5, (cui_hook_arg(c, 5) & ~(uint64_t)7) | 1);
+            padui_centre_text(1); g_yn_lab = id;
+        }
         if (padui_frame_hidden(cui_rd32(cui_hook_reg(c, 26)))) padui_name_label_w(cui_rd32(cui_hook_reg(c, 26)), cui_str_width(c, cui_hook_arg(c, 2)));  /* gap step: Reset / Accept widths */
         break;
     /* GameClass::DrawScrollBar: x27 / x28 = top / bottom cap rect records (h at +8), w21 = bar height minus both caps, w22 = bar y */

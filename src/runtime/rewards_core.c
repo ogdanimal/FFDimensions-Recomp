@@ -1,11 +1,12 @@
 /* Battle reward rates: the state shared by both engines (rewards.h). The engine hooks: rewards.c (1.2.0), src/v113/rewards113.c. */
 #include "rewards.h"
+#include "testhooks.h"
 
 #include <string.h>
 
 int g_reward_pct[3] = {100, 100, 100};
 
-static int clamp_rate(int v) { return v < 50 ? 50 : v > 400 ? 400 : v; }
+static int clamp_rate(int v) { return v == 0 ? 0 : v < 50 ? 50 : v > 400 ? 400 : v; }  /* 0 = Off (owner v0.1.5) */
 
 void rewards_set(int exp_pct, int gil_pct, int jp_pct) {
     g_reward_pct[0] = clamp_rate(exp_pct);
@@ -25,6 +26,7 @@ int rewards_scale_pct(int p, int q) {
  * when d > 0 (owner: a non-zero reward stays non-zero); above 1x the percentage itself is scaled, so the game's own caps apply */
 int rewards_below_increase(int d, int q) {
     if (d <= 0 || q >= 100) return d;
+    if (q <= 0) return 0;  /* Off (owner v0.1.5): the battle total does not grow */
     int v = (int)((long long)d * q / 100);
     return v < 1 ? 1 : v;
 }
@@ -66,6 +68,35 @@ int run_scale_frames(int frames) {  /* half; an odd count alternates the roundin
     odd ^= 1;
     return frames / 2 + odd;
 }
+
+/* issue #8 step guard (rewards.h) */
+static struct { int valid, tested, logmap; stepguard_cell t, last; } g_sg = {0, 0, -1, {0}, {0}};
+int stepguard_mode(void) {
+    static int m = -1;
+    if (m < 0) { const char *e = test_getenv("FFD_STEP_GUARD"); m = !e ? 2 : !strcmp(e, "off") ? 0 : !strcmp(e, "log") ? 1 : 2; }
+    return m;
+}
+int stepguard_log_on(void) { static int l = -1; if (l < 0) l = test_getenv("FFD_STEP_LOG") != NULL; return l; }
+static int same_cell(const stepguard_cell *a, const stepguard_cell *b) { return a->map == b->map && a->layer == b->layer && a->x == b->x && a->y == b->y; }
+int stepguard_need_test(int skip, const stepguard_cell *cur) {
+    if (skip || !g_sg.tested || cur->map != g_sg.t.map) {  /* placed (map entry, script, lock, ride): this cell is the game's, the last one gone */
+        if (skip || cur->map != g_sg.t.map) g_sg.valid = 0;
+        g_sg.t = *cur; g_sg.tested = 1;
+        return 0;
+    }
+    if (same_cell(cur, &g_sg.t)) return 0;
+    g_sg.t = *cur;
+    return 1;
+}
+int stepguard_result(int result, int centred, const stepguard_cell *cur, stepguard_cell *back) {
+    if (result != 1) { g_sg.last = *cur; g_sg.valid = 1; return 0; }  /* 2 = a chara there: the map itself passes */
+    if (!centred) { g_sg.t.x = -100000; return 0; }  /* mid-step: tested again each frame until the step ends there */
+    if (!g_sg.valid || stepguard_mode() < 2) return 0;  /* the first step after a placement: logged only */
+    *back = g_sg.last;
+    g_sg.t = g_sg.last;
+    return 1;
+}
+int stepguard_log_once(int map) { if (map == g_sg.logmap) return 0; g_sg.logmap = map; return 1; }
 
 /* level cap (rewards.h) */
 int g_level_cap = 99;

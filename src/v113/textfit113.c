@@ -9,6 +9,8 @@
 #include "g32.h"
 #include "../gfx/gl1.h"
 #include "../runtime/testhooks.h"
+int padui_title_pre(void *hook, int lay_id, int si, int xi, int yi, int ai);  /* padui.c, finding 14 */
+void padui_title_post(void);
 
 #include <stdio.h>
 #include <string.h>
@@ -20,6 +22,11 @@ static int g_lay_id = -1, g_fit_set, g_log = -1;
 static char g_from[128];
 int ctrlui_active(void);
 int ctrlui_docked_cell(float w);
+int padui_worldmap_on(void);
+int ctrlui_band_any(void);
+int ctrlui_band_list(uint64_t l);
+void ctrlui_head_note(int cx, int tw, int left);
+int ctrlui_head_hand_dx(int row, int col);
 int padui_scene(void);
 
 static int fit_log(void) {
@@ -47,6 +54,7 @@ static void fit_set(int w, int room, int halign) {
 }
 static void hk_clear(g32 *c, gaddr pc, void *u) {
     (void)c; (void)pc; (void)u;
+    if (pc == IMG32(0xc7758)) padui_title_post();  /* finding 14: after a title's DrawString */
     if (g_fit_set) gl1_text_fit_off();
     g_fit_set = 0;
 }
@@ -66,6 +74,7 @@ static int hk_lay_entry(g32 *c, gaddr pc, void *u) {
 }
 static int hk_lay_str(g32 *c, gaddr pc, void *u) {  /* GameClass::DrawString / DrawStringMultiLine(gc, gfx, str, x, [sp] y, [sp+4] anchor) */
     (void)pc; (void)u;
+    if (pc == IMG32(0xc7754)) padui_title_pre(c, g_lay_id, 2, 3, 4, 5);  /* finding 14: a sub-menu title in its title window */
     if (g_lay_id == 0x137 && g_test_place) c->r[2] = g_test_place;
     int x = (int)c->r[3], anchor = (int)gld32(c->r[13] + 4), room = g_lay_id == 0x137 ? 480 - x : 0;
     if (fit_log()) g32_log("fit: layout %#x '%s' x %d anchor %#x room %d\n", g_lay_id, gs(c->r[2]), x, anchor, room);
@@ -80,7 +89,7 @@ static int hk_list(g32 *c, gaddr pc, void *u) {  /* JobsMenuListControl::Draw: G
     float a = f32(gld32(sp + 0x70)), b = f32(gld32(sp + 0xcc));
     g_gfx = c->r[1];
     if (fit_log()) g32_log("fit: list %#x '%s' x %d anchor %#x sp70 %.1f spcc %.1f\n", (unsigned)(pc - IMG32(0)), gs(str), x, anchor, a, b);
-    if ((anchor & 2) && ctrlui_docked_cell(b)) {  /* owner 12-14: docked battle lists left-aligned after the hand (FF6PR) */
+    if ((anchor & 2) && (ctrlui_docked_cell(b) || padui_worldmap_on())) {  /* + B69 the world-map place list */  /* owner 12-14: docked battle lists left-aligned after the hand (FF6PR) */
         x = (int)a + 38; anchor = (anchor & ~7) | 1;
         c->r[3] = (uint32_t)x; gst32(sp + 4, (uint32_t)anchor);
         int w = width(c, str), room = (int)(a + b) - 10 - x;
@@ -97,9 +106,12 @@ static int hk_list(g32 *c, gaddr pc, void *u) {  /* JobsMenuListControl::Draw: G
     fit_set(w, room, 1);
     return G32_HOOK_CONTINUE;
 }
+void cui113_pre_at(g32 *c, uint32_t pc113);
+int g_fit113_magic;  /* textfit owns 0xe4770: the controller look's row (finding 22b) runs from here */
 static int hk_magic(g32 *c, gaddr pc, void *u) {  /* GameClass::DrawString(gc, str, x, y, [sp] anchor); 0xe4770 = the category list */
     (void)u;
     if (pc - IMG32(0) != 0xe4770) return G32_HOOK_CONTINUE;
+    cui113_pre_at(c, 0xe4770);  /* finding 22b: the name moves into the E slot first */
     int w = width(c, c->r[1]), room = 203 - 0x37;  /* to the scrollbar, as 1.2.0 (textfit.c MAGIC_CAT_END) */
     if (fit_log()) g32_log("fit: magic category '%s' x %d w %d room %d\n", gs(c->r[1]), (int)c->r[2], w, room);
     fit_set(w, room, 0);
@@ -114,6 +126,32 @@ static int hk_menu_place(g32 *c, gaddr pc, void *u) {  /* MtxGraphics3D::DrawStr
     return G32_HOOK_CONTINUE;
 }
 
+/* v0.1.5 (owner 12-14): JobsMenuListControl::Draw's header label (0xd02f0 sets anchor 0x12 then joins the count's DrawString at 0xd04b0; the
+ * battle item list's full-width "Equipment" cell) stays centred; in a battle band list it is noted (cells are list-local, left 2) and the hand
+ * on that row (DrawMoveCursor 0xd0706: r1 = x, r6 = the list; row / column [sp+0x68] / [sp+0x64], B49) moves next to it, as 1.2.0's 0x3f4db0 / 0x3f5018 */
+int ctrlui_band_dx(void);  /* ctrlui_hooks.c */
+static int hk_head(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    uint32_t sp = c->r[13];
+    if (gld32(sp + 4) == 0x12 && padui_scene() == 4 && ctrlui_band_any()) {  /* noted; the hand hook checks the list itself */
+        c->r[3] = (uint32_t)((int)c->r[3] + ctrlui_band_dx());  /* #16: centred on the wider band window (rows start at its left, 1.2.0 0x3f4db0) */
+        ctrlui_head_note((int)c->r[3], width(c, c->r[2]), 2);
+        if (fit_log()) g32_log("fit: head note x %d w %d\n", (int)c->r[3], width(c, c->r[2]));
+    }
+    return G32_HOOK_CONTINUE;
+}
+int ctrlui_hand_dx(uint64_t list);  /* ctrlui_hooks.c: #16 hand rule */
+static int hk_headhand(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    { int hd = ctrlui_hand_dx(c->r[6]); if (hd) c->r[1] = (uint32_t)((int)c->r[1] + hd); }
+    if (padui_scene() == 4 && ctrlui_band_list(c->r[6])) {  /* r6 = the list (back from r4 at 0xd06e2) */
+        uint32_t sp = c->r[13];
+        int dx = ctrlui_head_hand_dx((int)gld32(sp + 0x68), (int)gld32(sp + 0x64));
+        if (fit_log()) g32_log("fit: head hand x %d row %d col %d dx %d\n", (int)c->r[1], (int)gld32(sp + 0x68), (int)gld32(sp + 0x64), dx);
+        if (dx) c->r[1] = (uint32_t)((int)c->r[1] + dx);
+    }
+    return G32_HOOK_CONTINUE;
+}
 void textfit113_install(void) {
     const char *t = test_getenv("FFD_FIT_TEST_PLACE");
     if (t && *t) g_test_place = guest_str(t);
@@ -127,9 +165,12 @@ void textfit113_install(void) {
     g32_hook_observe(IMG32(0xc778e), hk_clear, NULL, "textfit: after it");
     g32_hook_call(IMG32(0xd042e), hk_list, NULL, "textfit: JobsMenuListControl label (multi-line)");
     g32_hook_call(IMG32(0xd0444), hk_list, NULL, "textfit: JobsMenuListControl label");
+    g32_hook_call(IMG32(0xd04b0), hk_head, NULL, "textfit: JobsMenuListControl header label (battle band list)");
+    g32_hook_call(IMG32(0xd0706), hk_headhand, NULL, "textfit: JobsMenuListControl hand next to the header label");
     g32_hook_observe(IMG32(0xd0432), hk_clear, NULL, "textfit: after it");
     g32_hook_observe(IMG32(0xd0448), hk_clear, NULL, "textfit: after it");
     g32_hook_call(IMG32(0xe4770), hk_magic, NULL, "textfit: DrawMagic category DrawString");
+    g_fit113_magic = 1;
     g32_hook_observe(IMG32(0xe4774), hk_clear, NULL, "textfit: after it");
     g32_hook_call(IMG32(0xe1f46), hk_menu_place, NULL, "textfit: DrawMainMenu place name");
     g32_hook_observe(IMG32(0xe1f4a), hk_clear, NULL, "textfit: after it");

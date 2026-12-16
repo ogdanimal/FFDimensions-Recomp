@@ -27,7 +27,8 @@
 /* the numbers TouchControl.Sdl mirrors */
 _Static_assert(SDL_GAMEPAD_BUTTON_SOUTH == 0 && SDL_GAMEPAD_BUTTON_EAST == 1 && SDL_GAMEPAD_BUTTON_WEST == 2 && SDL_GAMEPAD_BUTTON_NORTH == 3 &&
                SDL_GAMEPAD_BUTTON_BACK == 4 && SDL_GAMEPAD_BUTTON_START == 6 && SDL_GAMEPAD_BUTTON_LEFT_SHOULDER == 9 &&
-               SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER == 10, "update TouchControl.Sdl in android/.../recomp/touch/TouchControl.java");
+               SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER == 10 && SDL_GAMEPAD_BUTTON_DPAD_UP == 11 && SDL_GAMEPAD_BUTTON_DPAD_DOWN == 12 &&
+               SDL_GAMEPAD_BUTTON_DPAD_LEFT == 13 && SDL_GAMEPAD_BUTTON_DPAD_RIGHT == 14, "update TouchControl.Sdl in android/.../recomp/touch/TouchControl.java");
 _Static_assert(SDL_GAMEPAD_AXIS_LEFTX == 0 && SDL_GAMEPAD_AXIS_LEFTY == 1 && SDL_GAMEPAD_AXIS_LEFT_TRIGGER == 4 &&
                SDL_GAMEPAD_AXIS_RIGHT_TRIGGER == 5, "update TouchControl.Sdl in android/.../recomp/touch/TouchControl.java");
 
@@ -48,6 +49,8 @@ int touch_info_local(int what) {
     case TOUCH_INFO_SIZE: return g_settings.touch_size;
     case TOUCH_INFO_MENU: return settings_ui_active();
     case TOUCH_INFO_FF: return rt_ff_active();
+    case TOUCH_INFO_FACEHIDE: return padui_touch_battle();  /* #14 */
+    case TOUCH_INFO_DPAD: return g_settings.touch_dpad;  /* issue #7 */
     default: return -1;
     }
 }
@@ -147,6 +150,17 @@ JNIEXPORT jboolean JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_native
     return info(TOUCH_INFO_FF) > 0 ? JNI_TRUE : JNI_FALSE;
 }
 
+/* BACKLOG #14: a touch-look battle: the overlay hides A/B/X/Y (the game's right column is under them). Polled with the menu flag. */
+JNIEXPORT jboolean JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeIsFaceHidden(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return info(TOUCH_INFO_FACEHIDE) > 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+/* issue #7: Settings > Controls > Touch movement is D-pad: the stick's place shows a d-pad that sends d-pad buttons. Polled with the size. */
+JNIEXPORT jboolean JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeIsDpad(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return info(TOUCH_INFO_DPAD) > 0 ? JNI_TRUE : JNI_FALSE;
+}
 /* F1 open: the pad hides and lets every touch through (F1 is touch-driven). Read a few times a second by the overlay. */
 JNIEXPORT jboolean JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeIsMenuOpen(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;

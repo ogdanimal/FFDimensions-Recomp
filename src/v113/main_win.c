@@ -11,6 +11,7 @@
 #include "../host/settings.h"
 #include "../host/settings_ui.h"
 #include "../host/datadir.h"
+#include "../host/gameicon.h"
 #include "../host/gpu_surface.h"
 #include "proto_script.h"
 #include "../host/longpress.h"
@@ -91,14 +92,16 @@ static void choose_version(int v) { datadir_set_last((ffd_ver_t)v); }  /* F1 Gam
  * engine next to ffd113_main; launcher.c calls it before ffd113_main). Standalone ffd113-win: never set, no row. 1.1.3 (playing) is skipped. */
 static void (*g_import_more)(int running);
 void ffd113_set_import(void (*fn)(int running)) { g_import_more = fn; }
-static void import_files(void) { if (g_import_more) g_import_more(FFD_V113); }
+static SDL_Window *g_icon_win;  /* the window that gets the game's icon again after an F1 import (owner 12-15) */
+static void import_files(void) { if (g_import_more) g_import_more(FFD_V113); gameicon_apply(g_icon_win, FFD_V113); }
 /* v0.1.2 (#4): F1 Import save / Export save, the launcher's src/host/import.c functions (same save, same checks as 1.2.0) */
 static int (*g_save_import)(char *, size_t), (*g_save_export)(char *, size_t);
 void ffd113_set_saveio(int (*imp)(char *, size_t), int (*exp)(char *, size_t)) { g_save_import = imp; g_save_export = exp; }
 /* v0.1.2: the Android on-screen gamepad (src/host/touch_android.c in libmain) asks the engine that is running: this one's settings
  * (Settings > Controls > Touch controls / size) and whether its F1 menu is open. what: 0 mode (0 off, 1 auto, 2 on), 1 size %, 2 menu. */
+int padui_touch_battle(void);
 int ffd113_touch_info(int what) {
-    return what == 0 ? g_settings.touch_controls : what == 1 ? g_settings.touch_size : what == 2 ? settings_ui_active() : what == 3 ? rt_ff_active() : -1;
+    return what == 0 ? g_settings.touch_controls : what == 1 ? g_settings.touch_size : what == 2 ? settings_ui_active() : what == 3 ? rt_ff_active() : what == 4 ? padui_touch_battle() : what == 5 ? g_settings.touch_dpad : -1;  /* 4: #14; 5: issue #7 d-pad */
 }
 static int remove_version(int v) { return v != FFD_V113 ? datadir_remove_game((ffd_ver_t)v) : -1; }  /* F1 Remove: never the playing version */
 
@@ -217,6 +220,8 @@ int main(int argc, char **argv) {
         sh.save_import = g_save_import;
         sh.save_export = g_save_export;
     }
+    sh.display_rates = winopts_display_rates;  /* v0.5.0 Frame rate row */
+    sh.display_hz = winopts_display_hz;
     sh.game_helper = rewards113_helper;  /* owner 12-12: Refill HP / MP and Add Gil (rewards113.c) */
     settings_ui_init(&sh, boot_lang);
     winopts_set_scripted(max_frames > 0 || getenv("FFD_VIRTUAL_PAD") || getenv("FFD_HIDDEN_WINDOW"));  /* test runs ignore real pads (winopts.h) */
@@ -236,6 +241,8 @@ int main(int argc, char **argv) {
     if (getenv("FFD_HIDDEN_WINDOW") || fit_first) fl |= SDL_WINDOW_HIDDEN;
     SDL_Window *win = SDL_CreateWindow(getenv("FFD_LAUNCHER") ? "Final Fantasy Dimensions 1.1.3 (recomp)" : "Final Fantasy Dimensions 1.1.3 (dynarmic prototype)", w, h, fl);
     if (!win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
+    g_icon_win = win;
+    gameicon_apply(win, FFD_V113);  /* the game's own icon from the player's files, if imported (src/host/gameicon.h, owner 12-15) */
     winopts_init(win);
     if (g_settings.window_mode != WM_WINDOWED) winopts_apply_window();
     else winopts_fit_window("start");  /* a saved size larger than the usable area (src/host/winfit.h) */
@@ -267,7 +274,7 @@ int main(int argc, char **argv) {
         g32_jit_user_open(jp, JIT_USER_CAP);
         g_warm_ms = getenv("FFD113_JITWARM_MS") ? atof(getenv("FFD113_JITWARM_MS")) : 4.0;
     }
-    double stat_t = proto_now_ms(), stat_sum = 0, stat_max = 0, next = proto_now_ms();
+    double stat_t = proto_now_ms(), stat_sum = 0, stat_max = 0;
     double slow_ms = getenv("FFD113_SLOW") ? atof(getenv("FFD113_SLOW")) : 0;
     int stub_ms = slow_ms > 0 && getenv("FFD113_STUBTIME");  /* cpu.cpp times every import while FFD113_STUBTIME is set */
     while (g_running) {
@@ -495,7 +502,7 @@ int main(int argc, char **argv) {
             proto_resume();
             touchq_clear();  /* drop clicks that arrived while paused */
             down = 0;
-            next = proto_now_ms();
+            winopts_frame_reset();
             g32_log("settings: game resumed at clock frame %llu\n", (unsigned long long)g32_clock_frame);
         }
         if (paused && !menu) { SDL_WaitEventTimeout(NULL, 100); continue; }  /* focus lost / minimised: no render, no frame counting */
@@ -507,12 +514,7 @@ int main(int argc, char **argv) {
             settings_ui_draw(pw, ph);
             for (int k = 0; k < nshot; k++) if (frame == shot_f[k]) gl1_gpu_screenshot(shot[k]);
             gl1_gpu_end_frame();
-            if (!g_settings.vsync || getenv("FFD_NO_VSYNC") || !gl1_present_paced()) {  /* Mailbox (low latency) does not pace */
-                next += 1000.0 / 60.0;
-                double wait = next - proto_now_ms();
-                if (wait > 0) SDL_DelayNS((Uint64)(wait * 1e6));
-                else next = proto_now_ms();
-            }
+            winopts_frame_wait();  /* v0.5.0 frame rate (winopts.c) */
             if (++frame == max_frames) g_running = 0;
             continue;
         }
@@ -554,14 +556,8 @@ int main(int argc, char **argv) {
             if (stub_ms) { char tag[32]; snprintf(tag, sizeof tag, "slow frame %d", frame); g32_stub_report(tag, 0); }  /* + FFD113_STUBTIME: the frame's imports by host time */
         }
         if (stub_ms) g32_stub_report(NULL, 2);  /* per-frame import counters (FFD113_STUBTIME only: the reset clears 1.5 MB) */
-        if (getenv("FFD_NO_PACE")) next = proto_now_ms();  /* TEST: as fast as it goes (fixed clock runs) */
-        else if (!g_settings.vsync || getenv("FFD_NO_VSYNC") || !gl1_present_paced()) {  /* Fifo vsync paces us; else a 60 fps timer
-                                                                                             (Mailbox = low latency does not block) */
-            next += 1000.0 / 60.0;
-            double wait = next - proto_now_ms();
-            if (wait > 0) SDL_DelayNS((Uint64)(wait * 1e6));
-            else next = proto_now_ms();
-        }
+        if (getenv("FFD_NO_PACE")) (void)0;  /* TEST: as fast as it goes (fixed clock runs) */
+        else winopts_frame_wait();  /* v0.5.0 frame rate: the chosen rate (default 60), nothing when the Fifo present paces at it (winopts.c) */
         double now = proto_now_ms();
         if (now - stat_t >= 2000) {
             g32_log("[win] %.1f fps, render avg %.2f ms max %.2f ms (%dx%d)\n", nstat * 1000.0 / (now - stat_t), stat_sum / nstat, stat_max, pw, ph);

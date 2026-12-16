@@ -2,14 +2,18 @@
  * pause in background, scaling filter, supersampling, post-process, widescreen, fast-forward speed, controller look, button icons, then "Back to the game" and "Quit the game" (press twice). Up / down select a row, left / right
  * change its value (A / Enter / a click on the value steps forward), B / Esc / F1 / Back close. Each change is
  * applied at once; the file is saved when the menu closes. */
+#include <stdlib.h>
+#include <math.h>
 #include "settings_ui.h"
 #include "remap.h"
 #include "settings.h"
 #include "overlay.h"
 #include "datadir.h"
+#include "gameicon.h"
 
 #include "../gfx/gl1.h"
 #include "../runtime/runtime.h"
+#include "../runtime/testhooks.h"
 
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -23,16 +27,17 @@
 #define MODE_COUNT WM_COUNT
 #endif
 
-enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_VOLUME, R_PAUSE, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE,
+enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_VOLUME, R_PAUSE, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE,
        R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE,  /* battle reward rates, encounter rate (owner 12-11) */
-       R_DIFF, R_LVCAP, R_RUN, R_DEADZONE, R_TOUCH, R_TSIZE, R_FFMODE, R_TURNMARK, R_WINR, R_WING, R_WINB,  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
-       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_REFILL, R_ADDGIL, R_REMAP, R_WINRESET, R_BACK, R_QUIT, R_COUNT };  /* R_IMPORT on: action rows */
+       R_DIFF, R_LVCAP, R_RUN, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_FFMODE, R_TURNMARK, R_WINR, R_WING, R_WINB,  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
+       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_SHORTCUT, R_REFILL, R_ADDGIL, R_REMAP, R_WINRESET, R_BACK, R_QUIT, R_COUNT };  /* R_IMPORT on: action rows */
 
 static settings_host_t g_host;
 /* owner 12-12: save backups (datadir.c): the Game-tab row lists them; Left / Right picks one, A twice stages it for the next start */
 static int g_help_armed[2], g_help_result[2];  /* owner 12-12 cheat rows: armed (press again), result 1 done / 0 not now / -1 failed / 2 none yet */
 static datadir_backup_t g_bk[10];
 static int g_bk_n, g_bk_sel, g_bk_armed, g_bk_staged;
+static int g_pix_w, g_pix_h;  /* owner finding 21: the window's drawable size (settings_ui_draw), for the pixel-perfect note on the size row */
 static int g_boot_lang, g_boot_ws, g_open, g_sel, g_quit_armed, g_remove_armed, g_remove_failed, g_version;  /* g_version: the Game version row's choice */
 static int g_held[PB_COUNT];
 static char g_save_msg[300];  /* v0.1.2 (#4): the last Import / Export save result (shown as the row's help) */
@@ -54,12 +59,13 @@ static float g_last_x = -1, g_last_y = -1;  /* pointer: hover selects only when 
  * Back / Quit under every tab. The menu opens on the Game tab the first time, then on the last tab used in this session. A tab whose rows
  * are all hidden (Android: the window rows) is not shown. Every row keeps its behaviour and its settings key. */
 static int g_tab, g_tab_set;
-static const struct { const char *name; int rows[14]; } k_groups[] = {  /* rows + the -1 end mark */
-    {"Game", {R_VER, R_LANG, R_DATADIR, R_IMPORT, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, -1}},
-    {"Gameplay", {R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE, R_DIFF, R_LVCAP, R_RUN, R_REFILL, R_ADDGIL, -1}},
-    {"Display", {R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_WS, R_SCALING, R_FZOOM, R_TURNMARK, R_WINR, R_WING, R_WINB, R_WINRESET, -1}},  /* #11 window colour: a look setting (ORCH 12-13) */
+static int g_shortcut_state;  /* R_SHORTCUT: 0 not asked, 1 asked the launcher, 2 not supported */
+static const struct { const char *name; int rows[18]; } k_groups[] = {  /* rows + the -1 end mark */
+    {"Game", {R_VER, R_LANG, R_DATADIR, R_IMPORT, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_SHORTCUT, -1}},
+    {"Gameplay", {R_EXP, R_GIL, R_JP, R_ENC, R_TURNMARK, R_BSPEED, R_INVINCIBLE, R_DIFF, R_LVCAP, R_RUN, R_REFILL, R_ADDGIL, R_WINR, R_WING, R_WINB, R_WINRESET, -1}},  /* owner 12-15: the turn marker + menu colour moved here from Display */
+    {"Display", {R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_WS, R_SCALING, R_FZOOM, -1}},
     {"Picture", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_MOTION, -1}},
-    {"Controls", {R_CUI, R_GLYPH, R_FF, R_FFMODE, R_DEADZONE, R_TOUCH, R_TSIZE, R_REMAP, -1}},
+    {"Controls", {R_CUI, R_GLYPH, R_FF, R_FFMODE, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_REMAP, -1}},
     {"Sound", {R_VOLUME, R_PAUSE, -1}},
 };
 #define NGROUPS (int)(sizeof k_groups / sizeof k_groups[0])
@@ -183,11 +189,17 @@ static int row_visible(int r) {
     if (r == R_IMPORT) return g_host.import_files != NULL;
     if (r == R_DATADIR) return datadir_root()[0] != 0;  /* app mode only (the test hosts run without a data folder) */
     if (r == R_RESTORE) return datadir_root()[0] != 0;
+    if (r == R_FPS) return g_host.display_rates != NULL;  /* v0.5.0: the window hosts (and Android) */
 #ifndef __ANDROID__
-    if (r == R_TOUCH || r == R_TSIZE) return 0;  /* the on-screen gamepad is Android's (FfdActivity) */
+    if (r == R_TOUCH || r == R_TSIZE || r == R_TMOVE) return 0;  /* the on-screen gamepad is Android's (FfdActivity) */
 #endif
     if (r == R_SAVEIMP) return g_host.save_import != NULL && datadir_root()[0] != 0;
     if (r == R_SAVEEXP) return g_host.save_export != NULL && datadir_root()[0] != 0;
+#ifdef __ANDROID__
+    if (r == R_SHORTCUT) { char p[1300]; return datadir_root()[0] != 0 && gameicon_path(g_host.running_version, p, sizeof p); }  /* owner 12-15 */
+#else
+    if (r == R_SHORTCUT) return 0;  /* Android only: the desktop window already carries the game's icon */
+#endif
     if (r == R_REFILL || r == R_ADDGIL) return g_host.game_helper != NULL;
     if ((g_host.features & SHF_NO_CONTROLLER) && (r == R_CUI || r == R_GLYPH || r == R_WINR || r == R_WING || r == R_WINB || r == R_WINRESET)) return 0;
     if ((r == R_WINR || r == R_WING || r == R_WINB || r == R_WINRESET) && g_settings.controller_ui == CTRLUI_OFF) return 0;  /* the colour is the controller look's */
@@ -212,6 +224,12 @@ static int step_row(int from, int dir) {
     return from;
 }
 
+static int fps_max(void) {  /* the highest rate this display can run */
+    int r[32], n = g_host.display_rates ? g_host.display_rates(r, 32) : 0, mx = 0;
+    for (int i = 0; i < n; i++) if (r[i] > mx) mx = r[i];
+    return mx ? mx : 60;
+}
+static int fps_even(int fr, float hz) { float q = hz / (float)fr; return q >= 0.99f && fabsf(q - roundf(q)) < 0.02f * q; }
 static void step_size(int d) {
     int list[64][2];
     int n = g_host.sizes ? g_host.sizes(list, 64) : 0;
@@ -253,12 +271,22 @@ static void change(int d) {
         if (g_host.apply_window) g_host.apply_window();
         memset(g_held, 0, sizeof g_held);  /* a fullscreen switch can stall for a second: no auto-repeat from the old press */
         break;
-    case R_SIZE: step_size(d); memset(g_held, 0, sizeof g_held); break;
+    case R_SIZE:  /* borderless: the desktop's size, fixed here (the window size is changed in a window) */
+        if (g_settings.window_mode != WM_BORDERLESS) step_size(d);
+        memset(g_held, 0, sizeof g_held);
+        break;
     case R_VSYNC:
         g_settings.vsync = !g_settings.vsync;
         if (g_host.apply_vsync) g_host.apply_vsync();
         break;
     case R_LOWLAT: g_settings.low_latency = !g_settings.low_latency; settings_apply_enhancements(); break;
+    case R_FPS: {  /* v0.5.0: the choices this display can run, then "Display rate" (0) */
+        int ok[FRAME_RATE_COUNT], n = 0, mx = fps_max();
+        for (int i = 0; i < FRAME_RATE_COUNT; i++) if (k_frame_rates[i] == 0 || k_frame_rates[i] <= mx + 1) ok[n++] = k_frame_rates[i];
+        int cur = 0;
+        for (int i = 0; i < n; i++) if (ok[i] == g_settings.frame_rate) cur = i;
+        g_settings.frame_rate = ok[(cur + d + n) % n];
+        break; }
     case R_VOLUME:
         g_settings.volume += d * 5;
         g_settings.volume = g_settings.volume < 0 ? 0 : g_settings.volume > 100 ? 100 : g_settings.volume;
@@ -284,9 +312,9 @@ static void change(int d) {
     case R_CUI: g_settings.controller_ui = (g_settings.controller_ui + d + 3) % 3; settings_apply_enhancements(); break;
     case R_GLYPH: g_settings.button_glyphs = (g_settings.button_glyphs + d + BG_COUNT) % BG_COUNT; settings_apply_enhancements(); break;
     case R_UPSCALE: g_settings.upscale = (g_settings.upscale + d + UP_COUNT) % UP_COUNT; settings_apply_enhancements(); break;
-    case R_EXP: case R_GIL: case R_JP: {  /* 0.5x .. 4x in steps of 0.5x, wrapping like the other rows */
+    case R_EXP: case R_GIL: case R_JP: {  /* Off, 0.5x .. 4x in steps of 0.5x, wrapping like the other rows (owner v0.1.5: Off) */
         int *v = g_sel == R_EXP ? &g_settings.exp_rate : g_sel == R_GIL ? &g_settings.gil_rate : &g_settings.jp_rate;
-        *v = ((*v / 50 - 1 + d + 8) % 8 + 1) * 50;
+        *v = ((*v / 50 + d + 9) % 9) * 50;
         settings_apply_enhancements();
         break;
     }
@@ -310,6 +338,7 @@ static void change(int d) {
     case R_IMPORT: if (d > 0) { memset(g_held, 0, sizeof g_held); g_host.import_files(); } break;
     case R_SAVEIMP: if (d > 0) { memset(g_held, 0, sizeof g_held); g_save_ok = g_host.save_import(g_save_msg, sizeof g_save_msg) == 0; } break;
     case R_SAVEEXP: if (d > 0) { memset(g_held, 0, sizeof g_held); g_save_ok = g_host.save_export(g_save_msg, sizeof g_save_msg) == 0; } break;
+    case R_SHORTCUT: if (d > 0) { memset(g_held, 0, sizeof g_held); g_shortcut_state = gameicon_shortcut(g_host.running_version) ? 1 : 2; } break;
     case R_DATADIR:
         if (dd_value_row() && d) g_dd_sel = (g_dd_sel + d + g_dd_n) % g_dd_n;
         else if (d > 0) dd_activate();
@@ -336,6 +365,7 @@ static void change(int d) {
         g_settings.touch_size = k[i < 0 ? 0 : i > 5 ? 5 : i];
         break;
     }
+    case R_TMOVE: g_settings.touch_dpad = !g_settings.touch_dpad; break;  /* issue #7: polled by the overlay (touch_android.c) */
     case R_DEADZONE: remap_deadzone_pct = remap_deadzone_pct + 5 * d < 10 ? 10 : remap_deadzone_pct + 5 * d > 50 ? 50 : remap_deadzone_pct + 5 * d;
         settings_apply_enhancements(); break;
     case R_REMAP: if (d > 0) rm_open(); break;
@@ -433,7 +463,9 @@ void settings_ui_update(uint64_t ms) {
     g_rm_now = ms;
     if (!g_open) return;
     if (g_rm_wait && ms - g_rm_since > 5000) { g_rm_wait = 0; snprintf(g_rm_msg, sizeof g_rm_msg, "No button pressed: unchanged."); }
-    for (int b = PB_UP; b <= PB_RIGHT; b++)
+    static int no_rep = -1;  /* TEST FFD_TEST_NO_REPEAT: scripted presses on a slow software render (4K Xvfb) never auto-repeat */
+    if (no_rep < 0) no_rep = test_getenv("FFD_TEST_NO_REPEAT") != NULL;
+    for (int b = PB_UP; b <= PB_RIGHT && !no_rep; b++)
         if (g_held[b] && ms >= g_next_repeat[b]) {
             /* a stall (a slow fullscreen switch) can hold back the key-up event: do not repeat for the time we were away */
             if (ms - g_next_repeat[b] > 250) { g_next_repeat[b] = ms + 400; continue; }
@@ -484,9 +516,10 @@ static const char *row_label(int r) {
     case R_VER: return "Game version";
     case R_LANG: return "Language";
     case R_MODE: return "Display";
-    case R_SIZE: return g_settings.window_mode == WM_EXCLUSIVE ? "Resolution" : "Window size";
+    case R_SIZE: return g_settings.window_mode == WM_EXCLUSIVE ? "Resolution" : g_settings.window_mode == WM_BORDERLESS ? "Screen size" : "Window size";
     case R_VSYNC: return "VSync";
     case R_LOWLAT: return "Low latency";
+    case R_FPS: return "Frame rate";
     case R_VOLUME: return "Master volume";
     case R_PAUSE: return "Pause in background";
     case R_FILTER: return "Scaling filter";
@@ -496,9 +529,9 @@ static const char *row_label(int r) {
     case R_SCALING: return "Scaling";
     case R_FZOOM: return "Field zoom";
     case R_TURNMARK: return "Turn marker";
-    case R_WINR: return "Window colour: red";
-    case R_WING: return "Window colour: green";
-    case R_WINB: return "Window colour: blue";
+    case R_WINR: return "Menu colour: red";  /* owner 12-15: "Window" read as the PC window; these colour the in-game menus */
+    case R_WING: return "Menu colour: green";
+    case R_WINB: return "Menu colour: blue";
     case R_FF: return "Fast-forward speed";
     case R_FFMODE: return "Fast-forward mode";
     case R_MOTION: return "Motion smoothing";
@@ -516,9 +549,10 @@ static const char *row_label(int r) {
     case R_RUN: return "Always run";
     case R_TOUCH: return "Touch controls";
     case R_TSIZE: return "Touch controls size";
+    case R_TMOVE: return "Touch movement";
     case R_DEADZONE: return "Stick dead zone";
     case R_REMAP: return "Remap buttons...";
-    case R_WINRESET: return "Reset window colour";
+    case R_WINRESET: return "Reset menu colour";
     case R_REFILL: case R_ADDGIL: {
         int k = r == R_REFILL ? 0 : 1;
         static const char *const what[2] = {"Refill HP / MP", "Add 10,000 Gil"};
@@ -533,6 +567,7 @@ static const char *row_label(int r) {
     case R_IMPORT: return "Import game files...";
     case R_SAVEIMP: return "Import save...";
     case R_SAVEEXP: return "Export save...";
+    case R_SHORTCUT: return "Home-screen shortcut...";
     case R_DATADIR: {
         static char l[200];
         int pct = 0, st = datadir_move_status(&pct, NULL, 0);
@@ -584,8 +619,35 @@ static void row_value(int r, char *out, size_t n) {
                                    ? "Fullscreen (borderless)" : "Fullscreen (exclusive)");
 #endif
         break;
-    case R_SIZE: snprintf(out, n, "%d x %d", g_settings.width, g_settings.height); break;
+    case R_SIZE: {
+        /* owner finding 21: with Pixel-perfect the game is drawn at a whole-number scale k = floor(min(W / 640, H / 384)) of the drawable
+         * size, so its 640 x 384 picture is 640k x 384k (more of the scene fills the rest); when that is not the window's own fit size the
+         * row says chosen -> picture size (owner's option A) */
+        /* Fable N10 / owner 12-15: in borderless fullscreen the row is the screen the game is drawn on (the desktop, the drawable size),
+         * not the saved window size, with the same pixel-perfect note; windowed and exclusive show their own size */
+        int bl = g_settings.window_mode == WM_BORDERLESS && g_pix_w > 0 && g_pix_h > 0;
+        int sw = bl ? g_pix_w : g_settings.width, sh = bl ? g_pix_h : g_settings.height;
+        int k = 0, adj = 0;
+        if (g_settings.scaling == SC_PIXEL && g_pix_w > 0 && g_pix_h > 0) {
+            k = g_pix_w / 640 < g_pix_h / 384 ? g_pix_w / 640 : g_pix_h / 384;
+            adj = k < 2 || (g_pix_w != 640 * k && g_pix_h != 384 * k);
+        }
+        if (!adj) snprintf(out, n, "%d x %d", sw, sh);
+        else if (k < 2) snprintf(out, n, "%d x %d (too small for pixel perfect)", sw, sh);
+        else {
+            float r = (float)g_settings.width / (float)g_pix_w;  /* drawable -> the row's units (HiDPI) */
+            if (g_settings.window_mode != WM_WINDOWED) r = 1.0f;
+            snprintf(out, n, "%d x %d \xe2\x86\x92 %d x %d (adjusted for pixel perfect)", sw, sh,
+                     (int)lroundf(640.0f * k * r), (int)lroundf(384.0f * k * r));
+        }
+        break; }
     case R_VSYNC: snprintf(out, n, "%s", g_settings.vsync ? "On" : "Off"); break;
+    case R_FPS: {
+        float hz = g_host.display_hz ? g_host.display_hz() : 0;
+        if (g_settings.frame_rate) snprintf(out, n, "%d", g_settings.frame_rate);
+        else if (hz > 1) snprintf(out, n, "Display rate (%d Hz)", (int)(hz + 0.5f));
+        else snprintf(out, n, "Display rate");
+        break; }
     case R_LOWLAT: snprintf(out, n, "%s", gl1_low_latency_available() == 0 ? "Not available" : g_settings.low_latency ? "On" : "Off"); break;
     case R_VOLUME: snprintf(out, n, "%d%%", g_settings.volume); break;
     case R_PAUSE: snprintf(out, n, "%s", g_settings.pause_unfocused ? "On" : "Off"); break;
@@ -611,6 +673,7 @@ static void row_value(int r, char *out, size_t n) {
     case R_RUN: snprintf(out, n, "%s", g_settings.always_run ? "On" : "Off"); break;
     case R_TOUCH: { static const char *v[3] = {"Off", "Auto", "Always"}; snprintf(out, n, "%s", v[g_settings.touch_controls]); break; }
     case R_TSIZE: snprintf(out, n, "%d %%", g_settings.touch_size); break;
+    case R_TMOVE: snprintf(out, n, "%s", g_settings.touch_dpad ? "D-pad" : "Stick"); break;
     case R_DEADZONE: snprintf(out, n, "%d %%", remap_deadzone_pct); break;
 
     case R_CUI: { static const char *v[3] = {"Off", "Auto", "On"}; snprintf(out, n, "%s", v[g_settings.controller_ui]); break; }
@@ -633,9 +696,20 @@ static const char *row_help(int r) {
 #endif
     case R_SIZE:
         return g_settings.window_mode == WM_EXCLUSIVE ? "The display's resolution in exclusive fullscreen."
-             : g_settings.window_mode == WM_BORDERLESS ? "Used in a window (borderless fullscreen uses the desktop's resolution)."
+             : g_settings.window_mode == WM_BORDERLESS ? "Borderless fullscreen draws on the whole desktop. The window size is set in a window."
                                                        : "You can also drag the window's edges.";
     case R_VSYNC: return "Off may tear; the game still runs at 60 frames per second.";
+    case R_FPS: {  /* even = the display's refresh is a whole multiple of the rate (within 1 %) */
+        static char h[200];
+        float hz = g_host.display_hz ? g_host.display_hz() : 0;
+        int fr = g_settings.frame_rate ? g_settings.frame_rate : (int)(hz + 0.5f), d = hz > 1 ? (int)(hz + 0.5f) : 0;
+        if (d && fr > 0 && fps_even(fr, hz)) snprintf(h, sizeof h, "Pictures per second. The game runs 30 steps a second; motion smoothing fills the frames between.");
+        else if (d && fr > 0) {
+            char ev[64] = ""; int k = 0;
+            for (int i = 0; i < FRAME_RATE_COUNT; i++) if (k_frame_rates[i] && k_frame_rates[i] <= d + 1 && fps_even(k_frame_rates[i], hz)) k += snprintf(ev + k, sizeof ev - (size_t)k, "%s%d", k ? ", " : "", k_frame_rates[i]);
+            snprintf(h, sizeof h, "Uneven on this %d Hz display: frames alternate in length. Even here: %s, Display rate.", d, ev);
+        } else snprintf(h, sizeof h, "Pictures per second. The game runs 30 steps a second; motion smoothing fills the frames between.");
+        return h; }
     case R_LOWLAT: return gl1_low_latency_available() == 0 ? "This display has no Mailbox mode: pictures are shown as with VSync."
 #ifdef __ANDROID__
                                                            : "Shows each picture sooner (Mailbox mode); may stutter on some devices. Off by default here.";
@@ -648,9 +722,10 @@ static const char *row_help(int r) {
     case R_SS: return "2x draws the picture at twice the size and averages it down: smoother edges, more GPU work.";
     case R_POST: return "CRT-lite adds scanlines; Sharp pixels draws the game at 640x384 and scales it up crisply.";
     case R_WS: return "A wider picture on the field, world map, menus and battles.";
-    case R_SCALING: return "Pixel-perfect: whole-number scale, more of the game around the edges. Needs 1280x768 or larger.";
+    case R_SCALING: return gl1_pixel_pending() ? "The open message keeps its size: the change shows when it closes."
+                                               : "Pixel-perfect: whole-number scale, more of the game around the edges. Needs 1280x768 or larger.";
     case R_WINRESET: return "Back to the classic blue (7, 10, 25).";
-    case R_WINR: case R_WING: case R_WINB: return "The colour of the game's windows in the controller look (red, green and blue, 0 to 31 each; 7, 10, 25 is the classic blue).";
+    case R_WINR: case R_WING: case R_WINB: return "The colour of the game's menus in the controller look (red, green and blue, 0 to 31 each; 7, 10, 25 is the classic blue).";
     case R_TURNMARK: return "The battle marker on the member whose turn it is: Auto (above the head with a controller, the original with touch), "
                              "Side (the original, a triangle to their left) or Above head (pointing down, smaller, as in the older Final Fantasy games).";
     case R_FZOOM: return "Shows more of towns, dungeons and the world map around you. Menus, battles and buttons keep their size.";
@@ -677,6 +752,8 @@ static const char *row_help(int r) {
     case R_TOUCH: return "An on-screen gamepad over the game. Auto: shown until a gamepad is used, back at the next touch. Hold its menu button (three lines) "
                          "button for opacity, vibration and moving the buttons.";
     case R_TSIZE: return "The size of the on-screen gamepad.";
+    case R_TMOVE: return "What the on-screen gamepad moves with. Stick: an analog stick. D-pad: four direction buttons; slide your thumb "
+                         "between two for a diagonal.";
     case R_DEADZONE: return "How far the stick must move before it counts (walking, and the stick as a d-pad in menus). 25 % is the default.";
     case R_REMAP: return "Choose the gamepad button and the keyboard keys of every action. F1 and the gamepad's Back button always open this menu.";
     case R_RUN: return "Off: hold the left trigger or Shift to walk twice as fast on the field and the world map (not on the chocobo "
@@ -685,11 +762,14 @@ static const char *row_help(int r) {
                           "menu or battle running. Press twice.";
     case R_ADDGIL: return "Cheat: adds 10,000 Gil (up to 9,999,999). Only on the field, with no event, menu or battle running. Press twice.";
     case R_ENC: return "Random battles only (Off = none); story battles and bosses always happen.";
-    case R_JP: return "AP: the job level progress each battle gives. Battle rewards only; applies from the next battle. 1x = the original game.";
-    case R_EXP: case R_GIL: return "Battle rewards only; applies from the next battle. 1x = the original game.";
+    case R_JP: return "AP: the job level progress each battle gives. Battle rewards only; applies from the next battle. 1x = the original game, Off = none.";
+    case R_EXP: case R_GIL: return "Battle rewards only; applies from the next battle. 1x = the original game, Off = none.";
     case R_SAVEIMP: return g_save_msg[0] ? g_save_msg : "Choose a save.bin (or a .zip with one inside), e.g. from an older install or another device. It replaces the "
                                                           "save at the next start; the current save is kept as a backup.";
     case R_SAVEEXP: return g_save_msg[0] ? g_save_msg : "Write a copy of your save (save.bin) to a place you choose, e.g. before uninstalling or to move it to another device.";
+    case R_SHORTCUT: return g_shortcut_state == 1 ? "Confirm in the system dialog: the shortcut starts this app with the game's own icon."
+                          : g_shortcut_state == 2 ? "This launcher does not offer pinned shortcuts."
+                          : "Adds a home-screen shortcut with the game's own icon (from your imported files). The app's icon stays as it is.";
 #ifdef __ANDROID__
     case R_IMPORT: return "Add the other version of the game from your Google Play files (choose all its files at once).";
 #else
@@ -733,6 +813,13 @@ static void draw_row(int r, int y, int h, float s, int t, float big, int mx, int
     if (!value_row(r)) return;
     char v[96];
     row_value(r, v, sizeof v);
+    int fixed = r == R_SIZE && g_settings.window_mode == WM_BORDERLESS;
+    if (r == R_SIZE) {  /* TEST FFD_SETTINGS_LOG: the size row's text whenever it changes (the overlay text is not in --shot captures) */
+        static char last[160];
+        char cur[160];
+        snprintf(cur, sizeof cur, "%s = %s%s (drawable %dx%d)", row_label(r), v, fixed ? " [fixed]" : "", g_pix_w, g_pix_h);
+        if (test_getenv("FFD_SETTINGS_LOG") && strcmp(cur, last)) { snprintf(last, sizeof last, "%s", cur); rt_log("settings row: %s\n", cur); }
+    }
     if (r == R_VOLUME || r == R_WINR || r == R_WING || r == R_WINB) {  /* a bar (window colour: in its component's colour) */
         int bx = vx + aw + (int)(10 * s), bw = vw - 2 * aw - (int)(110 * s), bh = (int)(12 * s), by = y + (h - bh) / 2;
         int num = r == R_VOLUME ? g_settings.volume : g_settings.window_color >> (r == R_WINR ? 10 : r == R_WING ? 5 : 0) & 31, den = r == R_VOLUME ? 100 : 31;
@@ -741,11 +828,14 @@ static void draw_row(int r, int y, int h, float s, int t, float big, int mx, int
         ov_fill(&g_cv, bx, by, bw * num / den, bh, fc);
         ov_text(&g_cv, bx + bw + (int)(14 * s), ty, big, v, 0xffffff);
     } else {
-        int w = ov_text_width(big, v);
-        ov_text(&g_cv, vx + (vw - w) / 2, ty, big, v, 0xffffff);
+        float f = big;  /* finding 21: a long value (the size row's pixel-perfect note) steps down a size to stay between < and > */
+        int w = ov_text_width(f, v), room = vw - 2 * aw - (int)(8 * s);
+        if (w > room) { f = big * (float)room / (float)w; if (f < big * 0.6f) f = big * 0.6f; w = ov_text_width(f, v); }
+        ov_text(&g_cv, vx + (vw - w) / 2, y + (h - ov_font_height(f)) / 2, f, v, fixed ? 0xb4b4b4 : 0xffffff);
     }
-    ov_text(&g_cv, vx + (aw - ov_text_width(big, "<")) / 2, ty, big, "<", sel ? 0xffffff : 0xa0a0a0);
-    ov_text(&g_cv, vx + vw - aw + (aw - ov_text_width(big, ">")) / 2, ty, big, ">", sel ? 0xffffff : 0xa0a0a0);
+    uint32_t ac = fixed ? 0x5a5a5a : sel ? 0xffffff : 0xa0a0a0;  /* a fixed value (the screen size in borderless): dim arrows */
+    ov_text(&g_cv, vx + (aw - ov_text_width(big, "<")) / 2, ty, big, "<", ac);
+    ov_text(&g_cv, vx + vw - aw + (aw - ov_text_width(big, ">")) / 2, ty, big, ">", ac);
     int *lr = g_left_rect[r], *rt = g_right_rect[r];
     lr[0] = g_px + vx; lr[1] = g_py + y; lr[2] = aw; lr[3] = h;
     rt[0] = g_px + vx + vw - aw; rt[1] = g_py + y; rt[2] = aw; rt[3] = h;
@@ -871,6 +961,7 @@ static int draw_remap(float s, int t, float big, float small, int mx, int y0) {
 
 void settings_ui_draw(int win_w, int win_h) {
     if (!g_open) return;
+    g_pix_w = win_w; g_pix_h = win_h;
     /* keep the panel (its footer hint line) inside the window's safe area (cutouts, bottom inset on handhelds) */
     int top = 0, bot = 0, n = 0;
     SDL_Window **ws = SDL_GetWindows(&n);

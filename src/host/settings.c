@@ -25,14 +25,18 @@
 settings_t g_settings = {.language = -1, .window_mode = WM_WINDOWED, .width = 1280, .height = 720, .vsync = 1, .volume = 100,
                          .pause_unfocused = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
                          .ff_speed = 2, .controller_ui = 0, .button_glyphs = BG_AUTO, .window_color = WINDOW_COLOR_DEFAULT, .upscale = UP_OFF,
-                         .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
+                         .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT, .frame_rate = 60};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
 
 const int k_lang_codes[LANG_COUNT] = {0, 1, 2, LANG_ES, 6, 7, 8};
 
-/* reward rates (owner 12-11): "0.5x" / "1.5" / "2x" -> percent, snapped to 50..400 in steps of 50; anything else = 100 */
+/* reward rates (owner 12-11): "0.5x" / "1.5" / "2x" -> percent, snapped to 50..400 in steps of 50; "off" / "0" / "0x" = 0 (owner v0.1.5:
+ * no EXP / Gil / AP from battles); anything else = 100 */
+static int ci_cmp(const char *a, const char *b);
 static int parse_rate(const char *v) {
-    double x = atof(v);
+    char *end;
+    double x = strtod(v, &end);
     int pct = (int)(x * 100.0 + 0.5);
+    if (!ci_cmp(v, "off") || (end != v && x == 0.0 && (!*end || !ci_cmp(end, "x")))) return 0;
     if (x <= 0.0) return 100;
     pct = (pct + 25) / 50 * 50;
     return pct < 50 ? 50 : pct > 400 ? 400 : pct;
@@ -57,6 +61,10 @@ const char *const k_filter_tags[3] = {"original", "sharp", "nearest"};
 const char *const k_post_tags[3] = {"off", "crt", "sharp"};
 const char *const k_ws_tags[WS_COUNT] = {"off", "16:9", "21:9", "fit"};
 const char *const k_scaling_tags[SC_COUNT] = {"fit", "pixel"};
+/* v0.5.0 frame rates (0 = the display's) */
+const int k_frame_rates[FRAME_RATE_COUNT] = {60, 90, 120, 144, 165, 240, 0};
+int frame_rate_valid(int hz) { for (int i = 0; i < FRAME_RATE_COUNT; i++) if (k_frame_rates[i] == hz) return 1; return 0; }
+static const char *frame_rate_tag(int hz) { static char b[16]; if (!hz) return "display"; snprintf(b, sizeof b, "%d", hz); return b; }
 const char *const k_fzoom_tags[FZ_COUNT] = {"off", "1.25", "1.5"};
 const float k_fzoom_factor[FZ_COUNT] = {1.0f, 1.25f, 1.5f};
 const char *const k_upscale_tags[UP_COUNT] = {"off", "scale2x", "scale3x", "xbr4x", "xbrz3x", "xbrz4x"};
@@ -184,8 +192,10 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "turn_marker")) s->turn_marker = !ci_cmp(v, "above") ? 1 : !ci_cmp(v, "side") ? 0 : 2;
         else if (!strcmp(k, "ff_mode")) s->ff_mode = !ci_cmp(v, "toggle");
         else if (!strcmp(k, "touch_controls")) s->touch_controls = tag_index(v, k_cui_tags, 3, 1);  /* off / auto / on */
+        else if (!strcmp(k, "touch_movement")) s->touch_dpad = !ci_cmp(v, "dpad");
         else if (!strcmp(k, "touch_size")) { int p = atoi(v); s->touch_size = p == 70 || p == 85 || p == 115 || p == 130 || p == 150 ? p : 100; }
         else if (!strcmp(k, "low_latency")) s->low_latency = tag_index(v, k_onoff_tags, 2, LOW_LATENCY_DEFAULT);
+        else if (!strcmp(k, "frame_rate")) s->frame_rate = !ci_cmp(v, "display") ? 0 : frame_rate_valid(atoi(v)) ? atoi(v) : 60;
     }
     fclose(f);
     if (ver < 3 && g_settings.turn_marker == 0) {  /* owner 12-14: the old default side becomes auto (above the head in the controller look); a Side chosen later is kept */
@@ -209,8 +219,8 @@ void settings_load(const char *path) {
            g_settings.exp_rate, g_settings.gil_rate, g_settings.jp_rate, g_settings.encounter_rate, g_settings.battle_speed,
            k_onoff_tags[g_settings.invincible]);  /* Fable 2.5 */
     rt_log("settings: level_cap %d\n", g_settings.level_cap);
-    rt_log("settings: difficulty %s, always_run %s, field_zoom %s, low_latency %s\n", k_difficulty_tags[g_settings.difficulty],
-           k_onoff_tags[g_settings.always_run], k_fzoom_tags[g_settings.field_zoom], k_onoff_tags[g_settings.low_latency]);  /* owner 12-12 */
+    rt_log("settings: difficulty %s, always_run %s, field_zoom %s, low_latency %s, frame_rate %d\n", k_difficulty_tags[g_settings.difficulty],
+           k_onoff_tags[g_settings.always_run], k_fzoom_tags[g_settings.field_zoom], k_onoff_tags[g_settings.low_latency], g_settings.frame_rate);  /* owner 12-12 */
 }
 
 void settings_set_path(const char *path) { snprintf(g_path, sizeof g_path, "%s", path); }  /* the data folder moved (12-11) */
@@ -270,11 +280,11 @@ int settings_save(void) {
                "controller_ui=%s\n"
                "# button_glyphs: auto (the last used device), xbox, playstation, nintendo, keyboard\n"
                "button_glyphs=%s\n"
-               "# window_color: the controller look's window colour, R,G,B from 0 to 31 each (default 7,10,25, the classic blue)\n"
+               "# window_color: the controller look's menu colour (Settings > Gameplay > Menu colour), R,G,B from 0 to 31 each (default 7,10,25, the classic blue)\n"
                "window_color=%d,%d,%d\n"
                "# upscale: off, scale2x, scale3x, xbr4x (pixel-art smoothing of the sprites, icons, map tiles and the title art; not text, panels or painted backgrounds)\n"
                "upscale=%s\n"
-               "# battle rewards (EXP, Gil, AP = job level progress, per battle): 0.5x, 1x (default, the original), 1.5x, 2x, 2.5x, 3x, 3.5x, 4x\n"
+               "# battle rewards (EXP, Gil, AP = job level progress, per battle): off (none), 0.5x, 1x (default, the original), 1.5x, 2x, 2.5x, 3x, 3.5x, 4x\n"
                "exp_rate=%s\n"
                "gil_rate=%s\n"
                "ap_rate=%s\n"
@@ -302,6 +312,9 @@ int settings_save(void) {
                "field_zoom=%s\n"
                "# low_latency: on, off (with vsync, each picture is shown sooner where the display offers it; default on, Android off)\n"
                "low_latency=%s\n"
+               "# frame_rate: 60 (default), 90, 120, 144, 165, 240, display (the display's own rate); the game's logic stays 30 per second,\n"
+               "# motion smoothing fills the frames in between\n"
+               "frame_rate=%s\n"
                "# turn_marker: auto (default: above the head in the controller look, side in the touch look), side (the original: the triangle left of the member whose turn it is), above (above the head, pointing down)\n"
                "turn_marker=%s\n"
                "# ff_mode: hold (default: fast-forward while Tab / the right trigger / the touch FF button is held), toggle (each press turns it on or off)\n"
@@ -309,8 +322,10 @@ int settings_save(void) {
                "# touch_controls (Android): off, auto (default: the on-screen gamepad until a gamepad is used, back at the next touch), on\n"
                "touch_controls=%s\n"
                "# touch_size (Android): the on-screen gamepad's size in percent: 70, 85, 100 (default), 115, 130, 150\n"
-               "touch_size=%d\n", k_difficulty_tags[s->difficulty], s->level_cap, k_onoff_tags[s->always_run], k_fzoom_tags[s->field_zoom],
-            k_onoff_tags[s->low_latency], s->turn_marker == 1 ? "above" : s->turn_marker == 0 ? "side" : "auto", s->ff_mode ? "toggle" : "hold", k_cui_tags[s->touch_controls], s->touch_size);
+               "touch_size=%d\n"
+               "# touch_movement (Android): stick (default: the on-screen analog stick), dpad (an on-screen d-pad: real d-pad presses, 8 ways)\n"
+               "touch_movement=%s\n", k_difficulty_tags[s->difficulty], s->level_cap, k_onoff_tags[s->always_run], k_fzoom_tags[s->field_zoom],
+            k_onoff_tags[s->low_latency], frame_rate_tag(s->frame_rate), s->turn_marker == 1 ? "above" : s->turn_marker == 0 ? "side" : "auto", s->ff_mode ? "toggle" : "hold", k_cui_tags[s->touch_controls], s->touch_size, s->touch_dpad ? "dpad" : "stick");
     remap_write(f);
     if (fflush(f) != 0) { fclose(f); remove(tmp); return -1; }
 #ifdef _WIN32

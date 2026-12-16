@@ -32,6 +32,9 @@ int ctrlui_active(void);  /* src/runtime/ctrlui.c */
 void ctrlui_battle_relayout(void);  /* src/runtime/ctrlui_hooks.c: rebuild the docked command / target lists (2.4) */
 #include "../gfx/gl1.h"
 #include "wsaxis.h"
+#include "../runtime/mapedge.h"
+#include "../runtime/edgeload.h"
+#include "../runtime/entrance.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -97,8 +100,11 @@ static void test_field_poke(void) {
 static void anchor_resync(int dx, int dy);
 static void widget_resync(int dx, int dy);
 static void en_resync(void);
+static int g_installed;
+static void ws_reconfigure(void);
 void enhance113_frame_begin(void) {
     test_field_poke();
+    if (gl1_pixel_frame() && g_installed) ws_reconfigure();  /* a Picture size change that waited for the field message (owner 42) */
     refresh();  /* off: only zeroes the margins */
     {   /* Fable 2.4: a window resize or a Picture size change while items / a battle live: place them again (1.2.0 layout_sync order) */
         static int ldx = -1, lfdx, ldy;
@@ -168,9 +174,153 @@ static int scr_draw(g32 *c, gaddr body, int nargs, int *in) {  /* MtxObjCtrl::Dr
 static int hk_objdraw(g32 *c, gaddr pc, void *u) { static int in; (void)pc; (void)u; return scr_draw(c, IMG32(0x767a9), 2, &in); }
 static int hk_efcdraw(g32 *c, gaddr pc, void *u) { static int in; (void)pc; (void)u; return scr_draw(c, IMG32(0x6f20f), 3, &in); }
 
+static int g_mapedge_pass;
+/* the map extends its edges (mapedge.h; 1.1.3 offsets from B62, far flag from DrawFar 0xb1660): as 1.2.0 mapedge_map_on */
+static int g_mapedge_kept;  /* the sides of the current map that keep the game's outside (mapedge_kept_sides) */
+static int mapedge_map_on(gaddr f) {
+    gaddr rec = gld32(f + 0xbf2c), app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;  /* scenario GameClass+0x190c0, map FieldClass+0xbf00 */
+    int n = (int)gld32(f + 0xbf28), wrap = 0;
+    for (int i = 0; rec && i < n && i < 8; i++) wrap |= gld8(rec + (gaddr)i * 0x1c + 3) || gld8(rec + (gaddr)i * 0x1c + 4);
+    int scen = gc ? (int)gld32(gc + 0x190c0) : -1, excl = gc && mapedge_excluded(scen, (int)gld32(f + 0xbf00));
+    int on = rec && gc && mapedge_map_ok(gld32(f + 0xa5c) == 1, gld8(f + 0xbe0c), wrap, (int)gld32(f + 0xbdc8), (int)gld32(f + 0xbf10), scen, (int)gld32(f + 0xbf00));
+    g_mapedge_kept = on ? mapedge_kept_sides(scen, (int)gld32(f + 0xbf00)) : 0;
+    static int last = -1, lastv = -1, logon = -1;
+    if (logon < 0) logon = getenv("FFD_MAPEDGE_LOG") != NULL;
+    if (logon && ((int)gld32(f + 0xbf00) != last || (int)gld32(f + 0xa5c) != lastv)) {  /* TEST (a map entry or a view-mode switch) */
+        last = (int)gld32(f + 0xbf00); lastv = (int)gld32(f + 0xa5c);
+        char r[64] = "";
+        for (int i = 0, k = 0; rec && i < n && i < 4; i++) k += snprintf(r + k, sizeof r - (size_t)k, " %d%s%s", (int)gld32(rec + (gaddr)i * 0x1c + 8),
+                                                                     gld8(rec + (gaddr)i * 0x1c + 3) ? "wx" : "", gld8(rec + (gaddr)i * 0x1c + 4) ? "wy" : "");
+        g32_log("mapedge: map %d %dx%d set %d chip %#x view %d far %d rates%s -> %s\n", last, (int)gld32(f + 0xbf08), (int)gld32(f + 0xbf0c), (int)gld32(f + 0xbdc8),
+                (int)gld32(f + 0xbf10), (int)gld32(f + 0xa5c), (int)gld8(f + 0xbe0c), r, on ? "clamp" : excl ? "as the game (excluded)" : "as the game");
+    }
+    return on;
+}
+/* GetCurrentChipAnime's kinds: 0 loops (divides by the frame count n), 1 goes back and forth (by 2 * (n - 1)), others frame 0 */
+static int enh_anime_ok(uint32_t kind, int n) { return kind > 1 || n >= 1 + (int)kind; }
+/* FieldClass::GetUpdateChipIDOfPosition(field r0, layer r1, col r2, row r3): map edges outdoors (mapedge.h) */
+static int hk_chippos(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    if (!g_mapedge_pass) return G32_HOOK_CONTINUE;
+    gaddr f = c->r[0];
+    int layer = (int)c->r[1], col = (int)c->r[2], row = (int)c->r[3];
+    if (layer < 0 || layer >= (int)gld32(f + 0xbf28)) return G32_HOOK_CONTINUE;
+    {   /* findings 25 / 26, B83: every cell past the edge from the game's own tiles (runtime/edgeload.h; 1.2.0 enhance.c 0x3be308); the B65
+         * clamp below until the tables are ready and on 3D-view maps. Sheet sets f + 0xbdc8 + 0x10 i, scenario GameClass+0x190c0, map
+         * f + 0xbf00, view mode f + 0xa5c */
+        gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
+        int w = (int)gld32(f + 0xbf08), h = (int)gld32(f + 0xbf0c);
+        uint32_t cell;
+        int r = gc && gld32(f + 0xa5c) != 1 && (col < 0 || row < 0 || col >= w || row >= h) ?
+                edge_cell((int)gld32(gc + 0x190c0), (int)gld32(f + 0xbf00), layer, w, h, col, row, (int)gld32(f + 0xbdc8), (int)gld32(f + 0xbdd8), &cell) : 0;
+        if (r == 1) {  /* Fable S1: an animated chip takes its current frame, as the game does inside the map (0xa9c3a ->
+                        * GetCurrentChipAnimeOfChipID 0xa9df9; info table f + 0xbe08, 4-byte entries) */
+            gaddr info = cell ? gld32(gld32(gld32(f + 0xbe08) + 4 * (gaddr)(cell >> 8)) + 4 * (gaddr)(cell & 0xff)) : 0;
+            if (info && gld32(info + 0xc) == 1 && enh_anime_ok(gld32(info + 0x10), (int)gld32(info + 0x14))) {
+                uint32_t a[2] = {f, cell};
+                cell = (uint32_t)g32_call(c, IMG32(0xa9df9), 2, a);
+            }
+            c->r[0] = cell;
+            return G32_HOOK_RETURN;
+        }
+        if (r == 3) return G32_HOOK_CONTINUE;
+    }
+    if (!mapedge_map_on(f)) return G32_HOOK_CONTINUE;
+    if (mapedge_clamp((int)gld32(gld32(f + 0xbf2c) + (gaddr)layer * 0x1c + 8), (int)gld32(f + 0xbf08), (int)gld32(f + 0xbf0c), g_mapedge_kept, &col, &row)) {
+        c->r[2] = (uint32_t)col; c->r[3] = (uint32_t)row;
+    }
+    return G32_HOOK_CONTINUE;
+}
+/* FieldClass::DrawChara(field r0, gfx r1, chara r2, matrix r3) 0xaaf84: an actor parked outside the map is not drawn there (mapedge.h) */
+static int hk_drawchara(g32 *c, gaddr pc, void *u) {
+    static int in;
+    (void)pc; (void)u;
+    if (in || !g_mapedge_pass) return G32_HOOK_CONTINUE;
+    gaddr f = c->r[0], ch = c->r[2];
+    int x = (int)gld32(ch + 0x34) + (int)gld32(ch + 0x54), y = (int)gld32(ch + 0x58);
+    if (ch == f + 0xbc4) {  /* the player (record 0): B67 (records f + 0xbc4 + 200 i, look index f + 0x8ecc; 1.2.0 enhance.c 0x3bfed0) */
+        int look = (int)gld32(f + 0x8ecc);
+        gaddr lr = f + 0xbc4 + (gaddr)look * 200;
+        if (look > 0 && look < 0x40 && mapedge_player_parked(look, (int)gld32(ch + 0x54), (int)gld32(ch + 0x58), (int)gld32(lr + 0x54), (int)gld32(lr + 0x58))) {
+            if (getenv("FFD_MAPEDGE_LOG")) { static int lm = -1; if (lm != (int)gld32(f + 0xbf00)) { lm = (int)gld32(f + 0xbf00); g32_log("mapedge: map %d player at %d,%d off the camera (look %d), not drawn\n", lm, (int)gld32(ch + 0x54), (int)gld32(ch + 0x58), look); } }
+            return G32_HOOK_RETURN;
+        }
+    }
+    ent_out eo = {0, 0, 0, 256};
+    {   /* B68 (runtime/entrance.h; 1.2.0 enhance.c 0x3bfed0): scripted walk-ins. 1.1.3: records f + 0xbc4 (200 each, same fields), a scene =
+         * an event with stack depth *(f + 0xd2e0)[i] > 0 whose root frame **(*(f + 0xd2dc) + 4 i) is active (+0 = 1) and not parallel (+0x10 = 0),
+         * count f + 0xd2bc (IsRootEventActive 0xb6ce8, IsEventStackEnabled 0xb6f28); walk queue int[32] at f + 0x6bc4 + 0x80 * slot */
+        int idx = (int)((ch - (f + 0xbc4)) / 200), ev = 0, n = (int)gld32(f + 0xd2bc);
+        gaddr run = gld32(f + 0xd2e0), stk = gld32(f + 0xd2dc), lsa = gld32(f + 0xbea0);
+        for (int i = 0; run && stk && i < n && i < 512 && !ev; i++)
+            if ((int32_t)gld32(run + 4u * (gaddr)i) > 0) { gaddr fr = gld32(gld32(stk + 4u * (gaddr)i)); ev = fr && gld32(fr) == 1 && gld32(fr + 16) == 0; }
+        int L = (int)gld32(ch + 8), slot = (int)gld32(ch + 0x50), qi = (int)gld32(ch + 0x84), qn = (int)gld32(ch + 0x88), cmd = -1, n1 = -1;
+        if (slot >= 0 && slot < 64 && qi >= 1 && qi <= qn && qn <= 32) {
+            gaddr q = f + 0x6bc4 + 0x80u * (gaddr)slot;
+            cmd = (int)gld32(q + 4u * (gaddr)(qi - 1)); n1 = 1;
+            for (int j = qi; j < qn && (int)gld32(q + 4u * (gaddr)j) == cmd; j++) n1++;
+        }
+        if (idx > 0 && idx < ENT_N && (ch - (f + 0xbc4)) % 200 == 0 && lsa && L >= 0 && L < (int)gld32(f + 0xbf28) &&
+            gld32(f + 0xa5c) != 1) {  /* Fable N5: not in the 3D view (view mode 1), whose picture is not the 2D camera's */
+            float fx = bitsf(gld32(f + 0xd898)), fy = bitsf(gld32(f + 0xd89c));
+            ent_in a = {idx, x, y, (int)gld32(ch + 0x74), (int)gld32(ch + 0x78), cmd, n1,
+                        x - (int)gld32(lsa + (gaddr)L * 0x30) - (int)fx, y - (int)gld32(lsa + (gaddr)L * 0x30 + 4) - (int)fy, (int)fx, (int)fy,
+                        (int)gld32(f + 0xbf08) * 32, (int)gld32(f + 0xbf0c) * 32, ev, 0, 0};
+            a.done = gld32(ch + 0x88) <= gld32(ch + 0x84) && gld32(ch + 0x68) <= gld32(ch + 0x44);  /* B97: MoveCharaEvent 0x0a5e8c's "walk over" */
+            if (ev && (g_ent.s[idx].mode == 0 || g_ent.s[idx].mode == 4)) {  /* B86: a step-on event (boot 6) whose rect holds its cell: the map's
+                                                                             * event headers (*(+0xd2c0), 4-byte pointers, count +0xd2bc) */
+                gaddr arr = gld32(f + 0xd2c0);  /* a pointer to the array, as in 1.2.0 */
+                int n = arr ? (int)gld32(f + 0xd2bc) : 0, cx = x / 32, cy = y / 32, id = (int)(gld32(ch) & 0xffff);
+                for (int i = 0; i < n && i < 512 && !a.door; i++) {
+                    gaddr hp = gld32(arr + 4u * (gaddr)i);
+                    if (!hp || gld8(hp + 8) != 6 || (gld8(hp) << 8 | gld8(hp + 1)) == id) continue;
+                    int ex = gld8(hp + 2), ey = gld8(hp + 3), ew = gld8(hp + 4), eh = gld8(hp + 5);
+                    a.door = cx >= ex && cx < ex + (ew ? ew : 1) && cy >= ey && cy < ey + (eh ? eh : 1);
+                }
+            }
+            int m0 = g_ent.s[idx].mode, w0 = g_ent.s[idx].why;
+            eo = ent_actor(&a);
+            if (w0 != g_ent.s[idx].why && test_getenv("FFD_ENT_LOG"))  /* TEST: why a walk-in candidate was rejected (as enhance.c, 1.2.0) */
+                g32_log("ent: map %d frame %d actor %d eid %d rejected (%s) at %d,%d rel %d,%d\n", g_ent.map, g_ent.frame, idx, (int)gld32(ch),
+                        g_ent.s[idx].why == 1 ? "seen before" : g_ent.s[idx].why == 3 ? "on a map exit" : "camera moving", x, y, a.relx, a.rely);
+            if (test_getenv("FFD_ENT_LOG") && m0 != g_ent.s[idx].mode)
+                g32_log("ent: map %d frame %d actor %d eid %d mode %d -> %d at %d,%d rel %d,%d ev %d state %d act %d cmd %d n1 %d e %d tick %d\n", g_ent.map, g_ent.frame, idx,
+                        (int)gld32(ch), m0, g_ent.s[idx].mode, x, y, a.relx, a.rely, ev, a.state, a.action, cmd, n1, g_ent.s[idx].e, g_ent.tick);
+            if (eo.skip) return G32_HOOK_RETURN;
+        }
+    }
+    if (mapedge_map_on(f) && mapedge_actor_outside(x, y, (int)gld32(f + 0xbf08), (int)gld32(f + 0xbf0c), g_mapedge_kept)) {
+        if (getenv("FFD_MAPEDGE_LOG")) { static gaddr last; if (last != ch) { last = ch; g32_log("mapedge: map %d actor %#x at %d,%d outside, not drawn\n", (int)gld32(f + 0xbf00), (unsigned)(ch - f), x, y); } }
+        return G32_HOOK_RETURN;
+    }
+    /* finding 27: an actor on a wrapping layer, the copy nearest the view's centre (mapedge_wrap_shift; 1.2.0 enhance.c 0x3bfed0). 1.1.3
+     * (FieldClass::ToScreenX / Y 0xa4acc): layer scroll *(f + 0xbea0) + 0x30 * layer (x, y), view offset floats f + 0xd898 / 0xd89c, map
+     * f + 0xbf08 / 0xbf0c cells, wrap flags in the layer records f + 0xbf2c (0x1c each) +3 / +4 */
+    gaddr rec = gld32(f + 0xbf2c), lsa = gld32(f + 0xbea0);
+    int L = (int)gld32(ch + 8);
+    if (!rec || !lsa || L < 0 || L >= (int)gld32(f + 0xbf28)) return G32_HOOK_CONTINUE;
+    float fx = bitsf(gld32(f + 0xd898)), fy = bitsf(gld32(f + 0xd89c));
+    int sx = gld8(rec + (gaddr)L * 0x1c + 3) ? mapedge_wrap_shift((int)fx, (int)gld32(f + 0xbf08) * 32) : 0;
+    int sy = gld8(rec + (gaddr)L * 0x1c + 4) ? mapedge_wrap_shift((int)fy, (int)gld32(f + 0xbf0c) * 32) : 0;
+    if (!sx && !sy && !eo.dx && !eo.dy && eo.alpha >= 256) return G32_HOOK_CONTINUE;
+    gaddr la = lsa + (gaddr)L * 0x30;
+    uint32_t lx = gld32(la), ly = gld32(la + 4), px = gld32(ch + 0x54), py = gld32(ch + 0x58), al = gld32(ch + 0x6c);
+    gst32(la, lx + (uint32_t)sx); gst32(la + 4, ly + (uint32_t)sy); gst32(f + 0xd898, fbits(fx - (float)sx)); gst32(f + 0xd89c, fbits(fy - (float)sy));
+    gst32(ch + 0x54, px + (uint32_t)eo.dx); gst32(ch + 0x58, py + (uint32_t)eo.dy); gst32(ch + 0x6c, (uint32_t)((int)al * eo.alpha / 256));  /* B68 offset / fade */
+    call_body(c, IMG32(0xaaf85), 4, &in);
+    gst32(la, lx); gst32(la + 4, ly); gst32(f + 0xd898, fbits(fx)); gst32(f + 0xd89c, fbits(fy));
+    gst32(ch + 0x54, px); gst32(ch + 0x58, py); gst32(ch + 0x6c, al);
+    return G32_HOOK_RETURN;
+}
+
 static int hk_mapfield(g32 *c, gaddr pc, void *u) {
     static int in;
     (void)pc; (void)u;
+    if (!in) {  /* B68 walk-ins (runtime/entrance.h): one tick per field frame; the camera = the first layer without an auto-scroll rate */
+        gaddr lsa = gld32(c->r[0] + 0xbea0), la = 0; int nl = (int)gld32(c->r[0] + 0xbf28);
+        for (int i = 0; lsa && i < nl && i < 8 && !la; i++) if (!gld32(lsa + 0x30u * (gaddr)i + 0x10) && !gld32(lsa + 0x30u * (gaddr)i + 0x14)) la = lsa + 0x30u * (gaddr)i;
+        int look = (int)gld32(c->r[0] + 0x8ecc); gaddr lr = c->r[0] + 0xbc4 + 200u * (gaddr)(look >= 0 && look < 64 ? look : 0);
+        ent_new_frame((int)gld32(c->r[0] + 0xbf00), (la ? (int)gld32(la) : 0) - (int)gld32(lr + 0x54), (la ? (int)gld32(la + 4) : 0) - (int)gld32(lr + 0x58), look); }
     /* field zoom-out (docs/FIELD-ZOOM.md, setting field_zoom): view size z x the canvas, viewport unchanged. The card game (scenario
      * GameClass+0x190c0 = 7, map FieldClass+0xbf00 = 350) stays at 1x: its touch test (SetTriggerKeyPush) assumes unit scale. */
     float zoom = gl1_field_zoom();
@@ -203,7 +353,9 @@ static int hk_mapfield(g32 *c, gaddr pc, void *u) {
         gst32(c->r[0] + 0x10, fbits(zh));
         g_wide_now_y = vh / 384.0f; gl1_set_wide_y(g_wide_now_y);
     }
+    g_mapedge_pass = 1;  /* map edges outdoors (mapedge.h): only in this wider / zoomed pass */
     call_body(c, IMG32(0xa9ffd), 3, &in);
+    g_mapedge_pass = 0;
     g_scr_n = 0;
     g_far_sx = g_far_sy = 0;
     if (prims) {  /* the batch fill: a new peak per cap is logged; FULL = tiles dropped */
@@ -245,11 +397,19 @@ static int edge_rule_ok(void) { return ((g_frame && g_fx > 640.0f) || ws_dy() ||
 static int hk_fill5(g32 *c, gaddr pc, void *u) {
     static int in;
     (void)pc; (void)u;
+    static int no_tint_fix = -1;  /* TEST FFD_NO_TINT_FIX=1 (1.2.0 enhance.c) */
+    if (no_tint_fix < 0) no_tint_fix = test_getenv("FFD_NO_TINT_FIX") != NULL;
+    if (!no_tint_fix && !in && (c->r[14] & ~1u) - IMG32(0) == 0x6f016 && (int32_t)c->r[3] >= 640 && (int32_t)gld32(c->r[13]) >= 384) {
+        /* owner 12-14 (map 2116): MtxEfcData::Draw's screen-tint fill covers every view (1.2.0 enhance.c, 0x36cb64) */
+        c->r[1] = (uint32_t)((int32_t)c->r[1] - 4000); c->r[2] = (uint32_t)((int32_t)c->r[2] - 4000); c->r[3] = (uint32_t)((int32_t)c->r[3] + 8000);
+        gst32(c->r[13], (uint32_t)((int32_t)gld32(c->r[13]) + 8000));
+        return G32_HOOK_CONTINUE;
+    }
     if (in || !edge_rule_ok()) return G32_HOOK_CONTINUE;
     int32_t x = (int32_t)c->r[1], y = (int32_t)c->r[2], w = (int32_t)c->r[3], dx = ws_full_dx(), dy = ws_dy() + padui_menu_off_u();  /* #9 */
     if (!(ws_touch_l(x) && ws_touch_r(x, w))) dx = ws_dx();  /* owner 12-11: a plain fill on one edge is part of a window (16:9 box) */
     int32_t h = dy ? (int32_t)gld32(c->r[13]) : 0;
-    if (!ws_fill_hit(x, y, w, h, dx, dy)) return G32_HOOK_CONTINUE;
+    if (!ws_fill_hit(x, y, w, h, dx, dy) || cmdlay_pick_fill(x, y, w, h)) return G32_HOOK_CONTINUE;
     if (btl_window_fill(c)) return G32_HOOK_CONTINUE;
     uint32_t from = (c->r[14] & ~1u) - IMG32(0);
     if (g_log) g32_log("enh: fill %d %d %d %d from %#x\n", x, y, w, h, (unsigned)from);
@@ -274,7 +434,7 @@ static int hk_fill8(g32 *c, gaddr pc, void *u) {
     if (in || !edge_rule_ok()) return G32_HOOK_CONTINUE;
     int32_t x = (int32_t)c->r[1], y = (int32_t)c->r[2], w = (int32_t)c->r[3], dx = ws_full_dx(), dy = ws_dy() + padui_menu_off_u();  /* #9 */
     uint32_t sp = c->r[13], h = gld32(sp);
-    if (!ws_fill_hit(x, y, w, (int32_t)h, dx, dy)) return G32_HOOK_CONTINUE;
+    if (!ws_fill_hit(x, y, w, (int32_t)h, dx, dy) || cmdlay_pick_fill(x, y, w, (int32_t)h)) return G32_HOOK_CONTINUE;
     if (btl_window_fill(c)) return G32_HOOK_CONTINUE;
     uint32_t col[4] = {gld32(sp + 4), gld32(sp + 8), gld32(sp + 12), gld32(sp + 16)}, gfx = c->r[0];
     ws_cell_t cell[8];
@@ -407,9 +567,21 @@ static int hk_money(g32 *c, gaddr pc, void *u) {
     g_in_money = 0;
     return G32_HOOK_RETURN;
 }
+static int g_fm_dx = -1, g_fm_per = 3, g_fm_npad;
+int cui_str_width(void *hook, uint64_t str);  /* cui_eng113.c */
+static int g_money_right;
 static int hk_money_win(g32 *c, gaddr pc, void *u) {  /* DrawWindow(this, gfx, x = 0x28 (r2), ..): left item */
     (void)pc; (void)u;
     if (g_log) g32_log("enh: money DrawWindow r2 %d\n", (int32_t)c->r[2]);
+    if (ctrlui_active()) {  /* B75: at the message window's left (80 narrow, -dx wide); finding 24: w ([sp]) = the "%d Gil" text ([sp+0x1c])
+        * + 16 each side (at least 80), the text right-aligned 16 in, as 1.2.0 (enhance.c 0x3ca9f8 / 0x3caa40) */
+        enum { MONEY_SLACK = 4 };  /* #16: the width's trailing glyph advance, left out so the ink sits 16 in on both sides (enhance.c) */
+        int left = g_fm_dx < 0 ? 80 : -g_fm_dx, w = cui_str_width(c, gld32(c->r[13] + 0x1c)) + 32 - MONEY_SLACK;
+        if (w < 80) w = 80;
+        c->r[2] = (uint32_t)left; gst32(c->r[13], (uint32_t)w);
+        g_money_right = left + w - 16 + MONEY_SLACK;
+        return G32_HOOK_CONTINUE;
+    }
     int dx = ws_dx();
     if (dx) c->r[2] = (uint32_t)((int32_t)c->r[2] - dx);
     return G32_HOOK_CONTINUE;
@@ -417,6 +589,7 @@ static int hk_money_win(g32 *c, gaddr pc, void *u) {  /* DrawWindow(this, gfx, x
 static int hk_money_str(g32 *c, gaddr pc, void *u) {  /* DrawString(.., x = r3): its text */
     (void)pc; (void)u;
     if (g_log) g32_log("enh: money DrawString r3 %d r2 %d\n", (int32_t)c->r[3], (int32_t)c->r[2]);
+    if (ctrlui_active()) { c->r[3] = (uint32_t)g_money_right; return G32_HOOK_CONTINUE; }  /* finding 24: the text's right end (hk_money_win) */
     int dx = ws_dx();
     if (dx) c->r[3] = (uint32_t)((int32_t)c->r[3] - dx);
     return G32_HOOK_CONTINUE;
@@ -708,7 +881,7 @@ static int hk_panel_r3(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; int dx = 
 
 /* MtxTouchPanel::SetTouchRect(this, x, y, w, [sp] h, [sp+4] prio): the battle's literal rects (1.2.0 table) */
 void cui113_pre_at(g32 *c, uint32_t pc113);
-int g_enh113_touchrect;  /* hk_touchrect installed (widescreen on) */
+int g_enh113_touchrect, g_enh113_wmpanel;  /* hk_touchrect installed (widescreen on) */
 static int hk_touchrect(g32 *c, gaddr pc, void *u) {
     (void)pc; (void)u;
     int dx = ws_dx(), dy = ws_dy();
@@ -837,7 +1010,7 @@ static int hk_en_cursor(g32 *c, gaddr pc, void *u) {  /* 0x8eecc: movs r0,#6 jus
 static int g_in_dmm, g_in_imic, g_in_dmi;
 static int layout_id_patched(int id) { return cmdlay_id_patched(id); }
 int rt_save_compact(void);
-static void layout_sync(int dx) { cmdlay_save(rt_save_compact()); cmdlay_cfgbody(); cmdlay_name(); cmdlay_sync(dx, ctrlui_active()); }  /* the 1.2.0 order (enhance.c layout_sync) */  /* every frame, before render (src/runtime/cmdlay.c, shared with 1.2.0) */
+static void layout_sync(int dx) { cmdlay_save(rt_save_compact()); cmdlay_cfgbody(); cmdlay_name(); cmdlay_jobpop(); cmdlay_sync(dx, ctrlui_active()); }  /* the 1.2.0 order (enhance.c layout_sync) */  /* every frame, before render (src/runtime/cmdlay.c, shared with 1.2.0) */
 static void layout_scope(int on) { cmdlay_scope(on, ws_dx()); }
 
 static int hk_dmm(g32 *c, gaddr pc, void *u) {  /* MenuClass::DrawMainMenu(this, gfx, int) */
@@ -954,6 +1127,7 @@ static int hk_wm_pop(g32 *c, gaddr pc, void *u) {  /* 0xe66a2: the ResetScissor 
     if (ws_dx()) matrix(c, POPMATRIX, c->r[6], 0);
     return G32_HOOK_CONTINUE;
 }
+int padui_worldmap_on(void);  /* padui.c (runtime.h): B69 */
 static int g_wm_nobleed;  /* the panel frame is being drawn without the edge bleed (set here, cleared at hk_wm_panel_end) */
 static int hk_wm_panel(g32 *c, gaddr pc, void *u) {  /* 0xe66cc: DrawWindow(this, gfx = r1, x = r2 388, y = r3 44, ..) */
     (void)pc; (void)u;
@@ -966,9 +1140,9 @@ static int hk_wm_panel(g32 *c, gaddr pc, void *u) {  /* 0xe66cc: DrawWindow(this
         t[2] = 384;
         g32_call(c, IMG32(0x73945), 9, t);
     }
-    if (!dx) return G32_HOOK_CONTINUE;
+    if (!dx) { cui113_pre_at(c, 0xe66cc); return G32_HOOK_CONTINUE; }
     uint32_t col = 0x182038ffu, a[9] = {c->r[1], (uint32_t)(384 - dx), 0, (uint32_t)(4 + 2 * dx), 384, col, col, col, col};
-    g32_call(c, IMG32(0x73945), 9, a);
+    if (!padui_worldmap_on()) g32_call(c, IMG32(0x73945), 9, a);  /* B69: the controller look's panel windows start at 384 - dx */
     int fdx = ws_full_dx();
     if (fdx > dx) {  /* ORCH 12-13 (W, 3818x2032): wider than 16:9 the panes stop at the 16:9 box; the margins beyond it get the same flat colour
                       * (black left of the map before) and the panel frame draws without the edge bleed (hk_wm_panel_end clears it): its right
@@ -980,6 +1154,7 @@ static int hk_wm_panel(g32 *c, gaddr pc, void *u) {  /* 0xe66cc: DrawWindow(this
         g_band_nobleed = 1; g_wm_nobleed = 1;
     }
     c->r[2] = (uint32_t)((int32_t)c->r[2] + dx);
+    cui113_pre_at(c, 0xe66cc);  /* B69: the controller look's panel windows (ctrlui_hooks.c 0x40fc78; one hook per pc) */
     return G32_HOOK_CONTINUE;
 }
 static int hk_wm_panel_end(g32 *c, gaddr pc, void *u) {  /* 0xe66d0: right after the panel's DrawWindow */
@@ -1024,7 +1199,7 @@ static int hk_wm_places(g32 *c, gaddr pc, void *u) {  /* MenuClass::CreateWorldM
     (void)pc; (void)u;
     if (in) return G32_HOOK_CONTINUE;
     g_grp_add++;
-    c->r[0] = call_body(c, IMG32(0xe7cd9), 1, &in);
+    c->r[0] = call_body(c, IMG32(0xe7cd9), 2, &in);  /* (this, int tab): 2 args (B74, 12-14: with 1 the tab was dropped, LB / RB always rebuilt Town) */
     g_grp_add--;
     return G32_HOOK_RETURN;
 }
@@ -1234,19 +1409,55 @@ static int hk_turnmark(g32 *c, gaddr pc, void *u) {
  * at their entries x moves to the wide box's left; the window / clip / alignment widths, the absolute text x (122), the typing buffer
  * (128 bytes -> 1 KiB), the arrow (DrawMessageIcon 0xaed74, x + 544) and the Yes / No list (StartMessageSelect, 0xae27c) follow. */
 enum { FM_MARGIN = 42 };
-static int g_fm_dx = -1, g_fm_per = 3, g_fm_npad;
 static unsigned char g_fm_pad[64];
 static gaddr g_fm_buf, g_fm_tb, g_fm_test, g_fm_test_name;
 static int fm_shift(void) { return -(80 + g_fm_dx); }
 static int fm_text_w(void) { return 640 + 2 * g_fm_dx - 2 * FM_MARGIN; }
+/* #47 (B99, 1.2.0 twin: enhance.c fm_wrap_w / fm_word_guard): the controller look wraps and aligns the lines on the box width - 32 (text
+ * 16 in, #16), latched per message (g_fm_cui), every line 26 left; and English / French text (GameClass +8 = 1 / 2) is split with the font
+ * (App +4) in its word mode (MtxFont +0x94), put back after the split. */
+#define FM_CUI_IN 26
+static int g_fm_cui;
+static int fm_wrap_w(void) { return (g_fm_dx >= 0 ? fm_text_w() : 640 - 160 - 2 * FM_MARGIN) + (g_fm_cui ? 2 * FM_CUI_IN : 0); }
+static gaddr g_fm_font;
+static int32_t g_fm_font_lang;
+static void fm_word_guard_end(void) { if (g_fm_font) { gst32(g_fm_font + 0x94, (uint32_t)g_fm_font_lang); g_fm_font = 0; } }
+static void fm_word_guard(void) {
+    fm_word_guard_end();
+    gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0, font = app ? gld32(app + 4) : 0;  /* g_myApplet: App, its font */
+    if (!gc || !font) return;
+    int gl = (int32_t)gld32(gc + 8), fl = (int32_t)gld32(font + 0x94);
+    if ((gl == 1 || gl == 2) && fl != gl && (fl == 0 || (fl >= 6 && fl <= 8))) {
+        g_fm_font = font; g_fm_font_lang = fl;
+        gst32(font + 0x94, (uint32_t)gl);
+        g32_log("widetext: field message split in word mode (font language %d, text %d)\n", fl, gl);
+    }
+}
 static int g_fm_nobleed;  /* a message box / name tag DrawWindow runs without the edge bleed (set in hk_fmsg, cleared right after) */
 static void hk_fm_nobleed_end(g32 *c, gaddr pc, void *u) {
     (void)c; (void)pc; (void)u;
     if (g_fm_nobleed) { g_fm_nobleed = 0; g_band_nobleed = 0; }
 }
+float padui_centre_text(int on);  /* padui.c */
+static int g_nt_ct;  /* #16: the name tag's drawn-width centring is on (0xaea30 .. 0xaea34) */
+static void hk_nt_end(g32 *c, gaddr pc, void *u) { (void)c; (void)pc; (void)u; if (g_nt_ct) { g_nt_ct = 0; padui_centre_text(0); } }
 static int hk_fmsg(g32 *c, gaddr pc, void *u) {
     (void)u;
     uint32_t off = (uint32_t)(pc - IMG32(0));
+    if (g_fm_cui && (off == 0xaec32 || off == 0xaeca6)) {  /* #16 / #47: text 16 in from the box, lines on the wider area (enhance.c
+        * 0x3c5590 / 0x3c563c): every line 26 left. 0xaec32: x r3; 0xaeca6: x r2 (stored to [sp+0x44]) */
+        int r = off == 0xaec32 ? 3 : 2;
+        c->r[r] = (uint32_t)((int32_t)c->r[r] - FM_CUI_IN);
+        if (off == 0xaeca6) return G32_HOOK_CONTINUE;
+    }
+    if ((off == 0xaebf2 || off == 0xaec92) && (g_fm_dx >= 0 || g_fm_cui)) {  /* centred / right lines: 396 -> the wrap width */
+        c->r[1] = (uint32_t)fm_wrap_w();
+        return G32_HOOK_CONTINUE;
+    }
+    if (off == 0xaea30) {  /* #16: DrawMessageName's DrawString (anchor [sp+4] 0x12): drawn-width centring in the controller look (enhance.c 0x3c5398) */
+        if (ctrlui_active()) { uint32_t sp = c->r[13]; gst32(sp + 4, (gld32(sp + 4) & ~7u) | 1u); padui_centre_text(1); g_nt_ct = 1; }
+        return G32_HOOK_CONTINUE;
+    }
     switch (off) {
     case 0xade92: g_fm_per = (int)c->r[4]; if (g_fm_per < 1 || g_fm_per > 8) g_fm_per = 3; return G32_HOOK_CONTINUE;  /* per page (+0x70) */
     case 0xadf12: {  /* bl CalcStrLineCount(font, text r2, width r3); the text again at [sp+0x38], the width at [sp+0x10] */
@@ -1270,8 +1481,11 @@ static int hk_fmsg(g32 *c, gaddr pc, void *u) {
         if (test_n > 0) { c->r[2] = g_fm_test; gst32(sp + 0x38, g_fm_test); }
         const char *nar = test_getenv("FFD_TEST_FIELD_NARROW");
         g_fm_dx = bm_wide_on() && !(nar && atoi(nar) > 0) ? ws_dx() : -1;
+        g_fm_cui = ctrlui_active();
+        fm_word_guard();
+        if (g_fm_dx < 0 && g_fm_cui && (int32_t)c->r[3] == 396) { c->r[3] = (uint32_t)fm_wrap_w(); gst32(sp + 0x10, c->r[3]); }  /* ja / ko: -1 */
         if (g_fm_dx < 0 || !c->r[2]) return G32_HOOK_CONTINUE;
-        c->r[3] = (uint32_t)fm_text_w();
+        c->r[3] = (uint32_t)fm_wrap_w();
         gst32(sp + 0x10, c->r[3]);
         g_fm_npad = tw_blank_runs(gstr(c->r[2]), g_fm_per, g_fm_pad, 64);
         if (!g_fm_buf) g_fm_buf = g_data_alloc(4096, 4);
@@ -1280,6 +1494,7 @@ static int hk_fmsg(g32 *c, gaddr pc, void *u) {
     }
     case 0xadf3e: if (g_fm_test_name) c->r[0] = g_fm_test_name; return G32_HOOK_CONTINUE;  /* TEST: the speaker */
     case 0xadf70: {  /* after CreateStrParseMessage: the lines at *[sp+0x44] (field +0x338), count [sp+0x48]; [sp+0x14] = append */
+        fm_word_guard_end();
         if (g_fm_dx < 0) return G32_HOOK_CONTINUE;
         gaddr sp = c->r[13], slot = gld32(sp + 0x44), arr = gld32(slot);
         int n = (int)gld32(sp + 0x48);
@@ -1325,18 +1540,24 @@ static int hk_fmsg(g32 *c, gaddr pc, void *u) {
         return G32_HOOK_CONTINUE;
     }
     }
+    if (off == 0xae27c) {  /* StartMessageSelect's Yes / No list x (r0; w = r5, the window w + 4): B75 in the controller look, the right edge =
+        * the message window's (80..560 narrow, -dx..640+dx wide), as 1.2.0 (enhance.c 0x3c4abc); else the old + dx */
+        int w = (int32_t)c->r[5], right = g_fm_dx < 0 ? 560 : 640 + g_fm_dx;
+        if (ctrlui_active()) c->r[0] = (uint32_t)(right - (w + 4));
+        else if (g_fm_dx >= 0) c->r[0] = (uint32_t)((int32_t)c->r[0] + g_fm_dx);
+        return G32_HOOK_CONTINUE;
+    }
     if (g_fm_dx < 0) return G32_HOOK_CONTINUE;
     switch (off) {
     case 0xae950: case 0xaea54: case 0xaee30: c->r[2] = (uint32_t)((int32_t)c->r[2] + fm_shift()); break;  /* x: the wide box's left */
     case 0xaed74: c->r[2] = (uint32_t)((int32_t)c->r[2] + 80 + g_fm_dx); break;  /* the arrow: x + 544 = 16 from the wide box's right */
-    case 0xaea94: case 0xaee60: gst32(c->r[13], (uint32_t)(640 + 2 * g_fm_dx)); /* DrawWindow w [sp] */  /* fall through */
+    case 0xaea94: case 0xaee60: gl1_pixel_hold(); gst32(c->r[13], (uint32_t)(640 + 2 * g_fm_dx)); /* DrawWindow w [sp]; a Picture size change waits (owner 42) */  /* fall through */
     case 0xae9f8:  /* the speaker name tag's DrawWindow */
         /* owner 12-13 (issue #6, v0.1.4): wider than 16:9 the box and the name tag keep to their frame: no FillRect edge bleed behind them
          * out to the screen edges (cleared after the call, hk_fm_nobleed_end; 1.2.0: enhance.c 0x3e1998). Up to 16:9 unchanged. */
         if (ws_full_dx() > ws_dx() && !g_band_nobleed) { g_band_nobleed = 1; g_fm_nobleed = 1; }
         break;
     case 0xaeae8: c->r[3] = (uint32_t)(640 + 2 * g_fm_dx - 4); break;  /* the clip width */
-    case 0xaebf2: case 0xaec92: c->r[1] = (uint32_t)fm_text_w(); break;  /* centred / right lines: 396 -> the text width */
     case 0xaec32: c->r[3] = (uint32_t)((int32_t)c->r[3] + fm_shift()); break;  /* DrawString x (122 + align) */
     case 0xaecd6: {  /* strncpy(sp+0x48 (128 bytes), line, n): a 1 KiB buffer */
         if (!g_fm_tb) g_fm_tb = g_data_alloc(1024, 4);
@@ -1347,7 +1568,6 @@ static int hk_fmsg(g32 *c, gaddr pc, void *u) {
     }
     case 0xaecf6: c->r[2] = g_fm_tb ? g_fm_tb : c->r[2]; c->r[3] = (uint32_t)((int32_t)c->r[3] + fm_shift()); break;  /* the typed part */
     case 0xaed12: c->r[2] = (uint32_t)((int32_t)c->r[2] + fm_shift()); break;  /* the whole typed line */
-    case 0xae27c: c->r[0] = (uint32_t)((int32_t)c->r[0] + g_fm_dx); break;  /* the Yes / No list x */
     }
     return G32_HOOK_CONTINUE;
 }
@@ -1419,6 +1639,20 @@ static int hk_langpack(g32 *c, gaddr pc, void *u) {
 }
 
 void textfit113_install(void);  /* textfit113.c: long labels drawn smaller to fit (owner 12-13) */
+/* owner 12-15 (0-1700 walk-in cut at the old screen edge; 1.2.0 enhance.c 0x3c068c): FieldClass::DrawChara's split draw (a chara half in
+ * deep snow / grass) calls SetScissor(gfx, r1 x 0, r2 y, r3 w 640, [sp] h), the original screen; on a wide / tall view it spans the view */
+static int hk_chara_scissor(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    if (g_frame > 640) { int dx = (g_frame - 640) / 2; c->r[1] = (uint32_t)(-dx); c->r[3] = (uint32_t)(640 + 2 * dx); }
+    if (g_frame_h > 384) {  /* tall view: the solid top (y 0) starts dy higher; both halves end dy lower (v0.5.0 N1: the feet half, y = split
+        * line, h = 384 - split, was cut at the old bottom edge) */
+        int dy = (g_frame_h - 384) / 2;
+        if (c->r[2] == 0) c->r[2] = (uint32_t)(-dy);
+        gst32(c->r[13], gld32(c->r[13]) + (uint32_t)dy);
+    }
+    return G32_HOOK_CONTINUE;
+}
+
 void enhance113_install(void) {
     rewards113_install();
     textfit113_install();
@@ -1429,6 +1663,8 @@ void enhance113_install(void) {
      * widescreen, no pixel scaling) they pass straight through, so a Scaling / Widescreen change in F1 applies live as in 1.2.0 */
     g_installed = 1;
     ws_reconfigure();
+    g32_hook_call(IMG32(0xab673), hk_chara_scissor, NULL, "DrawChara: split-draw scissor (owner 12-15)");
+    g32_hook_call(IMG32(0xab6d9), hk_chara_scissor, NULL, "DrawChara: split-draw scissor 2 (owner 12-15)");
     g32_hook_call(IMG32(0x8183a), hk_turnmark, NULL, "DrawMenuActCursor: the turn marker (BACKLOG #10)");
     g32_hook_call(IMG32(0x8183e), hk_turnmark, NULL, "DrawMenuActCursor: after the turn marker");
     {   /* field dialogue on the wide box (owner 12-13) */
@@ -1437,12 +1673,17 @@ void enhance113_install(void) {
         for (unsigned i = 0; i < sizeof a / sizeof a[0]; i++) g32_hook_call(IMG32(a[i]), hk_fmsg, NULL, "FieldClass message (wide box)");
         static const uint32_t e[] = {0xae9fc, 0xaea98, 0xaee64};  /* after the name tag / box DrawWindow calls: the edge bleed back on */
         for (unsigned i = 0; i < sizeof e / sizeof e[0]; i++) g32_hook_observe(IMG32(e[i]), hk_fm_nobleed_end, NULL, "FieldClass message (frame only)");
+        g32_hook_call(IMG32(0xaea30), hk_fmsg, NULL, "DrawMessageName+DrawString (#16 centring)");
+        g32_hook_call(IMG32(0xaeca6), hk_fmsg, NULL, "DrawMessageText typed line x (#16 inset)");
+        g32_hook_observe(IMG32(0xaea34), hk_nt_end, NULL, "DrawMessageName after DrawString (#16)");
     }
     {   /* wide message text (BACKLOG #1) */
         static const uint32_t a[] = {0x8f18a, 0x8f1e0, 0x8f204, 0x8f208, 0x81696, 0x8174a};
         for (unsigned i = 0; i < sizeof a / sizeof a[0]; i++) ws_hook(IMG32(a[i]), hk_bmsg, "StartBottomMessage / BottomMsgDraw(wide text)");
     }
     ws_hook(IMG32(0xa9ffd), hk_mapfield, "FieldClass::DrawMapField(ws)");
+    ws_hook(IMG32(0xa9bed), hk_chippos, "FieldClass::GetUpdateChipIDOfPosition(map edges)");
+    ws_hook(IMG32(0xaaf85), hk_drawchara, "FieldClass::DrawChara(map edges)");
     ws_hook(IMG32(0x76f25), hk_prim_init, "MtxPrimitive::Init(ws)");
     ws_hook(IMG32(0x767a9), hk_objdraw, "MtxObjCtrl::Draw(field zoom)");
     ws_hook(IMG32(0x6f20f), hk_efcdraw, "MtxEfcCtrl::Draw(field zoom)");
@@ -1505,6 +1746,7 @@ void enhance113_install(void) {
     ws_hook(IMG32(0xe5f76), hk_wm_push, "DrawWorldMap+PushMatrix(ws)");
     ws_hook(IMG32(0xe66a2), hk_wm_pop, "DrawWorldMap+ResetScissor(ws)");
     ws_hook(IMG32(0xe66cc), hk_wm_panel, "DrawWorldMap+DrawWindow(ws)");
+    g_enh113_wmpanel = 1;  /* cui_eng113.c: the B69 controller-look case rides on this hook */
     ws_hook(IMG32(0xe66d0), hk_wm_panel_end, "DrawWorldMap+after DrawWindow(ws)");
     ws_hook(IMG32(0xe678a), hk_wm_icons, "DrawPlayerIconList(ws)");
     ws_hook(IMG32(0xdc844), hk_wm_icontap, "CalcPlayerIconTapIndex+SetTouchRect(ws)");

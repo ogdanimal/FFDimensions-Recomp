@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static int g_open, g_max, g_fresh;  /* fresh: the default is still selected, the first key replaces it */
 static int g_page, g_row, g_col, g_fcol;   /* keyboard cursor: rows 0..2 characters, row 3 = function keys (g_fcol) */
@@ -312,7 +313,10 @@ void textbox_draw(int win_w, int win_h, uint32_t frame) {
     int fx = (int)(30 * s), fy = (int)(22 * s), fw = g_pw - (int)(60 * s);
     if (g_fresh) fill(fx, fy, text_width(big, g_text), font_height(big), 0xffb07040u);  /* selected default */
     int tw = text(fx, fy, big, g_text, 255, 255, 255);
-    if ((frame / 30) % 2 == 0) fill(fx + tw + (int)(2 * s), fy + (int)(4 * s), (int)(3 * s), font_height(big) - (int)(8 * s), 0xffffffffu);
+    (void)frame;  /* v0.5.0: the caret blinks by the clock (0.5 s), not the frame count (fast at 120-240 Hz) */
+    struct timespec now;
+    timespec_get(&now, TIME_UTC);
+    if ((now.tv_nsec / 500000000) % 2 == 0) fill(fx + tw + (int)(2 * s), fy + (int)(4 * s), (int)(3 * s), font_height(big) - (int)(8 * s), 0xffffffffu);
     fill(fx, fy + font_height(big) + (int)(4 * s), fw, (int)(2 * s), 0xffffffffu);
     char hint[160];
     if (ctrlui_active()) hint_glyphs(fx, fy + font_height(big) + (int)(12 * s), small);  /* walk W16b: button glyphs, not letters */

@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -37,6 +38,36 @@
 extern "C" int g_fixed_clock;  // runtime: deterministic runs (imports_libc.c)
 extern "C" int padui_menu_off_px(int win_w, int win_h);  // BACKLOG #9: the controller look's menu pages move down (wsaxis.h ws_menu_off_px)
 static struct { bool on, anchored; float sx, sy, ax, ay; int halign; } g_fit;  // text fit (gl1_text_fit)
+static struct { bool on, anchored; float dx, w; } g_tc;  // text centre (gl1_text_centre): finding 8, the game's centre anchor uses a wider measure
+// owner finding 13 (option D): an inactive list's text grey. gl1_grey_capture: the next draw (the game's dim FillRect over a waiting list) is not
+// drawn; its box (target clip space) greys, in the next frame, every font-atlas draw (GL_ALPHA texture) centred inside it: colour min(c, 0x80).
+// Only draws that came BEFORE the fill in the frame (seq): the fill dimmed what was under it; windows drawn after it (Magic's type column) stayed lit
+struct GreyRect { float x0, y0, x1, y1; int seq; };
+static struct { bool capture; int seq; std::vector<GreyRect> cur, next; } g_grey;
+static int g_tint_map = -1;  // the field map id for FFD_TINT_LOG (gl1_tint_map)
+struct TintQuad { uint32_t col; double x0, y0, x1, y1; uint32_t src, dst; };
+static std::vector<TintQuad> g_tintq;  // FFD_TINT_LOG: this frame's candidate quads
+static void tint_frame_end(int tw, int th, int frame) {
+    if (g_tintq.empty()) return;
+    std::map<uint32_t, TintQuad> u;  // union box per colour
+    for (const TintQuad &q : g_tintq) {
+        auto it = u.find(q.col);
+        if (it == u.end()) { u[q.col] = q; continue; }
+        TintQuad &a = it->second; a.x0 = std::min(a.x0, q.x0); a.y0 = std::min(a.y0, q.y0); a.x1 = std::max(a.x1, q.x1); a.y1 = std::max(a.y1, q.y1);
+    }
+    g_tintq.clear();
+    static std::set<uint64_t> seen;
+    for (auto &kv : u) {
+        const TintQuad &q = kv.second;
+        double ix = std::max(0.0, std::min(q.x1, (double)tw) - std::max(q.x0, 0.0)), iy = std::max(0.0, std::min(q.y1, (double)th) - std::max(q.y0, 0.0));
+        bool full = q.x0 <= 1 && q.y0 <= 1 && q.x1 >= tw - 1 && q.y1 >= th - 1;
+        if (full || ix * iy < 0.3 * tw * th) continue;
+        uint64_t key = ((uint64_t)(uint32_t)g_tint_map << 40) ^ ((uint64_t)q.col << 8) ^ (uint64_t)(int)((q.x1 - q.x0) / 16);
+        if (seen.insert(key).second)
+            fprintf(stderr, "[gl1] tint: map %d frame %d col %08x blend %#x/%#x box %.0f %.0f %.0f %.0f of %dx%d (not the whole view)\n", g_tint_map, frame, q.col,
+                    q.src, q.dst, q.x0, q.y0, q.x1, q.y1, tw, th);
+    }
+}
 static int g_moff_scissor;  // that move for the draw being recorded: the game's own scissor boxes follow it (current_scissor)
 
 namespace {
@@ -269,9 +300,8 @@ struct Gpu {
     // map-sheet layer passes: NEAREST sampler and depth target. Here, not function-local statics, so gl1_gpu_shutdown releases them
     // with the device: a static's destructor in ffd113.dll would run at DLL detach, after Dawn's driver threads are gone (12-10 crash)
     wgpu::Sampler layer_sampler;
-    wgpu::Texture layer_depth;
-    wgpu::TextureView layer_depth_view;
-    uint32_t layer_dw = 0, layer_dh = 0;
+    struct LayerDepth { wgpu::Texture tex; wgpu::TextureView view; uint32_t w = 0, h = 0, last = 0; };
+    std::vector<LayerDepth> layer_depth;  // one per layer target size in use (a pass's attachments share one size)
     bool ready = false;
 };
 Gpu G;
@@ -485,7 +515,9 @@ bool map_canvas(uint32_t start, uint32_t n, DrawCmd &d) {
     double W = ex - ox, H = ey - oy;
     // the layer target covers the whole scissor box (so a merged layer always fits its frame);
     // the composite quad covers only the map's rectangle (ox..ex, oy..ey)
-    const double tx = sx0, ty = sy0, TW = sx1 - sx0, TH = sy1 - sy0;
+    // the size rounds up to 16 canvas units: the scissor box's extent flips by a unit as the map scrolls (sub-unit offsets), and a new
+    // size re-creates the target (a 4608 x 5184 one with xbrz4x at zoom 1.5: an allocation + zero fill every frame while walking, owner 12-15)
+    const double tx = sx0, ty = sy0, TW = std::ceil((sx1 - sx0) / 16.0) * 16.0, TH = std::ceil((sy1 - sy0) / 16.0) * 16.0;
     if (log) { static int c; if (c++ < 12) fprintf(stderr, "maplayer: k %d layer tex %u rect x %g..%g y %g..%g off %.3f %.3f scissor %d,%d %dx%d\n", k, S.bound, ox, ex, oy, ey, offu, offv, d.sx, d.sy, d.sw, d.sh); }
     if (TW * k > g_max_tex || 2 * TH * k > g_max_tex) return false;  // the target holds the layer (upper half) and the covered-amount map (lower half)
     const int lw = (int)(TW * k), lh = (int)(TH * k);
@@ -661,6 +693,16 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
     g_mxf = {mvp.m[0], mvp.m[12], mvp.m[5], mvp.m[13], sx, ox, sy, oy};
     std::vector<Vtx> tv((size_t)count);
     bool fit = g_fit.on && mode == GL_TRIANGLES && S.enabled_tex2d && count > 0;
+    bool tc = g_tc.on && mode == GL_TRIANGLES && S.enabled_tex2d && count > 0;
+    if (tc && !g_tc.anchored) {  // the string's first glyph draw (its shadow, when it has one): the glyph quads' box in its own space (origin = the anchor)
+        float x0 = 1e30f, x1 = -1e30f;
+        for (int i = 0; i < count; i++) { float p[4] = {0, 0, 0, 1}; fetch(S.vtx, index(i), p, false); x0 = std::min(x0, p[0]); x1 = std::max(x1, p[0]); }
+        g_tc.dx = -(x0 + x1) * 0.5f;
+        g_tc.anchored = true;
+        // the game's text projection is an ortho over its surface (surface px = these vertex units): 384 lines tall
+        float m5 = S.proj.cur().m[5], sxm = S.mv.cur().m[0];
+        g_tc.w = m5 != 0.0f ? (x1 - x0) * (sxm != 0.0f ? sxm : 1.0f) * 384.0f / (2.0f / std::fabs(m5)) : 0.0f;
+    }
     if (fit && !g_fit.anchored) {  // the first glyph draw of the string (the shadow, when it has one): its box gives the anchor
         float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
         for (int i = 0; i < count; i++) {
@@ -676,6 +718,7 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
         int k = index(i);
         float p[4] = {0, 0, 0, 1}, c[4], t[4] = {0, 0, 0, 1}, clip[4];
         fetch(S.vtx, k, p, false);
+        if (tc) p[0] += g_tc.dx;
         if (fit) { p[0] = g_fit.ax + (p[0] - g_fit.ax) * g_fit.sx; p[1] = g_fit.ay + (p[1] - g_fit.ay) * g_fit.sy; }
         xform(mvp, p, clip);
         Vtx &v = tv[i];
@@ -704,6 +747,43 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
             v.fog = std::clamp(f, 0.0f, 1.0f);
         }
         v.pad = 0;
+    }
+    int grey_seq = g_grey.seq++;
+    {   // TEST FFD_TINT_LOG=1 (owner 12-14, map 2116): during the widened / zoomed field pass, the frame's blended untextured quads of one
+        // colour (a screen tint / flash, maybe split into strips by the wide fill rule) whose union covers much of the target but not all of
+        // it (sized for the original screen): checked at the frame's end (tint_frame_end), once per map + colour + size
+        static const bool tl = test_getenv("FFD_TINT_LOG") != nullptr;
+        if (tl && g_wide > 0.0f && !S.enabled_tex2d && S.blend && count >= 4 && g_tw > 0 && g_th > 0 && tv[0].col[3] > 0.004f) {
+            TintQuad q{0, 1e30, 1e30, -1e30, -1e30, S.blend_src, S.blend_dst};
+            for (const Vtx &v : tv) { if (v.pos[3] == 0) continue; double x = (v.pos[0] / v.pos[3] + 1.0) * 0.5 * g_tw, y = (1.0 - v.pos[1] / v.pos[3]) * 0.5 * g_th;
+                q.x0 = std::min(q.x0, x); q.x1 = std::max(q.x1, x); q.y0 = std::min(q.y0, y); q.y1 = std::max(q.y1, y); }
+            q.col = ((uint32_t)(tv[0].col[0] * 255) << 24) | ((uint32_t)(tv[0].col[1] * 255) << 16) | ((uint32_t)(tv[0].col[2] * 255) << 8) | (uint32_t)(tv[0].col[3] * 255);
+            g_tintq.push_back(q);
+        }
+    }
+    if (g_grey.capture && !S.enabled_tex2d) {  // the dim fill itself (untextured; review N7: a textured draw in between is not taken): its box only
+        g_grey.capture = false;
+        GreyRect r = {1e30f, 1e30f, -1e30f, -1e30f, grey_seq};
+        for (const Vtx &v : tv) { float w = v.pos[3] != 0.0f ? v.pos[3] : 1.0f, x = v.pos[0] / w, y = v.pos[1] / w;
+            r.x0 = std::min(r.x0, x); r.x1 = std::max(r.x1, x); r.y0 = std::min(r.y0, y); r.y1 = std::max(r.y1, y); }
+        if (r.x1 > r.x0 && r.y1 > r.y0) g_grey.next.push_back(r);
+        static const bool glog = getenv("FFD_GREY_LOG") != nullptr;
+        if (glog) log_msg("grey: frame %d box %.3f,%.3f - %.3f,%.3f (n %d tex %d)\n", g_frame_no, r.x0, r.y0, r.x1, r.y1, count, (int)S.enabled_tex2d);
+        return;
+    }
+    if (!g_grey.cur.empty() && S.enabled_tex2d) {
+        auto it = g_tex.find(S.bound);
+        if (it != g_tex.end() && it->second.base_fmt == GL_ALPHA) {
+            float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+            for (const Vtx &v : tv) { float w = v.pos[3] != 0.0f ? v.pos[3] : 1.0f, x = v.pos[0] / w, y = v.pos[1] / w;
+                x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
+            float cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f;
+            for (const GreyRect &r : g_grey.cur)
+                if (grey_seq < r.seq && cx >= r.x0 && cx <= r.x1 && cy >= r.y0 && cy <= r.y1) {
+                    for (Vtx &v : tv) for (int c = 0; c < 3; c++) v.col[c] = std::min(v.col[c], 128.0f / 255.0f);
+                    break;
+                }
+        }
     }
     double map_ppu = 0;
     bool is_map = mode == GL_TRIANGLES && S.enabled_tex2d && map_tiles(tv, count, game, map_ppu);
@@ -1681,13 +1761,37 @@ void gl1_discard_frame(void) {
 
 void gl1_text_fit(float sx, float sy, int halign) { g_fit = {true, false, sx, sy, 0, 0, halign}; }
 void gl1_text_fit_off(void) { g_fit.on = false; }
+void gl1_text_centre(int on) { if (on) g_tc = {true, false, 0.0f, 0.0f}; else g_tc.on = false; }
+float gl1_text_centre_w(void) { return g_tc.anchored ? g_tc.w : 0.0f; }
+void gl1_grey_capture(void) { g_grey.capture = true; }
+void gl1_tint_map(int map) { g_tint_map = map; }
 void gl1_set_wide(float factor) { g_wide = factor > 1.0f ? factor : 0.0f; }
 void gl1_set_canvas(float factor) { g_canvas = factor > 1.0f ? factor : 0.0f; }
 void gl1_set_wide_y(float factor) { g_wide_y = factor > 1.0f ? factor : 0.0f; }
 void gl1_set_canvas_y(float factor) { g_canvas_y = factor > 1.0f ? factor : 0.0f; }
 extern "C" { int g_ws_pixel_on; }  // wsaxis.h ws_pixel_k
-void gl1_set_pixel(int on) { g_ws_pixel_on = on != 0; log_msg("scaling: %s\n", on ? "pixel" : "fit"); }
+/* owner playtest 42 (12-15): a wide field message is laid out (its box, its line breaks) for the canvas width at SetMessage; a Picture size
+ * change while one is on screen waits until a frame draws none (gl1_pixel_hold from the engines' message-box draw, gl1_pixel_frame at each
+ * frame start), so the message never shows inset or cut off. The first call (the boot settings) applies at once. */
+static int g_px_req = -1, g_px_hold_now, g_px_held;
+void gl1_set_pixel(int on) {
+    on = on != 0;
+    int first = g_px_req < 0;
+    g_px_req = on;
+    if (first || !g_px_held) { g_ws_pixel_on = on; log_msg("scaling: %s\n", on ? "pixel" : "fit"); }
+    else if (on != g_ws_pixel_on) log_msg("scaling: %s when the open message closes\n", on ? "pixel" : "fit");
+}
 int gl1_pixel_on(void) { return g_ws_pixel_on; }
+int gl1_pixel_pending(void) { return g_px_req >= 0 && g_px_req != g_ws_pixel_on; }
+void gl1_pixel_hold(void) { g_px_hold_now = 1; }
+int gl1_pixel_frame(void) {
+    g_px_held = g_px_hold_now;
+    g_px_hold_now = 0;
+    if (g_px_held || !gl1_pixel_pending()) return 0;
+    g_ws_pixel_on = g_px_req;
+    log_msg("scaling: %s (the message closed)\n", g_px_req ? "pixel" : "fit");
+    return 1;
+}
 static float g_field_zoom = 1.0f;  /* field zoom-out (docs/FIELD-ZOOM.md): the field's view = z x the canvas; 1 = off */
 void gl1_set_field_zoom(float z) { if (z < 1.0f) z = 1.0f; if (z != g_field_zoom) log_msg("field zoom: %.2f\n", z); g_field_zoom = z; }
 float gl1_field_zoom(void) { return g_field_zoom; }
@@ -1700,6 +1804,8 @@ void gl1_set_low_latency(int on) {
     if (G.surface && G.surface_ok) configure_surface();  // live, as vsync
 }
 int gl1_low_latency_available(void) { return g_mailbox_avail; }
+static void (*g_before_present)(void);
+void gl1_set_before_present(void (*fn)(void)) { g_before_present = fn; }
 int gl1_present_paced(void) { return g_present_fifo; }
 
 void gl1_set_vsync(int on) {
@@ -1951,6 +2057,11 @@ void gl1_gpu_end_frame(void) {
         if ((g_frame_no + 1) % 600 == 0) log_upscale_stats();
     }
     g_last_draws = (int)g_draws.size();
+    g_grey.cur.swap(g_grey.next);  // this frame's waiting-list boxes grey the next frame's text
+    tint_frame_end(g_tw, g_th, (int)g_frame_no);
+    g_grey.next.clear();
+    g_grey.capture = false;
+    g_grey.seq = 0;
     g_frame_no++;
     g_trace = trace_wanted(g_frame_no);
     if (g_trace) log_msg("trace frame %d\n", g_frame_no);
@@ -2082,17 +2193,24 @@ void gl1_gpu_end_frame(void) {
             if (t.mag_f != want || t.min_f != want) { t.mag_f = t.min_f = want; t.bg = nullptr; }
             return t;
         };
-        wgpu::Texture &ldepth = G.layer_depth;
-        wgpu::TextureView &ldepth_view = G.layer_depth_view;
-        uint32_t &ldw = G.layer_dw, &ldh = G.layer_dh;
-        if (!ldepth || ldw != (uint32_t)d.lw || ldh != (uint32_t)d.lh) {
-            wgpu::TextureDescriptor td{};
-            td.size = {(uint32_t)d.lw, (uint32_t)d.lh, 1};
-            td.format = wgpu::TextureFormat::Depth32Float;
-            td.usage = wgpu::TextureUsage::RenderAttachment;
-            ldepth = G.device.CreateTexture(&td);
-            ldepth_view = ldepth.CreateView();
-            ldw = (uint32_t)d.lw; ldh = (uint32_t)d.lh;
+        wgpu::TextureView ldepth_view;
+        {
+            auto &ld = G.layer_depth;
+            for (auto &e : ld) if (e.w == (uint32_t)d.lw && e.h == (uint32_t)d.lh) { ldepth_view = e.view; e.last = (uint32_t)g_frame_no; }
+            if (!ldepth_view) {
+                // drop sizes unused for a while (a map change), then add this one
+                ld.erase(std::remove_if(ld.begin(), ld.end(), [](const Gpu::LayerDepth &e) { return (uint32_t)g_frame_no - e.last > 120; }), ld.end());
+                wgpu::TextureDescriptor td{};
+                td.size = {(uint32_t)d.lw, (uint32_t)d.lh, 1};
+                td.format = wgpu::TextureFormat::Depth32Float;
+                td.usage = wgpu::TextureUsage::RenderAttachment;
+                Gpu::LayerDepth e;
+                e.tex = G.device.CreateTexture(&td);
+                e.view = e.tex.CreateView();
+                e.w = (uint32_t)d.lw; e.h = (uint32_t)d.lh; e.last = (uint32_t)g_frame_no;
+                ldepth_view = e.view;
+                ld.push_back(e);
+            }
         }
         auto layer_pass = [&](Tex &t) {
             wgpu::RenderPassColorAttachment ca{};
@@ -2228,6 +2346,14 @@ void gl1_gpu_end_frame(void) {
     }
     wgpu::CommandBuffer cb = enc.Finish();
     G.queue.Submit(1, &cb);
+    {   // TEST FFD_GPU_WAIT=1: wait for this frame's GPU work before presenting, so the host's FFD_SLOW "gpu" phase holds the GPU's execution time
+        static const bool gw = test_getenv("FFD_GPU_WAIT") != nullptr;
+        if (gw) {
+            auto f = G.queue.OnSubmittedWorkDone(wgpu::CallbackMode::WaitAnyOnly, [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {});
+            G.instance.WaitAny(f, 60000000000ull);
+        }
+    }
+    if (present && g_before_present) g_before_present();  // v0.5.0 frame rate: winopts holds the present to an even time after the limiter's wake
     if (present) G.surface.Present();
     if (!G.surface) {  // offscreen: don't let hundreds of frames queue up (a screenshot map waits for all of them)
         static int n;
