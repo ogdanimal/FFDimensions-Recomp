@@ -60,6 +60,7 @@ typedef struct sl_obj {
     int16_t level_mb; /* SetVolumeLevel */
     int mute;
     float gain;
+    int heard, silent; /* audio_title_watch: its first buffer was compared; the host plays this track */
     struct sl_obj *next;
 } sl_obj;
 
@@ -111,6 +112,39 @@ static void q_clear(sl_obj *o) {
     o->prev[0] = o->prev[1] = 0;
 }
 
+/* ---- audio_title_watch (audio.h) ---- */
+static int16_t *g_tw;
+static int g_tw_n, g_tw_ch, g_tw_rate, g_tw_state;
+static sl_obj *g_tw_o;
+void audio_title_watch(const int16_t *pcm, int frames, int ch, int rate) {
+    int16_t *c = pcm ? malloc((size_t)frames * (size_t)ch * 2) : NULL;
+    if (c) memcpy(c, pcm, (size_t)frames * (size_t)ch * 2);
+    LOCK();
+    free(g_tw);
+    g_tw = c; g_tw_n = frames; g_tw_ch = ch; g_tw_rate = rate; g_tw_state = 0; g_tw_o = NULL;
+    UNLOCK();
+}
+int audio_title_state(float *gain) {
+    LOCK();
+    int s = g_tw_state;
+    if (gain) *gain = g_tw_o ? g_tw_o->gain : 1.0f;
+    UNLOCK();
+    return s;
+}
+/* a player's first buffer (locked): the same track? The two decoders differ by rounding only */
+static void title_hear(sl_obj *o, const int16_t *pcm, uint32_t frames) {
+    if (!g_tw || o->heard) return;
+    o->heard = 1;
+    if ((int)frames != o->rate || g_tw_state == 1) return; /* only streams come in 1-second chunks */
+    double diff = 0, sum = 0;
+    int n = (int)frames < g_tw_n ? (int)frames : g_tw_n;
+    if (o->channels == g_tw_ch && o->rate == g_tw_rate)
+        for (int i = 0; i < n * g_tw_ch; i++) { diff += abs(pcm[i] - g_tw[i]); sum += abs(g_tw[i]); }
+    if (sum > 0 && diff * 20 < sum) { o->silent = 1; g_tw_o = o; g_tw_state = 1; }
+    else g_tw_state = 3;
+}
+static void title_gone(sl_obj *o) { if (o == g_tw_o) { g_tw_o = NULL; g_tw_state = 2; } }
+
 static void update_gain(sl_obj *o) { o->gain = o->mute ? 0.0f : powf(10.0f, o->level_mb / 2000.0f); }
 
 /* ------------------------------------------------------------------ object */
@@ -136,6 +170,7 @@ static void sl_destroy(ctx_t *c) {
     ALOG("[sl] player %d destroy (%d buffers left)\n", o->id, o->qcount);
     for (sl_obj **pp = &g_players; *pp; pp = &(*pp)->next)
         if (*pp == o) { *pp = o->next; break; }
+    title_gone(o);
     q_clear(o);
     free(o);
     UNLOCK();
@@ -181,6 +216,7 @@ static void sl_set_play_state(ctx_t *c) {
     if (s != o->play_state) ALOG("[sl] player %d state %u -> %u (%d queued)\n", o->id, o->play_state, s, o->qcount);
     /* OpenSL 1.0.1: stopping returns the play cursor to the start of the current buffer */
     if (s == SL_PLAYSTATE_STOPPED) o->pos = 0;
+    if (s == SL_PLAYSTATE_STOPPED && o->play_state == SL_PLAYSTATE_PLAYING) title_gone(o);
     o->play_state = s;
     UNLOCK();
     RET(SL_RESULT_SUCCESS);
@@ -207,6 +243,7 @@ static void sl_bq_enqueue(ctx_t *c) {
         if (f) { fwrite(pcm, 2, (size_t)frames * o->channels, f); fclose(f); }
     }
     LOCK();
+    title_hear(o, pcm, frames);
     o->q[(o->qhead + o->qcount) % QMAX] = (sl_buf){pcm, frames};
     o->qcount++;
     UNLOCK();
@@ -263,7 +300,7 @@ static inline const int16_t *frame_at(const sl_obj *o, uint32_t i) {
  * neighbours (queue start or end) repeat the nearest frame. */
 static void mix_player(sl_obj *o, float *acc, int frames) {
     const double step = (double)o->rate / AUDIO_RATE;
-    const float g = o->gain / 32768.0f;
+    const float g = o->silent ? 0.0f : o->gain / 32768.0f;
     const int rc = o->channels - 1;
     for (int n = 0; n < frames && o->qcount; n++) {
         uint32_t i = (uint32_t)o->pos;

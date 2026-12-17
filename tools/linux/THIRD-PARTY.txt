@@ -7,7 +7,7 @@ GNU libstdc++ (statically linked into ffd and libffd113.so)   GPL 3 with the GCC
 Noto Sans, Noto Sans CJK JP/KR/SC/TC              SIL Open Font License 1.1     https://notofonts.github.io
   (deps/fonts; licence texts next to the fonts: deps/fonts/OFL.txt = notofonts/latin-greek-cyrillic OFL.txt ffaec0a7,
    deps/fonts/OFL-CJK.txt = notofonts/noto-cjk LICENSE at Sans2.004)
-stb_image, stb_truetype, stb_image_write          public domain / MIT  https://github.com/nothings/stb
+stb_image, stb_truetype, stb_image_write, stb_vorbis  public domain / MIT  https://github.com/nothings/stb
 
 Controller button glyphs (Xbox, PlayStation, Nintendo, keyboard styles) are drawn by the project's own code; no third-party art.
 Their lettering uses the Noto Sans font listed above (SIL Open Font License 1.1).

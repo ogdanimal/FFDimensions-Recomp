@@ -8,6 +8,7 @@
 // Game facts this relies on (docs/decomp/RENDER.md): one texture unit, no FBOs, no lighting, the game
 // does its own matrix maths, about 200 small draws per frame.
 #include "gl1.h"
+#include "../runtime/pixpack.h"
 #include "upscale.h"
 #include "../runtime/wsaxis.h"  // ws_pixel_k (pixel-perfect prototype)
 #ifdef __ANDROID__
@@ -144,6 +145,9 @@ struct Tex {
     bool host = false;             // a host overlay image: the image options leave it alone
     bool map_sheet = false;        // uploaded from FieldClass::LoadChipImage (a field map tile sheet; gl1_mark_next_upload_map)
     bool title_art = false;        // the title logo (upscale::title_art): upscaled in every mode, no size / content rule (owner 12-11)
+    bool pack = false;             // Pixel mode: the player's converted 2010 art (pixpack.c): nearest, never upscaled
+    uint32_t alt = 0;              // Pixel mode: the name of this texture's pack version (gl1_tex_pack_alt), 0 = none; record() picks per draw
+    uint8_t pack_kind = 0, pack_auto = 0;  // its kind (pixpack.h PIX_*) and whether it is a half-size 1.2.0 version (rule B only)
     uint32_t top_avg = 0;          // mean colour (0xRRGGBBAA) of the opaque texels of rows 0..3 (gl1_tex_top_avg), 0 = none
 };
 
@@ -367,7 +371,7 @@ uint32_t push_uniforms() {
     u.alpha_ref = S.alpha_ref;
     u.flags = (t && t->base_fmt == GL_ALPHA ? 1u : 0u) | (S.fog ? 2u : 0u) |
               (t && (t->base_fmt == GL_RGB || t->base_fmt == GL_LUMINANCE) ? 4u : 0u);
-    if (t && g_filter == GL1_FILTER_SHARP && !t->host && t->mag_f != GL_NEAREST) {  // sharp-bilinear (shader, linear sampler)
+    if (t && g_filter == GL1_FILTER_SHARP && !t->host && (t->mag_f != GL_NEAREST || t->pack)) {  // sharp-bilinear (shader, linear sampler)
         u.flags |= 8u;
         u.tex_size[0] = (float)t->gw;  // GPU texel count (an upscaled sprite has k times the game's)
         u.tex_size[1] = (float)t->gh;
@@ -640,6 +644,15 @@ bool map_canvas(uint32_t start, uint32_t n, DrawCmd &d) {
 
 void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16, const uint8_t *idx8, int first) {
     if (!S.vtx.on || !S.vtx.ptr || count <= 0) return;
+    // Pixel mode: a texture with a pack version draws it when the rule says so for this draw (pixpack_use: the field map's rule, battles)
+    struct BindRestore { uint32_t v; bool on; ~BindRestore() { if (on) S.bound = v; } } bind_restore{S.bound, false};
+    if (S.enabled_tex2d) {
+        auto it = g_tex.find(S.bound);
+        if (it != g_tex.end() && it->second.alt && pixpack_use(it->second.pack_kind, it->second.pack_auto) && g_tex.count(it->second.alt)) {
+            bind_restore.on = true;
+            S.bound = it->second.alt;
+        }
+    }
     bool game = g_game_draws == SIZE_MAX;
     if (g_drop && game) return;
     // widescreen pass (gl1_set_wide): the GL viewport grows about its centre, so the pass's own projection fills more
@@ -905,6 +918,8 @@ bool to_rgba(uint32_t fmt, uint32_t type, int w, int h, const uint8_t *src, std:
 wgpu::Sampler sampler_for(const Tex &t) {
     bool min_lin = !(t.min_f == GL_NEAREST || t.min_f == GL_NEAREST_MIPMAP_NEAREST || t.min_f == GL_NEAREST_MIPMAP_LINEAR);
     bool mag_lin = t.mag_f != GL_NEAREST;
+    if (t.pack) min_lin = mag_lin = g_filter == GL1_FILTER_SHARP;  // Pixel mode art: nearest (the game re-sets LINEAR on 2D map sheets every frame); the
+                                                                    // sharp filter's shader needs the linear sampler
     if (!t.host && g_filter == GL1_FILTER_NEAREST) min_lin = mag_lin = false;
     else if (!t.host && g_rs < 1 && t.base_fmt == GL_ALPHA) min_lin = mag_lin = true;  // native size: the font atlas is minified
     auto wrap = [](uint32_t w) { return w == GL_CLAMP_TO_EDGE ? 0u : w == GL_MIRRORED_REPEAT ? 2u : 1u; };
@@ -1102,9 +1117,9 @@ void upload(Tex &t, uint32_t name, int w, int h, uint32_t base_fmt, const uint8_
             }
         t.top_avg = n ? (uint32_t)(sum[0] / n) << 24 | (uint32_t)(sum[1] / n) << 16 | (uint32_t)(sum[2] / n) << 8 | 0xffu : 0;
     }
-    t.title_art = !g_host_upload && !t.host && base_fmt == GL_RGBA && w == 512 && h == 512 && !t.map_sheet &&
+    t.title_art = !g_host_upload && !t.host && !t.pack && base_fmt == GL_RGBA && w == 512 && h == 512 && !t.map_sheet &&
                   upscale::title_art(upscale::hash_pixels(rgba, w, h));
-    bool cand = !g_host_upload && !t.host && base_fmt == GL_RGBA && (upscale::size_candidate(w, h) || (t.map_sheet && w == 512 && h == 512) || t.title_art ||
+    bool cand = !g_host_upload && !t.host && !t.pack && base_fmt == GL_RGBA && (upscale::size_candidate(w, h) || (t.map_sheet && w == 512 && h == 512) || t.title_art ||
                                                                       (g_up_force && w >= 2 && h >= 2 && w <= 1024 && h <= 1024));
     {  // TEST: FFD_TEXDUMP=<dir> writes every game texture upload as <dir>/<n>_<name>_<w>x<h>.png and logs one line: what the upscaler sees
         static const char *dump = getenv("FFD_TEXDUMP");
@@ -1573,6 +1588,7 @@ void gl1_tex_envfv(GLenum1 target, GLenum1 p, const float *v) {
     if (target == GL_TEXTURE_ENV && p == GL_TEXTURE_ENV_COLOR) memcpy(S.env_color, v, 16);
     else if (target == GL_TEXTURE_ENV && p == GL_TEXTURE_ENV_MODE) S.env_mode = (uint32_t)v[0];
 }
+static void drop_alt(uint32_t name);
 void gl1_gen_textures(int n, uint32_t *out) {
     for (int i = 0; i < n; i++) {
         while (g_tex.count(S.next_name)) S.next_name++;
@@ -1582,6 +1598,7 @@ void gl1_gen_textures(int n, uint32_t *out) {
 void gl1_delete_textures(int n, const uint32_t *names) {
     for (int i = 0; i < n; i++) {
         if (names[i] == 0) continue;
+        drop_alt(names[i]);
         g_tex.erase(names[i]);
         if (S.bound == names[i]) S.bound = 0;
     }
@@ -1611,6 +1628,8 @@ void gl1_tex_image_2d(GLenum1, int level, int, int w, int h, GLenum1 fmt, GLenum
     }
     uint32_t base = type == GL_UNSIGNED_BYTE ? fmt : type == GL_UNSIGNED_SHORT_5_6_5 ? GL_RGB : GL_RGBA;
     g_tex[S.bound].map_sheet = false;  // a plain upload into a name that was a map sheet
+    g_tex[S.bound].pack = false;
+    drop_alt(S.bound);
     upload(g_tex[S.bound], S.bound, w, h, base, rgba.data());
 }
 void gl1_compressed_tex_image_2d(GLenum1, int level, GLenum1 ifmt, int w, int h, int size, const void *data) {
@@ -1621,10 +1640,32 @@ void gl1_compressed_tex_image_2d(GLenum1, int level, GLenum1 ifmt, int w, int h,
     std::vector<uint8_t> rgba((size_t)w * h * 4);
     for (size_t i = 0; i < (size_t)w * h; i++) memcpy(&rgba[4 * i], pal + 4 * idx[i], 4);
     g_tex[S.bound].map_sheet = g_next_map;  // before the upload: the upscaler picks the per-cell mode from it
+    g_tex[S.bound].pack = false;
+    drop_alt(S.bound);
     upload(g_tex[S.bound], S.bound, w, h, GL_RGBA, rgba.data());
     if (g_next_map && getenv("FFD_MAPSEAM_LOG")) fprintf(stderr, "mapseam: map sheet tagged: tex %u %dx%d\n", S.bound, w, h);
 }
 void gl1_mark_next_upload_map(int on) { g_next_map = on != 0; }
+static void drop_alt(uint32_t name) {  // a texture re-uploaded or deleted: its pack version goes too
+    auto it = g_tex.find(name);
+    if (it == g_tex.end() || !it->second.alt) return;
+    g_tex.erase(it->second.alt);
+    it->second.alt = 0;
+}
+void gl1_tex_pack_alt(int w, int h, const uint8_t *rgba, int kind, int is_auto) {  // Pixel mode: the bound texture's pack version
+    if (w <= 0 || h <= 0 || !rgba || S.bound >= 0x40000000u) return;
+    uint32_t name = S.bound, an = 0x40000000u | name;  // names glGenTextures never reaches (the overlays sit at 0xfffffff0 and up)
+    drop_alt(name);
+    Tex &o = g_tex[name];
+    Tex &a = g_tex[an];
+    a = Tex{};
+    a.min_f = o.min_f; a.mag_f = o.mag_f; a.wrap_s = o.wrap_s; a.wrap_t = o.wrap_t;
+    a.map_sheet = o.map_sheet;
+    a.pack = true;
+    upload(a, an, w, h, GL_RGBA, rgba);
+    Tex &o2 = g_tex[name];  // upload may have rehashed the map
+    o2.alt = an; o2.pack_kind = (uint8_t)kind; o2.pack_auto = (uint8_t)(is_auto != 0);
+}
 void gl1_draw_arrays(GLenum1 mode, int first, int count) { record(mode, count, nullptr, nullptr, nullptr, first); }
 void gl1_draw_elements(GLenum1 mode, int count, GLenum1 type, const void *ind) {
     if (!ind) return;
@@ -2064,6 +2105,7 @@ void gl1_gpu_end_frame(void) {
     g_grey.capture = false;
     g_grey.seq = 0;
     g_frame_no++;
+    pixpack_frame_end();  // Pixel mode: the next frame's field draw tells its map again
     g_trace = trace_wanted(g_frame_no);
     if (g_trace) log_msg("trace frame %d\n", g_frame_no);
     if (!G.ready) { g_verts.clear(); g_unis.clear(); g_draws.clear(); g_game_draws = SIZE_MAX; g_overlay_n = 0; g_layer_n = 0; g_ll.ltex = 0; g_lt.clear(); return; }

@@ -120,5 +120,23 @@ void rt_interp_pre(ctx_t *c, uint64_t addr) {
         b = c->x[20];
         if (b && rd32(b + 0x6de8) == 1 && intro(b)) c->x[1] = (uint32_t)(int32_t)((10.0f - interp_more_value(IM_SRC_INTRO)) * 255.0f / 10.0f);
         break;
+    /* B107 (M, 12-16): FieldClass::Set3DMode 0x3b5774 (the world map's 3D camera; x21 = field + 0xdbb8) turns three ints into floats. They
+     * are blended as ints (interp_more_field / the chara z), so they step 1 unit per logic step; the drawn camera takes the unrounded
+     * blend instead. Hooks on the instruction after each scvtf. */
+    case 0x3b57d4: {  /* s0 = (float)zoom (+0xfa14), then * 1/4096 */
+        float v;
+        if (interp_more_cam((void *)(uintptr_t)(c->x[21] + 0x1e5c), "zoom", &v)) c->v[0].f[0] = v;
+        break;
+    }
+    case 0x3b580c: {  /* s1 = (float)tilt (+0xfa00), then * -0.75 + 90 */
+        float v;
+        if (interp_more_cam((void *)(uintptr_t)(c->x[21] + 0x1e48), "tilt", &v)) c->v[1].f[0] = v;
+        break;
+    }
+    case 0x3b5814: {  /* s11 = (float)z of the look chara (x8 = field + look * 200; z at +0xc68 + 0x14 = +0xc7c): the camera height */
+        float v;
+        if (interp_more_cam((void *)(uintptr_t)(c->x[8] + 0xc7c), "z", &v)) c->v[11].f[0] = v;
+        break;
+    }
     }
 }

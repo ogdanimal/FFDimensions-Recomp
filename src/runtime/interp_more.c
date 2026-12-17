@@ -29,8 +29,35 @@ static uint32_t u32(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
 
 void interp_more_step(void) { g_step_seq++; }
 
+/* B107: the unrounded blend of every IM_I32 value blended this render (whether or not its rounded value was written), for the code
+ * that turns the int into a float (interp_more_exact); mem = what memory holds after the blend */
+typedef struct { const uint8_t *a; uint32_t mem; float v; } exact_t;
+static exact_t g_exact[IM_MAXV * 2];
+static int g_exact_n;
+
 void interp_more_render_end(void) {
     while (r_n > 0) { r_n--; memcpy(r_addr[r_n], &r_val[r_n], 4); }
+    g_exact_n = 0;
+}
+
+int interp_more_exact(const void *addr, float *out) {
+    for (int i = g_exact_n - 1; i >= 0; i--)
+        if (g_exact[i].a == addr) {
+            if (rd(addr) != g_exact[i].mem) return 0;  /* changed since the blend: the game's own value */
+            *out = g_exact[i].v;
+            return 1;
+        }
+    return 0;
+}
+
+int interp_more_cam(const void *addr, const char *what, float *out) {
+    int ok = interp_more_exact(addr, out);
+    if (g_interp_log) {
+        int32_t m;
+        memcpy(&m, addr, 4);
+        rt_log("interp+: r%d cam %s a %.3f mem %d drawn %.4f\n", interp_core_render_count(), what, interp_core_alpha(), m, ok ? *out : (float)m);
+    }
+    return ok;
 }
 
 /* snapshot (once per step) and the blend factor; returns -1 when nothing may be blended this render */
@@ -76,6 +103,7 @@ int interp_more_blend(int src, uintptr_t owner, const im_val_t *v, int n) {
         else {
             double x = (double)(int32_t)p + ((double)(int32_t)q - (int32_t)p) * a;
             out = (uint32_t)(int32_t)(x + (x >= 0 ? 0.5 : -0.5));
+            if (g_exact_n < (int)(sizeof g_exact / sizeof g_exact[0])) g_exact[g_exact_n++] = (exact_t){v[i].a, out, (float)x};
         }
         if (out == q) continue;
         wr(v[i].a, out);

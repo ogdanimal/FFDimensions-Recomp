@@ -8,6 +8,7 @@
 #include "g32.h"
 #include "../runtime/saves.h"
 #include "../runtime/fixedrand.h"
+#include "../runtime/pixpack.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -58,7 +59,25 @@ static int hk_loadchip(g32 *c, gaddr pc, void *user) {
     c->r[0] = r;
     return G32_HOOK_RETURN;
 }
+/* Pixel mode (pixpack.c): MtxTexture::LoadTextureFromICPFile(char const*, MtxFileManager*) 0x7b384 (Thumb 0x7b385; B106: r0 the texture,
+ * r1 the file name, r2 the file manager) runs nested with the name as the upload tag; the glCompressedTexImage2D shim takes it */
+int g_in_icp;
+static int hk_icpfile(g32 *c, gaddr pc, void *user) {
+    (void)user;
+    if (g_in_icp || !pixpack_on()) return G32_HOOK_CONTINUE;
+    uint32_t a[3] = {c->r[0], c->r[1], c->r[2]};
+    pixpack_tag(c->r[1] ? (const char *)G2H(c->r[1]) : NULL);
+    g_in_icp = 1;
+    uint32_t r = (uint32_t)g32_call(c, pc | 1u, 3, a);
+    g_in_icp = 0;
+    pixpack_untag();
+    int w, h;
+    if (pixpack_override(&w, &h) && a[0]) { gst32(a[0] + 0x38, (uint32_t)w); gst32(a[0] + 0x3c, (uint32_t)h); }  /* B106: as 1.2.0's offsets */
+    c->r[0] = r;
+    return G32_HOOK_RETURN;
+}
 void chip113_install(void) {
+    g32_hook_call(IMG32(0x7b385), hk_icpfile, NULL, "MtxTexture::LoadTextureFromICPFile (pixel mode)");
     if (test_getenv("FFD_NO_CHIPHOOK")) return;
     g32_hook_call(IMG32(0xa81c9), hk_loadchip, NULL, "FieldClass::LoadChipImage");
 }

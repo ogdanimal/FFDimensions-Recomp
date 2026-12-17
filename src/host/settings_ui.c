@@ -10,6 +10,8 @@
 #include "overlay.h"
 #include "datadir.h"
 #include "gameicon.h"
+#include "pix2010.h"
+#include "../runtime/win32.h"  /* Windows: setenv */
 
 #include "../gfx/gl1.h"
 #include "../runtime/runtime.h"
@@ -27,10 +29,10 @@
 #define MODE_COUNT WM_COUNT
 #endif
 
-enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_VOLUME, R_PAUSE, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE,
+enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_VOLUME, R_PAUSE, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE, R_PIXEL,
        R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE,  /* battle reward rates, encounter rate (owner 12-11) */
        R_DIFF, R_LVCAP, R_RUN, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_FFMODE, R_TURNMARK, R_WINR, R_WING, R_WINB,  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
-       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_SHORTCUT, R_REFILL, R_ADDGIL, R_REMAP, R_WINRESET, R_BACK, R_QUIT, R_COUNT };  /* R_IMPORT on: action rows */
+       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_SHORTCUT, R_REFILL, R_ADDGIL, R_REMAP, R_WINRESET, R_BACK, R_QUIT, R_COUNT };  /* R_IMPORT on: action rows */
 
 static settings_host_t g_host;
 /* owner 12-12: save backups (datadir.c): the Game-tab row lists them; Left / Right picks one, A twice stages it for the next start */
@@ -61,10 +63,10 @@ static float g_last_x = -1, g_last_y = -1;  /* pointer: hover selects only when 
 static int g_tab, g_tab_set;
 static int g_shortcut_state;  /* R_SHORTCUT: 0 not asked, 1 asked the launcher, 2 not supported */
 static const struct { const char *name; int rows[18]; } k_groups[] = {  /* rows + the -1 end mark */
-    {"Game", {R_VER, R_LANG, R_DATADIR, R_IMPORT, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_SHORTCUT, -1}},
+    {"Game", {R_VER, R_LANG, R_DATADIR, R_IMPORT, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_SHORTCUT, -1}},
     {"Gameplay", {R_EXP, R_GIL, R_JP, R_ENC, R_TURNMARK, R_BSPEED, R_INVINCIBLE, R_DIFF, R_LVCAP, R_RUN, R_REFILL, R_ADDGIL, R_WINR, R_WING, R_WINB, R_WINRESET, -1}},  /* owner 12-15: the turn marker + menu colour moved here from Display */
     {"Display", {R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_WS, R_SCALING, R_FZOOM, -1}},
-    {"Picture", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_MOTION, -1}},
+    {"Picture", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_PIXEL, R_MOTION, -1}},
     {"Controls", {R_CUI, R_GLYPH, R_FF, R_FFMODE, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_REMAP, -1}},
     {"Sound", {R_VOLUME, R_PAUSE, -1}},
 };
@@ -108,6 +110,9 @@ int settings_ui_active(void) { return g_open; }
 static int row_visible(int r);
 static int dd_state(void);
 static void dd_refresh(void);
+#ifndef __ANDROID__
+static int pg_busy(void);
+#endif
 void settings_ui_open(void) {
     if (g_open) return;
     g_open = 1;
@@ -129,6 +134,9 @@ void settings_ui_open(void) {
 void settings_ui_close(void) {
     if (!g_open) return;
     if (dd_state() == DM_RUNNING) return;  /* the data folder is being moved: the menu stays until it is done */
+#ifndef __ANDROID__
+    if (pg_busy()) return;                 /* so does the page of a running pixel import */
+#endif
     g_open = 0;
     /* moved: save into the new folder, unless the caller fixed the settings file (FFD_SETTINGS set by the launcher for 1.1.3 does not count,
      * Fable 1.3: it pointed at the old folder) */
@@ -178,6 +186,159 @@ static void bk_activate(void) {
     g_bk_armed = 0;
     g_bk_staged = datadir_backup_restore(g_bk[g_bk_sel].name) == 0 ? 1 : -1;
 }
+/* W41 Pixel mode: the 2010 art import runs on a thread (about 10 s); the pack is usable once FFD_PIXEL_DIR is set (pixpack.c) */
+static SDL_Thread *g_pix_thread;
+static SDL_AtomicInt g_pix_state;  /* 0 idle, 1 running, 2 done, 3 failed, 4 cancelled (Android: no folder chosen) */
+static SDL_AtomicInt g_pix_copied, g_pix_total;  /* Android: copied -1 = the import itself runs, else picking / copying: files so far, of total */
+static char g_pix_folder[1200], g_pix_msg[8192], g_pix_line[200];
+static int g_pix_rc;
+static int SDLCALL pix_import_main(void *u) {
+    (void)u;
+#ifdef __ANDROID__  /* the system folder picker and the copy first (FfdActivity): the importer reads plain folders */
+    int st = datadir_tree_start(g_pix_folder);
+    while (st >= 0 && (st = datadir_tree_state()) == 1) { SDL_SetAtomicInt(&g_pix_total, datadir_tree_total()); SDL_SetAtomicInt(&g_pix_copied, datadir_tree_count()); SDL_Delay(50); }
+    if (st != 2) {
+        if (st != 3) datadir_tree_error(g_pix_msg, sizeof g_pix_msg);
+        datadir_tree_clean(g_pix_folder);
+        SDL_SetAtomicInt(&g_pix_state, st == 3 ? 4 : 3);
+        return 1;
+    }
+    rt_log("settings: pixel import: %d files copied\n", datadir_tree_count());
+#endif
+    SDL_SetAtomicInt(&g_pix_copied, -1);
+    int rc = g_pix_rc = pix2010_import(g_pix_folder, g_pix_msg, sizeof g_pix_msg);
+#ifdef __ANDROID__
+    datadir_tree_clean(g_pix_folder);
+    static char rep[sizeof g_pix_msg];  /* JNI strings: plain 1-3 byte UTF-8 only (a name cut off by the buffer, an emoji: '?') */
+    size_t o = 0;
+    for (const unsigned char *q = (const unsigned char *)g_pix_msg; *q && o + 4 < sizeof rep; ) {
+        int l = *q < 0x80 ? 1 : *q >= 0xc2 && *q < 0xe0 ? 2 : *q >= 0xe0 && *q < 0xf0 ? 3 : 0, ok = l > 0;
+        for (int i = 1; i < l && ok; i++) ok = (q[i] & 0xc0) == 0x80;
+        if (ok) { memcpy(rep + o, q, (size_t)l); o += (size_t)l; q += l; } else { rep[o++] = '?'; q++; }
+    }
+    rep[o] = 0;
+    if (rc == 0) {  /* the same words as on the desktop's page; settings_ui_poll turns the mode on */
+        int n95 = 0, maps = 0;
+        pix2010_coverage(&n95, &maps);
+        char k[16] = "";  /* 1,545; few chapters: 545 */
+        if (n95 >= 1000) snprintf(k, sizeof k, "%d,%03d", n95 / 1000, n95 % 1000); else snprintf(k, sizeof k, "%d", n95);
+        snprintf(rep, sizeof rep, "%s of %d,%03d maps can use them.\nPixel mode: On\n\nYou will see them from the next map on. You can change this in the settings.", k, maps / 1000, maps % 1000);
+    }
+    const char *title = "Pixel assets are ready", *text = rep;
+    if (rc != 0) title = pix2010_failed(rc, &text);  /* the desktop page's words; the details are in the log */
+    datadir_tree_report(title, text);
+#endif
+    SDL_SetAtomicInt(&g_pix_state, rc == 0 ? 2 : 3);
+    return rc;
+}
+static int pix_available(void) { const char *e = getenv("FFD_PIXEL_DIR"); return e && *e; }
+static void pix_poll(void) {
+    int st = SDL_GetAtomicInt(&g_pix_state);
+    if (st < 2 || !g_pix_thread) return;
+    SDL_WaitThread(g_pix_thread, NULL);
+    g_pix_thread = NULL;
+    const char *last = g_pix_msg, *q;  /* the summary line (the last one) */
+    for (q = g_pix_msg; *q; q++) if (*q == '\n' && q[1]) last = q + 1;
+    snprintf(g_pix_line, sizeof g_pix_line, "%.*s", (int)strcspn(last, "\n"), last);
+    if (st == 4) { g_pix_line[0] = 0; SDL_SetAtomicInt(&g_pix_state, 0); }
+    if (st == 2) {
+        setenv("FFD_PIXEL_DIR", pix2010_dir(), 1);
+#ifdef __ANDROID__
+        g_settings.pixel_mode = 1;  /* owner 12-16: on after a good import, as on the desktop (pg_poll) */
+        settings_save();
+        rt_log("settings: pixel assets imported, Pixel mode on\n");
+#endif
+        settings_apply_enhancements();
+    }
+}
+#ifndef __ANDROID__
+/* owner 12-16: the same pages as at the first run (bluepage.h), over the game's picture; while one is up it takes the menu's input */
+enum { PG_NONE, PG_CHOOSE, PG_RUN, PG_DONE, PG_FAILED };
+static int g_pg, g_pg_focus, g_pg_keys;  /* g_pg_keys: the last input in the menu was the keyboard or the mouse (as firstrun.c) */
+static bp_page_t g_pgp;
+static float g_pg_x = -1, g_pg_y = -1;
+static void pix_import_start(void);
+static int pg_busy(void) {
+    if (g_pg == PG_RUN && SDL_GetAtomicInt(&g_pix_state) == 1) return 1;
+    g_pg = PG_NONE;
+    return 0;
+}
+static void pg_show(int pg, const char *a, int rc) {
+    g_pg = pg; g_pg_focus = 0;
+    g_pg_x = g_pg_y = -1;
+    if (pg == PG_RUN) return;
+    pix2010_page(&g_pgp, pg == PG_CHOOSE ? PIXP_CHOOSE : pg == PG_DONE ? PIXP_DONE : PIXP_FAILED, a, rc);
+    rt_log("settings: page \"%s\"\n", g_pgp.title);
+}
+static void pg_failed(int rc) {
+    char t[1300];
+    snprintf(t, sizeof t, "Folder: %s", g_pix_folder);
+    pg_show(PG_FAILED, t, rc);
+}
+static void pg_open(void) { if (datadir_ready(FFD_V120)) pg_show(PG_CHOOSE, NULL, 0); else pg_failed(3); }
+static void pg_press(int pb) {
+    if (g_pg == PG_RUN) return;
+    int last = g_pgp.nbtn - 1;
+    if (pb == PB_UP || pb == PB_LEFT || pb == PB_DOWN || pb == PB_RIGHT) { if (last > 0) g_pg_focus = !g_pg_focus; return; }
+    if (pb != PB_A && pb != PB_B && pb != PB_START) return;
+    if (g_pg == PG_DONE) { g_pg = PG_NONE; settings_ui_close(); return; }  /* "Back to the game" */
+    if (pb != PB_A || (g_pg_focus == last && g_pgp.btn[last] == g_pgp.esc)) { g_pg = PG_NONE; return; }
+    pix_import_start();
+}
+static void pg_poll(void) {
+    int st = SDL_GetAtomicInt(&g_pix_state);
+    if (g_pg != PG_RUN || st < 2) return;
+    pix_poll();
+    if (st != 2) { pg_failed(g_pix_rc); return; }
+    g_settings.pixel_mode = 1;
+    settings_apply_enhancements();
+    settings_save();
+    pg_show(PG_DONE, "Back to the game", 1);  /* 1: the game is running, its map stays as it is loaded */
+}
+static void pg_draw(int w, int h) {
+    static ov_canvas box, keys;
+    float k = (float)w / 1920 < (float)h / 1080 ? (float)w / 1920 : (float)h / 1080;
+    const int X0 = 330, Y0 = 232, W = 1260, H = 610;  /* the part of the 1920x1080 page the windows and their shadow are in */
+    ov_begin(&box, (int)((float)W * k), (int)((float)H * k), 0);
+    bp_view(&box, k, (float)-X0 * k, (float)-Y0 * k);
+    if (g_pg == PG_RUN) bp_bar(bp_progress(PIXP_TITLE, PIXP_PHASE, PIXP_NOTE), pix2010_progress());
+    else bp_draw(&g_pgp, 0, g_pg_focus);
+    g_pg_x = ((float)w - 1920 * k) / 2 + (float)X0 * k; g_pg_y = ((float)h - 1080 * k) / 2 + (float)Y0 * k;
+    ov_begin(&keys, w, (int)(54 * k + .5f), 0);
+    if (g_pg == PG_RUN) bp_keys(&keys, k, 0, NULL, NULL, 0); else bp_page_keys(&keys, k, g_pg_keys && !g_settings.button_glyphs ? CTRLUI_KEYBOARD : ctrlui_pad_style(), &g_pgp);
+    gl1_overlay_rgba(keys.px, keys.w, keys.h, 0, h - keys.h);
+    gl1_overlay_rgba(box.px, box.w, box.h, (int)g_pg_x, (int)g_pg_y);
+}
+#endif
+void settings_ui_poll(void) {  /* every frame: on Android the import can end while the menu is closed */
+#ifdef __ANDROID__
+    pix_poll();
+#endif
+}
+static void pix_import_start(void) {
+    if (g_pix_thread) return;
+#ifdef __ANDROID__
+    if (dd_state() == DM_RUNNING || dd_state() == DM_DONE) return;  /* the data folder is moving: the copy would go to the old one */
+    if (!datadir_ready(FFD_V120)) { snprintf(g_pix_line, sizeof g_pix_line, "Import the 1.2.0 game files first: pixel mode builds its images in their shapes."); return; }
+    snprintf(g_pix_folder, sizeof g_pix_folder, "%s/pix-src", datadir_root());
+#else
+    if (!datadir_pick_folder(g_pix_folder, sizeof g_pix_folder)) return;
+#endif
+    g_pix_msg[0] = g_pix_line[0] = 0;
+    SDL_SetAtomicInt(&g_pix_copied, 0);
+    SDL_SetAtomicInt(&g_pix_total, 0);
+    SDL_SetAtomicInt(&g_pix_state, 1);
+    SDL_PropertiesID tp = SDL_CreateProperties();  /* 8 MB of stack: Android's default for a thread is 1 MB */
+    SDL_SetPointerProperty(tp, SDL_PROP_THREAD_CREATE_ENTRY_FUNCTION_POINTER, (void *)pix_import_main);
+    SDL_SetStringProperty(tp, SDL_PROP_THREAD_CREATE_NAME_STRING, "pix2010");
+    SDL_SetNumberProperty(tp, SDL_PROP_THREAD_CREATE_STACKSIZE_NUMBER, 8 << 20);
+    g_pix_thread = SDL_CreateThreadWithProperties(tp);
+    SDL_DestroyProperties(tp);
+    if (!g_pix_thread) { SDL_SetAtomicInt(&g_pix_state, 3); snprintf(g_pix_line, sizeof g_pix_line, "Could not start the import"); }
+#ifndef __ANDROID__
+    if (g_pix_thread) pg_show(PG_RUN, NULL, 0); else pg_failed(-1);
+#endif
+}
 static int value_row(int r) { return r < R_IMPORT || (r == R_DATADIR && dd_value_row()) || r == R_RESTORE; }
 static int two_versions(void) { return g_host.choose_version && g_host.version_count && g_host.version_count() >= 2; }
 
@@ -194,6 +355,7 @@ static int row_visible(int r) {
     if (r == R_TOUCH || r == R_TSIZE || r == R_TMOVE) return 0;  /* the on-screen gamepad is Android's (FfdActivity) */
 #endif
     if (r == R_SAVEIMP) return g_host.save_import != NULL && datadir_root()[0] != 0;
+    if (r == R_PIXIMP) return datadir_root()[0] != 0;
     if (r == R_SAVEEXP) return g_host.save_export != NULL && datadir_root()[0] != 0;
 #ifdef __ANDROID__
     if (r == R_SHORTCUT) { char p[1300]; return datadir_root()[0] != 0 && gameicon_path(g_host.running_version, p, sizeof p); }  /* owner 12-15 */
@@ -338,6 +500,17 @@ static void change(int d) {
     case R_IMPORT: if (d > 0) { memset(g_held, 0, sizeof g_held); g_host.import_files(); } break;
     case R_SAVEIMP: if (d > 0) { memset(g_held, 0, sizeof g_held); g_save_ok = g_host.save_import(g_save_msg, sizeof g_save_msg) == 0; } break;
     case R_SAVEEXP: if (d > 0) { memset(g_held, 0, sizeof g_held); g_save_ok = g_host.save_export(g_save_msg, sizeof g_save_msg) == 0; } break;
+    case R_PIXIMP:
+        if (d > 0) {
+            memset(g_held, 0, sizeof g_held);
+#ifdef __ANDROID__
+            pix_import_start();
+#else
+            pg_open();
+#endif
+        }
+        break;
+    case R_PIXEL: if (pix_available()) { g_settings.pixel_mode = !g_settings.pixel_mode; settings_apply_enhancements(); } break;
     case R_SHORTCUT: if (d > 0) { memset(g_held, 0, sizeof g_held); g_shortcut_state = gameicon_shortcut(g_host.running_version) ? 1 : 2; } break;
     case R_DATADIR:
         if (dd_value_row() && d) g_dd_sel = (g_dd_sel + d + g_dd_n) % g_dd_n;
@@ -450,18 +623,32 @@ static void press(int pb) {
     }
 }
 
-void settings_ui_button(int pb, int down, uint64_t ms) {
+static void ui_button(int pb, int down, uint64_t ms, int keyboard) {
     if (!g_open || pb < 0 || pb >= PB_COUNT) return;
+#ifndef __ANDROID__
+    if (down) g_pg_keys = keyboard;
+#else
+    (void)keyboard;
+#endif
     int dir = pb == PB_UP || pb == PB_DOWN || pb == PB_LEFT || pb == PB_RIGHT;
     if (!down) { g_held[pb] = 0; return; }
     if (g_held[pb]) return;
+#ifndef __ANDROID__
+    if (g_pg) { pg_press(pb); return; }
+#endif
     if (dir) { g_held[pb] = 1; g_next_repeat[pb] = ms + 400; }
     press(pb);
 }
 
+void settings_ui_button(int pb, int down, uint64_t ms) { ui_button(pb, down, ms, 0); }
+void settings_ui_key(int pb, int down, uint64_t ms) { ui_button(pb, down, ms, 1); }
+
 void settings_ui_update(uint64_t ms) {
     g_rm_now = ms;
     if (!g_open) return;
+#ifndef __ANDROID__
+    pg_poll();
+#endif
     if (g_rm_wait && ms - g_rm_since > 5000) { g_rm_wait = 0; snprintf(g_rm_msg, sizeof g_rm_msg, "No button pressed: unchanged."); }
     static int no_rep = -1;  /* TEST FFD_TEST_NO_REPEAT: scripted presses on a slow software render (4K Xvfb) never auto-repeat */
     if (no_rep < 0) no_rep = test_getenv("FFD_TEST_NO_REPEAT") != NULL;
@@ -487,6 +674,14 @@ void settings_ui_pointer(float x, float y, int click) {
     g_last_x = x;
     g_last_y = y;
     if (!click && !moved) return;
+#ifndef __ANDROID__
+    g_pg_keys = 1;
+    if (g_pg) {
+        int b = g_pg == PG_RUN || g_pg_x < 0 ? -1 : bp_at(x - g_pg_x, y - g_pg_y);
+        if (b >= 0) { g_pg_focus = b; if (click) pg_press(PB_A); }
+        return;
+    }
+#endif
     if (click && SDL_getenv("FFD_LOG_TOUCH")) rt_log("settings_ui: click %.0f %.0f, panel %d %d %d %d\n", x, y, (int)g_px, (int)g_py, (int)g_pw, (int)g_ph);
     if (click)
         for (int g = 0; g < NGROUPS; g++) if (inside(g_tab_rect_ext(g), x, y)) { g_tab = g; g_tab = (g_tab + NGROUPS - 1) % NGROUPS; tab_step(1); return; }
@@ -510,6 +705,7 @@ static const char *row_label(int r) {
         case R_SCALING: return "Picture size";
         case R_FILTER: return "Pixel filter";
         case R_UPSCALE: return "Art upscaler";
+        case R_PIXEL: return "Pixel mode";
         default: break;
     }
     switch (r) {
@@ -567,6 +763,14 @@ static const char *row_label(int r) {
     case R_IMPORT: return "Import game files...";
     case R_SAVEIMP: return "Import save...";
     case R_SAVEEXP: return "Export save...";
+    case R_PIXIMP: {
+        pix_poll();
+        if (SDL_GetAtomicInt(&g_pix_state) != 1) return "Import Final Fantasy Legends Pixel Assets (i-mode)...";
+        int c = SDL_GetAtomicInt(&g_pix_copied), n = SDL_GetAtomicInt(&g_pix_total);
+        static char b[64];
+        if (c >= 0 && n > 0) { snprintf(b, sizeof b, "Copying the chosen files (%d of %d)...", c < n ? c : n, n); return b; }  /* Android */
+        return "Importing the pixel assets...";
+    }
     case R_SHORTCUT: return "Home-screen shortcut...";
     case R_DATADIR: {
         static char l[200];
@@ -658,7 +862,11 @@ static void row_value(int r, char *out, size_t n) {
     case R_SCALING: snprintf(out, n, "%s", g_settings.scaling == SC_PIXEL ? "Pixel-perfect" : "Fit"); break;
     case R_TURNMARK: snprintf(out, n, "%s", g_settings.turn_marker == 1 ? "Above head" : g_settings.turn_marker == 0 ? "Side" : "Auto"); break;
     case R_WINR: case R_WING: case R_WINB: snprintf(out, n, "%d", g_settings.window_color >> (r == R_WINR ? 10 : r == R_WING ? 5 : 0) & 31); break;
-    case R_FZOOM: { static const char *v[FZ_COUNT] = {"Off", "1.25x", "1.5x"}; snprintf(out, n, "%s", v[g_settings.field_zoom]); break; }
+    case R_FZOOM: { static const char *v[FZ_COUNT] = {"Off", "1.25x", "1.5x"};
+        if (g_settings.pixel_mode && pix_available() && g_settings.field_zoom) snprintf(out, n, "Off (pixel mode)");
+        else snprintf(out, n, "%s", v[g_settings.field_zoom]);
+        break; }
+    case R_PIXEL: snprintf(out, n, "%s", !pix_available() ? "Import the assets first" : g_settings.pixel_mode ? "On" : "Off"); break;
     case R_FF: snprintf(out, n, "%dx", g_settings.ff_speed); break;
     case R_FFMODE: snprintf(out, n, "%s", g_settings.ff_mode ? "Toggle" : "Hold"); break;
     case R_MOTION: snprintf(out, n, "%s", g_settings.motion_smoothing ? "On" : "Off"); break;
@@ -728,7 +936,11 @@ static const char *row_help(int r) {
     case R_WINR: case R_WING: case R_WINB: return "The colour of the game's menus in the controller look (red, green and blue, 0 to 31 each; 7, 10, 25 is the classic blue).";
     case R_TURNMARK: return "The battle marker on the member whose turn it is: Auto (above the head with a controller, the original with touch), "
                              "Side (the original, a triangle to their left) or Above head (pointing down, smaller, as in the older Final Fantasy games).";
-    case R_FZOOM: return "Shows more of towns, dungeons and the world map around you. Menus, battles and buttons keep their size.";
+    case R_FZOOM: return g_settings.pixel_mode && pix_available() ? "Pixel mode keeps the field at 1x, so every pixel stays the same size."
+                                                                   : "Shows more of towns, dungeons and the world map around you. Menus, battles and buttons keep their size.";
+    case R_PIXEL: return pix_available() ? "Draws the Final Fantasy Legends (i-mode) art you imported: map tiles, characters and monsters, 2x and sharp. Maps this art "
+                                           "does not cover keep the 1.2.0 art. New maps and battles show the change."
+                                         : "Import your Final Fantasy Legends Pixel Assets (i-mode) first (Game tab).";
 #ifdef __ANDROID__
     case R_FFMODE: return "Hold: fast-forward while the button is held. Toggle: each press turns fast-forward on or off (Tab, the right "
                            "trigger, the touch FF button). Opening this menu turns it off.";
@@ -766,6 +978,8 @@ static const char *row_help(int r) {
     case R_EXP: case R_GIL: return "Battle rewards only; applies from the next battle. 1x = the original game, Off = none.";
     case R_SAVEIMP: return g_save_msg[0] ? g_save_msg : "Choose a save.bin (or a .zip with one inside), e.g. from an older install or another device. It replaces the "
                                                           "save at the next start; the current save is kept as a backup.";
+    case R_PIXIMP: pix_poll(); return g_pix_line[0] ? g_pix_line : "Choose the folder with your Final Fantasy Legends (i-mode) downloads (the chapter folders with their .sp files). "
+                                                         "Its art is converted into the data folder for Pixel mode; nothing leaves your device.";
     case R_SAVEEXP: return g_save_msg[0] ? g_save_msg : "Write a copy of your save (save.bin) to a place you choose, e.g. before uninstalling or to move it to another device.";
     case R_SHORTCUT: return g_shortcut_state == 1 ? "Confirm in the system dialog: the shortcut starts this app with the game's own icon."
                           : g_shortcut_state == 2 ? "This launcher does not offer pinned shortcuts."
@@ -962,6 +1176,9 @@ static int draw_remap(float s, int t, float big, float small, int mx, int y0) {
 void settings_ui_draw(int win_w, int win_h) {
     if (!g_open) return;
     g_pix_w = win_w; g_pix_h = win_h;
+#ifndef __ANDROID__
+    if (g_pg) { pg_draw(win_w, win_h); return; }
+#endif
     /* keep the panel (its footer hint line) inside the window's safe area (cutouts, bottom inset on handhelds) */
     int top = 0, bot = 0, n = 0;
     SDL_Window **ws = SDL_GetWindows(&n);

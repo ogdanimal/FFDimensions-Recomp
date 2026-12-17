@@ -4,11 +4,13 @@
  *     for record 0x137 (the Save / Load place name: up to "Time", x 480).
  *   JobsMenuListControl::Draw 0xd042e / 0xd0444: a cell's label; centred labels only (the battle commands; no left label overflows).
  *   MenuClass::DrawMagic 0xe4770: the 5-argument GameClass::DrawString of the category list (room to the scrollbar).
- *   MenuClass::DrawMainMenu 0xe1f46: MtxGraphics3D::DrawString of the location box's place name (record 0x24, width 168).
+ *   MenuClass::DrawMainMenu 0xe1f46: MtxGraphics3D::DrawString of the location box's place name (record 0x24, width 168; the
+ *     controller look's narrower window: cmdlay_place_room, issue #12).
  * TEST FFD_FIT_LOG, FFD_TEXTFIT_OFF, FFD_FIT_TEST_PLACE, FFD_FIT_TEST_LABEL as in 1.2.0. */
 #include "g32.h"
 #include "../gfx/gl1.h"
 #include "../runtime/testhooks.h"
+#include "../runtime/cmdlay.h"
 int padui_title_pre(void *hook, int lay_id, int si, int xi, int yi, int ai);  /* padui.c, finding 14 */
 void padui_title_post(void);
 
@@ -120,7 +122,12 @@ static int hk_magic(g32 *c, gaddr pc, void *u) {  /* GameClass::DrawString(gc, s
 static int hk_menu_place(g32 *c, gaddr pc, void *u) {  /* MtxGraphics3D::DrawString(gfx, str, x, y, [sp] anchor) */
     (void)pc; (void)u;
     g_gfx = c->r[0];
-    int w = width(c, c->r[1]), room = 168 - 4, anchor = (int)gld32(c->r[13]);
+    if (g_test_place) c->r[1] = g_test_place;  /* TEST FFD_FIT_TEST_PLACE: the menu's place name too (issue #12) */
+    int w = width(c, c->r[1]), room = 168 - 4, anchor = (int)gld32(c->r[13]), left, cr = cmdlay_place_room(&left);
+    if (cr > 0) {  /* issue #12: the controller look's narrower window (cmdlay.c): left-aligned at the record's x, fitted to the window */
+        room = cr; anchor = (anchor & ~0xff) | 9;
+        c->r[2] = (uint32_t)left; gst32(c->r[13], (uint32_t)anchor);
+    }
     if (fit_log()) g32_log("fit: menu place '%s' w %d room %d anchor %#x\n", gs(c->r[1]), w, room, anchor);
     fit_set(w, room, anchor & 2 ? 1 : 0);
     return G32_HOOK_CONTINUE;

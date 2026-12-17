@@ -33,11 +33,13 @@
 #include "remap.h"  /* buttons / keys (owner 12-12) */
 #include "../gfx/gl1.h"
 #include "../runtime/audio.h"
+#include "titlemusic.h"
 #include "game.h"
 #include "textbox.h"
 #include "promptbar.h"
 #include "controls_page.h"
 #include "import.h"
+#include "pix2010.h"
 #include "datadir.h"
 #include "launcher.h"
 #include "gpu_surface.h"
@@ -265,6 +267,7 @@ static float g_cli_volume = -1;
 static void apply_volume(void) {
     g_cli_volume = -1;  /* a menu change replaces --volume */
     if (g_audio) SDL_SetAudioStreamGain(g_audio, g_settings.volume / 100.0f);
+    titlemusic_volume(g_settings.volume / 100.0f);
 }
 
 static void host_quit(void) { g_running = 0; }
@@ -383,11 +386,13 @@ static void pause_game(void) {
     game_suspend();
     padui_release_all();
     if (g_audio) SDL_PauseAudioStreamDevice(g_audio);
+    titlemusic_pause(1);
 }
 static void resume_game(void) {
     if (!g_paused) return;
     g_paused = 0;
     if (g_audio) { SDL_ClearAudioStream(g_audio); g_audio_fed = 0; SDL_ResumeAudioStreamDevice(g_audio); }
+    titlemusic_pause(0);
     game_resume();
     touchq_clear();  /* drop clicks that arrived while paused */
 }
@@ -533,6 +538,16 @@ int main(int argc, char **argv) {
         }
         return import_rl(rl_dir[0], rl_dir[1]);
     }
+    /* Pixel mode (docs/PIXEL-MODE-ENGINE.md): `ffd --pixel-import FOLDER` converts the player's FF Legends (2010) downloads into the data
+     * folder's pixel2010/ (pix2010.c) with no window and exits; the 1.2.0 game files must be imported first */
+    if (argc >= 3 && !strcmp(argv[1], "--pixel-import")) {
+        static char msg[8192];
+        if (argc >= 4) pix2010_set_pack(argv[3]);  /* `--pixel-import FOLDER [PACK_ASSETS [STANDINS]]`: a Jorsal1-format pack fills the gaps */
+        if (argc >= 5) pix2010_set_standins(argv[4]);  /* our own stand-ins ("ffd-standin") after it */
+        int rc = pix2010_import(argv[2], msg, sizeof msg);
+        fputs(msg, stdout);
+        return rc;
+    }
 #endif
     game_key_host = host_key;
     const char *pos[3] = {0};
@@ -592,8 +607,16 @@ int main(int argc, char **argv) {
     winopts_set_scripted(frames > 0 || getenv("FFD_VIRTUAL_PAD") || getenv("FFD_HIDDEN_WINDOW"));  /* test runs ignore real pads */
     char app_paths[3][1200];  /* app mode (no positional arguments): per-user data folder, first-run import (import.c) */
     if (npos == 0) {
+        titlemusic_allow(mute, g_cli_volume);  /* the title theme under the first-run screens, from the files just imported */
         int ir = import_prepare(app_paths[0], app_paths[1], app_paths[2], sizeof app_paths[0]);
+        if (import_pixel_added()) {  /* the first run also added the 2010 pixel art: Pixel mode on, for both versions */
+            remap_set_key_names(rm_sc_name, rm_sc_from);
+            settings_load(datadir_settings_path());
+            g_settings.pixel_mode = 1;
+            settings_save();
+        }
         if (ir == 3) {  /* 1.1.3 imported and chosen: its own host from a clean SDL state (launcher.c) */
+            titlemusic_stop(600);  /* that engine has its own sound */
             SDL_Quit();
             setenv("FFD_GAME_VERSION", "1.1.3", 1);
             int rc = launcher_app(argc, argv);
@@ -610,6 +633,7 @@ int main(int argc, char **argv) {
         else if (npos == 0) snprintf(sp, sizeof sp, "%s", datadir_settings_path());
         else snprintf(sp, sizeof sp, "%s/settings.ini", game_data_dir());
         remap_set_key_names(rm_sc_name, rm_sc_from);  /* SDL key names for the remap lines (remap.c) */
+        if (npos == 0 && pix2010_ready()) setenv("FFD_PIXEL_DIR", pix2010_dir(), 0);  /* W41 Pixel mode: the imported pack (pixpack.c) */
         settings_load(sp);
         if (g_settings_migrated) settings_save();  /* settings_version 2 written once (settings.c) */
     }
@@ -719,7 +743,7 @@ int main(int argc, char **argv) {
                     run_hold(RUN_KEY, 1);  /* hold to run (owner 12-12) */
                 else if (settings_ui_active()) {  /* the menu is modal */
                     if (button_of_scancode(ev.key.scancode) >= 0 && !ev.key.repeat)
-                        settings_ui_button(button_of_scancode(ev.key.scancode), 1, SDL_GetTicks());
+                        settings_ui_key(button_of_scancode(ev.key.scancode), 1, SDL_GetTicks());
                 }
                 else if (textbox_active()) {  /* the box is modal: keys go to it, not to the game */
                     if (ev.key.key == SDLK_BACKSPACE) textbox_key(TEXTBOX_BACKSPACE);
@@ -739,7 +763,7 @@ int main(int argc, char **argv) {
                 if (stick2_of_scancode(ev.key.scancode) >= 0) padui_stick2_key(stick2_of_scancode(ev.key.scancode), 0);
                 if (button_of_scancode(ev.key.scancode) >= 0) {
                     padui_button(KEYS_KEYBOARD, button_of_scancode(ev.key.scancode), 0);
-                    settings_ui_button(button_of_scancode(ev.key.scancode), 0, SDL_GetTicks());
+                    settings_ui_key(button_of_scancode(ev.key.scancode), 0, SDL_GetTicks());
                 }
                 break;
             case SDL_EVENT_GAMEPAD_ADDED: {
@@ -871,6 +895,7 @@ int main(int argc, char **argv) {
             if (longpress_poll(SDL_GetTicks(), settings_ui_active() || textbox_active(), &lx, &ly)) { settings_toggle(); if (down) { down = 0; queue_touch(2, lx, ly); } }
         }
         int want_pause = minimized || g_background || (!focused && !run_unfocused && g_settings.pause_unfocused);
+        settings_ui_poll();
         int menu = settings_ui_active();
         if (want_pause || menu) pause_game();
         else if (g_paused) { resume_game(); down = 0; winopts_frame_reset(); }
@@ -910,6 +935,7 @@ int main(int argc, char **argv) {
         gl_frame_end();
         uint64_t t2 = SDL_GetTicksNS();
         feed_audio();
+        titlemusic_poll();
         if (slow_ms > 0 && (t2 - t0) / 1e6 > slow_ms)  /* FFD_SLOW=ms: per-frame hitch log (the 1.1.3 window host's FFD113_SLOW, same phases) */
             rt_log("slow: frame %d %.1f ms = render %.1f + gpu %.1f\n", f, (t2 - t0) / 1e6, (t1 - t0) / 1e6, (t2 - t1) / 1e6);
         if (f < 3 || f % 300 == 0) rt_log("frame %d (%d draws)\n", f, gl1_last_frame_draws());
@@ -924,6 +950,7 @@ int main(int argc, char **argv) {
         winopts_note_size();
         if (ow != g_settings.width || oh != g_settings.height) settings_save();
     }
+    titlemusic_stop(0);
     if (g_audio) SDL_PauseAudioStreamDevice(g_audio);  /* the device thread stops pulling before the wav closes */
     game_audio_close();
     rt_cov_dump();

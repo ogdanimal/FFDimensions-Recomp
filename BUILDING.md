@@ -159,7 +159,7 @@ README.txt; no game files). Details and the Windows gotchas:
   window's name-entry text box (`textbox.c`), the launcher (`launcher.c`, `datadir.c`, `import.c`)
 - `src/v113/`: the 1.1.3 engine (dynarmic CPU, imports, hooks, its hosts); built as `ffd113engine.o` (macOS),
   `libffd113.so` (Linux, Android) or `ffd113.dll` (Windows) and loaded by the launcher
-- `src/third_party/`: stb_image (PNG decoding for Java's `loadTexture`), stb_image_write (screenshots), stb_truetype (text)
+- `src/third_party/`: stb_image (PNG decoding for Java's `loadTexture`), stb_image_write (screenshots), stb_truetype (text), stb_vorbis (the title music under the first-run screens)
 - `analysis/`: the library's function list and jump tables (Ghidra exports the recompiler reads)
 - `docs/NOTES.md`: findings about the binary
 - `docs/RECOMP-PLAN.md`: runtime survey and the recompiler / runtime design

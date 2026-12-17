@@ -2308,3 +2308,35 @@ All of it is controller look only (`ctrlui_active()`; `g_cui_on` gates the gener
   (F1 > Import game files inside 1.1.3). The import now also leaves <data folder>/.shortcut-pending; whichever library applies the icon
   next offers once and removes it. RP5 (cov): F1 import of the 1.2.0 splits inside 1.1.3 -> pending written -> the 1.1.3 host offers ->
   .shortcut-offered, pending gone; relaunch: no offer. Desktop unchanged.
+- B107 (12-16, M; docs/decomp/B107-AIRSHIP-ROUTE.md): airship take-off / landing / landing-try dip at high refresh. The world map's
+  tilt (+0xfa00, 1.1.3 +0xd6b4), zoom (+0xfa14 / +0xd6c8) and the look chara's height z are ints blended and written back rounded, so
+  the 3D camera still stepped once per logic step above 60 Hz. interp_more_blend now keeps each IM_I32 value's unrounded blend for the
+  render (interp_more_exact; interp_more_cam logs "cam" lines with FFD_INTERP_LOG), and Set3DMode takes it at its three int-to-float
+  conversions: 1.2.0 INTERP_PRE 0x3b57d4 / 0x3b580c / 0x3b5814 (after the scvtf of zoom s0, tilt s1, z s11), 1.1.3 call hooks after
+  __aeabi_i2f at 0xa43ac / 0xa441a / 0xa4434 (field at [sp, #0x24]). Memory and the logic are unchanged. Fog: Set3DFog reads the tilt only
+  for the fog colour's alpha, which GL fog (and gl1) ignore: nothing to do. Mac: smoothing OFF byte-identical to v0.5.1 over take-off,
+  landing and dip (both engines, fixed clock); ON changes only the in-between renders; real clock 120 / 240 Hz (1.2.0 headless) and a
+  144 Hz window (both): the drawn tilt / z change every render (before: once per step). Left: the airship sprite's own z still goes
+  through int draw arguments (DrawChara), so a z step of an odd size shows a 0.5-unit wobble of the sprite on the half render; zoom does
+  not change on this route (hook not exercised). Smokes 0.00% off / on, both engines.
+
+## Issues #12 / #13: classic menu place name, Yes / No after the save-scene confirm (2026-12-16, worker W, v0.5.2)
+
+- #12 (TiredTeddybear, 0.5.1 PC): the classic main menu's place name ("Northern Cave 1F") ran past the Time / Gil window. Cause: the
+  controller look sizes the command window (and the Time / Gil window under it, records 0x2b..0x31) to its widest label (~133 units in
+  English), but the place-name fit (textfit.c 0x40a5d8, 1.1.3 textfit113.c 0xe1f46) took its room from record 0x24's own width (168 - 4 =
+  164, the touch layout): the fit never applied. Now: cmdlay_place_room gives the real room (window right edge less the name's left margin,
+  20) and the name is drawn left-aligned at its record x (the game centres names wider than 168 on the record). And the window is at least
+  CMD_MIN_W 184 wide (room 144): with 93, 266 of the 353 English names (most in every language) needed the fit. Measured with the game's
+  font over system_message section 10 (1.2.0; 1.1.3 has the same or shorter names) + the Spanish pack: below the 75% uniform scale (then
+  narrower only) are 3 en / 14 ja / 35 fr / 1 zh / 0 ko / 35 es-pack names; widest: en 221, fr 217, ja 211, zh 200, ko 192, es 290
+  (scale 144 / width). The party rows' middle column gaps shrink ~58 -> ~32 (the reporter's suggestion). TEST FFD_FIT_TEST_PLACE now also
+  sets the menu's place name. Shots: D:\ffd-win-build\i1213 (i12-*.png).
+- #13 (same reporter): after Yes on a load / quick-save resume, the touch Yes / No pills showed during "Load complete." and its fade.
+  SaveSceneExec opens the complete dialog with StartDialog and requests mode 0x1e (0x14 / 0x15 on errors); UpdateSaveSceneMode rebuilds
+  the widget table for 0x1e and 0x14 with Yes / No (0x142 / 0x143), but the controller look's save Yes / No rule (padui save_yn_up) was
+  mode 10 only, so the pills came back at the game's rects (480..632), and in the first frame of 0x1e also the frameless labels stacked
+  there. Now padui_pill_hidden hides 0x142 / 0x143 in modes 0x14 / 0x1e (controller look only; the touch look keeps the game's pills), and
+  save_yn_up includes them so the message keeps its classic place; the Left / Right = Up / Down pad mapping stays mode 10 only. Saving to
+  an empty or used slot returns straight to the menu ("Save complete." closes, no 0x1e frames drawn): no flash before or after. Frame-
+  stepped (every frame across the switch) on both engines: before 1.2.0 f1086..1110 / 1.1.3 f3106..3130 pills, after none.

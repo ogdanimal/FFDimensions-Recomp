@@ -122,6 +122,17 @@ With a gamepad or keyboard, the game looks and plays like a console Final Fantas
 - Pixel filters, CRT-lite and sharp-pixels post-processing
 - Low latency display mode *(default on desktop)*
 
+### Pixel mode
+
+- Draws map tiles, characters and monsters with the pixel art of **Final Fantasy Legends**, the i-mode original
+- Uses your own Final Fantasy Legends downloads, which are not included: add them after the first import on desktop, or at any
+  time in settings > Game. They need the files of version 1.2.0 and then work in both versions
+- Up to 1,545 of 1,590 maps can use it, depending on your downloads; the others keep the usual art
+
+Pixel mode is only possible thanks to the people preserving Japanese feature-phone games: NaoyaShinota, GoodTofuFriday and Yuuku,
+who dumped the Final Fantasy Legends downloads, and RockmanCosmo, Kahvibreak and Keitai World. Thanks to Jorsal1 (Reddit) for
+sharing their Final Fantasy Dimensions pixel remaster work, which shaped pixel mode.
+
 ### Controls
 
 - A gamepad plays the whole game
@@ -225,6 +236,10 @@ in [THIRD-PARTY.txt](THIRD-PARTY.txt).
 
 - **joseas** — the Spanish translation ([#3](https://github.com/ogdanimal/FFDimensions-Recomp/issues/3))
 - [@epic-ship-it](https://github.com/epic-ship-it) — the [on-screen touch controls](#on-screen-controls), contributed to ogdanimal's Goemon64Recomp-Android port ([#25](https://github.com/ogdanimal/Goemon64Recomp-Android/pull/25))
+
+Pixel mode is only possible thanks to the people preserving Japanese feature-phone games: NaoyaShinota, GoodTofuFriday and Yuuku,
+who dumped the Final Fantasy Legends downloads, and RockmanCosmo, Kahvibreak and Keitai World. Thanks to Jorsal1 (Reddit) for
+sharing their Final Fantasy Dimensions pixel remaster work, which shaped pixel mode.
 
 ## Related
 

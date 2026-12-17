@@ -86,6 +86,7 @@ void ctrlui_hold(int on);                            /* padui: 0 follow the inpu
 void ctrlui_battle_relayout(void);                   /* Fable 2.4: rebuild the docked battle lists after a resize (ctrlui_hooks.c) */
 float rt_battle_tap_y(float y);                    /* controller UI: a battle tap mapped to the unshifted battlefield (ctrlui_hooks.c) */
 int ctrlui_glyph_style(void);                        /* CTRLUI_XBOX..KEYBOARD */
+int ctrlui_pad_style(void);                          /* the same for a pad in use, whatever the last key was */
 extern void (*padui_touch)(int action, float x, float y);  /* host's touch entry (game_touch) */
 extern void (*padui_modal)(int b);  /* set while a host box (name entry keyboard) takes every button pulse */
 extern void (*g_hook_mark)(const char *tag);

@@ -28,3 +28,9 @@ void interp_more_field(uint8_t *field, uintptr_t owner, unsigned chara_off, unsi
  * (a float, nothing written) at the instructions that use it; returns the real value when not blending or past thr */
 void interp_more_note(int src, uintptr_t owner, uint8_t *addr, int thr);
 float interp_more_value(int src);
+/* B107: the unrounded blend of an IM_I32 value that interp_more_blend blended this render (memory holds it rounded), for the code that
+ * turns that int into a float (the world map's Set3DMode: tilt, zoom, the look chara's height z). 0 = not blended this render, or memory
+ * changed since: use the game's own value. */
+int interp_more_exact(const void *addr, float *out);
+/* the same for a camera input at its int-to-float conversion; FFD_INTERP_LOG logs memory's value and the drawn one ("cam") */
+int interp_more_cam(const void *addr, const char *what, float *out);

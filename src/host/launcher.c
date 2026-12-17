@@ -8,6 +8,7 @@
 #include "../runtime/runtime.h"  /* rt_log: logcat on Android */
 #ifdef FFD_WITH_V113
 #include "import.h"
+#include "pix2010.h"
 #ifdef __ANDROID__
 #include "touch_android.h"
 #endif
@@ -137,6 +138,7 @@ int launcher_app(int argc, char **argv) {
     setenv("FFD113_DATA", p.saves, 1);  /* the one shared saves folder (12-10) */
     setenv("FFD113_JITDIR", p.dir, 1);  /* the JIT warm list stays in v113/ */
     setenv("FFD_LAUNCHER", "1", 1);  /* the window host then offers the F1 Game version row */
+    if (pix2010_ready()) setenv("FFD_PIXEL_DIR", pix2010_dir(), 0);  /* W41 Pixel mode: the imported pack (pixpack.c) */
     setenv("FFD_SETTINGS", datadir_settings_path(), 0);  /* D6a: the one settings.ini (FFD_SETTINGS from the caller still wins) */
     if (!had_settings) setenv("FFD_SETTINGS_LAUNCHER", "1", 1);  /* Fable 1.3: ours, not the caller's: a data folder move may redirect it */
     if (engine_load() != 0) {  /* plays 1.2.0 instead (Android: the engine library is missing), with the environment it had */

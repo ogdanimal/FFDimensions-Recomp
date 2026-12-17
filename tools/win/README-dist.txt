@@ -32,10 +32,10 @@ First run
      (msvcp140*.dll, vcruntime140*.dll) are included: no separate install.
   2. Windows SmartScreen may warn because the program is not signed: choose
      "More info", then "Run anyway".
-  3. A message explains what is needed; choose "Choose folder..." and pick the
+  3. The first window asks for your game files: "Choose folder", then pick the
      folder with your files. Every complete version in it is checked
      (SHA-256) and unpacked once (about a minute). A wrong or incomplete set
-     is rejected with a message naming the file.
+     is refused, and the window lists what is missing.
   With both versions imported you are not asked anything: the version played
   last starts (1.2.0 the first time); change it in the settings (F1, Game
   version). Later runs go straight to its title screen.
@@ -98,6 +98,21 @@ Picture and play options (F1; saved in settings.ini)
   Art upscaler      Off (default), Scale2x, Scale3x, xBR 4x: smooths the
                     pixel art (characters, monsters, icons, map tiles and
                     the title logo).
+  Pixel mode        Off (default) / On: draws map tiles, characters and
+                    monsters with the pixel art of Final Fantasy Legends, the
+                    i-mode original, from your own downloads. Import them
+                    first: "Add Final Fantasy Legends Pixel Assets (i-mode)"
+                    after the first import, or F1, Game. Choose the folder
+                    with the chapter folders (each with its .sp file). Needs
+                    version 1.2.0's files; works in both versions. Maps your
+                    downloads do not cover keep the usual art.
+                    Pixel mode is only possible thanks to the people
+                    preserving Japanese feature-phone games: NaoyaShinota,
+                    GoodTofuFriday and Yuuku, who dumped the Final Fantasy
+                    Legends downloads, and RockmanCosmo, Kahvibreak and
+                    Keitai World. Thanks to Jorsal1 (Reddit) for sharing
+                    their Final Fantasy Dimensions pixel remaster work, which
+                    shaped pixel mode.
   Picture size      Fit (default) or Pixel-perfect: the game drawn at a
                     whole-number scale, showing more of the world around
                     the edges. Needs a window of at least 1280x768

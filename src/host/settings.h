@@ -42,6 +42,7 @@ typedef struct {
     int invincible;      /* 0 off (default), 1 on: party members take no HP damage (rewards.h) */  /* random battles in percent: 100 (default, the original), 50, 25, 0 = off (rewards.h) */  /* battle reward rates in percent: 50..400 in steps of 50, 100 = the original (owner 12-11, rewards.c) */
     int difficulty;      /* owner 12-12: 0 easy, 1 normal (default, the original), 2 hard (rewards.h) */
     int level_cap;       /* owner v0.1.1: 99 (default, the original), 150, 255 (rewards.h levelcap_*) */
+    int pixel_mode;      /* W41: 1 = draw the player's imported 2010 FF Legends art (pixpack.c; needs <data dir>/pixel2010) */
     int always_run;      /* owner 12-12: 1 = walk at run speed without holding the run button (rewards.h run_*) */
     int field_zoom;      /* FZ_*: field zoom-out off / 1.25x / 1.5x (owner 12-12, docs/FIELD-ZOOM.md) */
     int turn_marker;     /* owner 12-13 (BACKLOG #10): 0 side (the original), 1 above the head, pointing down, 2 auto (default, owner 12-14): above in the controller look, side in the touch look */

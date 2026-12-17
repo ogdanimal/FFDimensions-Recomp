@@ -63,6 +63,17 @@ int datadir_move_start(const char *new_root);       /* 0 = started (or switched 
 int datadir_move_status(int *pct, char *msg, size_t n);
 int datadir_moving(void);  /* Fable 1.2: a move is copying / renaming: Quit and the window close wait until it is done */  /* DM_*; msg = the new root (DM_DONE) or the reason (DM_FAILED) */
 int datadir_pick_folder(char *out, size_t n);       /* desktop: SDL_ShowOpenFolderDialog (W: Windows / Linux checks); Android: 0 */
+#ifdef __ANDROID__
+/* W41 Pixel mode import: the system folder picker; the needed files of the chosen folder are copied into dir, a
+ * folder called pix-src (FfdActivity.pixTree*). Any thread. state: 1 busy, 2 ready, 3 cancelled, 4 failed, -1 no Java side */
+int datadir_tree_start(const char *dir);
+int datadir_tree_state(void);
+int datadir_tree_count(void);                       /* files copied so far */
+int datadir_tree_total(void);                       /* files to copy, 0 = not known yet */
+void datadir_tree_error(char *out, size_t n);
+void datadir_tree_clean(const char *dir);           /* delete the copy */
+void datadir_tree_report(const char *title, const char *text);  /* a system dialog, returns at once */
+#endif
 int datadir_choices(char paths[][1024], const char **labels, int max);  /* Android pick-list (app folders, SD card if present); desktop: 0 */
 int datadir_remove_game(ffd_ver_t v);
 void datadir_drop_jit_list(void);  /* delete v113/jit-warm.blocks (D5b): on 1.1.3 remove and re-import */

@@ -17,6 +17,7 @@
 #include "textwrap.h"
 #include "testhooks.h"
 #include "win32.h"  /* clock_gettime on Windows; before runtime.h */
+#include "pixpack.h"
 #include "runtime.h"
 #include "font.h"
 #include "ff.h"
@@ -112,7 +113,7 @@ static int g_fm_dx = -1;
 static void enh_recompute(void) {
     /* Fable N1 (12-13): a wide field message laid out before Widescreen went Off keeps its hooks until the next message (its long lines
      * do not fit the game's 128-byte draw buffer, 0x3c5680) */
-    g_enh_on = g_ws_aspect != 0 || gl1_pixel_on() || gl1_field_zoom() > 1.0f || g_turnmark || langpack_active() || g_fm_dx >= 0;
+    g_enh_on = g_ws_aspect != 0 || gl1_pixel_on() || gl1_field_zoom() > 1.0f || g_turnmark || langpack_active() || g_fm_dx >= 0 || pixpack_on();
 }
 void rt_widescreen_set(float aspect) {
     g_ws_aspect = aspect;
@@ -671,6 +672,11 @@ void rt_title_pre(ctx_t *c, uint64_t addr) {
 }
 
 void rt_enhance_pre(ctx_t *c, uint64_t addr) {
+    if (addr == 0x37eb98) {  /* W41: LoadTextureFromICPFile after the buffer load (x20 = the MtxTexture): a monster's size override */
+        int w, h;
+        if (pixpack_override(&w, &h) && c->x[20]) { wr32(c->x[20] + 0x38, w); wr32(c->x[20] + 0x3c, h); }
+        return;
+    }
     if (addr == 0x3c068c || addr == 0x3c06f0) {  /* owner 12-15 (0-1700 walk-in cut at the old screen edge): DrawChara's split draw (a chara
         * half in deep snow / grass: top solid, feet see-through) scissors to SetScissor(gfx, x1 0, y w2, w3 640, h w4), the original screen.
         * On a wide view the scissor spans the wide frame (and a tall one, order B, the view's height), so the sprite is not cut there. */
@@ -1086,6 +1092,7 @@ static float enh_f32(uint32_t u) { float v; memcpy(&v, &u, 4); return v; }
 int rt_enhance(ctx_t *c, uint64_t off) {
     static int in_drawchara, in_mapfield, in_fill, in_fill8, in_bsd, in_binit, in_bcmd, in_btlbg, in_btgt, in_world, in_wplace, in_finit, in_dmm, in_imic, in_dmi;
     switch (off) {
+    case 0x37eb1c: pixpack_tag((const char *)c->x[1]); return 0;  /* MtxTexture::LoadTextureFromICPFile(tex, name, fm): Pixel mode's upload tag (pixpack.c) */
     case 0x3e82a0: textfit_layout_entry(c); return 0;  /* GameClass::DrawLayoutData(gfx, id, dx, dy): the record id (textfit.c) */
     case 0x3be308: {  /* FieldClass::GetUpdateChipIDOfPosition(field, layer w1, col w2, row w3): map edges outdoors (mapedge.h) */
         if (!g_mapedge_pass) return 0;
@@ -1209,6 +1216,7 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         }
     }
     case 0x3b0328: {  /* FieldClass::SceneDraw(field, gfx): the field opts in to the wide frame */
+        if (pixpack_on()) { uint64_t gc = game_class(); pixpack_scene(gc ? (int)rd32(gc + 0x19fe0) : -1, (int)rd32(c->x[0] + 0xdc10)); }  /* W41: the map's rule */
         gl1_tint_map((int)rd32(c->x[0] + 0xdc10));  /* TEST FFD_TINT_LOG: the map id */
         {   /* B68 walk-ins (entrance.h): the camera = the scroll of the first layer without an auto-scroll rate (+0x10 / +0x14; a sky or
              * snow layer drifts on its own) */

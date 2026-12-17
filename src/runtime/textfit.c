@@ -11,6 +11,7 @@
  * TEST FFD_FIT_LOG=1 logs every label these sites draw (id, text, x, width, room). */
 #include "runtime.h"
 #include "../gfx/gl1.h"
+#include "cmdlay.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -127,8 +128,18 @@ int textfit_pre(ctx_t *c, uint64_t addr) {
     }
     case 0x40a5d8: {  /* MenuClass::DrawMainMenu: MtxGraphics3D::DrawString(gfx, place name, x, y, anchor) in the location box (layout
                        * record 0x24; w25 = its width). A name wider than the box is drawn centred on it (anchor 0xa): fit it to the width */
+        {   /* TEST FFD_FIT_TEST_PLACE=text: the menu's place name too (issue #12) */
+            const char *t = test_getenv("FFD_FIT_TEST_PLACE");
+            if (t && *t) c->x[1] = (uint64_t)(uintptr_t)t;
+        }
         uint64_t str = c->x[1];
-        int room = (int)(int32_t)c->x[25] - 4, w = str ? rt_str_width(c, str) : 0;
+        int room = (int)(int32_t)c->x[25] - 4, w = str ? rt_str_width(c, str) : 0, left, cr = cmdlay_place_room(&left);
+        if (cr > 0) {  /* issue #12: the controller look's narrower window: left-aligned at the record's x (the game centres a name wider
+                        * than 168 on the record), fitted to the window's inside (cmdlay.c) */
+            room = cr;
+            c->x[2] = (uint64_t)(uint32_t)left;
+            c->x[4] = (c->x[4] & ~(uint64_t)0xff) | 9;
+        }
         if (fit_log() && w > 0) rt_log("fit: menu place '%s' w %d room %d%s\n", (const char *)str, w, room, w > room ? " FIT" : "");
         fit_set(w, room, (c->x[4] & 2) ? 1 : 0);
         return 1;

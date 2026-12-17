@@ -12,6 +12,11 @@
  * (it was the only version imported, or chosen in the one-time question after the second version arrived, D1b): main then hands over to
  * launcher_app(). */
 int import_prepare(char *lib, char *obb, char *raw, size_t n);
+#ifdef __ANDROID__  /* its first run has no pixel-asset page (the Java dialogs); F1 > Game turns the mode on itself */
+static inline int import_pixel_added(void) { return 0; }
+#else
+int import_pixel_added(void);  /* the first run also imported the 2010 pixel art: Pixel mode is to be on */
+#endif
 
 /* RecompLauncher prepare step (`ffd --rl-import --game=GAME_DIR [--v113=V113_DIR]`, or the folders as plain arguments,
  * docs/orch/RECOMPLAUNCHER-PLAN.md): imports every complete version in each folder into the data folder with no window and no dialog; stdout

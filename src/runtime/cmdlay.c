@@ -68,6 +68,13 @@ int rt_cmd_layout(void) { return g_cmd_on; }  /* ctrlui_hooks.c: the single-wind
 #define CMD_WIN_W 264   /* record 0x2b width in layout.dat */
 #define CMD_PAD_L 34    /* window left edge to the label x (CMD_X - 375); #16 hand rule: was 49 */
 #define CMD_PAD_R 19    /* the hand's margin on the left (label x - 22 - 375 + 8 ...) repeated on the right */
+/* issue #12 (v0.5.2, reporter: "Northern Cave 1F" ran past the frame): the Time / Gil window under the command window shares its x / w, and
+ * its first line is the place name (record 0x24, 20 in from the window's left: room = w - 40, cmdlay_place_room). Sized to the labels
+ * alone (~133 in English) the name had 93: 266 of the 353 English names (and most in every language) were wider. CMD_MIN_W 184 gives
+ * it 144 (the touch look: 164): measured with the game's font (system_message section 10, 1.2.0), the names wider than that are drawn
+ * smaller (text fit), only 3 English / 14 Japanese / 35 French / 1 Chinese / 0 Korean / 35 Spanish-pack names below the 75% uniform scale
+ * (then narrower only). The party rows give the room (the middle column's gaps ~58 -> ~32, as the reporter suggested). */
+#define CMD_MIN_W 184
 static int g_cmd_tw[10];                /* measured label widths (0 = not yet) */
 static uint64_t g_cmd_str[10];    /* the string pointers they were measured from */
 static int g_cmd_s;               /* window shrink in layout units, 0 until all ten labels are measured */
@@ -294,6 +301,7 @@ static void cmd_measure(void) {
         g_pick_tw[k] = w > 0 && w < 400 ? w : 0;
     }
     int need = CMD_PAD_L + mx + CMD_PAD_R;
+    if (need < CMD_MIN_W) need = CMD_MIN_W;  /* issue #12: room for the place name in the Time / Gil window below */
     g_cmd_s = need < CMD_WIN_W ? CMD_WIN_W - need : 0;
     g_cmd_rw = CMD_WIN_W - g_cmd_s - CMD_PAD_L - 8;
     if (g_enh_log) cl_log("enh: cmd window label width %d -> shrink %d row w %d\n", mx, g_cmd_s, g_cmd_rw);
@@ -400,6 +408,25 @@ int cmdlay_id_patched(int id) { return layout_id_patched(id); }
 int cmdlay_wanted(int dx) { return dx || g_lay_dx || (g_cmd_on && g_cmd_s); }
 int cmdlay_dx(void) { return g_lay_dx; }
 void cmdlay_list_note(int k, uint64_t item) { pl_note(k, item); }
+
+/* issue #12 (v0.5.2): the main menu's place name (record 0x24, inside the Time / Gil window 0x2c). The game fits it to the record's own
+ * width (168: a wider name is centred on it), and the text fit (textfit.c / textfit113.c) used that room. The controller look moves the
+ * name right with the window (layout_apply) but the window shrinks by g_cmd_s, so a long name ("Northern Cave 1F") ran past the frame.
+ * Here: while the command window is sized (the scoped records are what DrawMainMenu reads), the name's left x and its room = the window's
+ * right edge less the same margin the name has on the left. 0 = the game's own layout (touch look): callers keep their rule. */
+int cmdlay_place_room(int *left) {
+    uint64_t gc = game_class();
+    uint64_t tp = gc ? rd64(gc + LAYOUT_TAB) : 0;
+    if (!tp || !g_cmd_on || !g_cmd_s || !g_lay_scope) return 0;
+    const uint8_t *tab = (const uint8_t *)cui_hptr(tp);
+    if (((tab[0] << 8) | tab[1]) <= 0x2c) return 0;
+    const uint8_t *n = tab + 14 * 0x24 + 5, *b = tab + 14 * 0x2c + 5;
+    int x = (int16_t)((n[0] << 8) | n[1]), bx = (int16_t)((b[0] << 8) | b[1]), bw = (int16_t)((b[6] << 8) | b[7]);
+    int room = bx + bw - x - (x - bx);
+    if (x <= bx || room <= 0) return 0;
+    *left = x;
+    return room;
+}
 
 /* owner 12-08 (walk W16, mockup B with the owner's changes): the name entry screen (menu mode 0xf) in controller mode, one centred column:
  * portrait (record 0x15f) + name line (0x160) with the hint (0x161) right under the line as the top group, the character description

@@ -353,7 +353,7 @@ int main(int argc, char **argv) {
                 }
                 else if (settings_ui_active()) {  /* the menu is modal */
                     if (winopts_button_of_scancode(ev.key.scancode) >= 0 && !ev.key.repeat)
-                        settings_ui_button(winopts_button_of_scancode(ev.key.scancode), 1, SDL_GetTicks());
+                        settings_ui_key(winopts_button_of_scancode(ev.key.scancode), 1, SDL_GetTicks());
                 }
                 else if (textbox_active()) {  /* the name entry box is modal: keys go to it, not to the game (1.2.0 main_sdl.c) */
                     if (ev.key.key == SDLK_BACKSPACE) textbox_key(TEXTBOX_BACKSPACE);
@@ -376,7 +376,7 @@ int main(int argc, char **argv) {
                 if (stick2_of_scancode(ev.key.scancode) >= 0) padui_stick2_key(stick2_of_scancode(ev.key.scancode), 0);
                 if (winopts_button_of_scancode(ev.key.scancode) >= 0) {
                     pad113_button(KEYS_KEYBOARD, winopts_button_of_scancode(ev.key.scancode), 0);
-                    settings_ui_button(winopts_button_of_scancode(ev.key.scancode), 0, SDL_GetTicks());
+                    settings_ui_key(winopts_button_of_scancode(ev.key.scancode), 0, SDL_GetTicks());
                 }
                 break;
             case SDL_EVENT_GAMEPAD_ADDED: {
@@ -484,6 +484,7 @@ int main(int argc, char **argv) {
             }
         }
         winopts_fit_poll();  /* a display / scale fit held back during a drag (winopts.c) */
+        settings_ui_poll();
         int menu = settings_ui_active();
         int want_pause = minimized || gpu_surface_background() || (!focused && g_settings.pause_unfocused);
         if (want_pause || menu) {

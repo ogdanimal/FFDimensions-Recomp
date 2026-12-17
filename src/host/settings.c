@@ -1,4 +1,5 @@
 /* Host settings file, see settings.h. Plain "key=value" lines; '#' comments; unknown keys are ignored. */
+#include "../runtime/pixpack.h"
 #include "settings.h"
 #include "remap.h"
 #include "../runtime/runtime.h"
@@ -189,6 +190,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "difficulty")) s->difficulty = tag_index(v, k_difficulty_tags, 3, 1);
         else if (!strcmp(k, "level_cap")) { int p = atoi(v); s->level_cap = p == 150 || p == 255 ? p : 99; }
         else if (!strcmp(k, "always_run")) s->always_run = tag_index(v, k_onoff_tags, 2, 0);
+        else if (!strcmp(k, "pixel_mode")) s->pixel_mode = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "field_zoom")) s->field_zoom = tag_index(v, k_fzoom_tags, FZ_COUNT, FZ_OFF);
         else if (!strcmp(k, "turn_marker")) s->turn_marker = !ci_cmp(v, "above") ? 1 : !ci_cmp(v, "side") ? 0 : 2;
         else if (!strcmp(k, "ff_mode")) s->ff_mode = !ci_cmp(v, "toggle");
@@ -327,6 +329,8 @@ int settings_save(void) {
                "# touch_movement (Android): stick (default: the on-screen analog stick), dpad (an on-screen d-pad: real d-pad presses, 8 ways)\n"
                "touch_movement=%s\n", k_difficulty_tags[s->difficulty], s->level_cap, k_onoff_tags[s->always_run], k_fzoom_tags[s->field_zoom],
             k_onoff_tags[s->low_latency], frame_rate_tag(s->frame_rate), s->turn_marker == 1 ? "above" : s->turn_marker == 0 ? "side" : "auto", s->ff_mode ? "toggle" : "hold", k_cui_tags[s->touch_controls], s->touch_size, s->touch_dpad ? "dpad" : "stick");
+    fprintf(f, "# pixel_mode: off (default), on (W41: the Final Fantasy Legends (i-mode) art you imported, where it covers the 1.2.0 art)\n"
+               "pixel_mode=%s\n", k_onoff_tags[s->pixel_mode]);
     remap_write(f);
     if (fflush(f) != 0) { fclose(f); remove(tmp); return -1; }
 #ifdef _WIN32
@@ -350,10 +354,12 @@ void settings_apply_enhancements(void) {
     gl1_set_image_options(s->filter, s->supersample, s->post);
     gl1_set_upscale(s->upscale);
     static const float aspect[WS_COUNT] = {0, 16.0f / 9, 21.0f / 9, -1};  /* -1 = the window's */
-    gl1_set_field_zoom(k_fzoom_factor[s->field_zoom]);
+    {   const char *pd = getenv("FFD_PIXEL_DIR");  /* W41: pixel mode keeps the field at 1x (a 2010 pixel = 2 units; a zoom would make them uneven) */
+        gl1_set_field_zoom(s->pixel_mode && pd && *pd ? 1.0f : k_fzoom_factor[s->field_zoom]); }
     gl1_set_low_latency(s->low_latency);  /* before the aspect too: the zoom needs the hooks with widescreen off */
     rt_turnmark_set(s->turn_marker);  /* before the aspect: rt_widescreen_set turns the hooks on for it too */
     gl1_set_pixel(s->scaling == SC_PIXEL);  /* before the aspect: rt_widescreen_set turns the hooks on for pixel too */
+    pixpack_setting(s->pixel_mode);  /* W41 Pixel mode: before the aspect too (its upload hook) */
     rt_widescreen_set(aspect[s->widescreen]);
     rt_ff_set_speed(s->ff_speed);
     rt_ff_set_mode(s->ff_mode);

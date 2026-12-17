@@ -118,6 +118,13 @@ static font_t *cjk_font(uint32_t cp, int *glyph) {
 
 int font_language = 1;
 
+void font_forget(void) {
+    free(g_latin.data);
+    for (int i = 0; i < 4; i++) free(g_cjk[i].data);
+    memset(&g_latin, 0, sizeof g_latin); memset(g_cjk, 0, sizeof g_cjk); memset(g_cjk_tried, 0, sizeof g_cjk_tried);
+    g_font_init = 0;
+}
+
 static uint32_t utf8_decode(const char *s, int len) {
     const unsigned char *u = (const unsigned char *)s;
     if (len <= 0) return 0;

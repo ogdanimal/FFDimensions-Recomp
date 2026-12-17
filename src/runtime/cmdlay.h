@@ -21,4 +21,5 @@ void cmdlay_cfgbody(void);           /* every frame: config page 0's body record
 int cmdlay_dx(void);               /* the dx the records were last synced to */
 void cmdlay_saveinfo_list(int on);   /* 1.1.3 hooks: on around DrawSaveSlotInfo's member list draw (backlog #2) */
 float cmdlay_saveinfo_arrow_y(float y);  /* the list's down arrow y: SAVEINFO_ARROW_DY lower inside that draw, else y */
+int cmdlay_place_room(int *left);    /* issue #12: inside DrawMainMenu, controller look: the place name's x (*left) and room; 0 = the game's layout */
 #endif

@@ -3,6 +3,7 @@
  * FFD_DUMP_TEX=<dir> dumps RGBA/RGB uploads as .pam files. */
 #include "imports.h"
 #include "../gfx/gl1.h"
+#include "pixpack.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,11 +51,27 @@ static int in_load_chip_image(ctx_t *c) {
     }
     return 0;
 }
+/* Pixel mode (pixpack.c): the upload is inside MtxTexture::LoadTextureFromICPFile (0x37eb1c, 200 bytes), whose entry tagged the file name */
+static int in_icp_file(ctx_t *c) {
+    uint64_t lr = c->x[30], fp = c->x[29];
+    for (int d = 0; d < 8; d++) {
+        uint64_t off = lr - IMG(0);
+        if (off >= 0x37eb1c && off < 0x37eb1c + 200) return 1;
+        if (!fp || (fp & 7) || fp < 0x1000) return 0;
+        lr = LD64(fp + 8);
+        fp = LD64(fp);
+    }
+    return 0;
+}
 void imp_glCompressedTexImage2D(ctx_t *c) {
     /* target, level, internalformat, width, height, border, imageSize, data */
     gl1_mark_next_upload_map(in_load_chip_image(c));
+    uint8_t *pk = NULL;
+    int kind = 0, aut = 0;
+    if (pixpack_on()) { pk = in_icp_file(c) ? pixpack_take(I_(3), I_(4), &kind, &aut) : NULL; pixpack_untag(); }
     LOG("glCompressedTexImage2D(%#x, %d, %#x, %d, %d, %d, %d, %p)", U(0), I_(1), U(2), I_(3), I_(4), I_(5), I_(6), P(7));
     gl1_compressed_tex_image_2d(U(0), I_(1), U(2), I_(3), I_(4), I_(6), P(7));
+    if (pk) { gl1_tex_pack_alt(I_(3), I_(4), pk, kind, aut); free(pk); }  /* Pixel mode: its pack version beside it (record() picks) */
 }
 void imp_glDeleteFramebuffers(ctx_t *c) { LOG("glDeleteFramebuffers(%d)", I_(0)); }
 void imp_glDeleteRenderbuffers(ctx_t *c) { LOG("glDeleteRenderbuffers(%d)", I_(0)); }
@@ -121,7 +138,11 @@ void imp_glTexImage2D(ctx_t *c) {
     }
     ntex++;
     LOG("glTexImage2D(%#x, %d, %#x, %dx%d, %d, %#x, %#x, %p)", U(0), I_(1), U(2), w, h, I_(5), fmt, type, (const void *)px);
+    uint8_t *pk = NULL;
+    int kind = 0, aut = 0;
+    if (pixpack_on() && I_(1) == 0 && in_icp_file(c)) { pk = pixpack_take(w, h, &kind, &aut); pixpack_untag(); }  /* an INP sheet (plain RGBA): same loader */
     gl1_tex_image_2d(U(0), I_(1), I_(2), w, h, fmt, type, px);
+    if (pk) { gl1_tex_pack_alt(w, h, pk, kind, aut); free(pk); }
 }
 void imp_glTexParameteri(ctx_t *c) { LOG("glTexParameteri(%#x, %#x, %#x)", U(0), U(1), U(2)); gl1_tex_parameteri(U(0), U(1), I_(2)); }
 void imp_glTranslatef(ctx_t *c) { LOG("glTranslatef(%g, %g, %g)", FA(0), FA(1), FA(2)); gl1_translatef(FA(0), FA(1), FA(2)); }

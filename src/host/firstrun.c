@@ -1,0 +1,294 @@
+/* First-run screens, see firstrun.h: the window and its input; the pages are bluepage.c. Drawn in software into the window's surface: no GPU
+ * device exists yet. */
+#ifndef __ANDROID__
+#include "firstrun.h"
+#include "overlay.h"
+#include "winopts.h"
+#include "../runtime/font.h"
+#include "../runtime/runtime.h"
+#include "../runtime/saves.h"  /* rt_no_dialogs */
+
+#include <SDL3/SDL.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static SDL_Window *g_w;
+static ov_canvas g_cv, g_back;  /* the frame; the progress page without its bar */
+static float K = 1, OX, OY;     /* page -> window pixels */
+static const uint32_t C_TOP = 0xff1a0c09u, C_BOTTOM = 0xff2c1611u;
+static int g_pad_look, g_pad_style, g_focus, g_hover_btn = -1;
+static int g_back_ok, g_last_pct = -1;
+
+int fr_active(void) { return g_w != NULL; }
+void *fr_window(void) { return g_w; }
+
+static void frame_begin(void) {
+    int w = 0, h = 0;
+    SDL_GetWindowSizeInPixels(g_w, &w, &h);
+    ov_begin(&g_cv, w, h, 0xff000000u);
+    K = fminf((float)w / 1920, (float)h / 1080);
+    OX = ((float)w - 1920 * K) / 2; OY = ((float)h - 1080 * K) / 2;
+    for (int y = 0; y < g_cv.h; y++) {
+        uint32_t o = 0xff000000u;
+        for (int i = 0; i < 24; i += 8) { int u = C_TOP >> i & 255, v = C_BOTTOM >> i & 255; o |= (uint32_t)(u + (v - u) * y / g_cv.h) << i; }
+        ov_fill(&g_cv, 0, y, g_cv.w, 1, o);
+    }
+    bp_view(&g_cv, K, OX, OY);
+}
+static void present(void) {
+    SDL_Surface *s = SDL_GetWindowSurface(g_w), *c = s ? SDL_CreateSurfaceFrom(g_cv.w, g_cv.h, SDL_PIXELFORMAT_RGBA32, g_cv.px, g_cv.w * 4) : NULL;
+    if (!c) return;
+    SDL_SetSurfaceBlendMode(c, SDL_BLENDMODE_NONE);
+    SDL_BlitSurface(c, NULL, s, NULL);
+    SDL_DestroySurface(c);
+    SDL_UpdateWindowSurface(g_w);
+}
+
+static int key_style(void) { return g_pad_look ? g_pad_style : CTRLUI_KEYBOARD; }
+static void draw_box(const fr_page_t *p) {
+    frame_begin();
+    bp_draw(p, 0, g_focus);
+    bp_page_keys(&g_cv, K, key_style(), p);
+    present();
+}
+
+/* ---- window ---- */
+int fr_open(void) {
+    if (g_w) return 0;
+    if (rt_no_dialogs()) return -1;
+    SDL_Rect u = {0, 0, 1280, 720};
+    SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &u);
+    float s = fminf(1, fminf(u.w * .9f / 1280, u.h * .85f / 720));
+    const char *sz = getenv("FFD_FR_SIZE");  /* tests: WxH */
+    int w = (int)(1280 * s), h = (int)(720 * s);
+    if (sz) sscanf(sz, "%dx%d", &w, &h);
+    SDL_Window *win = SDL_CreateWindow("Final Fantasy Dimensions (recomp)", w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (getenv("FFD_HIDDEN_WINDOW") ? SDL_WINDOW_HIDDEN : 0));
+    if (!win || !SDL_GetWindowSurface(win)) {
+        rt_log("first run: no window (%s), the system's message boxes instead\n", SDL_GetError());
+        if (win) SDL_DestroyWindow(win);
+        return -1;
+    }
+    SDL_SetWindowMinimumSize(win, 640, 360);
+    g_w = win;
+    g_back_ok = 0;
+    g_last_pct = -1;
+    int n = 0;
+    SDL_JoystickID *ids = SDL_GetGamepads(&n);
+    for (int i = 0; ids && i < n; i++) if (!SDL_GetGamepadFromID(ids[i]) && winopts_pad_allowed(ids[i])) SDL_OpenGamepad(ids[i]);
+    SDL_free(ids);
+    return 0;
+}
+void fr_close(void) {
+    if (!g_w) return;
+    int n = 0;
+    SDL_JoystickID *ids = SDL_GetGamepads(&n);  /* the game opens the pads again itself (main_sdl.c pads_open_all) */
+    for (int i = 0; ids && i < n; i++) { SDL_Gamepad *gp = SDL_GetGamepadFromID(ids[i]); if (gp) SDL_CloseGamepad(gp); }
+    SDL_free(ids);
+    SDL_DestroyWindow(g_w);
+    g_w = NULL;
+    free(g_cv.px); free(g_back.px);
+    memset(&g_cv, 0, sizeof g_cv); memset(&g_back, 0, sizeof g_back);
+    font_forget();  /* the fallback fonts' order follows the game language, which is not known yet */
+    SDL_FlushEvents(SDL_EVENT_KEY_DOWN, SDL_EVENT_MOUSE_REMOVED);
+    SDL_FlushEvents(SDL_EVENT_GAMEPAD_AXIS_MOTION, SDL_EVENT_GAMEPAD_BUTTON_UP);
+}
+
+/* ---- input ---- */
+enum { IN_NONE, IN_PREV, IN_NEXT, IN_OK, IN_ESC, IN_CLOSE, IN_PAINT };
+static void pad_note(SDL_JoystickID id) {
+    SDL_Gamepad *gp = SDL_GetGamepadFromID(id);
+    g_pad_look = 1;
+    switch (gp ? SDL_GetGamepadType(gp) : SDL_GAMEPAD_TYPE_UNKNOWN) {
+    case SDL_GAMEPAD_TYPE_PS3: case SDL_GAMEPAD_TYPE_PS4: case SDL_GAMEPAD_TYPE_PS5: g_pad_style = CTRLUI_PLAYSTATION; break;
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO: case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT: case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: g_pad_style = CTRLUI_NINTENDO; break;
+    default: g_pad_style = CTRLUI_XBOX; break;
+    }
+}
+static int at_button(float wx, float wy, int nb) {  /* window coordinates (points) */
+    int w = 1, h = 1;
+    SDL_GetWindowSize(g_w, &w, &h);
+    return nb ? bp_at(wx * g_cv.w / w, wy * g_cv.h / h) : -1;
+}
+static int input(const SDL_Event *ev, int nb) {
+    static int stick, press = -1;
+    switch (ev->type) {
+    case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: return IN_CLOSE;
+    case SDL_EVENT_WINDOW_EXPOSED: case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: case SDL_EVENT_WINDOW_RESTORED: g_back_ok = 0; return IN_PAINT;
+    case SDL_EVENT_KEY_DOWN:
+        if (ev->key.repeat) return IN_NONE;
+        g_pad_look = 0;
+        switch (ev->key.scancode) {
+        case SDL_SCANCODE_LEFT: case SDL_SCANCODE_UP: case SDL_SCANCODE_A: case SDL_SCANCODE_W: return IN_PREV;
+        case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_DOWN: case SDL_SCANCODE_D: case SDL_SCANCODE_S: case SDL_SCANCODE_TAB: return IN_NEXT;
+        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: case SDL_SCANCODE_Z: return ev->key.mod & SDL_KMOD_ALT ? IN_NONE : IN_OK;
+        case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_X: return IN_ESC;
+        default: return IN_PAINT;
+        }
+    case SDL_EVENT_GAMEPAD_ADDED:
+        if (!SDL_GetGamepadFromID(ev->gdevice.which) && winopts_pad_allowed(ev->gdevice.which)) SDL_OpenGamepad(ev->gdevice.which);
+        return IN_NONE;
+    case SDL_EVENT_GAMEPAD_REMOVED: { SDL_Gamepad *gp = SDL_GetGamepadFromID(ev->gdevice.which); if (gp) SDL_CloseGamepad(gp); g_pad_look = 0; stick = 0; return IN_PAINT; }
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        pad_note(ev->gbutton.which);
+        switch (ev->gbutton.button) {
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT: case SDL_GAMEPAD_BUTTON_DPAD_UP: return IN_PREV;
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return IN_NEXT;
+        case SDL_GAMEPAD_BUTTON_SOUTH: case SDL_GAMEPAD_BUTTON_START: return IN_OK;
+        case SDL_GAMEPAD_BUTTON_EAST: return IN_ESC;
+        default: return IN_PAINT;
+        }
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
+        if (ev->gaxis.axis != SDL_GAMEPAD_AXIS_LEFTX && ev->gaxis.axis != SDL_GAMEPAD_AXIS_LEFTY) return IN_NONE;
+        int bit = 1 << ev->gaxis.axis, v = ev->gaxis.value;
+        if (abs(v) < 11500) stick &= ~bit;
+        if (abs(v) < 19700 || stick & bit) return IN_NONE;
+        stick |= bit;
+        pad_note(ev->gaxis.which);
+        return v < 0 ? IN_PREV : IN_NEXT;
+    }
+    case SDL_EVENT_MOUSE_MOTION: {
+        int b = at_button(ev->motion.x, ev->motion.y, nb);
+        if (b == g_hover_btn) return IN_NONE;
+        g_hover_btn = b;
+        if (b < 0 || b == g_focus) return IN_NONE;
+        g_focus = b;
+        return IN_PAINT;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        if (ev->button.button != SDL_BUTTON_LEFT) return IN_NONE;
+        g_pad_look = 0;
+        press = at_button(ev->button.x, ev->button.y, nb);
+        if (press >= 0) g_focus = press;
+        return IN_PAINT;
+    case SDL_EVENT_MOUSE_BUTTON_UP: {
+        if (ev->button.button != SDL_BUTTON_LEFT) return IN_NONE;
+        int b = at_button(ev->button.x, ev->button.y, nb), same = b >= 0 && b == press;
+        press = -1;
+        return same ? IN_OK : IN_NONE;
+    }
+    default: return IN_NONE;
+    }
+}
+
+/* ---- scripted input (tests, as the game's --key / --shot): FFD_FR_SCRIPT="shot:a.bmp;key:return;pad:south;click:640,400;size:800x600;close;wait:500",
+ * real SDL events; each page takes the next steps until it returns. shot: = the page as shown, FFD_FR_PROGRESS_SHOT = the progress page at 30 % */
+static int script_step(void) {
+    static const char *s;
+    static int init;
+    static uint64_t until;
+    if (!init) { init = 1; s = getenv("FFD_FR_SCRIPT"); }
+    if (!s || !*s) return 0;
+    if (until) { if (SDL_GetTicks() < until) return 0; until = 0; }
+    char t[600];
+    size_t n = strcspn(s, ";");
+    snprintf(t, sizeof t, "%.*s", (int)(n < sizeof t ? n : sizeof t - 1), s);
+    s += n + (s[n] == ';');
+    rt_log("first run: script %s\n", t);
+    SDL_Event e;
+    SDL_zero(e);
+    if (!strncmp(t, "shot:", 5)) {
+        SDL_Surface *c = SDL_CreateSurfaceFrom(g_cv.w, g_cv.h, SDL_PIXELFORMAT_RGBA32, g_cv.px, g_cv.w * 4);
+        if (!c || !SDL_SaveBMP(c, t + 5)) rt_log("first run: shot: %s\n", SDL_GetError());
+        SDL_DestroySurface(c);
+    } else if (!strncmp(t, "key:", 4)) {
+        e.type = SDL_EVENT_KEY_DOWN; e.key.windowID = SDL_GetWindowID(g_w); e.key.scancode = SDL_GetScancodeFromName(t + 4); e.key.down = true;
+        SDL_PushEvent(&e);
+    } else if (!strncmp(t, "pad:", 4)) {
+        e.type = SDL_EVENT_GAMEPAD_BUTTON_DOWN; e.gbutton.button = (Uint8)(!strcmp(t + 4, "south") ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GetGamepadButtonFromString(t + 4)); e.gbutton.down = true;
+        SDL_PushEvent(&e);
+    } else if (!strncmp(t, "click:", 6)) {  /* page units */
+        float x = 0, y = 0;
+        int w = 1, h = 1;
+        sscanf(t + 6, "%f,%f", &x, &y);
+        SDL_GetWindowSize(g_w, &w, &h);
+        e.type = SDL_EVENT_MOUSE_MOTION; e.motion.x = (OX + x * K) * w / g_cv.w; e.motion.y = (OY + y * K) * h / g_cv.h;
+        SDL_PushEvent(&e);
+        float mx = e.motion.x, my = e.motion.y;
+        for (int k = 0; k < 2; k++) {
+            SDL_zero(e);
+            e.type = k ? SDL_EVENT_MOUSE_BUTTON_UP : SDL_EVENT_MOUSE_BUTTON_DOWN; e.button.button = SDL_BUTTON_LEFT; e.button.x = mx; e.button.y = my;
+            SDL_PushEvent(&e);
+        }
+    } else if (!strncmp(t, "size:", 5)) {
+        int w, h;
+        if (sscanf(t + 5, "%dx%d", &w, &h) == 2) { SDL_SetWindowSize(g_w, w, h); SDL_SyncWindow(g_w); }
+    } else if (!strncmp(t, "wait:", 5)) until = SDL_GetTicks() + (uint64_t)atoi(t + 5);
+    else if (!strcmp(t, "close")) { e.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED; e.window.windowID = SDL_GetWindowID(g_w); SDL_PushEvent(&e); }
+    return 1;
+}
+
+int fr_box(const fr_page_t *p) {
+    g_focus = 0;
+    g_hover_btn = -1;
+    rt_log("first run: page \"%s\"\n", p->title);
+    draw_box(p);
+    for (;;) {
+        SDL_Event ev;
+        int had = SDL_WaitEventTimeout(&ev, 50), in = had ? input(&ev, p->nbtn) : IN_NONE;
+        if (!had) { script_step(); continue; }
+        switch (in) {
+        case IN_PREV: case IN_NEXT: if (p->nbtn > 1) g_focus = (g_focus + 1) % p->nbtn; draw_box(p); break;
+        case IN_OK: rt_log("first run: \"%s\"\n", p->btn[g_focus]); return g_focus;
+        case IN_ESC: if (p->esc) { rt_log("first run: \"%s\" (Esc / B)\n", p->btn[p->nbtn - 1]); return p->nbtn - 1; } break;
+        case IN_CLOSE: rt_log("first run: window closed\n"); return -1;
+        case IN_PAINT: draw_box(p); break;
+        default: break;
+        }
+    }
+}
+
+int fr_progress(const char *title, const char *phase, const char *note, int pct, int can_quit) {
+    static float y;
+    static const char *last_phase, *last_title;
+    static int last_style;
+    int quit = 0;
+    SDL_Event ev;
+    while (SDL_PollEvent(&ev)) { int in = input(&ev, 0); if (in == IN_CLOSE || (in == IN_ESC && can_quit)) quit = 1; }
+    if (quit) rt_log("first run: quit while importing\n");
+    int same = g_back_ok && phase == last_phase && title == last_title && key_style() == last_style;
+    if (same && pct == g_last_pct) return quit;
+    if (!same) {  /* everything but the bar is drawn once per phase */
+        static const int B = OVG_B;
+        static const char *const L = "Quit";
+        frame_begin();
+        y = bp_progress(title, phase, note);
+        bp_keys(&g_cv, K, key_style(), &B, &L, can_quit ? 1 : 0);
+        ov_begin(&g_back, g_cv.w, g_cv.h, 0);
+        memcpy(g_back.px, g_cv.px, (size_t)g_cv.w * g_cv.h * 4);
+        g_back_ok = 1;
+    } else memcpy(g_cv.px, g_back.px, (size_t)g_cv.w * g_cv.h * 4);
+    bp_bar(y, pct);
+    present();
+    static int shot;
+    const char *ps = getenv("FFD_FR_PROGRESS_SHOT");
+    if (ps && shot != (can_quit ? 1 : 2) && pct >= 30) {
+        SDL_Surface *c = SDL_CreateSurfaceFrom(g_cv.w, g_cv.h, SDL_PIXELFORMAT_RGBA32, g_cv.px, g_cv.w * 4);
+        char two[600];
+        snprintf(two, sizeof two, "%s%s", ps, can_quit ? "" : ".2.bmp");
+        shot = can_quit ? 1 : 2;
+        if (c) { SDL_SaveBMP(c, two); SDL_DestroySurface(c); }
+    }
+    const char *qp = getenv("FFD_FR_QUIT_AT");  /* tests: Esc at this percentage */
+    if (qp && can_quit && pct >= atoi(qp)) { SDL_Event e; SDL_zero(e); e.type = SDL_EVENT_KEY_DOWN; e.key.scancode = SDL_SCANCODE_ESCAPE; e.key.down = true; SDL_PushEvent(&e); }
+    g_last_pct = pct;
+    last_phase = phase; last_title = title; last_style = key_style();
+    return quit;
+}
+
+void fr_idle(void) {
+    SDL_Event ev;
+    int paint = 0;
+    SDL_PumpEvents();
+    while (SDL_PeepEvents(&ev, 1, SDL_GETEVENT, SDL_EVENT_WINDOW_FIRST, SDL_EVENT_WINDOW_LAST) > 0) paint |= ev.type == SDL_EVENT_WINDOW_EXPOSED;
+    if (paint && g_cv.px) {
+        int w = 0, h = 0;
+        SDL_GetWindowSizeInPixels(g_w, &w, &h);
+        if (w == g_cv.w && h == g_cv.h) present();
+    }
+    SDL_FlushEvents(SDL_EVENT_KEY_DOWN, SDL_EVENT_MOUSE_REMOVED);
+    SDL_FlushEvents(SDL_EVENT_GAMEPAD_AXIS_MOTION, SDL_EVENT_GAMEPAD_BUTTON_UP);
+}
+#endif

@@ -39,7 +39,9 @@ void settings_ui_init(const settings_host_t *host, int boot_language);
 void settings_ui_open(void);
 void settings_ui_close(void);  /* saves the file */
 int settings_ui_active(void);
-void settings_ui_button(int pb, int down, uint64_t ms);  /* PB_* from any source; directions auto-repeat */
+void settings_ui_poll(void);   /* once per frame, also while it is closed */
+void settings_ui_button(int pb, int down, uint64_t ms);  /* PB_* from a pad; directions auto-repeat */
+void settings_ui_key(int pb, int down, uint64_t ms);     /* the same from the keyboard: the pages then show its keys */
 void settings_ui_update(uint64_t ms);                    /* once per frame: repeats */
 void settings_ui_pointer(float x, float y, int click);  /* window pixels; click = left button released */
 void settings_ui_pointer_reset(void);                    /* the window changed size: next pointer event only notes */

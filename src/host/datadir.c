@@ -926,6 +926,41 @@ static int android_sd_dir(char *out, size_t n) {
 }
 #endif
 
+#ifdef __ANDROID__
+/* W41 Pixel mode import: FfdActivity's folder picker + copy (pixTree*). what: the Java method; a string argument or NULL; returns its int */
+static int pix_java(const char *what, const char *sig, const char *a, const char *b, char *out, size_t n) {
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject act = (jobject)SDL_GetAndroidActivity();
+    int r = -1;
+    if (!env || !act) return -1;
+    jclass cls = (*env)->GetObjectClass(env, act);
+    jmethodID m = (*env)->GetMethodID(env, cls, what, sig);
+    jstring ja = a ? (*env)->NewStringUTF(env, a) : NULL, jb = b ? (*env)->NewStringUTF(env, b) : NULL;
+    const char ret = sig[strlen(sig) - 1];
+    if (m && ret == 'I') r = (*env)->CallIntMethod(env, act, m);
+    else if (m && ret == 'V') { (*env)->CallVoidMethod(env, act, m, ja, jb); r = 0; }
+    else if (m) {
+        jstring js = (jstring)(*env)->CallObjectMethod(env, act, m);
+        const char *c = js && !(*env)->ExceptionCheck(env) ? (*env)->GetStringUTFChars(env, js, NULL) : NULL;
+        if (c) { snprintf(out, n, "%s", c); (*env)->ReleaseStringUTFChars(env, js, c); r = 0; }
+        if (js) (*env)->DeleteLocalRef(env, js);
+    }
+    if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); r = -1; }
+    if (ja) (*env)->DeleteLocalRef(env, ja);
+    if (jb) (*env)->DeleteLocalRef(env, jb);
+    (*env)->DeleteLocalRef(env, cls);
+    (*env)->DeleteLocalRef(env, act);
+    return r;
+}
+int datadir_tree_start(const char *dir) { return pix_java("pixTreeStart", "(Ljava/lang/String;)V", dir, NULL, NULL, 0); }
+int datadir_tree_state(void) { return pix_java("pixTreeState", "()I", NULL, NULL, NULL, 0); }
+int datadir_tree_count(void) { return pix_java("pixTreeCount", "()I", NULL, NULL, NULL, 0); }
+int datadir_tree_total(void) { return pix_java("pixTreeTotal", "()I", NULL, NULL, NULL, 0); }
+void datadir_tree_error(char *out, size_t n) { if (pix_java("pixTreeError", "()Ljava/lang/String;", NULL, NULL, out, n)) snprintf(out, n, "Could not copy the chosen folder"); }
+void datadir_tree_clean(const char *dir) { pix_java("pixTreeClean", "(Ljava/lang/String;)V", dir, NULL, NULL, 0); }
+void datadir_tree_report(const char *title, const char *text) { pix_java("pixReport", "(Ljava/lang/String;Ljava/lang/String;)V", title, text, NULL, 0); }
+#endif
+
 /* Android pick-list (owner 12-11: the app's own folders only, no permission): app-private internal, Android/data/<pkg>/files on the
  * internal shared storage, and the same on an SD card when one is present. Desktop: 0 (free picker instead). */
 int datadir_choices(char paths[][1024], const char **labels, int max) {

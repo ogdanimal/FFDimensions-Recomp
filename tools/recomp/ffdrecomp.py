@@ -200,6 +200,7 @@ ENHANCE_HOOKS = {
     0x392f60,  # BattleClass::StartBattleMenuEquipChange(int, bool): the same
     0x4138e4,  # MenuWidget::Draw(gfx): order B, undoes BattleDraw's dy translate for widgets (their items moved at AddItem)
     0x3e82a0,  # GameClass::DrawLayoutData(gfx, id, dx, dy): the record id for the text fit (textfit.c)
+    0x37eb1c,  # MtxTexture::LoadTextureFromICPFile(tex, name, fm): Pixel mode's upload tag (src/runtime/pixpack.c)
 }
 
 # Motion smoothing (src/runtime/interp.c, docs/decomp/ENHANCE.md section 3): `if (g_interp_on) rt_interp(c, off);` at entry, observe only.
@@ -217,6 +218,7 @@ INTERP_HOOKS = {
 
 # Instruction-level hooks: `if (g_enh_on) rt_enhance_pre(c, addr);` just before the instruction (registers may be edited).
 ENHANCE_PRE = {
+    0x37eb98,  # MtxTexture::LoadTextureFromICPFile: after LoadTextureFromICPBuffer (x20 = the texture): Pixel mode's monster size override (pixpack.c)
     0x3c068c, 0x3c06f0,  # FieldClass::DrawChara: SetScissor(gfx, 0, y, 640, h) around the split draw (a chara in deep snow / grass): the wide view's width (owner 12-15)
     0x3ac788, 0x3ac7ec,  # JobsMenuButton::Draw: bl DrawString / DrawStringMultiLine (the label): text fit (textfit.c, owner 12-13)
     0x3ac78c, 0x3ac7f0,  # JobsMenuButton::Draw: after them: fit off
@@ -356,6 +358,7 @@ INTERP_PRE = {
     0x386dcc,  # DrawBtlBg: fmul s0 = (float)(10 - intro ctr) * .25: s0 from the blended counter (battle intro zoom)
     0x386e18,  # DrawBtlBg: add w1 = ctr*128/10 + 0x80 (bg alpha): w8 from the blended counter
     0x385054,  # BattleSceneDraw: bl MATH_MIN(255, w1 = (10 - ctr)*255/10) (the white overlay alpha): w1 from the blended counter
+    0x3b57d4, 0x3b580c, 0x3b5814,  # B107 Set3DMode: after scvtf of zoom (s0), tilt (s1), look chara z (s11): the unrounded blends
 }
 
 TITLE_PRE = {

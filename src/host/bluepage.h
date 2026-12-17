@@ -1,0 +1,26 @@
+/* Pages in the look of a classic blue game window (owner 12-16, v0.6.0): the first-run screens (firstrun.c, the app's own window) and the 2010
+ * pixel art import in the F1 menu (settings_ui.c, over the game's picture, both engines). Drawn into a host canvas, no art files; text in the
+ * Noto fonts of deps/fonts. Positions are those of the approved mockups, a 1920x1080 page. */
+#pragma once
+#include "overlay.h"
+
+enum { BP_BODY, BP_NOTE, BP_TEXT, BP_PATH, BP_FOUND, BP_BAD, BP_PAIR };  /* big centred / small centred / left / small left, shortened in the middle /
+                                                                 * a file row: name left, state right (green), the same in orange / centred, right part green */
+#define BP_LINES 10
+typedef struct {
+    const char *title;
+    int title_size;              /* 0 = 50 */
+    int n, nbtn, column;         /* column: the buttons below each other */
+    struct { int kind; char left[600]; const char *right; } line[BP_LINES];
+    const char *btn[2];
+    const char *esc;             /* Esc / the pad's B = the last button, with this word in the key line; NULL = they do nothing */
+} bp_page_t;
+
+void bp_line(bp_page_t *p, int kind, const char *left, const char *right);
+void bp_view(ov_canvas *c, float k, float ox, float oy);          /* page point (x, y) = canvas pixel (ox + x * k, oy + y * k), for all calls below */
+float bp_draw(const bp_page_t *p, float min_height, int focus);   /* returns the window's top (page units) */
+float bp_progress(const char *title, const char *phase, const char *note);  /* the progress page without its bar; returns the same */
+void bp_bar(float top, int pct);
+int bp_at(float x, float y);                                      /* the button of the page drawn last at a canvas pixel, -1 = none */
+void bp_keys(ov_canvas *c, float k, int style, const int *btn, const char *const *label, int n);  /* 54 * k pixels at the canvas's bottom; style CTRLUI_* */
+void bp_page_keys(ov_canvas *c, float k, int style, const bp_page_t *p);

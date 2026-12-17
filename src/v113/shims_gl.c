@@ -4,6 +4,7 @@
 
 #include <time.h>
 #include "../gfx/gl1.h"
+#include "../runtime/pixpack.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,10 +27,14 @@ FN(glColorPointer) { gl1_color_pointer(I_(0), U(1), I_(2), P(3)); }
 uint32_t g32_tex_n;
 double g32_tex_ms;
 static double tex_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
+extern int g_in_icp;  /* hooks113.c */
 FN(glCompressedTexImage2D) {  /* target, level, internalformat, width | height, border, imageSize, data */
     gl1_mark_next_upload_map(g_in_chip);  /* hooks113.c: inside FieldClass::LoadChipImage */
     double t0 = tex_now();
+    int kind = 0, aut = 0;
+    uint8_t *pk = g_in_icp ? pixpack_take(I_(3), I_(4), &kind, &aut) : NULL;  /* Pixel mode: hooks113.c hk_icpfile tagged it */
     gl1_compressed_tex_image_2d(U(0), I_(1), U(2), I_(3), I_(4), I_(6), P(7));
+    if (pk) { gl1_tex_pack_alt(I_(3), I_(4), pk, kind, aut); free(pk); }  /* Pixel mode: its pack version beside it (record() picks) */
     g32_tex_n++; g32_tex_ms += tex_now() - t0;
 }
 FN(glDeleteFramebuffers) { (void)c; }
@@ -74,7 +79,10 @@ FN(glTexEnvfv) { gl1_tex_envfv(U(0), U(1), (const float *)P(2)); }
 FN(glTexEnvi) { gl1_tex_envi(U(0), U(1), I_(2)); }
 FN(glTexImage2D) {  /* target, level, internalformat, width | height, border, format, type, pixels */
     double t0 = tex_now();
+    int kind = 0, aut = 0;
+    uint8_t *pk = g_in_icp && I_(1) == 0 ? pixpack_take(I_(3), I_(4), &kind, &aut) : NULL;  /* Pixel mode: an INP sheet (plain RGBA), same loader */
     gl1_tex_image_2d(U(0), I_(1), I_(2), I_(3), I_(4), U(6), U(7), P(8));
+    if (pk) { gl1_tex_pack_alt(I_(3), I_(4), pk, kind, aut); free(pk); }
     g32_tex_n++; g32_tex_ms += tex_now() - t0;
 }
 FN(glTexParameteri) { gl1_tex_parameteri(U(0), U(1), I_(2)); }

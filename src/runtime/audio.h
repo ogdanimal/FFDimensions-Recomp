@@ -11,3 +11,8 @@
 void audio_mix(int16_t *out, int frames);
 /* Players alive and buffers queued over all players (for logs). */
 void audio_stats(int *players, int *buffers);
+/* The title theme that already plays under the first-run screens (host/titlemusic.c). watch: the track's first second (copied; NULL = stop).
+ * When the game starts that track, its player is mixed silently and state is 1 with the player's volume; 0 = not started, 2 = the game stopped it,
+ * 3 = the game streams other music. Without a watch the mixer is unchanged. */
+void audio_title_watch(const int16_t *pcm, int frames, int ch, int rate);
+int audio_title_state(float *gain);

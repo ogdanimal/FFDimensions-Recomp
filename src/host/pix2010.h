@@ -1,0 +1,26 @@
+/* Pixel mode import (docs/PIXEL-MODE-ENGINE.md, job W41): the player's own FF Legends (2010 i-mode) downloads -> 1.2.0-shaped images in
+ * <data dir>/pixel2010/ (one PNG per 1.2.0 file name, the 2010 pixels at 2x nearest) + manifest.txt. Nothing of the 2010 game is
+ * shipped: the import reads only the player's files. Needs the 1.2.0 game files imported first (the converter reads their sizes). */
+#pragma once
+#include <stddef.h>
+#include "bluepage.h"
+
+/* folder: the Keitai World folder (searched for <chapter>/sp/<name>.sp, the .jar / .jam next to each in ../bin). Writes one line per chapter
+ * (and a summary) to msg. 0 = the pack was written, nonzero = nothing changed (msg says why). */
+int pix2010_import(const char *folder, char *msg, size_t n);
+int pix2010_progress(void);         /* while the import runs on another thread: 0..100 */
+void pix2010_coverage(int *n95, int *maps);  /* after a good import: maps drawn in pixel art, of all */
+/* tests only, never offered to players (owner 12-16): */
+void pix2010_set_pack(const char *assets);  /* a Jorsal1-format pack's assets folder (credit u/Jorsal1), "" = none; before the import */
+void pix2010_set_standins(const char *dir);  /* our stand-in pack ("ffd-standin"), "" = none; before the import */
+int pix2010_ready(void);            /* <data dir>/pixel2010/manifest.txt exists */
+const char *pix2010_dir(void);      /* <data dir>/pixel2010 */
+
+/* the import's pages (bluepage.h), the same at the first run (import.c) and in the F1 menu (settings_ui.c); texts approved by the owner 12-16.
+ * CHOOSE: a, rc unused; FAILED: a = the "Folder: ..." line, rc = pix2010_import's; DONE: a = the button's label, rc 1 = in the game */
+enum { PIXP_CHOOSE, PIXP_FAILED, PIXP_DONE };
+#define PIXP_TITLE "Adding pixel assets"
+#define PIXP_PHASE "Converting the pixel assets"
+#define PIXP_NOTE "This takes less than a minute."
+const char *pix2010_failed(int rc, const char **text);  /* after a failed import: the title, *text = the line below; no internal paths */
+void pix2010_page(bp_page_t *p, int which, const char *a, int rc);

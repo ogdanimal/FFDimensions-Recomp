@@ -7,6 +7,7 @@
  * instruction 0xa1f66 (the entry is FFD113_HOOKS=probe's), FieldClass::SceneDraw 0xa10b0 (r0 = field). render() begin / end are host
  * calls around each render in proto_game.c proto_render. The hooks always run (the setting can change live); with motion_smoothing off
  * they only read guest memory. */
+#include "../runtime/pixpack.h"
 #include "g32.h"
 #include <string.h>
 #include "proto_game.h"
@@ -22,6 +23,10 @@ static void hk_scene_draw(g32 *c, gaddr pc, void *user) {
     (void)pc; (void)user;
     gaddr f = c->r[0];
     if (!f) return;
+    if (pixpack_on()) {  /* W41 Pixel mode: the map's rule for this frame (scenario GameClass+0x190c0, map f + 0xbf00) */
+        gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
+        pixpack_scene(gc ? (int)gld32(gc + 0x190c0) : -1, (int)gld32(f + 0xbf00));
+    }
     gaddr lay = gld32(f + FIELD_LAYERS);
     interp_core_scene_draw(f, (uint8_t *)G2H(f + FIELD_CHARA), lay ? (uint8_t *)G2H(lay) : NULL);
     interp_more_field((uint8_t *)G2H(f), f, FIELD_CHARA, 0xd6b4, 0xd6c8, 0xa5c);  /* height / y offset, world-map tilt / zoom (B98) */
@@ -75,6 +80,24 @@ static int hk_intro(g32 *c, gaddr pc, void *user) {
     return G32_HOOK_CONTINUE;
 }
 
+/* B107 (M, 12-16): FieldClass::Set3DMode 0xa435c (the world map's 3D camera) turns three ints into floats with __aeabi_i2f; these call
+ * hooks on the instruction after each call put the unrounded blend in r0 (see src/runtime/interp.c, the 1.2.0 sites). The field is at
+ * [sp, #0x24] (r4 is reused after 0xa4408): zoom +0xd6c8 (i2f at 0xa43a8), the look chara's z = field + *(field + 0x8ecc) * 200 + 0xbd8
+ * (0xa4416), tilt +0xd6b4 (0xa4430). */
+static int hk_cam(g32 *c, gaddr pc, void *user) {
+    (void)pc;
+    if (!g_interp_smooth) return G32_HOOK_CONTINUE;
+    gaddr f = gld32(c->r[13] + 0x24), a;
+    if (!f) return G32_HOOK_CONTINUE;
+    int k = (int)(intptr_t)user;
+    if (k == 0) a = f + 0xd6c8;
+    else if (k == 1) a = f + gld32(f + 0x8ecc) * 200u + 0xbd8;
+    else a = f + 0xd6b4;
+    float v;
+    if (interp_more_cam(G2H(a), k == 0 ? "zoom" : k == 1 ? "z" : "tilt", &v)) { uint32_t u; memcpy(&u, &v, 4); c->r[0] = u; }
+    return G32_HOOK_CONTINUE;
+}
+
 void interp113_install(void) {
     interp_core_init();
     g32_hook_observe(IMG32(0x9f293), hk_step, NULL, "App::run(interp)");
@@ -86,4 +109,7 @@ void interp113_install(void) {
     g32_hook_call(IMG32(0x80eab), hk_intro, (void *)0, "DrawBtlBg zoom(interp+)");
     g32_hook_call(IMG32(0x80ee9), hk_intro, (void *)1, "DrawBtlBg alpha(interp+)");
     g32_hook_call(IMG32(0x7f951), hk_intro, (void *)2, "BattleSceneDraw overlay(interp+)");
+    g32_hook_call(IMG32(0xa43ad), hk_cam, (void *)0, "Set3DMode zoom(interp+)");
+    g32_hook_call(IMG32(0xa441b), hk_cam, (void *)1, "Set3DMode z(interp+)");
+    g32_hook_call(IMG32(0xa4435), hk_cam, (void *)2, "Set3DMode tilt(interp+)");
 }

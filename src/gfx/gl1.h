@@ -43,6 +43,7 @@ void gl1_bind_texture(GLenum1 target, uint32_t name);
 void gl1_tex_parameteri(GLenum1 target, GLenum1 pname, int v);
 void gl1_tex_image_2d(GLenum1 target, int level, int ifmt, int w, int h, GLenum1 fmt, GLenum1 type, const void *px);
 void gl1_mark_next_upload_map(int on);  /* the next compressed upload is a field map sheet (guest call stack contains LoadChipImage) */
+void gl1_tex_pack_alt(int w, int h, const uint8_t *rgba, int kind, int is_auto);  /* Pixel mode (pixpack.c): the bound texture's pack version (RGBA, its size) */
 void gl1_compressed_tex_image_2d(GLenum1 target, int level, GLenum1 ifmt, int w, int h, int size, const void *data);
 void gl1_draw_arrays(GLenum1 mode, int first, int count);
 void gl1_draw_elements(GLenum1 mode, int count, GLenum1 type, const void *indices);

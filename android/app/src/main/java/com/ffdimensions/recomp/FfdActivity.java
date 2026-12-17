@@ -101,6 +101,8 @@ public class FfdActivity extends SDLActivity {
      */
     @Override
     protected void onDestroy() {
+        pixStop = true;
+        if (pixState == 1) pixState = 3;
         super.onDestroy();
         if (mSDLMainFinished) {
             android.util.Log.v("FFD", "main() finished: process exits with the activity");
@@ -360,6 +362,191 @@ public class FfdActivity extends SDLActivity {
         } catch (RuntimeException e) {
             return false;
         }
+    }
+
+    /* ---- Pixel mode import (W41, owner 12-16): the player's own FF Legends (2010) folder through the system folder picker (Storage Access
+     * Framework, no permission). SDL has no folder dialog on Android, and the importer (src/host/pix2010.c) reads plain folders, so the files it
+     * needs are copied into <data folder>/pix-src, imported from there and deleted again. Driven by
+     * settings_ui.c's import thread: pixTreeStart, then pixTreeState until it is not 1, then the import, then pixTreeClean. ---- */
+    private static final int PIX_REQ_ART = 0x5046;
+    private static final int PIX_MAX_FILES = 20000, PIX_MAX_DEPTH = 12;
+    private static final long PIX_MAX_FILE = 32L << 20, PIX_MAX_TOTAL = 512L << 20;
+    private volatile int pixState;   /* 0 idle, 1 picking or copying, 2 ready, 3 cancelled, 4 failed (pixError) */
+    private final java.util.concurrent.atomic.AtomicInteger pixCount = new java.util.concurrent.atomic.AtomicInteger();   /* files copied */
+    private volatile int pixTotal;   /* files to copy, known once the folder is listed (0 until then) */
+    private volatile String pixError = "";
+    private volatile boolean pixStop;  /* the activity is going away */
+    private java.io.File pixDir;
+    private final java.util.concurrent.atomic.AtomicLong pixBytes = new java.util.concurrent.atomic.AtomicLong();
+    /** A limit the player can do something about: its text is shown. Other errors may name internal paths: only logged. */
+    private static final class PixLimit extends java.io.IOException {
+        PixLimit(String s) { super(s); }
+    }
+    /** One file to copy. */
+    private static final class PixFile {
+        final android.net.Uri from; final java.io.File to;
+        PixFile(android.net.Uri from, java.io.File to) { this.from = from; this.to = to; }
+    }
+
+    public void pixTreeStart(String dir) {
+        pixDir = new java.io.File(dir);
+        pixCount.set(0); pixTotal = 0; pixBytes.set(0); pixError = ""; pixStop = false;
+        pixState = 1;
+        runOnUiThread(new Runnable() { public void run() { pixPick(); } });
+    }
+    public int pixTreeState() { return pixState; }
+    public int pixTreeCount() { return pixCount.get(); }
+    public int pixTreeTotal() { return pixTotal; }
+    public String pixTreeError() { return pixError; }
+    public void pixTreeClean(String dir) { pixDelete(new java.io.File(dir)); pixState = 0; }
+
+    private static void pixDelete(java.io.File f) {  /* our own copy only: the folder is always called pix-src */
+        if (!f.getName().equals("pix-src")) return;
+        java.util.ArrayDeque<java.io.File> todo = new java.util.ArrayDeque<>(), dirs = new java.util.ArrayDeque<>();
+        todo.push(f);
+        while (!todo.isEmpty()) {
+            java.io.File d = todo.pop();
+            java.io.File[] l = d.listFiles();
+            dirs.push(d);
+            if (l != null) for (java.io.File c : l) { if (c.isDirectory()) todo.push(c); else c.delete(); }
+        }
+        while (!dirs.isEmpty()) dirs.pop().delete();
+    }
+
+    private void pixPick() {
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PIX_REQ_ART);
+        } catch (RuntimeException e) {  /* no documents app on this device */
+            pixError = "This device has no folder picker.";
+            pixState = 4;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode != PIX_REQ_ART) { super.onActivityResult(requestCode, resultCode, data); return; }
+        if (pixState != 1) return;
+        final android.net.Uri tree = resultCode == RESULT_OK && data != null ? data.getData() : null;
+        if (tree == null) { pixState = 3; return; }
+        new Thread(new Runnable() { public void run() {
+            try {
+                pixDelete(pixDir);  /* leftovers of an import that was cut off */
+                String id = android.provider.DocumentsContract.getTreeDocumentId(tree);
+                String name = pixName(id.substring(Math.max(id.lastIndexOf('/'), id.lastIndexOf(':')) + 1));
+                java.util.ArrayList<PixFile> todo = new java.util.ArrayList<>();
+                pixCount.set(0); pixTotal = 0;
+                pixListDir(tree, id, new java.io.File(new java.io.File(pixDir, "art"), name == null ? "folder" : name), name == null ? "" : "/" + name, 0, todo);
+                pixTotal = todo.size();
+                pixCopyAll(todo);
+                pixState = 2;  /* nothing copied: the importer says that there is no chapter data */
+            } catch (Exception e) {
+                android.util.Log.w("FFD", "pixel import copy", e);
+                pixError = e instanceof PixLimit ? "Could not copy the chosen folder: " + e.getMessage() : "Could not copy the chosen folder. Is the storage full?";
+                pixState = 4;
+            }
+        } }, "pix-copy").start();
+    }
+
+    /** A display name that is safe as one path component, else null. */
+    private static String pixName(String n) {
+        if (n == null || n.isEmpty() || n.equals(".") || n.equals("..") || n.length() > 200 || n.indexOf('/') >= 0 || n.indexOf('\\') >= 0 || n.indexOf('\0') >= 0) return null;
+        return n;
+    }
+
+    /** Lists what the importer reads (src/host/pix2010.c): the chapters' .sp / .jar / .jam. Other files are left alone.
+     *  rel = the path so far ("/a/b"). Makes the folders too. */
+    private void pixListDir(android.net.Uri tree, String docId, java.io.File out, String rel, int depth, java.util.List<PixFile> todo) throws java.io.IOException {
+        if (depth > PIX_MAX_DEPTH) return;
+        if (pixStop) throw new java.io.IOException("stopped");
+        java.util.ArrayList<String[]> dirs = new java.util.ArrayList<>(), files = new java.util.ArrayList<>();
+        String[] cols = {android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                         android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE, android.provider.DocumentsContract.Document.COLUMN_SIZE};
+        try (android.database.Cursor c = getContentResolver().query(
+                android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId), cols, null, null, null)) {
+            while (c != null && c.moveToNext()) {
+                String name = pixName(c.getString(1));
+                if (name == null) continue;
+                if (android.provider.DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2))) dirs.add(new String[] {c.getString(0), name});
+                else if (c.isNull(3) || c.getLong(3) <= PIX_MAX_FILE) files.add(new String[] {c.getString(0), name});
+            }
+        }
+        for (String[] f : files) {
+            String n = f[1].toLowerCase(java.util.Locale.ROOT);
+            if (!n.endsWith(".sp") && !n.endsWith(".jar") && !n.endsWith(".jam")) continue;
+            if (todo.size() >= PIX_MAX_FILES) throw new PixLimit("the folder holds too many files; choose the download's own folder");
+            if (!out.isDirectory() && !out.mkdirs()) throw new java.io.IOException("cannot create " + out);
+            todo.add(new PixFile(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, f[0]), new java.io.File(out, f[1])));
+        }
+        for (String[] d : dirs) {
+            pixListDir(tree, d[0], new java.io.File(out, d[1]), rel + "/" + d[1], depth + 1, todo);
+        }
+    }
+
+    /** Four copies at a time: opening a document is a call to another process and most of the time per file. The first error ends all. */
+    private void pixCopyAll(final java.util.List<PixFile> todo) throws java.io.IOException {
+        final java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicReference<Exception> bad = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread[] t = new Thread[4];
+        for (int i = 0; i < t.length; i++) {
+            t[i] = new Thread(new Runnable() { public void run() {
+                for (int n; bad.get() == null && (n = next.getAndIncrement()) < todo.size(); ) {
+                    try {
+                        if (pixStop) throw new java.io.IOException("stopped");
+                        pixCopyFile(todo.get(n).from, todo.get(n).to);
+                        pixCount.incrementAndGet();
+                    } catch (Exception e) { bad.compareAndSet(null, e); }
+                }
+            } }, "pix-copy-" + i);
+            t[i].start();
+        }
+        for (Thread x : t) {
+            while (x.isAlive()) try { x.join(); } catch (InterruptedException e) { bad.compareAndSet(null, e); }
+        }
+        if (bad.get() instanceof PixLimit) throw (PixLimit) bad.get();
+        if (bad.get() != null) throw new java.io.IOException(bad.get().getMessage(), bad.get());
+    }
+
+    private void pixCopyFile(android.net.Uri from, java.io.File to) throws java.io.IOException {
+        byte[] buf = new byte[1 << 16];
+        long size = 0;
+        try (java.io.InputStream in = getContentResolver().openInputStream(from); java.io.OutputStream o = new java.io.FileOutputStream(to)) {
+            if (in == null) throw new java.io.IOException("cannot read " + to.getName());
+            for (int n; (n = in.read(buf)) > 0; ) {
+                size += n;
+                if (size > PIX_MAX_FILE) throw new PixLimit(to.getName() + " is too large");
+                if (pixBytes.addAndGet(n) > PIX_MAX_TOTAL) throw new PixLimit("the folder holds too much; choose the download's own folder");
+                o.write(buf, 0, n);
+            }
+        }
+    }
+
+    /** A system dialog a controller can drive too: A presses the focused button, B is the last one (or OK). */
+    private void pixDialog(String title, String text, String yes, String no, final Runnable onYes, final Runnable onNo) {
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(title).setMessage(text).setCancelable(false);
+        b.setPositiveButton(yes, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { if (onYes != null) onYes.run(); } });
+        if (no != null) b.setNegativeButton(no, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { onNo.run(); } });
+        final AlertDialog d = b.create();
+        d.setOnKeyListener(new DialogInterface.OnKeyListener() {
+            @Override
+            public boolean onKey(DialogInterface unused, int code, KeyEvent e) {
+                boolean a = code == KeyEvent.KEYCODE_BUTTON_A, back = code == KeyEvent.KEYCODE_BUTTON_B || code == KeyEvent.KEYCODE_BACK;
+                if (!a && !back) return false;
+                if (e.getAction() != KeyEvent.ACTION_UP || e.isCanceled()) return true;
+                Button p = d.getButton(DialogInterface.BUTTON_POSITIVE), n = d.getButton(DialogInterface.BUTTON_NEGATIVE);
+                boolean hasNo = n != null && n.getVisibility() == View.VISIBLE;
+                Button hit = hasNo && (back || n.isFocused()) ? n : p;
+                if (hit != null) hit.performClick();
+                return true;
+            }
+        });
+        d.show();
+        Button p = d.getButton(DialogInterface.BUTTON_POSITIVE);
+        if (p != null) p.requestFocus();
+    }
+
+    /** The import's report (one line per chapter, then the totals and the covered maps). */
+    public void pixReport(final String title, final String text) {
+        runOnUiThread(new Runnable() { public void run() { if (!isFinishing()) pixDialog(title, text, "OK", null, null, null); } });
     }
 
     /**

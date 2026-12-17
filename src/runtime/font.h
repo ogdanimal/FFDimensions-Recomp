@@ -5,6 +5,7 @@
 /* Game language as getLanguage reports it (0 ja, 1 en, 2 fr, 6 zh-Hans, 7 zh-Hant, 8 ko);
  * picks the CJK fallback font. Set before the first drawFont. */
 extern int font_language;
+void font_forget(void);  /* drops the loaded fonts: the next text loads them again, in the order of font_language at that time (firstrun.c) */
 /* getFontHeight(textSize) */
 int font_height(float size);
 /* drawFont(ch, cell, textSize, 0): fills out[0] = advance, out[1] = h, then h*h ARGB ints.

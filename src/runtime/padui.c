@@ -509,6 +509,7 @@ static void drop_containers(void) {
  * Back, ...). */
 static void name_row(uint64_t g, int on);
 static void save_yn_row(uint64_t g, int on);
+static int save_yn_up(void);
 static void dialog_yn_row(uint64_t g, int on);
 #define LABEL_K 0.81f  /* button / DrawWidget labels are drawn at ~0.81 of the game string width (fitted at 16:9 on Original / Arrange, On / Off) */
 static int g_name_w[2];  /* measured label widths of Reset to default (0x162) / Accept (0x163), drawString hook; 0 = not yet */
@@ -633,7 +634,7 @@ static int classify_screen(void) {
         } else if (cls == C_FB_AUX) aux[naux++] = o->widget;
     }
     name_row(g, menu && mode == 0xf && !dialog && !save);  /* owner 12-08 (W16): Reset to default next to Accept in controller mode */
-    save_yn_row(g, save && cui_rd32(g + cui_off(CUI_GAME_4E0EC)) == 10);  /* owner 12-08 night: Yes | No on one row */
+    save_yn_row(g, save && save_yn_up());  /* owner 12-08 night: Yes | No on one row (+ issue #13: the complete dialogs' modes) */
     dialog_yn_row(g, padui_dialog_fit());  /* owner finding 18: the popup's Yes / No centred on its window */
     shop_tab_row(g, menu && mode == 13 && !dialog && !save);  /* gap step: Buy / Sell zones follow the compact labels */
     if (menu_fb && !dialog && !save) {  /* name entry, config, formation, world map: also the menu's touch zones */
@@ -2056,7 +2057,7 @@ void padui_frame(void) {
             if (p[PB_UP]) { p[PB_UP] = 0; trig |= KB_LEFT; }
             if (p[PB_DOWN]) { p[PB_DOWN] = 0; trig |= KB_RIGHT; }
         }
-        if (save_yn_up()) {  /* owner 12-08 night: the save scene's Yes | No row: Left / Right = the game's own Up / Down (cursor +0x4e0f8).
+        if (save_yn_up() && cui_rd32(game_ptr() + cui_off(CUI_GAME_4E0EC)) == 10) {  /* owner 12-08 night: the save scene's Yes | No row: Left / Right = the game's own Up / Down (cursor +0x4e0f8).
                               * W 12-11 (M's report): every look, so Left = Yes / Right = No also where Yes sits above No (touch look) */
             if (p[PB_LEFT]) { p[PB_LEFT] = 0; trig |= KB_UP; }
             if (p[PB_RIGHT]) { p[PB_RIGHT] = 0; trig |= KB_DOWN; }
@@ -2199,7 +2200,12 @@ static int job_popup(void) {  /* issue #5: the Job screen (MenuClass mode 1, Job
 }
 static int save_yn_up(void) {  /* the save scene's Yes / No (mode 10) is up, any look */
     uint64_t g = game_ptr();
-    return g && cui_rd8(g + cui_off(CUI_GAME_4E0C8)) && cui_rd32(g + cui_off(CUI_GAME_4E0EC)) == 10;
+    if (!g || !cui_rd8(g + cui_off(CUI_GAME_4E0C8))) return 0;
+    /* issue #13 (v0.5.2): after Yes, SaveSceneExec opens "Load complete." / "Save complete." (StartDialog) and asks for mode 0x1e (0x14
+     * on an error dialog); UpdateSaveSceneMode rebuilds the widget table for those modes with Yes / No (0x142 / 0x143) again, drawn
+     * until the scene fades out. Mode 10 only: the touch pills flashed back at their own place in the controller look. Same row there */
+    int mode = (int)cui_rd32(g + cui_off(CUI_GAME_4E0EC));
+    return mode == 10 || mode == 0x14 || mode == 0x1e;
 }
 int padui_save_yn(int id) {
     return ctrlui_active() && (id == 0x142 || id == 0x143) && save_yn_up();  /* also under the "Save complete" dialog */
@@ -2331,6 +2337,12 @@ int padui_pill_hidden(int id) {
     else return 0;
     /* step 6j: formation (mode 7) Back pill: art hidden only, draw-only (not in k_pills: B there keeps the game's meaning); its touch zone stays live */
     if (id == 0x186 && (scr & (1ull << 7))) return 1;
+    if ((id == 0x142 || id == 0x143) && (scr & PM_SAVE)) {  /* issue #13 (v0.5.2): after the confirm (modes 0x1e / 0x14: "Load complete." /
+        * "Save complete." / an error, then the fade) Yes / No are no choice any more; the table is rebuilt with them at the game's own
+        * rects, which drew the touch pills (and, for one frame, the labels stacked at the pills' place): nothing there in the controller look */
+        int sm = (int)cui_rd32(g + cui_off(CUI_GAME_4E0EC));
+        if (sm == 0x14 || sm == 0x1e) return 1;
+    }
     if (id == 0x187 && (scr & 1)) return 1;  /* walk W1: the Change pill also in the member pick (X does it: MenuSelectFunc reads 0x200000; bar "X Change") */
     for (size_t i = 0; i < sizeof k_pills / sizeof k_pills[0]; i++) {
         if (k_pills[i].id != id) continue;

@@ -45,6 +45,8 @@ int ctrlui_glyph_style(void) {
     return g_last_keyboard ? CTRLUI_KEYBOARD : g_pad_style;
 }
 
+int ctrlui_pad_style(void) { return g_glyph_setting ? g_glyph_setting - 1 : g_pad_style; }
+
 /* one log line whenever the effective answers change (tests read it; FFD_CTRLUI_LOG=0 silences it) */
 static void changed(void) {
     static const char *const st[] = {"xbox", "playstation", "nintendo", "keyboard"};

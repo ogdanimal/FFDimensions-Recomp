@@ -80,6 +80,16 @@ static uint8_t *obb_read(void *u, const char *name, size_t *len) {
     return NULL;
 }
 
+/* the same reader for other host users (pix2010.c, the Pixel mode import): open / read a file by name / close */
+void *ffobb_open(const char *path) {
+    obb_t *o = malloc(sizeof *o);
+    if (o && obb_open(o, path) == 0) return o;
+    free(o);
+    return NULL;
+}
+uint8_t *ffobb_read(void *h, const char *name, size_t *len) { return h ? obb_read(h, name, len) : NULL; }
+void ffobb_close(void *h) { if (h) { obb_close(h); free(h); } }
+
 static _Atomic(ef_tables *) g_ef;
 static double rt_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6; }
 static char g_obb[1024];
