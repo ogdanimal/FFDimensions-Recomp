@@ -7,7 +7,7 @@ A native port of **Final Fantasy Dimensions** for **Windows, Linux, macOS and An
 
 <a href="https://recomplauncher.com/game/ffdimensions-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-## You need your own copy
+## Bring your own copy
 
 **No game files are included.**
 - [Buy Final Fantasy Dimensions on Google Play](https://play.google.com/store/apps/details?id=com.square_enix.android_googleplay.ffl_gp), about $12
