@@ -52,6 +52,11 @@ Settings: **F1** · gamepad **Back / View** · Android **Back** or a two-finger 
 - Menu colour sliders
 - **Controller look:** Auto *(default)*, On or Off
 
+#### Pixel mode
+- Maps, characters and monsters in the pixel art of **Final Fantasy Legends**, the i-mode original
+- **Uses your own Final Fantasy Legends downloads,** which are not included: settings > Game
+- Up to 1,545 of 1,590 maps, depending on your downloads
+
 #### Picture
 - **Widescreen** at any window shape, without border art *(default)*
 - **Pixel-perfect** scaling
@@ -59,11 +64,6 @@ Settings: **F1** · gamepad **Back / View** · Android **Back** or a two-finger 
 - **Field zoom-out:** 1.25x or 1.5x
 - **Frame rate:** up to 240 or your display's rate, with motion smoothing *(default 60)*
 - **Upscalers** (Scale2x, Scale3x, xBR, xBRZ), pixel filters, CRT-lite
-
-#### Pixel mode
-- Maps, characters and monsters in the pixel art of **Final Fantasy Legends**, the i-mode original
-- **Uses your own Final Fantasy Legends downloads,** which are not included: settings > Game
-- Up to 1,545 of 1,590 maps, depending on your downloads
 
 #### Gameplay
 - **EXP / Gil / AP rates:** off to 4x
