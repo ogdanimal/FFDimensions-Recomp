@@ -53,7 +53,7 @@ Settings: **F1** · gamepad **Back / View** · Android **Back** or a two-finger 
 - **Controller look:** Auto *(default)*, On or Off
 
 #### Pixel mode
-- Maps, characters and monsters in the pixel art of **Final Fantasy Legends**, the i-mode original
+- Maps, characters and monsters in the pixel art of **Final Fantasy Legends: Warriors of Light and Darkness**, the Japanese i-mode game that Final Fantasy Dimensions is based on
 - **Uses your own Final Fantasy Legends downloads,** which are not included: settings > Game
 - Up to 1,545 of 1,590 maps, depending on your downloads
 - **FFLegends assets for pixel mode:** Link to known FFLegends assets for pixel mode: https://www.mediafire.com/file/ovz2pycwg78irgf/FFLegends_assets.zip/file
