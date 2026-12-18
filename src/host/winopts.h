@@ -10,6 +10,7 @@ void winopts_fit_poll(void);               /* every frame: runs a fit held back 
 void winopts_apply_vsync(void);            /* FFD_NO_VSYNC=1 wins */
 /* v0.5.0 frame rate (Settings > Display > Frame rate): the host presents at the chosen rate; the logic stays 30 per second and motion
  * smoothing fills the frames between */
+float winopts_pixel_density(void);         /* the window's drawable pixels per window unit; 0 = unknown */
 float winopts_display_hz(void);            /* the window's display refresh (Android: the current mode), 0 = unknown */
 int winopts_display_rates(int out[], int max);  /* the rates this display can run (Android: its modes; desktop: the current one), Hz */
 float winopts_frame_hz(void);              /* the rate the host aims at: the setting, the display's for "Display rate" / above it */

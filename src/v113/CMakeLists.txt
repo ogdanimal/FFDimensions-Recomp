@@ -71,7 +71,7 @@ endif()
 set(SRC "${FFD_ROOT}/src")
 # the guest runtime + shims + renderer, shared by the headless (ffd113-proto) and window (ffd113-win) hosts
 add_library(v113core STATIC
-  proto_game.c proto_script.c pad113.c hooks113.c enhance113.c textfit113.c script113.c "${SRC}/runtime/saves.c" "${SRC}/runtime/sha256.c" mem.c loader.c cpu.cpp shims_libc.c shims_gl.c shims_sl.c jni32.c settings113.c cui_eng113.c interp113.c rewards113.c "${SRC}/runtime/interp_core.c" "${SRC}/runtime/interp_more.c"
+  proto_game.c proto_script.c pad113.c hooks113.c bgm113.c "${SRC}/runtime/bgmresume.c" enhance113.c textfit113.c script113.c "${SRC}/runtime/saves.c" "${SRC}/runtime/sha256.c" mem.c loader.c cpu.cpp shims_libc.c shims_gl.c shims_sl.c jni32.c settings113.c cui_eng113.c interp113.c rewards113.c "${SRC}/runtime/interp_core.c" "${SRC}/runtime/interp_more.c"
   "${SRC}/runtime/padui.c" "${SRC}/runtime/cmdlay.c" "${SRC}/runtime/ctrlui.c" "${SRC}/runtime/ctrlui_hooks.c" "${SRC}/runtime/ctrlui_w.c" "${SRC}/host/settings.c" "${SRC}/runtime/keys.c" "${SRC}/runtime/ff.c" "${SRC}/runtime/rewards_core.c" "${SRC}/runtime/battle_speed.c" "${SRC}/gfx/gl1.cpp" "${SRC}/gfx/upscale.cpp" "${SRC}/gfx/xbr.cpp" "${SRC}/gfx/xbrz_glue.cpp" "${SRC}/third_party/xbrz/xbrz.cpp" "${SRC}/runtime/font.c" "${SRC}/runtime/textwrap.c" "${SRC}/runtime/langpack.c" "${SRC}/runtime/lang_es.c" "${SRC}/runtime/edgeload.c" "${SRC}/runtime/edgefill.c" "${SRC}/runtime/pixpack.c")
 target_include_directories(v113core PUBLIC "${SRC}/runtime" "${FFD_ROOT}/build/gen"
   "${FFD_DEPS_DIR}/dawn/include" "${FFD_DEPS_DIR}/sdl3/include" "${FFD_DEPS_DIR}/sdl-src/include")

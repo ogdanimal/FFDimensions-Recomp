@@ -231,6 +231,7 @@ static void layout_sync(int dx) {
     }
     last_dx = dx; last_dy = dy; last_fdx = fdx;
     cmdlay_sync(dx, ctrlui_active());
+    cmdlay_itempills(dy);
 }
 static void member_scope(int on) { cmdlay_member_scope(on); }
 static void layout_scope(int on) { cmdlay_scope(on, ws_ui_dx()); }
@@ -307,6 +308,7 @@ static int ws_dx(void) { return g_ws_frame && g_ws_fx > 640.0f ? (int)ceilf((g_w
 /* gen 14 step 3 (battle): set while BattleSceneDraw runs / while the pane widgets are being built */
 static int g_ui_dy_add;  /* order B: inside StartBattleMenuSkill / StartBattleMenuEquipChange (their lists move down by dy, x stays) */
 static int g_ui_pushed;  /* order B: BattleDraw's window block runs through a translate by dy (the dy pushed; 0 = none) */
+int rt_ui_pushed(void) { return g_ui_pushed; }
 static int g_in_battle, g_pane_add, g_tgt_add;  /* g_tgt_add: inside InitTargetCursor (touch mode only): right items +dx, left items -dx */
 int g_band_nobleed;
 /* owner 12-14 (frame only, controller look): the battle bottom message box keeps its frame on the 16:9 box (the DrawWindow bleed) but its fill
@@ -456,7 +458,7 @@ int rt_str_width(ctx_t *c, uint64_t str) {
     memcpy(sx, c->x, sizeof sx); memcpy(v, c->v, sizeof v);
     int w = (int)(int32_t)guest_call(c, IMG(0x3749c8), 2, a);
     memcpy(c->x, sx, sizeof sx); memcpy(c->v, v, sizeof v); c->sp = sp;
-    return w > 0 && w < 400 ? w : 0;
+    return w > 0 && w < 2000 ? w : 0;
 }
 
 /* instruction-level hooks (generator ENHANCE_PRE): registers may be edited before the instruction runs */
@@ -947,7 +949,7 @@ void rt_enhance_pre(ctx_t *c, uint64_t addr) {
                               * colour, as the side gap does at wide aspects (owner 12-08); the 384 x 384 map square and the panel stay in the box */
         int dy = ws_dy();
         int fdx = ws_dx();  /* a fill: the whole width */
-        if (dy) { fill_flat(c, c->x[19], -fdx, -dy, 640 + 2 * fdx, dy, 0x182038ffu); fill_flat(c, c->x[19], -fdx, 384, 640 + 2 * fdx, dy, 0x182038ffu); }
+        if (dy) { fill_flat(c, c->x[19], -fdx, -dy, 640 + 2 * fdx, dy, wm_edge_col()); fill_flat(c, c->x[19], -fdx, 384, 640 + 2 * fdx, dy, wm_edge_col()); }
     }
     if ((addr == 0x3ca9f8 || addr == 0x3caa40) && ctrlui_active()) {  /* B75 (12-14, controller look): the money window (inn, shop talk) starts at
         * the message window's left (80 narrow, -dx wide; the game's 40), its text moves with it */
@@ -1014,8 +1016,8 @@ void rt_enhance_pre(ctx_t *c, uint64_t addr) {
         if (ws_dx() > dx) {  /* ORCH 12-13 (W, 3818x2032): wider than 16:9 the panes stop at the 16:9 box; the margins beyond it get the same flat
                               * colour (black left of the map before). The panel frame's own bleed is stopped in DrawWindow (case 0x3e1998) */
             int fdx = ws_dx(), dy = ws_dy();
-            fill_flat(c, c->x[19], -fdx, -dy, fdx - dx, 384 + 2 * dy, 0x182038ffu);
-            fill_flat(c, c->x[19], 640 + dx, -dy, fdx - dx, 384 + 2 * dy, 0x182038ffu);
+            fill_flat(c, c->x[19], -fdx, -dy, fdx - dx, 384 + 2 * dy, wm_edge_col());
+            fill_flat(c, c->x[19], 640 + dx, -dy, fdx - dx, 384 + 2 * dy, wm_edge_col());
         }
         c->x[2] = (uint32_t)((int32_t)c->x[2] + dx);
         break;

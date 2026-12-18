@@ -52,6 +52,7 @@ typedef struct sl_obj {
     int16_t level_mb;
     int mute;
     float gain;
+    int ramp, ramp_len; /* issue #15: output frames of a fade-in still to go, of ramp_len */
     struct sl_obj *next;
 } sl_obj;
 
@@ -207,6 +208,38 @@ static inline const int16_t *frame_at(const sl_obj *o, uint32_t i) {
     }
     return NULL;
 }
+/* issue #15 (runtime/bgmresume.c, bgm113.c). handle = what the game's source holds for its player (a guest address, maybe stale or 0): looked
+ * up among the live players, never trusted */
+static sl_obj *player_of(gaddr h) {
+    if (!h) return NULL;
+    gaddr vt = gld32(h);
+    for (int k = 0; k < IT_N; k++)
+        if (vt == g_vt[k]) {
+            uint32_t idx = gld32(h - 4u * k + 4u * IT_N);
+            sl_obj *o = idx < NOBJ ? g_objs[idx] : NULL;
+            for (sl_obj *p = g_players; p; p = p->next) if (p == o) return o;
+            return NULL;
+        }
+    return NULL;
+}
+int audio_player_backlog(uint64_t handle) {
+    LOCK();
+    sl_obj *o = player_of((gaddr)handle);
+    int n = -1;
+    if (o) {
+        double q = -o->pos;
+        for (int i = 0; i < o->qcount; i++) q += o->q[(o->qhead + i) % QMAX].frames;
+        n = q > 0 ? (int)q : 0;
+    }
+    UNLOCK();
+    return n;
+}
+void audio_player_fade_in(uint64_t handle) {
+    LOCK();
+    sl_obj *o = player_of((gaddr)handle);
+    if (o) o->ramp = o->ramp_len = AUDIO_RATE * 2 / 5;
+    UNLOCK();
+}
 static void mix_player(sl_obj *o, float *acc, int frames) {
     const double step = (double)o->rate / AUDIO_RATE;
     const float g = o->gain / 32768.0f;
@@ -225,8 +258,10 @@ static void mix_player(sl_obj *o, float *acc, int frames) {
             float p0 = s0[k0], p1 = s1[k], p2 = s2[k], p3 = s3[k];
             v[ch] = p1 + 0.5f * t * (p2 - p0 + t * (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3 + t * (3.0f * (p1 - p2) + p3 - p0)));
         }
-        acc[2 * n] += g * v[0];
-        acc[2 * n + 1] += g * v[1];
+        float gr = g;
+        if (o->ramp > 0) { gr = g * (float)(o->ramp_len - o->ramp) / (float)o->ramp_len; o->ramp--; }  /* issue #15: a resumed song's fade-in */
+        acc[2 * n] += gr * v[0];
+        acc[2 * n + 1] += gr * v[1];
         o->pos += step;
         while (o->qcount && o->pos >= o->q[o->qhead].frames) {
             o->pos -= o->q[o->qhead].frames;

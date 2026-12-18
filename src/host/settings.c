@@ -1,5 +1,6 @@
 /* Host settings file, see settings.h. Plain "key=value" lines; '#' comments; unknown keys are ignored. */
 #include "../runtime/pixpack.h"
+#include "../runtime/bgmresume.h"
 #include "settings.h"
 #include "remap.h"
 #include "../runtime/runtime.h"
@@ -24,7 +25,7 @@
 
 /* designated: a field added to settings_t in the middle can no longer shift the later defaults (12-11: the scaling field did) */
 settings_t g_settings = {.language = -1, .window_mode = WM_WINDOWED, .width = 1280, .height = 720, .vsync = 1, .volume = 100,
-                         .pause_unfocused = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
+                         .pause_unfocused = 1, .music_resume = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
                          .ff_speed = 2, .controller_ui = 0, .button_glyphs = BG_AUTO, .window_color = WINDOW_COLOR_DEFAULT, .upscale = UP_OFF,
                          .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT, .frame_rate = 60};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
 
@@ -186,6 +187,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "ap_rate") || !strcmp(k, "jp_rate")) s->jp_rate = parse_rate(v);  /* BACKLOG #8: jp_rate = the old name (v0.1.1) */
         else if (!strcmp(k, "battle_speed")) { int p = parse_rate(v); s->battle_speed = p == 150 || p == 200 || p == 300 || p == 400 ? p : 100; }
         else if (!strcmp(k, "invincible")) s->invincible = tag_index(v, k_onoff_tags, 2, 0);
+        else if (!strcmp(k, "music_resume")) s->music_resume = tag_index(v, k_onoff_tags, 2, 1);
         else if (!strcmp(k, "encounter_rate")) s->encounter_rate = !ci_cmp(v, "off") ? 0 : parse_rate_any(v);
         else if (!strcmp(k, "difficulty")) s->difficulty = tag_index(v, k_difficulty_tags, 3, 1);
         else if (!strcmp(k, "level_cap")) { int p = atoi(v); s->level_cap = p == 150 || p == 255 ? p : 99; }
@@ -302,6 +304,8 @@ int settings_save(void) {
             k_scaling_tags[s->scaling], s->ff_speed, k_onoff_tags[s->motion_smoothing], k_cui_tags[s->controller_ui], k_glyph_tags[s->button_glyphs],
             s->window_color >> 10 & 31, s->window_color >> 5 & 31, s->window_color & 31, k_upscale_tags[s->upscale],
             rt_exp, rt_gil, rt_jp, rt_enc, rt_bs, k_onoff_tags[s->invincible]);
+    fprintf(f, "# music_resume: on (default: after a battle the area's music goes on from where it was), off (it starts over, as the original)\n"
+               "music_resume=%s\n", k_onoff_tags[s->music_resume != 0]);
     fprintf(f, "# difficulty: easy (enemy HP x0.75, damage to the party x0.5), normal (default, the original), hard (x1.5 / x1.5);\n"
                "# not in battles that are meant to be lost\n"
                "difficulty=%s\n"
@@ -367,6 +371,7 @@ void settings_apply_enhancements(void) {
     rewards_set(s->exp_rate, s->gil_rate, s->jp_rate);
     encounter_set(s->encounter_rate);
     invincible_set(s->invincible);
+    bgmres_enable(s->music_resume);
     difficulty_set(s->difficulty);
     levelcap_set(s->level_cap);
     run_always_set(s->always_run);

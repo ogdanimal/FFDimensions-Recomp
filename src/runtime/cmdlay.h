@@ -17,6 +17,7 @@ int cmdlay_jobpop_on(void);
 void cmdlay_jobpop(void);           /* every frame: finding 19, the Job page's choice box in the controller look (layout.dat 0x43 / 0x45 / 0x46) */
 void cmdlay_name(void);             /* every frame before render: the name entry screen's controller-mode column (layout.dat 0x15d..0x161) */
 void cmdlay_save(int on);            /* every frame: the compact save list's slot records 0x120..0x138 (on = rt_save_compact()) */
+void cmdlay_itempills(int dy);       /* every frame: the Item page's Use / Discard buttons (0x93 / 0x95), dy lower like Organize and Back */
 void cmdlay_cfgbody(void);           /* every frame: config page 0's body record 0x19a one row shorter in controller mode */
 int cmdlay_dx(void);               /* the dx the records were last synced to */
 void cmdlay_saveinfo_list(int on);   /* 1.1.3 hooks: on around DrawSaveSlotInfo's member list draw (backlog #2) */

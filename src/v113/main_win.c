@@ -222,6 +222,7 @@ int main(int argc, char **argv) {
     }
     sh.display_rates = winopts_display_rates;  /* v0.5.0 Frame rate row */
     sh.display_hz = winopts_display_hz;
+    sh.pixel_density = winopts_pixel_density;
     sh.game_helper = rewards113_helper;  /* owner 12-12: Refill HP / MP and Add Gil (rewards113.c) */
     settings_ui_init(&sh, boot_lang);
     winopts_set_scripted(max_frames > 0 || getenv("FFD_VIRTUAL_PAD") || getenv("FFD_HIDDEN_WINDOW"));  /* test runs ignore real pads (winopts.h) */

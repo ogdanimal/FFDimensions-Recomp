@@ -5,8 +5,10 @@
 #include "runtime.h"
 #include "cui_eng.h"
 #include "wsaxis.h"
+#include "textwrap.h"
 #include "../gfx/gl1.h"
 #include "cmdlay.h"
+#include "testhooks.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -259,6 +261,47 @@ int ctrlui_target_hint_pos(float *gx, float *gy) {
     *gx = (float)el; *gy = (float)BAND_YI;
     return 1;
 }  /* walk W17: padui keeps the hidden pills out of d-pad moves */
+
+#define HELP_H 30  /* the battle help line's window */
+/* issue #14 (12-17): the battle lists' help line is one line high, but the descriptions are broken by hand for the game's own two-line box
+ * ("Reduces physical damage received by a\nsingle/all target(s)."): the second line was cut off. A description with a break is joined to one line
+ * (textwrap.c) and drawn here, the game's own draw goes off screen; a line wider than the box (Bonecrusher, en / fr) is drawn smaller. Stat lines
+ * in Chinese / Japanese ("... \u4f53\u529b\uff11\uff10\n\u77e5\u6027...") separate their values with spaces, so their join gets one too. 1 = drawn */
+static int help_log(void) { static int on = -1; if (on < 0) on = test_getenv("FFD_FIT_LOG") != NULL; return on; }
+static int help_one_line(cui_hook_t c) {
+    uint64_t str = cui_hook_arg(c, 2), gc = cui_hook_arg(c, 0);
+    const char *t = str ? cui_cstr(str) : "", *test = test_getenv("FFD_TEST_HELP");  /* TEST: this text in place of every description ("|" = a break) */
+    static char tb[700];
+    if (test) { snprintf(tb, sizeof tb, "%s", test); for (char *q = tb; *q; q++) if (*q == '|') *q = '\n'; t = tb; }
+    const char *nl = strchr(t, '\n');
+    if (!nl || strlen(t) > 700) return 0;
+    char in[1024], out[1024];
+    size_t o = 0;
+    int spaced = strchr(t, ' ') != NULL || strstr(t, "\xe3\x80\x80") != NULL;
+    for (const char *q = t; *q && o + 2 < sizeof in; q++) {
+        if (*q == '\r') continue;
+        if (*q != '\n') { in[o++] = *q; continue; }
+        while (o && in[o - 1] == ' ') o--;
+        while (q[1] == ' ' || q[1] == '\r' || q[1] == '\n') q++;
+        if (!q[1]) break;
+        in[o++] = spaced ? ' ' : '\n';  /* no spaces in the text: tw_reflow joins by its CJK rule */
+    }
+    in[o] = 0;
+    const char *line = tw_reflow(in, out, sizeof out) ? out : in;
+    size_t len = strlen(line);
+    uint64_t sp = cui_hook_sp(c), buf = (sp - len - 0x20) & ~(uint64_t)15;
+    for (size_t i = 0; i <= len; i++) cui_wr8(buf + i, (uint8_t)line[i]);
+    cui_hook_set_sp(c, buf - 0x40);
+    int w = cui_str_width(c, buf), room = 624 + 2 * cui_ws_dx() - 28 - 14;
+    if (w > room) { float f = (float)room / (float)w; gl1_text_fit(f, f >= 0.75f ? f : 0.75f, 0); }
+    uint64_t a[4] = {gc, buf, 28, (uint64_t)(uint32_t)(300 + (HELP_H - 18) / 2)};
+    cui_call_nested(c, CUI_FN_DRAW_STRING, 4, a);
+    if (w > room) gl1_text_fit_off();
+    cui_hook_set_sp(c, sp);
+    if (help_log()) { static char last[80]; if (strncmp(last, line, sizeof last - 1)) { snprintf(last, sizeof last, "%s", line); rt_log("help line: \"%s\" %d of %d\n", line, w, room); } }
+    cui_hook_set_arg(c, 4, (uint32_t)-2000);
+    return 1;
+}
 
 /* owner 12-10 (ORCH): the title's "TOUCH TO START" becomes "PRESS (A) TO START" in the controller look, centred where the original was
  * (320, 332 in game coordinates), in the game's font, size and colour: "PRESS" and "TO START" go through the game's own
@@ -564,7 +607,7 @@ float rt_battle_tap_y(float y) {
     int dw = 0, dh = 0;
     cui_window_size(&dw, &dh);
     if (dw <= 0 || dh <= 0) return y;
-    float W = 640.0f + 2.0f * (float)cui_ws_dx(), sx = (float)dw / W, sy = (float)dh / 384.0f, sc = sx < sy ? sx : sy, oy = ((float)dh - 384.0f * sc) * 0.5f;
+    float sc = fminf((float)dw / 640.0f, (float)dh / 384.0f), oy = ((float)dh - 384.0f * sc) * 0.5f;  /* y is in the game's own fit box, also with Pixel-perfect */
     float band_top = oy + (float)(275 - g_field_shift) * sc;
     return y < band_top ? y + (float)g_field_shift * sc : y;
 }
@@ -599,9 +642,30 @@ static uint64_t tgt_show(uint64_t w, int cur) {  /* returns the cursor's row */
     return 0;
 }
 
+/* the battle's target hand (DrawTargetCursor(battle, i, j), drawn on the battler with the game's gfx, GameClass+0x172f8): BattleDraw calls it inside the
+ * window block that order B draws dy lower, but the battlefield stays, so that shift is taken back, in both looks and every window shape (12-14
+ * finding 6 did it in the controller look and with side margins only; M 12-17: Pixel-perfect 1080p, touch look, 78 units below the target). The
+ * controller look's battlefield is band_up() higher, the hand with it. */
+static int target_hand(cui_hook_t c, uint64_t off, uint64_t f) {
+    static int inside;
+    if (inside || !f || cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) != 4) return 0;
+    int up = (ctrlui_active() ? band_up() : 0) + rt_ui_pushed();
+    uint64_t gfx = cui_rd_ptr(f - O(CUI_GAME_FIELD) + O(CUI_GAME_172F8)), lr = cui_hook_lr(c);
+    if (!up || !gfx) return 0;
+    cui_gfx_matrix(c, gfx, 0, 0);
+    cui_gfx_translate(c, gfx, 0, (float)-up);
+    inside = 1;
+    cui_hook_call_orig(c, off);
+    inside = 0;
+    cui_hook_set_lr(c, lr);
+    cui_gfx_matrix(c, gfx, 2, 0);
+    return 1;
+}
+
 int padui_pad_nav(void);
 int rt_ctrlui(cui_hook_t c, uint64_t off) {
     uint64_t item = cui_hook_arg(c, 0), f = field_class();
+    if (off == 0x397850) return target_hand(c, off, f);
     if (!ctrlui_active()) {
         /* owner 12-14 (v0.1.5, BACKLOG #15): touch look + a pad in use. The member pick (Job / Ability / Magic / Equipment / Status): the
          * pad moved the game's member (+0x38) but the hands stayed on the touch selection. The row hand follows the pad (0x3ae7fc below) and
@@ -710,16 +774,15 @@ int rt_ctrlui(cui_hook_t c, uint64_t off) {
         return item == cui_rd_ptr(f + O(CUI_FIELD_FBE0));
     /* owner 12-08: with the band raised over the prompt bar, the battlefield moves up with it (the top band_up() units of the background leave the
      * picture, like the original layout above the band). Fighters (MtxSpriteManager::Draw, both managers), particles, status icons and the turn marker
-     * (GameClass::DrawBtlIconAnime; x1 = gfx) and the target hand (DrawTargetCursor, GameClass+0x172f8 gfx) are
-     * drawn through a translate; the background by the CTRLUI_PRE pair around BattleDraw's DrawBtlBg call. The top message / screen flashes stay. */
-    case 0x37ba38: case 0x3776b8: case 0x386f3c: case 0x3f3a04: case 0x397850: {
+     * (GameClass::DrawBtlIconAnime; x1 = gfx) are drawn through a translate (the target hand: target_hand above); the background by the CTRLUI_PRE pair around BattleDraw's DrawBtlBg call. The top message / screen flashes stay. */
+    case 0x37ba38: case 0x3776b8: case 0x386f3c: case 0x3f3a04: {
         static int inside;
         int up = band_up();
         if (inside || !up || cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) != 4) return 0;
-        uint64_t gfx = off == 0x397850 ? cui_rd_ptr(f - O(CUI_GAME_FIELD) + O(CUI_GAME_172F8)) : cui_hook_arg(c, 1), lr = cui_hook_lr(c);  /* DrawTargetCursor(battle, i, j): the game's gfx */
+        uint64_t gfx = cui_hook_arg(c, 1), lr = cui_hook_lr(c);
         if (!gfx) return 0;
         cui_gfx_matrix(c, gfx, 0, 0);
-        cui_gfx_translate(c, gfx, 0, (float)(-up - (off == 0x397850 && cui_ws_dx() > 0 ? cui_ws_dy() : 0)));  /* owner 12-14 finding 6: with pixel scaling the canvas has dx AND dy at once; the target hand (DrawTargetCursor) then sat dy below its battler (enemies and allies; pixel mode only, moving with window size / fullscreen): it goes up by dy there. Plain tall windows (dx 0) were right */
+        cui_gfx_translate(c, gfx, 0, (float)-up);
         inside = 1;
         cui_hook_call_orig(c, off);
         inside = 0;
@@ -875,7 +938,6 @@ static void bl_restore(uint64_t l) {
     mp_column(l, 0);
     g_bl[i].l = 0;
 }
-#define HELP_H 30
 /* FF6PR layout (owner 12-13 night, B60): the MP cost column. JobsMenuListControl::Draw draws a row's count right-aligned (x + w - 32) in the
  * row's colour when it is > 0; skill rows have -1. In the band skill list (BattleClass+0x6e18 == 2) each row with an id gets its base MP cost
  * (GetMgcData(id): table + id * stride; cost type 1 / 2 = MP, base byte = "MP req."), the touch look gets -1 back. The game greys a row by its own
@@ -1063,7 +1125,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         if (!g_info_pushed) return;
         if (addr == 0x387ec0) { cui_hook_set_arg(c, 5, HELP_H); cui_hook_set_arg(c, 4, (uint32_t)(624 + 2 * cui_ws_dx())); }  /* v0.1.5: the band list's width */
         else if (addr == 0x387ef8) cui_hook_set_arg(c, 3, (uint32_t)-2000);
-        else cui_hook_set_arg(c, 4, 300 + (HELP_H - 18) / 2);
+        else if (!help_one_line(c)) cui_hook_set_arg(c, 4, 300 + (HELP_H - 18) / 2);
         return;
     }
     /* FF6PR layout: the action-name banner (BattleClass 0x387360: DrawWindow(0, 0, 640, 32) at 0x3873b0, then an optional icon ([this+0x7d74] >= 1)

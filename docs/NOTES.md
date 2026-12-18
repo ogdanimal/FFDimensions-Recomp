@@ -2127,6 +2127,12 @@ All of it is controller look only (`ctrlui_active()`; `g_cui_on` gates the gener
   when the whole-number scale rounds it: "1920 x 1080 → 1280 x 768 (adjusted for pixel perfect)" (640k x 384k, k = floor(min(W/640,
   H/384)) of the drawable size, back in the row's units on HiDPI); no note at an exact fit; "(too small for pixel perfect)" when k < 2.
   A long value steps its font down (to 0.6x at most) to stay between < and >. host/settings_ui.c, all platforms.
+  12-17 (v0.6.1): the size after the arrow comes from the window's real pixel density (settings_host_t.pixel_density), not from the saved width:
+  a window fitted to a smaller display, maximised or resized with the menu open showed a wrong picture size (M, Mac: drawn 3x, row "-> 1280 x 768").
+- v0.6.1 (12-17) battle target hand: BattleDraw's window block is drawn dy lower (order B), DrawTargetCursor inside it, the battlefield is not. The
+  hand is taken back by exactly what is pushed (rt_ui_pushed) in both looks and every window shape: ctrlui_hooks.c target_hand. With controller_ui=off
+  those hooks used to run only with a pad in use; now also while the picture has a margin above and below (ctrlui.c ctrlui_off_shift).
+- v0.6.1 Item page, touch look: the layout records 0x93 / 0x95 (Use / Discard) go dy lower like Organize / Back (cmdlay.c cmdlay_itempills).
 - v0.1.5 B75 shared edges (12-14, controller look, both engines): (2) the Yes / No / DIVERGE / inn / Moogle list's right edge = the
   message window's (StartMessageSelect x = right - (w + 4); 1.2.0 enhance.c 0x3c4abc, 1.1.3 0xae27c), (3) the money window starts at
   the message window's left (DrawMoneyWindow 0x3ca9f8 / 0x3caa40, 1.1.3 0xb2422 / 0xb2456), (4) battle name tab: not drawn in the

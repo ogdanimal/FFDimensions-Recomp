@@ -9,6 +9,7 @@
 #include "win32.h"  /* pthread mutex on Windows; before runtime.h */
 #include "imports.h"
 #include "audio.h"
+#include "bgmresume.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -60,6 +61,7 @@ typedef struct sl_obj {
     int16_t level_mb; /* SetVolumeLevel */
     int mute;
     float gain;
+    int ramp, ramp_len; /* issue #15: output frames of a fade-in still to go, of ramp_len */
     int heard, silent; /* audio_title_watch: its first buffer was compared; the host plays this track */
     struct sl_obj *next;
 } sl_obj;
@@ -316,8 +318,10 @@ static void mix_player(sl_obj *o, float *acc, int frames) {
             float p0 = s0[k0], p1 = s1[k], p2 = s2[k], p3 = s3[k];
             v[ch] = p1 + 0.5f * t * (p2 - p0 + t * (2.0f * p0 - 5.0f * p1 + 4.0f * p2 - p3 + t * (3.0f * (p1 - p2) + p3 - p0)));
         }
-        acc[2 * n] += g * v[0];
-        acc[2 * n + 1] += g * v[1];
+        float gr = g;
+        if (o->ramp > 0) { gr = g * (float)(o->ramp_len - o->ramp) / (float)o->ramp_len; o->ramp--; }  /* issue #15: a resumed song's fade-in */
+        acc[2 * n] += gr * v[0];
+        acc[2 * n + 1] += gr * v[1];
         o->pos += step;
         while (o->qcount && o->pos >= o->q[o->qhead].frames) {
             o->pos -= o->q[o->qhead].frames;
@@ -328,6 +332,31 @@ static void mix_player(sl_obj *o, float *acc, int frames) {
             }
         }
     }
+}
+
+/* issue #15 (bgmresume.c). handle = what the game's source holds for its player; it may be stale or 0, so it is looked up, never trusted */
+static sl_obj *player_of(uint64_t handle) {
+    for (sl_obj *o = g_players; o; o = o->next)
+        if (handle == (uint64_t)&o->self_obj || handle == (uint64_t)&o->self_play || handle == (uint64_t)&o->self_bq || handle == (uint64_t)&o->self_volume) return o;
+    return NULL;
+}
+int audio_player_backlog(uint64_t handle) {
+    LOCK();
+    sl_obj *o = player_of(handle);
+    int n = -1;
+    if (o) {
+        double q = -o->pos;
+        for (int i = 0; i < o->qcount; i++) q += o->q[(o->qhead + i) % QMAX].frames;
+        n = q > 0 ? (int)q : 0;
+    }
+    UNLOCK();
+    return n;
+}
+void audio_player_fade_in(uint64_t handle) {
+    LOCK();
+    sl_obj *o = player_of(handle);
+    if (o) o->ramp = o->ramp_len = AUDIO_RATE * 2 / 5;
+    UNLOCK();
 }
 
 static volatile int g_duck;

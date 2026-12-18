@@ -659,6 +659,7 @@ int main(int argc, char **argv) {
     }
     sh.display_rates = winopts_display_rates;  /* v0.5.0 Frame rate row */
     sh.display_hz = winopts_display_hz;
+    sh.pixel_density = winopts_pixel_density;
     sh.game_helper = rewards_helper;  /* owner 12-12: Refill HP / MP and Add Gil (rewards.c), in app and test mode */
     settings_ui_init(&sh, boot_lang);
 #ifdef __ANDROID__

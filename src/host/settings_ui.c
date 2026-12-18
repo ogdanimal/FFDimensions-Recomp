@@ -29,7 +29,7 @@
 #define MODE_COUNT WM_COUNT
 #endif
 
-enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_VOLUME, R_PAUSE, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE, R_PIXEL,
+enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_VOLUME, R_PAUSE, R_MUSRES, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE, R_PIXEL,
        R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE,  /* battle reward rates, encounter rate (owner 12-11) */
        R_DIFF, R_LVCAP, R_RUN, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_FFMODE, R_TURNMARK, R_WINR, R_WING, R_WINB,  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
        R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_SHORTCUT, R_REFILL, R_ADDGIL, R_REMAP, R_WINRESET, R_BACK, R_QUIT, R_COUNT };  /* R_IMPORT on: action rows */
@@ -68,7 +68,7 @@ static const struct { const char *name; int rows[18]; } k_groups[] = {  /* rows 
     {"Display", {R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_WS, R_SCALING, R_FZOOM, -1}},
     {"Picture", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_PIXEL, R_MOTION, -1}},
     {"Controls", {R_CUI, R_GLYPH, R_FF, R_FFMODE, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_REMAP, -1}},
-    {"Sound", {R_VOLUME, R_PAUSE, -1}},
+    {"Sound", {R_VOLUME, R_MUSRES, R_PAUSE, -1}},
 };
 #define NGROUPS (int)(sizeof k_groups / sizeof k_groups[0])
 static int row_visible(int r);
@@ -455,6 +455,7 @@ static void change(int d) {
         if (g_host.apply_volume) g_host.apply_volume();
         break;
     case R_PAUSE: g_settings.pause_unfocused = !g_settings.pause_unfocused; break;
+    case R_MUSRES: g_settings.music_resume = !g_settings.music_resume; settings_apply_enhancements(); break;
     case R_FILTER: g_settings.filter = (g_settings.filter + d + 3) % 3; settings_apply_enhancements(); break;
     case R_SS: g_settings.supersample = g_settings.supersample == 2 ? 1 : 2; settings_apply_enhancements(); break;
     case R_POST: g_settings.post = (g_settings.post + d + 3) % 3; settings_apply_enhancements(); break;
@@ -718,6 +719,7 @@ static const char *row_label(int r) {
     case R_FPS: return "Frame rate";
     case R_VOLUME: return "Master volume";
     case R_PAUSE: return "Pause in background";
+    case R_MUSRES: return "Music after battles";
     case R_FILTER: return "Scaling filter";
     case R_SS: return "Supersampling";
     case R_POST: return "Post-process";
@@ -826,7 +828,7 @@ static void row_value(int r, char *out, size_t n) {
     case R_SIZE: {
         /* owner finding 21: with Pixel-perfect the game is drawn at a whole-number scale k = floor(min(W / 640, H / 384)) of the drawable
          * size, so its 640 x 384 picture is 640k x 384k (more of the scene fills the rest); when that is not the window's own fit size the
-         * row says chosen -> picture size (owner's option A) */
+         * row says chosen -> picture size (owner's option A; kept, owner 12-17) */
         /* Fable N10 / owner 12-15: in borderless fullscreen the row is the screen the game is drawn on (the desktop, the drawable size),
          * not the saved window size, with the same pixel-perfect note; windowed and exclusive show their own size */
         int bl = g_settings.window_mode == WM_BORDERLESS && g_pix_w > 0 && g_pix_h > 0;
@@ -839,7 +841,10 @@ static void row_value(int r, char *out, size_t n) {
         if (!adj) snprintf(out, n, "%d x %d", sw, sh);
         else if (k < 2) snprintf(out, n, "%d x %d (too small for pixel perfect)", sw, sh);
         else {
-            float r = (float)g_settings.width / (float)g_pix_w;  /* drawable -> the row's units (HiDPI) */
+            /* drawable pixels -> the row's units (a window: window units, pixels / the window's pixel density; fullscreen: pixels). 12-17 (M, Mac):
+             * the factor was the SAVED width / the drawable width, so a window that is not its saved size (fitted to a smaller display, maximised,
+             * resized with the menu open) showed a wrong picture size: 1920 x 1080 chosen, drawn at 3x in a smaller window, "-> 1280 x 768" */
+            float d = g_host.pixel_density ? g_host.pixel_density() : 0, r = d > 0 ? 1.0f / d : (float)g_settings.width / (float)g_pix_w;
             if (g_settings.window_mode != WM_WINDOWED) r = 1.0f;
             snprintf(out, n, "%d x %d \xe2\x86\x92 %d x %d (adjusted for pixel perfect)", sw, sh,
                      (int)lroundf(640.0f * k * r), (int)lroundf(384.0f * k * r));
@@ -855,6 +860,7 @@ static void row_value(int r, char *out, size_t n) {
     case R_LOWLAT: snprintf(out, n, "%s", gl1_low_latency_available() == 0 ? "Not available" : g_settings.low_latency ? "On" : "Off"); break;
     case R_VOLUME: snprintf(out, n, "%d%%", g_settings.volume); break;
     case R_PAUSE: snprintf(out, n, "%s", g_settings.pause_unfocused ? "On" : "Off"); break;
+    case R_MUSRES: snprintf(out, n, "%s", g_settings.music_resume ? "Continue" : "Restart"); break;
     case R_FILTER: { static const char *v[3] = {"Original", "Sharp", "Nearest"}; snprintf(out, n, "%s", v[g_settings.filter]); break; }
     case R_SS: snprintf(out, n, "%s", g_settings.supersample == 2 ? "2x" : "Off"); break;
     case R_POST: { static const char *v[3] = {"Off", "CRT-lite", "Sharp pixels"}; snprintf(out, n, "%s", v[g_settings.post]); break; }
@@ -926,6 +932,7 @@ static const char *row_help(int r) {
 #endif
     case R_VOLUME: return "Music and sound effect volumes are in the game's own Config menu.";
     case R_PAUSE: return "Pause the game and its sound while another window has the focus.";
+    case R_MUSRES: return "Continue: after a battle the area's music goes on from where it was. Restart: it starts over, as in the original game.";
     case R_FILTER: return "Original = the game's smoothing; Sharp = crisp, even pixels; Nearest = hard pixels.";
     case R_SS: return "2x draws the picture at twice the size and averages it down: smoother edges, more GPU work.";
     case R_POST: return "CRT-lite adds scanlines; Sharp pixels draws the game at 640x384 and scales it up crisply.";

@@ -320,11 +320,16 @@ enum { CX_KEYPAD, CX_FIELD, CX_BATTLE, CX_FALLBACK };
 static const char *k_cx_name[] = {"keypad", "field", "battle", "touch-only (focus frame)"};
 static char g_fb_names[256];
 
+/* Pixel-perfect: the canvas left and right of the 640x384 box, in units (0 with Fit: its targets stay as they were) */
+static float pixel_mx(void) { return ws_pixel_k(cui_surface_w(), cui_surface_h()) ? (float)cui_ws_dx() : 0.0f; }
 static void add_target(target_t t) {
-    /* clip to the 640x384 screen (the battle's slide-out panel sits partly off screen) */
-    float x1 = fminf(t.x + t.w, 640.0f), y1 = fminf(t.y + t.h, 384.0f);
-    t.x = fmaxf(t.x, 0.0f);
-    t.y = fmaxf(t.y, 0.0f);
+    /* clip to the 640x384 screen (the battle's slide-out panel sits partly off screen). Pixel-perfect shows more around it (1080p: 160 left and
+     * right, 78 above and below), and the battle windows, the Yes / No list, ... sit out there: the whole canvas (Reddit 12-17, v0.6.0: at
+     * 1080p no battle command and no Yes / No was a target, so neither the D-pad nor A did anything) */
+    float mx = pixel_mx(), my = (float)cui_ws_dy();  /* my also with Fit: a 4:3 / 16:10 window has the battle windows dy lower too */
+    float x1 = fminf(t.x + t.w, 640.0f + mx), y1 = fminf(t.y + t.h, 384.0f + my);
+    t.x = fmaxf(t.x, -mx);
+    t.y = fmaxf(t.y, -my);
     t.w = x1 - t.x;
     t.h = y1 - t.y;
     if (t.w < 4 || t.h < 4) t.vis = 0;
@@ -343,6 +348,9 @@ static int worldmap_live(void) {
     return g && ctrlui_active() && cui_rd8(g + cui_off(CUI_GAME_MENU)) && !cui_rd8(g + cui_off(CUI_GAME_4DEF0)) && !cui_rd8(g + cui_off(CUI_GAME_4E0C8)) && cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_10)) == 0x10;
 }
 int padui_worldmap_on(void) { return worldmap_live(); }
+/* the colour of the world-map viewer's margins around its 640x384 page (0xRRGGBBAA): the flat menu edge colour in the touch look; black in the
+ * controller look, whose page has a black ground (12-17: blue bands around it with Pixel-perfect and in 4:3 / 16:10 windows) */
+uint32_t wm_edge_col(void) { return padui_worldmap_on() ? 0x000000ffu : 0x182038ffu; }
 static int nav_skip(const target_t *t) {
     if (t->kind == T_ITEM && worldmap_live()) return 1;
     if (t->kind == T_ITEM && ctrlui_active() && t->item && ctrlui_btl_hidden(t->item)) return 1;
@@ -428,7 +436,7 @@ static int battle_panel(uint64_t panel, float x, float y) {
         uint64_t c = cui_rd_ptr(arr + cui_ptr_size * (uint64_t)k);
         if (!c) break;
         float cx = x + cui_rdf(c + cui_off(CUI_ITEM_28)), cy = y + cui_rdf(c + cui_off(CUI_ITEM_2C)), cw = cui_rdf(c + cui_off(CUI_ITEM_30)), ch = cui_rdf(c + cui_off(CUI_ITEM_34));
-        if (cw <= 0 || ch <= 0 || !cui_rd8(c + cui_off(CUI_ITEM_D)) || cx + cw / 2 > 640.0f) continue;  /* closed: the buttons are off screen */
+        if (cw <= 0 || ch <= 0 || !cui_rd8(c + cui_off(CUI_ITEM_D)) || cx + cw / 2 > 640.0f + pixel_mx()) continue;  /* closed: the buttons are off screen */
         add_target((target_t){T_ITEM, 0, 100 + k, 1, 0, c, cx, cy, cw, ch});
         n++;
     }
@@ -995,7 +1003,8 @@ static void shop_tab_row(uint64_t g, int on) {
 /* ---- focus */
 static int same_focus(const target_t *t) {
     return g_focus.valid && t->kind == g_focus.kind && t->item == g_focus.item && t->cell == g_focus.cell &&
-           (t->kind != T_ZONE || t->id == g_focus.id);
+           (t->kind == T_CELL || t->id == g_focus.id);  /* an item too: a page change frees its items, and a new one can get the same address (12-17: Options
+                                                        * page 2 sometimes opened with the hand on the last row) */
 }
 static void cui_focus_write(const target_t *t);
 static int focus_index(void) {
@@ -1122,7 +1131,17 @@ void padui_hand_draw(cui_hook_t c) {
     g_hand_drawn = 1;
 }
 
+static void scroll_to(uint64_t list, int cell);
+static int g_wm_tab_hold;  /* until this tick a world-map list that comes up is the one after a tab switch (worldmap_tab_sync) */
 static int default_focus(void) {
+    /* the new tab's list can come up a tick after worldmap_tab_sync reset the old one, with the old row still in +0xf8 (12-17: the hand on row 2
+     * after Dungeon -> Town, depending on the new list's address): it starts at row 0 */
+    if (g_tick < g_wm_tab_hold && worldmap_live())
+        for (int i = 0; i < g_nt; i++) if (g_t[i].kind == T_CELL && g_t[i].cell == 0) {
+            cui_wr32(g_t[i].item + cui_off(CUI_ITEM_F8), 0);
+            scroll_to(g_t[i].item, 0);
+            return i;
+        }
     /* a known confirm button (name entry OK 0x163), No in a two-button dialog (id 2: discard, suspend, ... default to
      * the harmless answer, as the save scene's own keypad Yes/No does), a list's own selection, the first visible list
      * cell, then the top-left visible target */
@@ -1470,6 +1489,7 @@ static void worldmap_tab_sync(void) {
     if (!worldmap_live()) { g_wm_tab_pending = -1; return; }
     if (cui_rd32(game_ptr() + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_C48)) != g_wm_tab_pending || g_tap_up_tick >= 0) return;
     g_wm_tab_pending = -1;
+    g_wm_tab_hold = g_tick + 6;
     for (int i = 0; i < g_nt; i++) {  /* the list control keeps its old +0xf8 across CreateWorldMapPlaceList: start the new list at row 0 */
         if (g_t[i].kind != T_CELL || g_t[i].cell != 0) continue;
         cui_wr32(g_t[i].item + cui_off(CUI_ITEM_F8), 0);
@@ -1891,7 +1911,14 @@ static int g_reveal;  /* a touch-only screen just opened: its focused row is scr
 static char g_last_log[128];  /* padui_frame's input line: a held direction auto-repeats every 5 ticks, so a line is logged only when it
                                * says something new (cleared when nothing is held: the next press logs again) */
 static void item_discard_step(int *p);
+void ctrlui_off_shift(int on);
 void padui_frame(void) {
+    {   /* ctrlui.c: kept until the window size changes, so it does not go on and off between screens */
+        static int w, h, on;
+        if (w != cui_surface_w() || h != cui_surface_h()) { w = cui_surface_w(); h = cui_surface_h(); on = 0; }
+        if (cui_ws_dy() > 0) on = 1;
+        ctrlui_off_shift(on);
+    }
     static int init;
     if (!init) { init = 1; g_log = getenv("FFD_PADUI_LOG") ? atoi(getenv("FFD_PADUI_LOG")) : 0; }
     if (g_tick == g_step_tick) return;  /* our last writes are not consumed yet */

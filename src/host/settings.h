@@ -23,6 +23,7 @@ typedef struct {
     int width, height;   /* window size in windowed mode; the display mode closest to it in exclusive fullscreen */
     int vsync;
     int volume;          /* master volume, percent 0..100 */
+    int music_resume;    /* issue #15 (v0.6.1): 1 (default) = after a battle the area's song goes on where it was; 0 = from the top, as the original */
     int pause_unfocused; /* pause the game and its sound while the window is in the background */
     /* enhancements (gen 13; docs/NOTES.md "Image options", "Fast-forward", "Widescreen"); 0 = the original everywhere */
     int filter;          /* GL1_FILTER_*: original (the game's), sharp (sharp-bilinear), nearest */

@@ -357,6 +357,7 @@ static void fp_android_ask(float hz) {  /* FfdActivity void askRefreshRate(float
     (*env)->DeleteLocalRef(env, act);
 }
 #endif
+float winopts_pixel_density(void) { return g_win ? SDL_GetWindowPixelDensity(g_win) : 0; }
 float winopts_display_hz(void) {
     static float hz; static uint64_t at;
     uint64_t now = SDL_GetTicks();

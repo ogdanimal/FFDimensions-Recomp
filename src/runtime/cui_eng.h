@@ -306,6 +306,7 @@ void gl1_window_size(int *w, int *h);
 static inline void cui_window_size(int *w, int *h) { gl1_window_size(w, h); }
 int rt_ws_dx(void);
 int rt_ws_dy(void);
+int rt_ui_pushed(void);  /* enhance.c / enhance113.c: how much lower BattleDraw's window block is being drawn right now (order B; 0 = not in it) */
 void padui_hand_draw(cui_hook_t c);   /* padui.c (runtime.h declares the 1.2.0 form only) */
 static inline int cui_ws_dx(void) { return rt_ws_dx(); }
 static inline int cui_ws_dy(void) { return rt_ws_dy(); }  /* order B: the battle UI sits dy lower (flush with the bottom edge) */

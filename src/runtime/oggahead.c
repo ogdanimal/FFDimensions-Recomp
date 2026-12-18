@@ -17,6 +17,7 @@
  * FFD_NO_OGG_AHEAD=1 turns it off (the game's own path). */
 #include "win32.h"  /* Windows: clock_gettime / CLOCK_MONOTONIC; before runtime.h */
 #include "runtime.h"
+#include "bgmresume.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -192,8 +193,11 @@ static int on_read(ctx_t *c) {
     return 1;
 }
 
+/* issue #15 (bgmresume.c): the same hooks feed the song-resume code; it runs also with FFD_NO_OGG_AHEAD */
+static int bgm_hook(ctx_t *c, uint64_t off);
 int oggahead_hook(ctx_t *c, uint64_t off) {
     if (g_off < 0) { const char *e = getenv("FFD_NO_OGG_AHEAD"); g_off = e && *e && *e != '0'; if (g_off) rt_log("oggahead: off\n"); g_log = getenv("FFD_AUDIO_LOG") != NULL; }
+    if (bgm_hook(c, off)) return 1;
     if (g_off) return 0;
     switch (off) {
     case 0x375e6c:
@@ -211,4 +215,31 @@ int oggahead_hook(ctx_t *c, uint64_t off) {
     default:
         return 0;
     }
+}
+
+/* 1.2.0 glue (B's map): MtxSoundManager = GameClass + 0x174d8 (GetSoundManager 0x3d6720): +8 sources (0x60 each: +0x20 position in frames, +0x30
+ * the player object), +0x18 buffers (0x90 each; channel c uses buffer 2c + 1: +0x30 loop start, +0x40 total frames, +0x70 a pointer to its Ogg reader, checked 12-17: all of the song's Reads).
+ * SoundCtrlClass (x0 of Update): +0x1f channel 0 is played in this Update, +0x24 its category, +0x30 its id, +0x54 the BGM id playing. */
+static int bgm_hook(ctx_t *c, uint64_t off) {
+    if (off != 0x41a190 && off != 0x375e6c) return 0;
+    uint64_t app = rd64(IMG(0x465268)), gc = app ? rd64(app) : 0, mgr = gc ? gc + 0x174d8 : 0;
+    uint64_t src = mgr ? rd64(mgr + 8) : 0, bufs = mgr ? rd64(mgr + 0x18) : 0, b1 = bufs ? bufs + 0x90 : 0;
+    if (!src || !b1) return 0;
+    if (off == 0x41a190) {
+        uint64_t s = c->x[0];
+        bgmres_tick_t t = {rd32(gc + 0x175f8) == 4, *(uint8_t *)(uintptr_t)(s + 0x1f), rd32(s + 0x24), rd32(s + 0x30), rd32(s + 0x54),
+                           rd32(src + 0x20), rd32(b1 + 0x30), rd32(b1 + 0x40), audio_player_backlog(rd64(src + 0x30))};
+        if (s) bgmres_tick(&t);
+        return 0;
+    }
+    /* Read(reader, buf, offset, frames): the song's first Read after Play (the source's position is 0, the reader was just seeked to it) */
+    uint64_t r = c->x[0];
+    if (g_inside_read || r != rd64(b1 + 0x70) || rd32(src + 0x20) != 0 || rd32(r + 0x20) != 0) return 0;
+    int32_t at = bgmres_take(rd32(b1 + 0x40));
+    if (at > 0) {
+        memcpy((void *)(uintptr_t)(src + 0x20), &at, 4);
+        memcpy((void *)(uintptr_t)(r + 0x20), &at, 4);
+        audio_player_fade_in(rd64(src + 0x30));
+    }
+    return 0;  /* the Read itself takes the usual path */
 }

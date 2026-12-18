@@ -31,7 +31,7 @@ int cui_str_width(void *hook, uint64_t str) {
     if (!gfx || !str) return 0;
     uint32_t a[2] = {(uint32_t)gfx, (uint32_t)str};
     int w = (int)(int32_t)g32_call((g32 *)hook, IMG32(0x102dfc) | 1u, 2, a);
-    return w > 0 && w < 400 ? w : 0;
+    return w > 0 && w < 2000 ? w : 0;
 }
 
 /* guest functions: FN_HAND_DRAW = GameClass hand draw 0xc7e89 (V, a2b-2); the others are not known on 1.1.3 */
@@ -85,13 +85,13 @@ static int hk_listhand(g32 *c, gaddr pc, void *user) {
 }
 /* config page 0 in controller mode (the 1.2.0 hooks in ctrlui_hooks.c, B48 item 1): the touch-only "Control" row (label 0x1a9, option group 0 =
  * ids 0x1b4..0x1b6) is not built and the minimap row (label 0x1aa, options 0x1b7 / 0x1b8) moves up 65, in InitMenuItemCtrl 0xd2a64.
- * Every hook checks the page (end id [sp+0x1c] == 0x1aa) so other pages and controller_ui=off are untouched. Hook runs before the instruction. */
-static int cfg_page0(g32 *c) { return g_on && gld32(c->r[13] + 0x1c) == 0x1aa; }
+ * Every hook checks the page (end id [sp+0x1c] == 0x1aa) so other pages are untouched, and ctrlui_active() as 1.2.0 (12-17: the touch look of auto lost the row). Hook runs before the instruction. */
+static int cfg_page0(g32 *c) { return g_on && ctrlui_active() && gld32(c->r[13] + 0x1c) == 0x1aa; }
 static int hk_cfg_id(g32 *c, gaddr pc, void *user) { (void)pc; (void)user; if (cfg_page0(c) && c->r[4] == 0x1a8) c->r[4] = 0x1a9; return G32_HOOK_CONTINUE; }  /* 0xd2e80 before adds r4,#1 */
 static int hk_cfg_labely(g32 *c, gaddr pc, void *user) { (void)pc; (void)user; if (cfg_page0(c) && c->r[3] == 0x1aa) c->r[1] -= 65; return G32_HOOK_CONTINUE; }  /* 0xd2ece before adds r2,r2,r1 */
 static int hk_cfg_framey(g32 *c, gaddr pc, void *user) { (void)pc; (void)user; if (cfg_page0(c) && gld32(c->r[13] + 0x4c) == 0x1aa) c->r[2] -= 65; return G32_HOOK_CONTINUE; }  /* 0xd2f1e before adds r0,r0,r2 */
-static int hk_cfg_group(g32 *c, gaddr pc, void *user) { (void)pc; (void)user; if (g_on && c->r[0] == 2 && c->r[1] == 0) c->r[1] = 1; return G32_HOOK_CONTINUE; }  /* 0xd3338 before cmp r1,r0 (page 0: groups 0..2) */
-static int hk_cfg_opty(g32 *c, gaddr pc, void *user) { (void)pc; (void)user; if (g_on && (c->r[4] == 0x1b7 || c->r[4] == 0x1b8)) c->r[1] -= 65; return G32_HOOK_CONTINUE; }  /* 0xd33ac before adds r2,r2,r1 */
+static int hk_cfg_group(g32 *c, gaddr pc, void *user) { (void)pc; (void)user; if (g_on && ctrlui_active() && c->r[0] == 2 && c->r[1] == 0) c->r[1] = 1; return G32_HOOK_CONTINUE; }  /* 0xd3338 before cmp r1,r0 (page 0: groups 0..2) */
+static int hk_cfg_opty(g32 *c, gaddr pc, void *user) { (void)pc; (void)user; if (g_on && ctrlui_active() && (c->r[4] == 0x1b7 || c->r[4] == 0x1b8)) c->r[1] -= 65; return G32_HOOK_CONTINUE; }  /* 0xd33ac before adds r2,r2,r1 */
 int cui113_on(void) { return g_on; }
 
 /* ---- ctrlui_hooks.c on 1.1.3 (step Lb1a): the look hooks. rt_ctrlui113(c, off) is the 1.2.0 case code keyed by the 1.2.0 address; each 1.1.3

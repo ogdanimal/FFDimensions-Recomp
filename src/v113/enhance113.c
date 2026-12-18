@@ -785,7 +785,8 @@ static int hk_btl_cmd(g32 *c, gaddr pc, void *u) {
 /* order B (owner 12-11): the battle UI flush with the bottom edge. BattleDraw's BottomMsgDraw (0x7fcc4) and window block (0x7fd28: party,
  * enemy, target mode, skill info, BattleMenuDraw) are drawn through a translate by dy (r4 = gfx); popped where both paths join before
  * MenuWidget::Draw (0x7fcd0), whose items are moved at AddItem. 1.2.0: enhance.c 0x38540c / 0x385548 / 0x385418. */
-static int g_ui_pushed;
+static int g_ui_pushed, g_ui_susp;
+int rt_ui_pushed(void) { return g_ui_susp ? 0 : g_ui_pushed; }
 static void matrix_y(g32 *c, gaddr fn, gaddr gfx, float ty) {
     uint32_t a[4] = {gfx, 0, fbits(ty), 0};
     g32_call(c, fn, fn == IMG32(0x72679) ? 4 : 1, a);
@@ -816,7 +817,6 @@ static int hk_drawer_end(g32 *c, gaddr pc, void *u) {
  * 0x8e1d6 / 0x8e246 / 0x8e2ca, SelectTargetDraw 0x8dfe2: the target list, Back and the side-switch pill): the lists' items are moved at AddItem already, so the translate is popped before the call and pushed again at
  * its return (r4 still = gfx is not guaranteed there: the gfx is kept). 1.2.0: enhance.c 0x4138e4. The veneer 0x1016ac cannot carry a hook. */
 static gaddr g_ui_gfx;
-static int g_ui_susp;
 static int hk_ui_wsusp(g32 *c, gaddr pc, void *u) {
     (void)pc; (void)u;
     if (!g_ui_pushed) return G32_HOOK_CONTINUE;
@@ -1015,7 +1015,7 @@ static int hk_en_cursor(g32 *c, gaddr pc, void *u) {  /* 0x8eecc: movs r0,#6 jus
 static int g_in_dmm, g_in_imic, g_in_dmi;
 static int layout_id_patched(int id) { return cmdlay_id_patched(id); }
 int rt_save_compact(void);
-static void layout_sync(int dx) { cmdlay_save(rt_save_compact()); cmdlay_cfgbody(); cmdlay_name(); cmdlay_jobpop(); cmdlay_sync(dx, ctrlui_active()); }  /* the 1.2.0 order (enhance.c layout_sync) */  /* every frame, before render (src/runtime/cmdlay.c, shared with 1.2.0) */
+static void layout_sync(int dx) { cmdlay_save(rt_save_compact()); cmdlay_cfgbody(); cmdlay_name(); cmdlay_jobpop(); cmdlay_sync(dx, ctrlui_active()); cmdlay_itempills(ws_dy()); }  /* the 1.2.0 order (enhance.c layout_sync) */  /* every frame, before render (src/runtime/cmdlay.c, shared with 1.2.0) */
 static void layout_scope(int on) { cmdlay_scope(on, ws_dx()); }
 
 static int hk_dmm(g32 *c, gaddr pc, void *u) {  /* MenuClass::DrawMainMenu(this, gfx, int) */
@@ -1133,6 +1133,7 @@ static int hk_wm_pop(g32 *c, gaddr pc, void *u) {  /* 0xe66a2: the ResetScissor 
     return G32_HOOK_CONTINUE;
 }
 int padui_worldmap_on(void);  /* padui.c (runtime.h): B69 */
+uint32_t wm_edge_col(void);   /* the same */
 static int g_wm_nobleed;  /* the panel frame is being drawn without the edge bleed (set here, cleared at hk_wm_panel_end) */
 static int hk_wm_panel(g32 *c, gaddr pc, void *u) {  /* 0xe66cc: DrawWindow(this, gfx = r1, x = r2 388, y = r3 44, ..) */
     (void)pc; (void)u;
@@ -1140,7 +1141,7 @@ static int hk_wm_panel(g32 *c, gaddr pc, void *u) {  /* 0xe66cc: DrawWindow(this
     if (g_log) g32_log("enh: world map panel x %d y %d dx %d\n", (int32_t)c->r[2], (int32_t)c->r[3], dx);
     int dy = ws_dy();
     if (dy) {  /* order B (12-11): narrower than 5:3, the margins above / below the box get the flat edge colour (1.2.0: enhance.c 0x40fc64) */
-        uint32_t col = 0x182038ffu, t[9] = {c->r[1], (uint32_t)-ws_full_dx(), (uint32_t)-dy, (uint32_t)(640 + 2 * ws_full_dx()), (uint32_t)dy, col, col, col, col};
+        uint32_t col = wm_edge_col(), t[9] = {c->r[1], (uint32_t)-ws_full_dx(), (uint32_t)-dy, (uint32_t)(640 + 2 * ws_full_dx()), (uint32_t)dy, col, col, col, col};
         g32_call(c, IMG32(0x73945), 9, t);
         t[2] = 384;
         g32_call(c, IMG32(0x73945), 9, t);
@@ -1152,7 +1153,7 @@ static int hk_wm_panel(g32 *c, gaddr pc, void *u) {  /* 0xe66cc: DrawWindow(this
     if (fdx > dx) {  /* ORCH 12-13 (W, 3818x2032): wider than 16:9 the panes stop at the 16:9 box; the margins beyond it get the same flat colour
                       * (black left of the map before) and the panel frame draws without the edge bleed (hk_wm_panel_end clears it): its right
                       * edge is at 640 + dx after the move, so the fill rule added a light strip out to 640 + the full margin (1.2.0: enhance.c) */
-        uint32_t m[9] = {c->r[1], (uint32_t)-fdx, (uint32_t)-dy, (uint32_t)(fdx - dx), (uint32_t)(384 + 2 * dy), col, col, col, col};
+        uint32_t e = wm_edge_col(), m[9] = {c->r[1], (uint32_t)-fdx, (uint32_t)-dy, (uint32_t)(fdx - dx), (uint32_t)(384 + 2 * dy), e, e, e, e};
         g32_call(c, IMG32(0x73945), 9, m);
         m[1] = (uint32_t)(640 + dx);
         g32_call(c, IMG32(0x73945), 9, m);
@@ -1671,6 +1672,7 @@ static int hk_chara_scissor(g32 *c, gaddr pc, void *u) {
 
 void enhance113_install(void) {
     rewards113_install();
+    { void bgm113_init(void); bgm113_init(); }  /* issue #15: the area's song goes on after a battle (bgm113.c) */
     textfit113_install();
     g32_hook_call(IMG32(0xbfbad), hk_langpack, NULL, "GameClass::LoadMessageData_UTF8(langpack)");
     install_menu_hooks();

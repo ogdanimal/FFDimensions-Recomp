@@ -9,7 +9,7 @@ int g_cui_on;
 /* owner 12-14 (v0.1.5, BACKLOG #15; ORCH: option A): controller_ui=off runs the controller-UI hooks only while a pad / key is in use
  * (padui: any press sets it, a touch / click clears it), so the game's hand follows the pad on touch-only pages; touch-only play in
  * off stays the original path (g_cui_on 0). ctrlui_active() stays 0 in off: the hooks take their touch-look paths. */
-static int g_off_pad;
+static int g_off_pad, g_off_shift;
 int g_ws_hint_inset;                      /* wsaxis.h: the window's bottom inset under the hint line (host/promptbar.c sets it) */                             /* mode != off: the generator's controller-UI hooks (ctrlui_hooks.c) run */
 static int g_mode = CTRLUI_OFF;
 static int g_glyph_setting;               /* 0 auto, else style + 1 */
@@ -63,7 +63,7 @@ void ctrlui_configure(int mode, int glyph_setting) {
     int was = g_mode;
     g_mode = mode < CTRLUI_OFF || mode > CTRLUI_ON ? CTRLUI_OFF : mode;
     if (g_hold && g_mode != was) g_held = live_active();  /* Fable N2: a mode chosen in F1 applies to a held screen too (Off = touch at once) */
-    g_cui_on = g_mode != CTRLUI_OFF || g_off_pad;
+    g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift;
     g_glyph_setting = glyph_setting < 0 || glyph_setting > 4 ? 0 : glyph_setting;
     changed();
 }
@@ -84,10 +84,19 @@ void ctrlui_off_pad(int on) {
     on = on != 0;
     if (on == g_off_pad) return;
     g_off_pad = on;
-    g_cui_on = g_mode != CTRLUI_OFF || g_off_pad;
+    g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift;
     if (g_mode == CTRLUI_OFF) rt_log("ctrlui: off + pad %s (frame %d)\n", on ? "in use: hooks on" : "released: hooks off", g_hook_frame);
 }
-int ctrlui_off_pad_on(void) { return g_mode == CTRLUI_OFF && g_off_pad; }
+int ctrlui_off_pad_on(void) { return g_mode == CTRLUI_OFF && (g_off_pad || g_off_shift); }
+/* controller_ui=off, and the picture has a margin above and below the 384 units (Pixel-perfect at most sizes, Fit in a 4:3 / 16:10 window): the battle
+ * windows are drawn lower there, and the target hand has to be taken back up (ctrlui_hooks.c target_hand), so the hooks run as they do in the touch look
+ * of auto. Without the margin off stays the original path (M 12-17: the hand far below the target after a tap). */
+void ctrlui_off_shift(int on) {
+    on = on != 0;
+    if (on == g_off_shift) return;
+    g_off_shift = on;
+    g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift;
+}
 
 void ctrlui_input_pointer(void) {
     g_last_pointer = 1;

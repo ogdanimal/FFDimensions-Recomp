@@ -428,6 +428,36 @@ int cmdlay_place_room(int *left) {
     return room;
 }
 
+/* the Item page's Use / Discard (layout.dat 0x93 / 0x95, AddWidget flags 0: drawn by DrawItem from the records, not by the DrawWidget rule that moves
+ * Organize / Back with the bottom edge): y + dy, so frame, label, hand and hit cell stay in one row with them (12-17: Pixel-perfect, and Fit in a
+ * 4:3 / 16:10 window, had them dy higher). The hit cells of an open page follow the records (a resize while it is open). */
+void cmdlay_itempills(int dy) {
+    static int16_t pr[2], ap[2];
+    static char have[2];
+    uint64_t gc = game_class(), tp = gc ? rd64(gc + LAYOUT_TAB) : 0;
+    if (!tp) return;
+    uint8_t *tab = (uint8_t *)cui_hptr(tp);
+    if (((tab[0] << 8) | tab[1]) < 0x100) return;
+    for (int k = 0; k < 2; k++) {
+        int id = k ? 0x95 : 0x93;
+        uint8_t *p = tab + 14 * id + 5;
+        int16_t y = (int16_t)((p[2] << 8) | p[3]);
+        if (!have[k] || y != ap[k]) { pr[k] = y; have[k] = 1; }
+        if (!dy && y == pr[k]) { ap[k] = y; continue; }
+        y = (int16_t)(pr[k] + dy);
+        p[2] = (uint8_t)((uint16_t)y >> 8); p[3] = (uint8_t)y;
+        ap[k] = y;
+        for (int e = 0; e < 32; e++) {
+            uint64_t a = gc + MENU + cui_off(CUI_MENU_ZONES) + cui_off(CUI_ZONE_STRIDE) * e;
+            if (rd32(a) != id) continue;
+            if (rd32(a + ZY) != y) cui_wr32(a + ZY, y);
+            int x = (int16_t)((p[0] << 8) | p[1]);
+            if (rd32(a + ZX) != x) cui_wr32(a + ZX, x);
+        }
+    }
+}
+
+
 /* owner 12-08 (walk W16, mockup B with the owner's changes): the name entry screen (menu mode 0xf) in controller mode, one centred column:
  * portrait (record 0x15f) + name line (0x160) with the hint (0x161) right under the line as the top group, the character description
  * (0x15d, multi-line, left-anchored) below it, the Reset | Accept row (padui name_row, y 240) at the bottom; even gaps. The records' x / y are

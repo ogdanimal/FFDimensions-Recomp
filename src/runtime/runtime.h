@@ -105,6 +105,7 @@ int padui_help_host(void);                               /* 1 while the host Con
 extern void (*padui_controls_open)(void);                /* set by the host (controls_page.c): opens the Controls page (it installs padui_modal) */
 int padui_item_mode(void);                               /* step 4b: Item page mode for the host tag (0 Use, 1 Organize, 2 Discard), -1 = no tag */
 int padui_worldmap_on(void);
+uint32_t wm_edge_col(void);  /* padui.c: the viewer's margin colour */
 int padui_config_page(void);
 int padui_pick_widget(void);  /* padui.c: B69, the field target pick widget is being drawn */  /* padui.c: B69, the config page (controller look) */
 int padui_target_side_dir(void);  /* padui.c: target select, -1 Left / 1 Right switches sides now, 0 none */
@@ -221,6 +222,7 @@ void rt_ff_render_end(void);
 void rt_widescreen_set(float aspect);  /* 0 off, -1 = the window's shape, else width / height */
 void rt_enhance_frame_begin(void);     /* before each render() */
 int rt_ws_dx(void);                    /* the margin on each side of the 640 box (0 = not wide) */
+int rt_ui_pushed(void);                /* enhance.c: how much lower BattleDraw's window block is being drawn right now (order B; 0 = not in it) */
 int rt_ws_dy(void);                    /* order B: the margin above / below the 384 box (0 = 5:3 and wider, or off) */
 int rt_ws_capped(void);                /* owner 12-11: 1 = wider than 16:9, the UI sits in a centred 16:9 box (rt_ws_dx is its margin) */
 int rt_ws_width(void);                 /* this frame's logical width (640 = 4:3 box) */
