@@ -56,6 +56,7 @@ Settings: **F1** · gamepad **Back / View** · Android **Back** or a two-finger 
 - Maps, characters and monsters in the pixel art of **Final Fantasy Legends**, the i-mode original
 - **Uses your own Final Fantasy Legends downloads,** which are not included: settings > Game
 - Up to 1,545 of 1,590 maps, depending on your downloads
+- **FFLegends assets for pixel mode:** Link to known FFLegends assets for pixel mode: https://www.mediafire.com/file/ovz2pycwg78irgf/FFLegends_assets.zip/file
 
 #### Picture
 - **Widescreen** at any window shape, without border art *(default)*
