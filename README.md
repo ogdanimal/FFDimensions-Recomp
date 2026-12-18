@@ -1,11 +1,11 @@
 # FFDimensions-Recomp
 
-<a href="https://recomplauncher.com/game/ffdimensions-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
-
 A native port of **Final Fantasy Dimensions** for **Windows, Linux, macOS and Android**.
 
 - Plays both Android versions: **1.2.0** (current) and **1.1.3** (older)
 - One save and every feature in both
+
+<a href="https://recomplauncher.com/game/ffdimensions-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 ## You need your own copy
 
