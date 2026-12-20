@@ -224,7 +224,7 @@ static jv java_call(const char *name, const char *sig, jv *a) {
         if (cell > 0 && h > cell) h = cell;
         if (h < 1) h = 1;
         uint32_t o = jints(h * h + 2);
-        font_draw(s && s->str ? s->str : "", s ? s->len : 0, (float)a[2].d, cell, G2H(J(o)->data), h * h + 2);
+        font_draw_game(s && s->str ? s->str : "", s ? s->len : 0, (float)a[2].d, cell, G2H(J(o)->data), h * h + 2);
         r.i = o;
     } else if (!strcmp(name, "IsResourceDLSuccess")) r.i = 1;
     else if (!strncmp(name, "IsResourceDL", 12) || !strcmp(name, "IsFileCheckExec") || !strcmp(name, "isConnecting") ||

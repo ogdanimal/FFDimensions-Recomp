@@ -426,13 +426,19 @@ static void gqsort(g32 *c, gaddr cmp, uint8_t *base, uint32_t n, uint32_t sz) {
 FN(qsort) { gqsort(c, A3, G2H(A0), A1, A2); }
 
 /* ------------------------------------------------------------------ pthread */
-typedef struct { gaddr start, arg; uint64_t ret; pthread_t th; int sched; } gthread;
+/* A slot is free again once its thread is joined; its CPU (the JIT and its code cache, the 1 MB guest stack) stays with the slot and the
+ * next thread started in it reuses it (M + B 12-19: the game starts and joins its sound update thread, RunThread, at every resume; a new
+ * CPU each time grew memory by a code cache per F1 close and ended in "too many guest threads" after ~30). Bionic reuses thread ids too. */
+typedef struct { gaddr start, arg; uint64_t ret; pthread_t th; int sched, used; g32 *cpu; uint32_t sp0; } gthread;
 #define NTHREADS 32
 static gthread g_threads[NTHREADS];
-static int g_nthreads;
+static int g_nthreads;  /* slots ever used (high-water) */
+static pthread_mutex_t g_thr_lock = PTHREAD_MUTEX_INITIALIZER;
 static void *thread_main(void *p) {
     gthread *t = p;
-    g32 *c = g32_thread_new(1u << 20);
+    g32 *c = t->cpu;
+    if (!c) { c = t->cpu = g32_thread_new(1u << 20); t->sp0 = c->r[13]; }
+    else { g32_thread_adopt(c); c->r[13] = t->sp0; c->depth = 0; }
     uint32_t a[1] = {t->arg};
     if (g32_fixed) {  /* lockstep: start at the next frame boundary */
         t_sched = t->sched;
@@ -450,11 +456,17 @@ static void *thread_main(void *p) {
     return NULL;
 }
 FN(pthread_create) {
-    if (g_nthreads == NTHREADS) g32_fatal("too many guest threads");
-    gthread *t = &g_threads[g_nthreads++];
+    pthread_mutex_lock(&g_thr_lock);
+    int i = 0;
+    while (i < NTHREADS && g_threads[i].used) i++;
+    if (i == NTHREADS) g32_fatal("too many guest threads");
+    gthread *t = &g_threads[i];
+    t->used = 1;
+    if (i + 1 > g_nthreads) g_nthreads = i + 1;
+    pthread_mutex_unlock(&g_thr_lock);
     t->start = A2;
     t->arg = A3;
-    g32_log("[thread] pthread_create start %#x arg %#x\n", A2 - G_IMAGE_BASE, A3);
+    g32_log("[thread] pthread_create start %#x arg %#x, slot %d%s\n", A2 - G_IMAGE_BASE, A3, i, t->cpu ? " (its CPU reused)" : "");
     if (g32_fixed) {
         pthread_mutex_lock(&g_sched_lock);
         int k = 0;
@@ -464,15 +476,18 @@ FN(pthread_create) {
         t->sched = k;
         pthread_mutex_unlock(&g_sched_lock);
     }
-    if (pthread_create(&t->th, NULL, thread_main, t)) { g32_ret(c, EAGAIN); return; }
+    if (pthread_create(&t->th, NULL, thread_main, t)) { t->used = 0; g32_ret(c, EAGAIN); return; }
     gst32(A0, (uint32_t)(t - g_threads) + 1);
     g32_ret(c, 0);
 }
 FN(pthread_join) {
     uint32_t i = A0 - 1;
-    if (i >= (uint32_t)g_nthreads) { g32_ret(c, ESRCH); return; }
+    if (i >= (uint32_t)g_nthreads || !g_threads[i].used) { g32_ret(c, ESRCH); return; }
     pthread_join(g_threads[i].th, NULL);
     if (A1) gst32(A1, (uint32_t)g_threads[i].ret);
+    pthread_mutex_lock(&g_thr_lock);
+    g_threads[i].used = 0;  /* the slot and its CPU are free for the next thread */
+    pthread_mutex_unlock(&g_thr_lock);
     g32_ret(c, 0);
 }
 #define NKEYS 64

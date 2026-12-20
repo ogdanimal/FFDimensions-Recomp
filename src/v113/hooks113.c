@@ -53,9 +53,20 @@ static int hk_loadchip(g32 *c, gaddr pc, void *user) {
     (void)user;
     if (g_in_chip) return G32_HOOK_CONTINUE;  /* the game's own body, called below */
     uint32_t a[4] = {c->r[0], c->r[1], c->r[2], c->r[3]};
+    /* owner 12-18 (v30 Variants, 1.2.0 enhance.c 0x3bb5e0): the map whose sheets load, for a custom variant; a variant coming or going
+     * forces the reload (the body skips a sheet already in the slot: FieldClass +0xbdc8 + 16 slot) */
+    static int var_in[2];
+    gaddr f = c->r[0], app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
+    int slot = (int)c->r[1], sc = gc ? (int)gld32(gc + 0x190c0) : -1, map = (int)gld32(f + 0xbf00), want = 0;
+    if (slot >= 0 && slot <= 1) {
+        want = pixpack_variant(sc, map, slot, (int)c->r[2], (int)c->r[3]);
+        if (want || var_in[slot]) gst32(f + 0xbdc8 + 16u * (gaddr)slot, (uint32_t)-2);
+        pixpack_chip_hint(sc, map, slot);
+    }
     g_in_chip = 1;
     uint32_t r = (uint32_t)g32_call(c, pc | 1u, 4, a);
     g_in_chip = 0;
+    if (slot >= 0 && slot <= 1) { pixpack_chip_hint(-1, -1, -1); var_in[slot] = want; }
     c->r[0] = r;
     return G32_HOOK_RETURN;
 }

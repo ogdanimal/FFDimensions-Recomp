@@ -1,5 +1,6 @@
 /* Host settings file, see settings.h. Plain "key=value" lines; '#' comments; unknown keys are ignored. */
 #include "../runtime/pixpack.h"
+#include "../runtime/font.h"
 #include "../runtime/bgmresume.h"
 #include "settings.h"
 #include "remap.h"
@@ -24,7 +25,7 @@
 #endif
 
 /* designated: a field added to settings_t in the middle can no longer shift the later defaults (12-11: the scaling field did) */
-settings_t g_settings = {.language = -1, .window_mode = WM_WINDOWED, .width = 1280, .height = 720, .vsync = 1, .volume = 100,
+settings_t g_settings = {.custom_assets = 1, .language = -1, .window_mode = WM_WINDOWED, .width = 1280, .height = 720, .vsync = 1, .volume = 100,
                          .pause_unfocused = 1, .music_resume = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
                          .ff_speed = 2, .controller_ui = 0, .button_glyphs = BG_AUTO, .window_color = WINDOW_COLOR_DEFAULT, .upscale = UP_OFF,
                          .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT, .frame_rate = 60};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
@@ -83,6 +84,10 @@ static int ci_cmp(const char *a, const char *b) {
     }
 }
 
+static const char *const k_mstyle_tags[] = {"original", "imode-thin", "imode-thick"};
+static const char *const k_bwidth_tags[] = {"compact", "full"}, *const k_bpos_tags[] = {"standard", "lower"}, *const k_bsize_tags[] = {"standard", "large"};
+int g_dlg_full, g_dlg_lower, g_dlg_large;  /* owner 12-18: the dialog (field message) window settings, the same three (enhance.c / enhance113.c) */
+int g_bui_full, g_bui_lower, g_bui_large;  /* the battle window settings for the engines (enhance.c / enhance113.c, wsaxis.h) */
 static int tag_index(const char *v, const char *const *tags, int n, int def) {
     for (int i = 0; i < n; i++)
         if (!ci_cmp(v, tags[i])) return i;
@@ -188,6 +193,15 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "battle_speed")) { int p = parse_rate(v); s->battle_speed = p == 150 || p == 200 || p == 300 || p == 400 ? p : 100; }
         else if (!strcmp(k, "invincible")) s->invincible = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "music_resume")) s->music_resume = tag_index(v, k_onoff_tags, 2, 1);
+        else if (!strcmp(k, "battle_windows")) s->battle_full = tag_index(v, k_bwidth_tags, 2, 0);
+        else if (!strcmp(k, "battle_position")) s->battle_lower = tag_index(v, k_bpos_tags, 2, 0);
+        else if (!strcmp(k, "battle_size")) s->battle_large = tag_index(v, k_bsize_tags, 2, 0);
+        else if (!strcmp(k, "dialog_windows")) s->dialog_full = tag_index(v, k_bwidth_tags, 2, 0);
+        else if (!strcmp(k, "dialog_position")) s->dialog_lower = tag_index(v, k_bpos_tags, 2, 0);
+        else if (!strcmp(k, "dialog_size")) s->dialog_large = tag_index(v, k_bsize_tags, 2, 0);
+        else if (!strcmp(k, "custom_assets")) s->custom_assets = tag_index(v, k_onoff_tags, 2, 1);
+        else if (!strcmp(k, "font")) s->font_custom = !ci_cmp(v, "custom");
+        else if (!strcmp(k, "menu_style")) s->menu_style = tag_index(v, k_mstyle_tags, 3, 0);
         else if (!strcmp(k, "encounter_rate")) s->encounter_rate = !ci_cmp(v, "off") ? 0 : parse_rate_any(v);
         else if (!strcmp(k, "difficulty")) s->difficulty = tag_index(v, k_difficulty_tags, 3, 1);
         else if (!strcmp(k, "level_cap")) { int p = atoi(v); s->level_cap = p == 150 || p == 255 ? p : 99; }
@@ -304,6 +318,14 @@ int settings_save(void) {
             k_scaling_tags[s->scaling], s->ff_speed, k_onoff_tags[s->motion_smoothing], k_cui_tags[s->controller_ui], k_glyph_tags[s->button_glyphs],
             s->window_color >> 10 & 31, s->window_color >> 5 & 31, s->window_color & 31, k_upscale_tags[s->upscale],
             rt_exp, rt_gil, rt_jp, rt_enc, rt_bs, k_onoff_tags[s->invincible]);
+    fprintf(f, "# battle_windows: compact (default: the battle windows keep Fit's layout with Pixel-perfect), full (spread to the screen edges)\n"
+               "battle_windows=%s\n# battle_position: standard (default), lower (closer to the bottom edge)\nbattle_position=%s\n"
+               "# battle_size: standard (default), large (with Pixel-perfect: the battle windows as big as with Fit)\nbattle_size=%s\n",
+            k_bwidth_tags[s->battle_full != 0], k_bpos_tags[s->battle_lower != 0], k_bsize_tags[s->battle_large != 0]);
+    fprintf(f, "# dialog_windows: compact (default: the message window keeps Fit's width with Pixel-perfect), full (spread to the screen edges)\n"
+               "dialog_windows=%s\n# dialog_position: standard (default), lower (closer to the bottom edge)\ndialog_position=%s\n"
+               "# dialog_size: standard (default), large (with Pixel-perfect: the message window about as big as with Fit)\ndialog_size=%s\n",
+            k_bwidth_tags[s->dialog_full != 0], k_bpos_tags[s->dialog_lower != 0], k_bsize_tags[s->dialog_large != 0]);
     fprintf(f, "# music_resume: on (default: after a battle the area's music goes on from where it was), off (it starts over, as the original)\n"
                "music_resume=%s\n", k_onoff_tags[s->music_resume != 0]);
     fprintf(f, "# difficulty: easy (enemy HP x0.75, damage to the party x0.5), normal (default, the original), hard (x1.5 / x1.5);\n"
@@ -335,6 +357,12 @@ int settings_save(void) {
             k_onoff_tags[s->low_latency], frame_rate_tag(s->frame_rate), s->turn_marker == 1 ? "above" : s->turn_marker == 0 ? "side" : "auto", s->ff_mode ? "toggle" : "hold", k_cui_tags[s->touch_controls], s->touch_size, s->touch_dpad ? "dpad" : "stick");
     fprintf(f, "# pixel_mode: off (default), on (W41: the Final Fantasy Legends (i-mode) art you imported, where it covers the 1.2.0 art)\n"
                "pixel_mode=%s\n", k_onoff_tags[s->pixel_mode]);
+    fprintf(f, "# custom_assets: on (default), off (the pictures you imported with Import custom assets, over the i-mode art, with Pixel mode on)\n"
+               "custom_assets=%s\n"
+               "# font: game (default), custom (the game's text in the font you imported; characters it lacks use the game's font; from the next start)\n"
+               "font=%s\n"
+               "# menu_style: original (default), imode-thin, imode-thick (the i-mode menu styles from Import custom assets, with Pixel mode; from the next start)\n"
+               "menu_style=%s\n", k_onoff_tags[s->custom_assets != 0], s->font_custom ? "custom" : "game", k_mstyle_tags[s->menu_style >= 0 && s->menu_style <= 2 ? s->menu_style : 0]);
     remap_write(f);
     if (fflush(f) != 0) { fclose(f); remove(tmp); return -1; }
 #ifdef _WIN32
@@ -358,11 +386,17 @@ void settings_apply_enhancements(void) {
     gl1_set_image_options(s->filter, s->supersample, s->post);
     gl1_set_upscale(s->upscale);
     static const float aspect[WS_COUNT] = {0, 16.0f / 9, 21.0f / 9, -1};  /* -1 = the window's */
-    {   const char *pd = getenv("FFD_PIXEL_DIR");  /* W41: pixel mode keeps the field at 1x (a 2010 pixel = 2 units; a zoom would make them uneven) */
-        gl1_set_field_zoom(s->pixel_mode && pd && *pd ? 1.0f : k_fzoom_factor[s->field_zoom]); }
+    {   /* W41: pixel mode keeps the field at 1x (a 2010 pixel = 2 units; a zoom would make them uneven). B 12-19: with your own art only
+         * (no i-mode art) too, the condition of the settings' "Off (pixel mode)" (settings_ui.c pix_available) */
+        const char *pd = getenv("FFD_PIXEL_DIR"), *cd = getenv("FFD_CUSTOM_DIR");
+        int pix = (pd && *pd) || (cd && *cd && s->custom_assets);
+        gl1_set_field_zoom(s->pixel_mode && pix ? 1.0f : k_fzoom_factor[s->field_zoom]); }
     gl1_set_low_latency(s->low_latency);  /* before the aspect too: the zoom needs the hooks with widescreen off */
     rt_turnmark_set(s->turn_marker);  /* before the aspect: rt_widescreen_set turns the hooks on for it too */
     gl1_set_pixel(s->scaling == SC_PIXEL);  /* before the aspect: rt_widescreen_set turns the hooks on for pixel too */
+    pixpack_custom(s->custom_assets);
+    pixpack_menu_style(s->menu_style);  /* owner 12-19: latched when the UI sheet loads (from the next start) */  /* owner 12-18: the custom art layer (FFD_CUSTOM_DIR) on / off, before pixpack_setting */
+    font_custom_on = s->font_custom;  /* the custom font (FFD_FONT_FILE): latched at the first text, so from the next start */
     pixpack_setting(s->pixel_mode);  /* W41 Pixel mode: before the aspect too (its upload hook) */
     rt_widescreen_set(aspect[s->widescreen]);
     rt_ff_set_speed(s->ff_speed);
@@ -372,6 +406,8 @@ void settings_apply_enhancements(void) {
     encounter_set(s->encounter_rate);
     invincible_set(s->invincible);
     bgmres_enable(s->music_resume);
+    g_bui_full = s->battle_full != 0; g_bui_lower = s->battle_lower != 0; g_bui_large = s->battle_large != 0;
+    g_dlg_full = s->dialog_full != 0; g_dlg_lower = s->dialog_lower != 0; g_dlg_large = s->dialog_large != 0;
     difficulty_set(s->difficulty);
     levelcap_set(s->level_cap);
     run_always_set(s->always_run);

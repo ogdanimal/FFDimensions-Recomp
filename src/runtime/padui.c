@@ -1294,6 +1294,9 @@ void padui_surface(int w, int h) { cui_sw = w; cui_sh = h; }
 
 static void to_surface(float vx, float vy, float *px, float *py) {
     float s = ws_box(cui_surface_w(), cui_surface_h(), NULL, NULL);  /* the fit box, or the whole-scale box with scaling=pixel */
+    float lf = rt_bui_large_f();
+    if (lf > 0.0f) s = lf * fminf((float)cui_surface_w() / 640.0f, (float)cui_surface_h() / 384.0f);  /* F1 Large: the battle UI is drawn in the fit box x f
+                                                                                                    * (the host hands padui's taps to the game unconverted) */
     int vpw = (int)(s * 640.0f), vph = (int)(s * 384.0f);
     int ox = (int)(((float)cui_surface_w() - s * 640.0f) * 0.5f), oy = (int)(((float)cui_surface_h() - s * 384.0f) * 0.5f);
     *px = (float)ox + vx * (float)vpw / 640.0f;
@@ -1916,7 +1919,7 @@ void padui_frame(void) {
     {   /* ctrlui.c: kept until the window size changes, so it does not go on and off between screens */
         static int w, h, on;
         if (w != cui_surface_w() || h != cui_surface_h()) { w = cui_surface_w(); h = cui_surface_h(); on = 0; }
-        if (cui_ws_dy() > 0) on = 1;
+        if (cui_ws_dy() != 0) on = 1;  /* owner 12-18: also the touch panel's lift (-6 with Fit / Large): the target hand is taken back by it */
         ctrlui_off_shift(on);
     }
     static int init;

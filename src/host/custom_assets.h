@@ -1,0 +1,29 @@
+/* Custom asset import (owner 12-18, docs/CUSTOM-ASSETS-PLAN.md): the player's own pictures and font, from a folder or a .zip, copied into
+ * <data dir>/custom/ (art/<texture name>.png, fonts/<file>, import.txt). Nothing of anyone's art or font is shipped: the player imports it.
+ * The engine side: pixpack.c (FFD_CUSTOM_DIR, before the i-mode pack) and font.c (FFD_FONT_FILE, the game's text). */
+#pragma once
+#include <stddef.h>
+
+const char *custom_dir(void);      /* <data dir>/custom */
+int custom_ready(void);            /* something was imported (custom/import.txt) */
+int custom_font_file(char *out, size_t n);  /* the imported font's path; 0 = none */
+void custom_env(void);             /* at start, before the engine loads: FFD_CUSTOM_DIR / FFD_FONT_FILE when they exist */
+
+/* pick: a .zip, a folder, or any file inside the folder (its folder is used). Runs on a thread (about a minute for a full set).
+ * 0 = imported (the old custom/ replaced as a whole); nonzero = nothing changed. The report is filled either way. */
+#define CUSTOM_KINDS 7
+typedef struct {
+    int n[CUSTOM_KINDS], total;     /* pictures used per kind (custom_kind_name), all */
+    char font[96]; int font_chars;  /* the font used ("" = none) and how many characters it has */
+    int nkept, nheld, nunknown, nsize, ndamaged, nmissing, nfonts;  /* skipped: kept originals, held for review, unknown names, wrong sizes, damaged files; fonts found */
+    int nvariants;                  /* map-sheet versions for one map (Variants/<set>/Map-assignments.csv) */
+    int nstyles;                    /* i-mode menu styles (Menu-styles: thin, thick) */
+    char kept[400], held[400], unknown[400], size[400], damaged[400], missing[400];  /* missing (owner 12-19): listed in Inventory.csv, no file */  /* the first names of each, ", " between them */
+    char error[300];                /* when nothing changed: why */
+} custom_report_t;
+int custom_import(const char *pick, custom_report_t *rep);
+int custom_progress(void);         /* 0..100 while custom_import runs */
+const char *custom_kind_name(int k);
+int custom_remove(void);
+int custom_unzip(const char *zip, const char *dest, char *err, size_t en);  /* a whole .zip into dest (pixassets.c); 0 = ok */
+void custom_rm_tree(const char *p);           /* deletes <data dir>/custom; 0 = gone */

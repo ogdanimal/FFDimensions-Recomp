@@ -138,7 +138,75 @@ static uint32_t utf8_decode(const char *s, int len) {
 
 int font_height(float size) { return (int)ceilf(1.171875f * size); }
 
-int font_draw(const char *utf8, int len, float size, int cell, int32_t *out, int out_n) {
+/* ---- the player's own font (owner 12-18, docs/CUSTOM-ASSETS-PLAN.md): FFD_FONT_FILE = <data dir>/custom/fonts/<file>, set by the host at start
+ * when Settings > Game > Font is Custom. The game's text only (font_draw_game: drawFont), glyph by glyph before Noto; the line height and
+ * baseline the game is told stay Noto's (font_height), so layouts keep their places. A pixel font (outlines on a grid of P units per em,
+ * e.g. Lantern Pixel's 12) is drawn at a whole multiple of P px per em, integer baseline, no subpixel shift: sharp pixels. */
+static font_t g_custom;
+int font_custom_on;  /* settings font = custom; read once, at the first text */
+int font_custom_started = -1;  /* font_custom_on as the game's first text latched it; -1 = no text yet */
+static int g_custom_tried, g_custom_grid;  /* grid: P (pixels per em of a pixel font), 0 = an outline font */
+static float g_custom_cap;                 /* cap height in em ('H') */
+static int gcd_i(int a, int b) { a = a < 0 ? -a : a; b = b < 0 ? -b : b; while (b) { int t = a % b; a = b; b = t; } return a; }
+static void custom_measure(font_t *f, int *grid, float *cap) {
+    float s1 = stbtt_ScaleForMappingEmToPixels(&f->info, 1.0f);
+    int upem = s1 > 0 ? (int)lroundf(1.0f / s1) : 0, g = 0, x0, y0, x1, y1;
+    int gh = stbtt_FindGlyphIndex(&f->info, 'H');
+    *cap = gh && upem && stbtt_GetGlyphBox(&f->info, gh, &x0, &y0, &x1, &y1) && y1 > 0 ? (float)y1 / (float)upem : 0.7f;
+    const char *probe = "HOgx08";
+    for (const char *q = probe; *q; q++) {
+        int gi = stbtt_FindGlyphIndex(&f->info, *q);
+        stbtt_vertex *v = NULL;
+        int n = gi ? stbtt_GetGlyphShape(&f->info, gi, &v) : 0;
+        for (int i = 0; i < n; i++) { g = gcd_i(g, v[i].x); g = gcd_i(g, v[i].y); if (v[i].type != STBTT_vline && v[i].type != STBTT_vmove) g = 1; }
+        if (v) stbtt_FreeShape(&f->info, v);
+    }
+    *grid = g > 1 && upem % g == 0 && upem / g >= 5 && upem / g <= 48 ? upem / g : 0;
+}
+static font_t *custom_font(void) {
+    if (!g_custom_tried) {
+        g_custom_tried = 1;
+        font_custom_started = font_custom_on;
+        const char *p = font_custom_on ? getenv("FFD_FONT_FILE") : NULL;
+        if (p && *p) {
+            g_custom.data = slurp(p);
+            g_custom.ok = g_custom.data && stbtt_InitFont(&g_custom.info, g_custom.data, stbtt_GetFontOffsetForIndex(g_custom.data, 0));
+            if (g_custom.ok) custom_measure(&g_custom, &g_custom_grid, &g_custom_cap);
+            rt_log("[font] custom font %s: %s (pixel grid %d per em)\n", p, g_custom.ok ? "loaded" : "cannot load, the game's font stays", g_custom_grid);
+        }
+    }
+    return g_custom.ok ? &g_custom : NULL;
+}
+/* the custom font's pixels per em for the game's text size: its 'H' as tall as Noto Sans's (0.714 em), on its pixel grid */
+static float custom_ppem(float size) {
+    float ppem = 0.714f * size / (g_custom_cap > 0.2f ? g_custom_cap : 0.7f);
+    if (g_custom_grid) { long m = lroundf(ppem / (float)g_custom_grid); ppem = (float)(m < 1 ? 1 : m) * (float)g_custom_grid; }
+    return ppem;
+}
+int font_probe(const char *path, char *family, size_t n, int *nchars) {
+    font_t f = {0};
+    if (family && n) family[0] = 0;
+    if (nchars) *nchars = 0;
+    f.data = slurp(path);
+    f.ok = f.data && stbtt_InitFont(&f.info, f.data, stbtt_GetFontOffsetForIndex(f.data, 0));
+    if (!f.ok) { free(f.data); return -1; }
+    int len = 0;
+    const char *nm = stbtt_GetFontNameString(&f.info, &len, STBTT_PLATFORM_ID_MICROSOFT, STBTT_MS_EID_UNICODE_BMP, STBTT_MS_LANG_ENGLISH, 4);
+    if (!nm) nm = stbtt_GetFontNameString(&f.info, &len, STBTT_PLATFORM_ID_MICROSOFT, STBTT_MS_EID_UNICODE_BMP, STBTT_MS_LANG_ENGLISH, 1);
+    size_t o = 0;
+    for (int i = 0; nm && family && i + 1 < len && o + 1 < n; i += 2) {  /* UTF-16BE, printable ASCII kept */
+        unsigned c = (unsigned)(unsigned char)nm[i] << 8 | (unsigned char)nm[i + 1];
+        if (c >= 0x20 && c < 0x7f) family[o++] = (char)c;
+    }
+    if (family && n) family[o < n ? o : n - 1] = 0;
+    int k = 0;
+    for (int cp = 0x21; cp < 0x30000 && nchars; cp++) k += stbtt_FindGlyphIndex(&f.info, cp) != 0;
+    if (nchars) *nchars = k;
+    free(f.data);
+    return 0;
+}
+
+static int draw_core(const char *utf8, int len, float size, int cell, int32_t *out, int out_n, int game) {
     font_init();
     int h = font_height(size);
     if (cell > 0 && h > cell) h = cell;  /* the guest copies h x h into a cell x cell buffer */
@@ -149,18 +217,21 @@ int font_draw(const char *utf8, int len, float size, int cell, int32_t *out, int
     uint32_t cp = utf8_decode(utf8, len);
     font_t *f = NULL;
     int glyph = 0;
-    if (g_latin.ok && (glyph = stbtt_FindGlyphIndex(&g_latin.info, (int)cp))) f = &g_latin;
+    font_t *cf = game ? custom_font() : NULL;
+    if (cf && cp != ' ' && (glyph = stbtt_FindGlyphIndex(&cf->info, (int)cp))) f = cf;  /* the player's font first (game text only) */
+    else if (g_latin.ok && (glyph = stbtt_FindGlyphIndex(&g_latin.info, (int)cp))) f = &g_latin;
     else if ((f = cjk_font(cp, &glyph)) != NULL) {}
     else if (g_latin.ok) { f = &g_latin; glyph = 0; }  /* .notdef box, as Android shows tofu */
     if (!f) return h;
-    float scale = stbtt_ScaleForMappingEmToPixels(&f->info, size);  /* Paint textSize = em size in px */
+    const int own = f == &g_custom;
+    float scale = stbtt_ScaleForMappingEmToPixels(&f->info, own ? custom_ppem(size) : size);  /* Paint textSize = em size in px */
     int adv, lsb;
     stbtt_GetGlyphHMetrics(&f->info, glyph, &adv, &lsb);
-    out[0] = (int)(adv * scale);  /* (int)measureText */
+    out[0] = own ? (int)lroundf(adv * scale) : (int)(adv * scale);  /* (int)measureText; the custom font: whole pixels */
     if (cp == ' ' || cp == 0x3000) return h;
     float base = 0.927734f * size;
     int base_i = (int)floorf(base);
-    float shift_y = base - (float)base_i;
+    float shift_y = own ? 0.0f : base - (float)base_i;  /* the custom font on the pixel grid */
     int x0, y0, x1, y1;
     stbtt_GetGlyphBitmapBoxSubpixel(&f->info, glyph, scale, scale, 0, shift_y, &x0, &y0, &x1, &y1);
     int gw = x1 - x0, gh = y1 - y0;
@@ -180,3 +251,6 @@ int font_draw(const char *utf8, int len, float size, int cell, int32_t *out, int
     free(bm);
     return h;
 }
+
+int font_draw(const char *utf8, int len, float size, int cell, int32_t *out, int out_n) { return draw_core(utf8, len, size, cell, out, out_n, 0); }
+int font_draw_game(const char *utf8, int len, float size, int cell, int32_t *out, int out_n) { return draw_core(utf8, len, size, cell, out, out_n, 1); }

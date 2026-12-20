@@ -36,7 +36,7 @@ void rt_log(const char *fmt, ...) {
 static g32 *g_c;
 g32 *proto_ctx(void) { return g_c; }
 uint32_t proto_call(gaddr fn, int n, const uint32_t *args) { return (uint32_t)g32_call(g_c, fn, n, args); }
-static gaddr g_env, g_act, s_size, s_init, s_render, s_touch, s_pause, s_resume;
+static gaddr g_env, g_act, s_size, s_init, s_render, s_touch, s_pause, s_snd_resume;
 
 static gaddr sym(const char *n) {
     gaddr a = g32_image_symbol(n);
@@ -94,7 +94,12 @@ int proto_boot(const char *lib, const char *obb, const char *raw, int w, int h) 
     s_render = sym(JAVA("render"));
     s_touch = sym(JAVA("touch"));
     s_pause = sym(JAVA("pause"));
-    s_resume = sym(JAVA("resume"));
+    /* SoundCtrlClass::Resume (B 12-19, SETTINGS-B.md "1.1.3 resume": 1.1.3 vaddr 0xee8d0, Thumb), not the Java resume native: that one
+     * also runs GameClass::Resume, which makes run() re-create every texture under new names from the game's own pixels (the Pixel mode
+     * art dropped back to 1.2.0's after the first F1 close, and the old textures were never freed). 1.2.0's host does the same (game.c) */
+    s_snd_resume = g32_image_symbol("_ZN14SoundCtrlClass6ResumeEv");
+    if (s_snd_resume != IMG32(0xee8d1)) g32_log("SoundCtrlClass::Resume: symbol %#x, expected %#x\n", (unsigned)s_snd_resume, (unsigned)IMG32(0xee8d1));
+    if (!s_snd_resume) s_snd_resume = IMG32(0xee8d1);
     proto_size(w, h);
     t0 = proto_now_ms();
     uint32_t a[2] = {g_env, g_act};
@@ -103,18 +108,23 @@ int proto_boot(const char *lib, const char *obb, const char *raw, int w, int h) 
     return 0;
 }
 
-/* the app's own pause / resume (MainActivity.pause / resume: GameClass virtual Pause -> SoundCtrlClass::Suspend, sound paused); the window host
- * calls them while the game is not rendered (focus lost, F1 menu). SoundCtrlClass::Suspend itself is a member: it cannot be called bare. */
+/* pause: the app's own pause native (MainActivity.pause: GameClass::Suspend -> SoundCtrlClass::Suspend, which stops the sound update thread;
+ * in a battle in state 2 also the battle's own PAUSE, state 5, as on Android); the window host calls it while the game is not rendered
+ * (focus lost, F1 menu). resume: SoundCtrlClass::Resume alone (this = GameClass + 0xa0), which starts the update thread again and resumes
+ * the sources; the native's touch panel clear is left out (the host drops its own queued touches). */
 void proto_suspend(void) {
     if (g32_fixed) { g32_log("suspend skipped (fixed clock: the sound thread only runs at frame sync)\n"); return; }
     uint32_t a[2] = {g_env, g_act};
     g32_call(g_c, s_pause, 2, a);
     g32_log("suspend (sound paused)\n");
 }
+static gaddr game_class(void) { gaddr app = gld32(IMG32(0x28c808)); return app ? gld32(app) : 0; }  /* *(*g_myApplet) */
 void proto_resume(void) {
     if (g32_fixed) return;
-    uint32_t a[2] = {g_env, g_act};
-    g32_call(g_c, s_resume, 2, a);
+    gaddr gc = game_class();
+    if (!gc) return;
+    uint32_t a[1] = {gc + 0xa0};
+    g32_call(g_c, s_snd_resume, 1, a);
     g32_log("resume (sound resumed)\n");
 }
 
@@ -159,8 +169,16 @@ void proto_frame_end(void) {
 }
 
 /* touch(env, act, int action, int id, float x, float y): soft-float, x and y on the stack. action 0 down, 1 move, 2 up */
+int rt_bui_large(void);  /* enhance113.c */
+float rt_bui_large_f(void);
+static int g_padui_tapping;
+void proto_touch_padui(int action, float x, float y) { g_padui_tapping = 1; proto_touch(action, x, y); g_padui_tapping = 0; }
 void proto_touch(int action, float x, float y) {
-    { int dw, dh; gl1_window_size(&dw, &dh); ws_touch_to_fit(dw, dh, &x, &y); }  /* scaling=pixel: the pixel box -> the game's fit box (1.2.0 game.c) */
+    static int fit_touch;  /* F1 Large: a touch that starts on the fit-box battle UI goes to the game as it is (1.2.0 game.c) */
+    if (action == 0 || g_padui_tapping) fit_touch = g_padui_tapping ? rt_bui_large() : gl1_fitbox_hit(x, y);
+    { int dw, dh; gl1_window_size(&dw, &dh);
+      if (!fit_touch) ws_touch_to_fit(dw, dh, &x, &y);  /* scaling=pixel: the pixel box -> the game's fit box (1.2.0 game.c) */
+      else ws_large_to_fit(dw, dh, rt_bui_large_f(), &x, &y); }
     uint32_t a[6] = {g_env, g_act, (uint32_t)action, 0, fbits(x), fbits(y)};
     g32_call(g_c, s_touch, 6, a);
 }

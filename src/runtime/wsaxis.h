@@ -122,6 +122,43 @@ static inline ws_axes_t ws_axes(float aspect, int dw, int dh) {
 static inline int ws_view_h(float fy) { return fy > 384.0f ? ws_even_up(fy) : 0; }
 
 static inline int ws_margin(float f, float base) { return f > base ? (int)ceilf((f - base) * 0.5f) : 0; }
+/* F1 Large's box (owner 12-18, "add a margin"): the game's fit box scaled by f <= 1 about the window centre, so the battle UI (640 + 2 dxu by
+ * 384 + 2 dyu units) keeps m units free on every side; ws_large_to_fit takes a window point on that box back to the fit box the game maps */
+static inline float ws_large_f(int dw, int dh, int dxu, int dyu, int m) {
+    if (dw <= 0 || dh <= 0) return 1.0f;
+    float fs = fminf((float)dw / 640.0f, (float)dh / 384.0f), s = fminf((float)dw / (640.0f + 2.0f * (dxu + m)), (float)dh / (384.0f + 2.0f * (dyu + m)));
+    return s < fs ? s / fs : 1.0f;
+}
+static inline void ws_large_to_fit(int dw, int dh, float f, float *x, float *y) {
+    if (f <= 0.0f || f == 1.0f) return;
+    *x = (float)dw * 0.5f + (*x - (float)dw * 0.5f) / f;
+    *y = (float)dh * 0.5f + (*y - (float)dh * 0.5f) / f;
+}
+/* Fit's order-B margin above / below the 384 box at this window shape (ws_axes without pixel scaling): F1 "Battle window size: Large" lays
+ * the battle UI out as Fit does (owner 12-18) */
+static inline int ws_fit_dy(int dw, int dh) {
+    if (dw <= 0 || dh <= 0) return 0;
+    float win = (float)dw / dh;
+    if (((int)(384.0f * win + 0.01f) & ~1) >= 640) return 0;
+    float fy = 640.0f / win;
+    return ws_margin(fy > WS_MAX_H ? WS_MAX_H : fy, 384.0f);
+}
+/* the UI margin (anchored windows, panes, buttons) each side of the 640 box: the one Fit has at this window shape, i.e. the canvas aspect
+ * at a height of 384, at most 16:9 (owner 12-11). Owner 12-18: Pixel-perfect's larger canvas (fx x fy, both above 640 x 384) keeps Fit's
+ * layout, centred, instead of spreading the battle windows over the whole width. dx = the canvas margin (never more than it). */
+extern int g_dlg_full, g_dlg_lower, g_dlg_large;  /* host settings.c: F1 Dialog windows Full / Lower / Large (owner 12-18) */
+extern int g_bui_full, g_bui_lower, g_bui_large;  /* host settings.c: F1 Battle windows Full / position Lower / size Large (owner 12-18) */
+/* the UI margin of v0.6.1 (owner 12-11): a centred 16:9 box of the canvas height (fy, 384 + 2 dy) */
+static inline int ws_ui_margin_canvas(int dx, float fy) {
+    int m = ws_margin((fy > 0.0f ? fy : 384.0f) * 16.0f / 9.0f, 640.0f);
+    return dx < m ? dx : m;
+}
+static inline int ws_ui_margin(int dx, float fx, float fy) {
+    if (dx <= 0 || fy <= 0.0f) return 0;
+    float a = fx / fy, cap = 16.0f / 9.0f;
+    int m = ws_margin(384.0f * (a < cap ? a : cap), 640.0f);
+    return dx < m ? dx : m;
+}
 
 /* The FillRect edge rule on both axes. A rect touching an edge of the box (x <= 0, x + w >= 640, y <= 0, y + h >= 384) reaches the
  * margin beyond it. A 4-colour fill keeps its own rect and gets the cells of a 3x3 grid around it instead of a stretched gradient:
@@ -180,6 +217,38 @@ static inline int ws_fill_cells(int x, int y, int w, int h, int dx, int dy, cons
  * centre until it covers the margins (the sides are cropped); bottom = the mirrored copy below only, the top margin a gradient from the
  * picture's top-row mean colour (at the picture's edge) to 3/4 of it (at the screen top). Left / right copies (order A, dx) unchanged. */
 enum { WS_BTLBG_OFF, WS_BTLBG_MIRROR, WS_BTLBG_ZOOM, WS_BTLBG_BOTTOM };
+/* Pixel mode phase 2: the battle background pack picture (host pixbg, engine pixel_btlbg). 1x art, 1024 x 512: column c = i-mode column
+ * c - PIXBG_CX; rows below PIXBG_MAIN: row r = i-mode row r - PIXBG_CY (the top row repeated above the picture, plain floor below i-mode row
+ * PIXBG_SPLIT); the last PIXBG_STRIP rows = i-mode rows PIXBG_SPLIT .. 183 (the bottom edge). Screen (640 x 384 units) = 2 x i-mode + (12, -72). */
+enum { PIXBG_W = 1024, PIXBG_H = 512, PIXBG_CX = 256, PIXBG_CY = 128, PIXBG_SPLIT = 144, PIXBG_STRIP = 40, PIXBG_MAIN = 440 };
+static inline float pixbg_col(float x) { return (x - 12.0f) * 0.5f + PIXBG_CX; }
+static inline float pixbg_row(float y) { return (y + 72.0f) * 0.5f + PIXBG_CY; }
+/* the bottom edge's top on screen: at or below bot - 2 x STRIP (its last rows may fall off the canvas), on a 16-row cell of the plain
+ * floor (no cut tile at the joint) */
+static inline float pixbg_strip_y(float bot) {
+    float y0 = 2.0f * PIXBG_SPLIT - 72.0f, y = bot - 2.0f * PIXBG_STRIP;
+    return y <= y0 ? y0 : y0 + 32.0f * (float)(int)((y - y0 + 31.0f) / 32.0f);
+}
+/* the quads of the Pixel-mode battle background: {x, y, w, h, u, v, uw, vh} in units and texels, for the game's DrawImage(Ex); sc = the intro
+ * zoom about the screen centre, (shx, shy) = the shake. Returns the count (2 or 3). Both engines (enhance.c pixel_btlbg, enhance113.c hk_btlbg) */
+static inline int pixbg_quads(float sc, float shx, float shy, int dx, int dy, float f[3][8]) {
+    float top = (float)-dy, bot = 384.0f + (float)dy, left = (float)-dx, right = 640.0f + (float)dx, yb = pixbg_strip_y(bot);
+    float q[3][4] = {  /* screen y0, y1, texture row at y0, rows per unit (0 = one row stretched) */
+        {top, yb, pixbg_row(top), 0.5f},
+        {yb, yb + 2.0f * PIXBG_STRIP, (float)(PIXBG_H - PIXBG_STRIP), 0.5f},
+        {yb + 2.0f * PIXBG_STRIP, bot, (float)PIXBG_H - 0.75f, 0.0f},
+    };
+    int n = 0;
+    for (int i = 0; i < 3; i++) {
+        float y0 = q[i][0], y1 = q[i][1] < bot ? q[i][1] : bot;
+        if (y1 <= y0) continue;
+        float *o = f[n++];
+        o[0] = 320.0f + (left - 320.0f) * sc + shx; o[1] = 192.0f + (y0 - 192.0f) * sc + shy;
+        o[2] = (right - left) * sc; o[3] = (y1 - y0) * sc;
+        o[4] = pixbg_col(left); o[5] = q[i][2]; o[6] = (right - left) * 0.5f; o[7] = q[i][3] > 0 ? (y1 - y0) * q[i][3] : 0.5f;
+    }
+    return n;
+}
 static inline int ws_btlbg_mode(void) {
     static int m = -1;
     if (m < 0) {

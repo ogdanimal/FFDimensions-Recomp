@@ -61,6 +61,17 @@ static inline int mapedge_axis(int v, int n, int p) {
     return v;
 }
 #define MAPEDGE_PERIOD 2
+/* owner 12-19 (BACKLOG, option a): the slot game (map 9901) wraps in x, so on a wide view the next copy of its payout row showed a stray
+ * "x1" in the left margin. In the wide map pass only, its layers do not wrap (the x-wrap flags are cleared and put back after) and every
+ * column past the left / right edge repeats the map's last two columns (period 2), as the outdoor edges */
+static inline int mapedge_nowrap_map(int map) { return map == 9901; }
+static inline void mapedge_repeat(int w, int h, int *col, int *row) {
+    /* owner 12-19: the left edge's first columns hold a lever slot; both margins take the right edge's plain gold pair, the left one in
+     * the game's own wrap order (..., w - 2, w - 1 | 0) */
+    if (w >= MAPEDGE_PERIOD && *col < 0) *col = w - MAPEDGE_PERIOD + ((*col % MAPEDGE_PERIOD) + MAPEDGE_PERIOD) % MAPEDGE_PERIOD;
+    else if (w > 0) *col = mapedge_axis(*col, w, MAPEDGE_PERIOD);
+    if (h > 0) *row = mapedge_axis(*row, h, MAPEDGE_PERIOD);
+}
 /* finding 27 (owner, airship deck 1-1100: propellers floating in the sky, none on the starboard side): an actor on a layer that wraps
  * (the deck's sky) is placed by FieldClass::DrawChara at ((x - layer scroll + period) mod period) - view offset, where the layer scroll is
  * the view's left edge. The original view (offset 320) is narrower than the period, so that window holds every visible actor; a wider

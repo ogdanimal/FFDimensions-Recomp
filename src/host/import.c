@@ -44,7 +44,8 @@ static int replace_file(const char *tmp, const char *dest) {
 #ifndef __ANDROID__
 #include "firstrun.h"    /* the first run's own screens (owner 12-16) */
 #include "titlemusic.h"  /* the title theme under them */
-#include "pix2010.h"     /* the optional 2010 pixel art, offered at their end */
+#include "pix2010.h"
+#include "pixassets.h"     /* owner 12-19: the one pixel assets import */     /* the optional 2010 pixel art, offered at their end */
 #define FR_ACTIVE fr_active()
 #else
 #define FR_ACTIVE 0
@@ -734,6 +735,25 @@ static int pick_folder(dlg_t *d) {
 }
 
 #ifndef __ANDROID__
+/* owner 12-19: the pixel assets pick (one import, pixassets.h): a .zip or any file in the folder (the Mac: a folder or a .zip); scripted
+ * first runs answer from FFD_PICK_FOLDER as pick_folder. 1 with d->path set, 0 when cancelled */
+static int pick_any(dlg_t *d) {
+    d->done = 0;
+    d->path[0] = 0;
+    if (rt_no_dialogs() && !getenv("FFD_FR_SCRIPT")) { fprintf(stderr, "dialog (FFD_NO_DIALOGS): file picker -> cancelled\n"); return 0; }
+    if (getenv("FFD_FR_SCRIPT")) return pick_folder(d);
+#ifdef __APPLE__
+    { int ffd_mac_pick_any(char *o, size_t len), r = ffd_mac_pick_any(d->path, sizeof d->path); if (r >= 0) return r; }  /* mac_pick.m */
+#endif
+    static const SDL_DialogFileFilter f[] = {{"A .zip, or any file in the folder", "zip;png;csv;ttf;otf;sp;jar;jam"}, {"All files", "*"}};
+    SDL_ShowOpenFileDialog(dlg_cb, d, fr_window(), f, 2, getenv("HOME"), false);
+    while (!d->done) {
+        if (fr_active()) fr_idle(); else dlg_drain();
+        SDL_Delay(30);
+    }
+    return d->path[0] != 0;
+}
+
 /* ---- the first run's screens (firstrun.c; texts approved by the owner 12-16): what is missing, in short words; the full message is on stderr */
 static void fr_problem(fr_page_t *p, const char *dir, const char *err) {
     int there = 0, wrong = 0, need = 0;
@@ -764,10 +784,10 @@ static void fr_problem(fr_page_t *p, const char *dir, const char *err) {
 /* "Add 2010 pixel art" on the last page (owner 12-16): 0 = back, 1 = imported, -1 = the window was closed */
 static int g_pixel_added;
 int import_pixel_added(void) { return g_pixel_added; }
-typedef struct { char folder[2048], msg[8192]; int rc; SDL_AtomicInt done; } pixjob_t;
-static int SDLCALL pix_main(void *u) {
+typedef struct { char folder[2048]; pa_report_t rep; int rc; SDL_AtomicInt done; } pixjob_t;
+static int SDLCALL pix_main(void *u) {  /* owner 12-19: the one pixel assets import (pixassets.h): i-mode downloads and / or art + font */
     pixjob_t *j = u;
-    j->rc = pix2010_import(j->folder, j->msg, sizeof j->msg);
+    j->rc = pa_import(j->folder, &j->rep);
     SDL_SetAtomicInt(&j->done, 1);
     return 0;
 }
@@ -775,12 +795,15 @@ static int first_run_pixel(void) {
     static dlg_t d;
     static pixjob_t j;
     fr_page_t p;
-    char t[2100];
-    pix2010_page(&p, PIXP_CHOOSE, NULL, 0);
+#ifdef __APPLE__
+    pa_page(&p, PAP_CHOOSE, "Choose folder or .zip", NULL, 0);
+#else
+    pa_page(&p, PAP_CHOOSE, "Choose a .zip or a file in the folder", NULL, 0);
+#endif
     for (;;) {
         int b = fr_box(&p);
         if (b) return b < 0 ? -1 : 0;
-        if (!pick_folder(&d)) continue;
+        if (!pick_any(&d)) continue;
         snprintf(j.folder, sizeof j.folder, "%s", d.path);
         SDL_SetAtomicInt(&j.done, 0);
         SDL_PropertiesID tp = SDL_CreateProperties();
@@ -793,18 +816,18 @@ static int first_run_pixel(void) {
         int quit = 0;
         if (!th) j.rc = -1;
         while (th && !SDL_GetAtomicInt(&j.done)) {
-            if (fr_progress(PIXP_TITLE, PIXP_PHASE, PIXP_NOTE, pix2010_progress(), 0) && !quit) { quit = 1; SDL_HideWindow(fr_window()); }  /* it cannot stop half-way: the app ends when it is done */
+            if (fr_progress(PAP_TITLE, PAP_PHASE, PAP_NOTE, pa_progress(), 0) && !quit) { quit = 1; SDL_HideWindow(fr_window()); }  /* it cannot stop half-way: the app ends when it is done */
             SDL_Delay(30);
         }
         if (th) SDL_WaitThread(th, NULL);
-        fprintf(stderr, "first run: pixel art import rc=%d\n%s\n", j.rc, j.msg);
-        if (j.rc == 0) g_pixel_added = 1;
+        fprintf(stderr, "first run: pixel assets import rc=%d (i-mode %d / %d, art %d / %d)\n%s\n", j.rc, j.rep.imode, j.rep.imode_rc, j.rep.custom, j.rep.custom_rc, j.rep.imode_msg);
+        if (j.rc == 0) g_pixel_added = 1 | (j.rep.custom && j.rep.custom_rc == 0 ? 2 : 0) | (j.rep.cu.font[0] ? 4 : 0) | (j.rep.imode && j.rep.imode_rc == 0 ? 8 : 0);
         if (quit) return -1;
         if (j.rc == 0) break;
-        snprintf(t, sizeof t, "Folder: %s", d.path);
-        pix2010_page(&p, PIXP_FAILED, t, j.rc);
+        pa_page(&p, PAP_FAILED, NULL, &j.rep, 0);
+        if (p.nbtn == 1) return fr_box(&p) < 0 ? -1 : 0;  /* the game files first: back */
     }
-    pix2010_page(&p, PIXP_DONE, "Start game", 0);
+    pa_page(&p, PAP_DONE, "Start game", &j.rep, 0);
     return fr_box(&p) < 0 ? -1 : 1;
 }
 static int first_run(void) {  /* 0 imported, 1 the player quit */
@@ -831,7 +854,7 @@ static int first_run(void) {  /* 0 imported, 1 the player quit */
     memset(&p, 0, sizeof p);
     p.title = "Your game is ready";
     p.btn[0] = "Start game"; p.nbtn = 1;
-    if (g_imported & 1 << FFD_V120) { p.btn[1] = "Add Final Fantasy Legends Pixel Assets (i-mode)"; p.nbtn = 2; p.column = 1; }  /* it is built in the shapes of 1.2.0's files */
+    if (g_imported & 1 << FFD_V120) { p.btn[1] = "Add Final Fantasy Legends Pixel Assets (i-mode)";  /* owner 12-19: the name stays; it takes art + fonts too */ p.nbtn = 2; p.column = 1; }  /* it is built in the shapes of 1.2.0's files */
     bp_line(&p, BP_BODY, (g_imported & both) == both ? "Versions 1.2.0 and 1.1.3 were imported." : g_imported & 1 << FFD_V113 ? "Version 1.1.3 was imported." : "Version 1.2.0 was imported.", NULL);
     bp_line(&p, BP_NOTE, "Press F1 at any time for the settings.", NULL);
     for (;;) {

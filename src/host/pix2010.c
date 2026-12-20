@@ -17,6 +17,7 @@
 #include "datadir.h"
 #include "../runtime/edgeload.h"
 #include "../runtime/sha256.h"
+#include "../runtime/testhooks.h"
 #include "../third_party/stb/stb_image.h"        /* declarations: the implementation is in jni.c */
 #include "../third_party/stb/stb_image_write.h"  /* declarations: the implementation is in gl1.cpp */
 
@@ -2026,6 +2027,256 @@ static int chapter_version(const char *sp_path, char *label, size_t ln) {
     return ver[1] == 100 || ver[1] == 130 || ver[1] == 170 ? ver[1] : 0;
 }
 
+/* ---- i-mode battle backgrounds (owner 12-18, Pixel mode phase 2 step 1; docs/PIXEL-MODE-PHASE2.md) ----
+ * The 1.2.0 OBB still holds the i-mode battle backgrounds: bg.dat (per background a pack: the picture, then its palettes) and bganm.dat
+ * (per id a layout: rects of the picture, frame 0's parts). Frame 0 is drawn at 240 x 184 (B128's bg.py / cmpbg.py comp) and laid into
+ * the 1024 x 512 texture as the engine's pixel path reads it (wsaxis.h PIXBG_*: column c = i-mode column c - 256, row r = i-mode row
+ * r - 128 above the split at 144, a plain floor band below it; rows 472..511 = i-mode rows 144..183), one PNG per 1.2.0 btlbg<N>_<k>.dat.
+ * Port of W's genbg.py with B's ext2.py rule (per id: sideways mirror / repeat / plain). */
+#define BG_W 240
+#define BG_H 184
+enum { BG_TW = 1024, BG_TH = 512, BG_CX = 256, BG_CY = 128, BG_SPLIT = 144, BG_IDS = 20 };
+static const char k_bg_mode[BG_IDS] = {'m','m','m','m','r','r','r','r','r','r','r','m','r','m','m','r','r','m','m','p'};  /* B128 ext2.py TAB */
+static int s16be(const uint8_t *p) { return (int16_t)be16(p); }
+typedef struct { int sx, sy, sw, sh; } bgrect_t;
+/* the layout's frame 0 drawn with picture im and palette pal (RGB x 256): 240 x 184 RGBA, opaque black where nothing is drawn */
+static int bg_frame(const uint8_t *b, size_t n, const img_t *im, const uint8_t pal[256][3], uint8_t *o) {
+    if (n < 6) return -1;
+    size_t O = be16(b), P = be16(b + 2), Q = be16(b + 4);
+    if (O + 2 > n || P + 1 > n || Q + 3 > n) return -1;
+    int nid = b[O], st = nid > 1 ? 5 : 4, nr = b[P];
+    bgrect_t R[256];
+    for (int i = 0; i < nr; i++) {
+        size_t q = P + 1 + (size_t)i * st;
+        if (q + 4 > n) return -1;
+        R[i] = (bgrect_t){b[q], b[q + 1], b[q + 2], b[q + 3]};
+        if (nid > 1 && b[q + 4] != 0) R[i].sw = 0;  /* a rect of another picture: comp draws picture 0 only */
+    }
+    for (int i = 0; i < BG_W * BG_H; i++) { o[4 * i] = o[4 * i + 1] = o[4 * i + 2] = 0; o[4 * i + 3] = 255; }
+    if (!b[Q]) return 0;
+    size_t A = Q + be16(b + Q + 1);
+    if (A + 5 > n || !b[A]) return -1;
+    size_t p = A + be16(b + A + 3);
+    if (p + 2 > n) return -1;
+    int np = b[p + 1];
+    p += 2;
+    for (int k = 0; k < np; k++) {
+        if (p >= n) return -1;
+        int fl = b[p++];
+        if ((fl & 3) == 1) {  /* a fill */
+            if (p + 9 > n) return -1;
+            int x0 = s16be(b + p), y0 = s16be(b + p + 2), w = b[p + 4], h = b[p + 5];
+            for (int y = y0 < 0 ? 0 : y0; y < y0 + h && y < BG_H; y++)
+                for (int x = x0 < 0 ? 0 : x0; x < x0 + w && x < BG_W; x++) memcpy(o + 4 * ((size_t)y * BG_W + x), b + p + 6, 3);
+            p += 9;
+            continue;
+        }
+        if ((fl & 3) != 0 || p + 1 > n) return -1;
+        int r = b[p++], x0, y0, fp = 0, al = 255;
+        if (fl & 8) x0 = (int8_t)b[p++] * 8; else if (fl & 128) x0 = (int8_t)b[p++]; else { x0 = s16be(b + p); p += 2; }
+        if (fl & 4) y0 = (int8_t)b[p++] * 8; else if (fl & 64) y0 = (int8_t)b[p++]; else { y0 = s16be(b + p); p += 2; }
+        if (fl & 32) fp = b[p++];
+        if (fl & 16) al = b[p++];
+        if (p > n || r >= nr) return -1;
+        const bgrect_t *q = &R[r];
+        for (int y = 0; y < q->sh; y++)
+            for (int x = 0; x < q->sw; x++) {
+                int a = fp & 1 ? q->sw - 1 - x : x, c = fp & 2 ? q->sh - 1 - y : y, X = x0 + x, Y = y0 + y;
+                if (q->sx + a >= im->w || q->sy + c >= im->h) continue;
+                int v = im->px[(size_t)(q->sy + c) * im->w + q->sx + a];
+                if (!v || X < 0 || X >= BG_W || Y < 0 || Y >= BG_H) continue;
+                uint8_t *d = o + 4 * ((size_t)Y * BG_W + X);
+                for (int j = 0; j < 3; j++) d[j] = al == 255 ? pal[v][j] : (uint8_t)((d[j] * (255 - al) + pal[v][j] * al) / 255);
+            }
+    }
+    return 0;
+}
+/* B128 ext2.py plainrow: 16 rows x 32 px of plain floor for the cell row at y0 (the most common 16 x 16 cell of the even, then the odd columns) */
+static void bg_plainrow(const uint8_t *p, int y0, uint8_t out[16][32 * 4]) {
+    for (int par = 0; par < 2; par++) {
+        int best = -1, bestn = 0;
+        for (int cx = par; cx < 15; cx += 2) {
+            int cnt = 0;
+            for (int cy = par; cy < 15; cy += 2) {
+                int same = 1;
+                for (int y = 0; y < 16 && same; y++) same = !memcmp(p + 4 * ((size_t)(y0 + y) * BG_W + cx * 16), p + 4 * ((size_t)(y0 + y) * BG_W + cy * 16), 64);
+                cnt += same;
+            }
+            if (cnt > bestn) { bestn = cnt; best = cx; }  /* ties: the first (Counter.most_common keeps insertion order) */
+        }
+        for (int y = 0; y < 16; y++) memcpy(out[y] + par * 64, p + 4 * ((size_t)(y0 + y) * BG_W + best * 16), 64);
+    }
+}
+/* the 1024 x 512 texture picture for id i from the 240 x 184 frame p (genbg.py build) */
+static void bg_build(int i, const uint8_t *p, uint8_t *t) {
+    char mode = k_bg_mode[i];
+    static uint8_t plain[32][BG_W * 4];
+    if (i == 5 || i == 6 || i == 15) for (int k = 0; k < 32; k++) memcpy(plain[k], p + 4 * (size_t)(BG_SPLIT - 16 + k % 16) * BG_W, BG_W * 4);
+    else {
+        uint8_t a[32][32 * 4];
+        int y0 = i == 8 ? 80 : i == 1 || i == 12 ? BG_SPLIT - 16 : BG_SPLIT - 32, y1 = i == 8 ? 80 : BG_SPLIT - 16;
+        bg_plainrow(p, y0, (uint8_t (*)[128])a[0]);
+        bg_plainrow(p, y1, (uint8_t (*)[128])a[16]);
+        for (int k = 0; k < 32; k++) for (int x = 0; x < BG_W; x++) memcpy(plain[k] + 4 * x, a[k] + 4 * (x % 32), 4);
+    }
+    memset(t, 0, (size_t)BG_TW * BG_TH * 4);
+    for (int r = 0; r < BG_TH; r++) {
+        const uint8_t *src;
+        int y = r - BG_CY;
+        if (r < 440) src = y < BG_SPLIT ? p + 4 * (size_t)(y < 0 ? 0 : y) * BG_W : mode != 'p' ? plain[(y - BG_SPLIT) % 32] : p + 4 * (size_t)2 * BG_W;
+        else if (r < 472) continue;  /* unused rows stay clear */
+        else src = p + 4 * (size_t)(BG_SPLIT + r - 472) * BG_W;
+        uint8_t *d = t + 4 * (size_t)r * BG_TW;
+        for (int c = 0; c < BG_TW; c++) {
+            int x = c - BG_CX;
+            if (mode == 'p') x = 2;
+            else if (mode == 'r') x = ((x % BG_W) + BG_W) % BG_W;
+            else { int m = ((x % (2 * BG_W)) + 2 * BG_W) % (2 * BG_W); x = m < BG_W ? m : 2 * BG_W - 1 - m; }
+            memcpy(d + 4 * c, src + 4 * x, 4);
+        }
+    }
+}
+/* owner 12-18 step 2 (TEST FFD_BTLBG_DERIVE=1 until the owner approves the look): btlbg<N>_<k> with no i-mode palette (10_1, 11_2) gets
+ * palette 0 recoloured the way 1.2.0's own _0 -> _k sheets change: for each used colour, the 1.2.0 _0 pixels nearest to it in Lab
+ * (the art differs, the colours line up), their median hue shift / saturation and value ratios (as derive_hsv) */
+typedef struct { double d; int i; } bgnear_t;
+static int cmp_near(const void *a, const void *b) { double x = ((const bgnear_t *)a)->d, y = ((const bgnear_t *)b)->d; return x < y ? -1 : x > y; }
+static int bg_derive_pal(void *obb, int id, int k, const img_t *im, uint8_t pal[256][3]) {
+    char d0[40], dk[40];
+    snprintf(d0, sizeof d0, "btlbg%d_0.dat", id); snprintf(dk, sizeof dk, "btlbg%d_%d.dat", id, k);
+    icp_t t0, tk;
+    if (icp_read(obb, d0, &t0, 1)) return -1;
+    if (icp_read(obb, dk, &tk, 1) || tk.tw != t0.tw || tk.th != t0.th) { free(t0.rgba); free(tk.rgba); return -1; }
+    int cw = t0.cw < tk.cw ? t0.cw : tk.cw, ch = t0.ch < tk.ch ? t0.ch : tk.ch, n = 0;
+    size_t cap = (size_t)(cw / 2 + 1) * (ch / 2 + 1);
+    int *at = malloc(cap * sizeof *at);
+    double (*lab)[3] = malloc(cap * sizeof *lab);
+    bgnear_t *nr = malloc(cap * sizeof *nr);
+    double *dh = malloc(cap * sizeof *dh), *rs = malloc(cap * sizeof *rs), *rv = malloc(cap * sizeof *rv), *sk = malloc(cap * sizeof *sk);
+    int used[256] = {0};
+    for (size_t q = 0; q < (size_t)im->w * im->h; q++) used[im->px[q]] = 1;
+    for (int y = 0; at && lab && y < ch; y += 2)
+        for (int x = 0; x < cw; x += 2) {
+            size_t i = (size_t)y * t0.tw + x;
+            if (!t0.rgba[i * 4 + 3] || !tk.rgba[i * 4 + 3]) continue;
+            at[n] = (int)i; lab_of(t0.rgba + i * 4, lab[n]); n++;
+        }
+    int keep = n < 300 ? n : 300;
+    for (int j = 1; nr && dh && rs && rv && sk && n && j < im->nc && j < 256; j++) {
+        if (!used[j]) continue;
+        double L[3];
+        lab_of(im->pal[j], L);
+        for (int q = 0; q < n; q++) { double a = lab[q][0] - L[0], b = lab[q][1] - L[1], c = lab[q][2] - L[2]; nr[q] = (bgnear_t){a * a + b * b + c * c, at[q]}; }
+        qsort(nr, (size_t)n, sizeof *nr, cmp_near);
+        for (int q = 0; q < keep; q++) {
+            size_t i = (size_t)nr[q].i;
+            double h0, s0, v0, h1, s1, v1;
+            rgb_hsv(t0.rgba + i * 4, &h0, &s0, &v0); rgb_hsv(tk.rgba + i * 4, &h1, &s1, &v1);
+            double d = fmod(h1 - h0 + 0.5, 1.0); if (d < 0) d += 1.0;
+            dh[q] = d - 0.5; rs[q] = s0 <= 0.05 ? 1 : s1 / s0; rv[q] = v0 <= 0.05 ? 1 : v1 / v0; sk[q] = s1;
+        }
+        double h, sv, v, mdh = median_d(dh, keep), mrs = median_d(rs, keep), mrv = median_d(rv, keep), msk = median_d(sk, keep);
+        rgb_hsv(im->pal[j], &h, &sv, &v);
+        double ns = sv <= 0.05 ? msk : sv * mrs, nv = v * mrv, nh = fmod(h + mdh, 1.0);
+        if (nh < 0) nh += 1;
+        hsv_rgb(nh, ns < 0 ? 0 : ns > 1 ? 1 : ns, nv < 0 ? 0 : nv > 1 ? 1 : nv, pal[j]);
+    }
+    int ok = at && lab && nr && dh && rs && rv && sk && n;
+    free(at); free(lab); free(nr); free(dh); free(rs); free(rv); free(sk); free(t0.rgba); free(tk.rgba);
+    return ok ? 0 : -1;
+}
+/* every 1.2.0 btlbg<N>_<k>.dat with an i-mode picture and palette: <g_out>/btlbg<N>_<k>.png (+ a manifest line); returns how many */
+static int convert_btlbg(void *obb, SDL_IOStream *mf) {
+    size_t nb = 0, na = 0;
+    uint8_t *bg = ffobb_read(obb, "bg.dat", &nb), *an = ffobb_read(obb, "bganm.dat", &na);
+    uint8_t *fr = malloc((size_t)BG_W * BG_H * 4), *tex = malloc((size_t)BG_TW * BG_TH * 4);
+    int nbg = pack_count(bg, bg ? nb : 0), nan = pack_count(an, an ? na : 0), made = 0;
+    for (int i = 0; fr && tex && i < BG_IDS && i < nan; i++) {
+        uint32_t as, ae;
+        pack_ent(an, i, &as, &ae);
+        if (ae <= as || ae > na || ae - as < 6) continue;
+        const uint8_t *b = an + as;
+        size_t bn = ae - as, O = be16(b);
+        if (O + 4 > bn) continue;
+        int id = b[O + 1] ? s16be(b + O + 2) : -1;  /* the layout's picture 0 (ids[0]) */
+        if (id < 0 || id >= nbg) continue;
+        uint32_t ps, pe;
+        pack_ent(bg, id, &ps, &pe);
+        if (pe <= ps || pe > nb) continue;
+        const uint8_t *s = bg + ps;
+        int nsub = pack_count(s, pe - ps);
+        if (nsub < 1) continue;
+        uint32_t s0, e0;
+        pack_ent(s, 0, &s0, &e0);
+        img_t im;
+        if (e0 <= s0 || e0 > pe - ps || img_decode(s + s0, e0 - s0, &im)) continue;
+        for (int k = 0; k < 16; k++) {
+            char name[40], dat[48];
+            snprintf(name, sizeof name, "btlbg%d_%d", i, k); snprintf(dat, sizeof dat, "%s.dat", name);
+            size_t dl = 0;
+            uint8_t *d = ffobb_read(obb, dat, &dl);
+            if (!d) continue;
+            free(d);
+            uint8_t pal[256][3] = {{0}};
+            memcpy(pal, im.pal, sizeof pal);
+            if (k) {  /* palette k replaces the first entries (cmpbg.py comp); none = no i-mode colours (10_1, 11_2) */
+                uint32_t a = 0, c = 0;
+                if (k < nsub) pack_ent(s, k, &a, &c);
+                if (k >= nsub || c <= a || c > pe - ps || (c - a) % 3 || c - a > 768) {
+                    static int derive = -1;
+                    if (derive < 0) { const char *e = test_getenv("FFD_BTLBG_DERIVE"); derive = e && *e == '1'; }
+                    if (!derive || bg_derive_pal(obb, i, k, &im, pal)) { SDL_Log("pix2010: %s: no i-mode colours", name); continue; }
+                    SDL_Log("pix2010: %s: colours derived from 1.2.0's _0 -> _%d", name, k);
+                } else memcpy(pal, s + a, c - a);
+            }
+            if (bg_frame(b, bn, &im, (const uint8_t (*)[3])pal, fr)) { SDL_Log("pix2010: %s: layout not read", name); continue; }
+            bg_build(i, fr, tex);
+            if (write_png(name, BG_TW, BG_TH, tex) == 0) { if (mf) manifest(mf, "file %s imode\n", name); made++; }
+        }
+        img_free(&im);
+    }
+    free(fr); free(tex); free(bg); free(an);
+    return made;
+}
+static void btlbg_mark(const char *dir, int n) {  /* the backgrounds are done for this pack (also when the OBB has none: not tried again) */
+    char p[1300];
+    snprintf(p, sizeof p, "%s/btlbg-1.txt", dir);
+    SDL_IOStream *io = SDL_IOFromFile(p, "wb");
+    if (io) { char t[64]; int k = snprintf(t, sizeof t, "btlbg 1 %d\n", n); SDL_WriteIO(io, t, (size_t)k); SDL_CloseIO(io); }
+}
+const char *pix2010_dir(void);
+/* a pack imported before the backgrounds existed (v0.6.x): they are made once, into the pack folder, before Pixel mode starts */
+void pix2010_topup(void) {
+    if (datadir_open() != 0 || !pix2010_ready()) return;
+    char p[1300];
+    SDL_PathInfo pi;
+    snprintf(p, sizeof p, "%s/btlbg-1.txt", pix2010_dir());
+    if (SDL_GetPathInfo(p, &pi)) return;
+    ffd_paths_t pth;
+    datadir_paths(FFD_V120, &pth);
+    void *obb = datadir_ready(FFD_V120) ? ffobb_open(pth.obb) : NULL;
+    if (!obb) return;
+    snprintf(g_out, sizeof g_out, "%s", pix2010_dir());
+    uint64_t t0 = SDL_GetTicks();
+    int n = convert_btlbg(obb, NULL);
+    ffobb_close(obb);
+    btlbg_mark(g_out, n);
+    SDL_Log("pix2010: %d battle backgrounds added to the pack (%u ms)", n, (unsigned)(SDL_GetTicks() - t0));
+}
+/* tests only (`ffd --pixel-btlbg OUTDIR`): the battle backgrounds alone into OUTDIR */
+int pix2010_btlbg(const char *outdir) {
+    if (datadir_open() != 0) return -2;
+    ffd_paths_t pth;
+    datadir_paths(FFD_V120, &pth);
+    void *obb = datadir_ready(FFD_V120) ? ffobb_open(pth.obb) : NULL;
+    if (!obb) return -3;
+    snprintf(g_out, sizeof g_out, "%s", outdir);
+    SDL_CreateDirectory(g_out);
+    int n = convert_btlbg(obb, NULL);
+    ffobb_close(obb);
+    return n;
+}
+
 /* ---- public ---- */
 static char g_dir[1200];
 const char *pix2010_dir(void) {
@@ -2181,6 +2432,8 @@ static int import_inner(const char *folder, char *msg, size_t n) {
     if (nsi || g_notes) say("Our stand-ins (ffd-standin): %d sheets%s", nsi, g_notes ? " and the harp's notes" : "");
     convert_auto(obb, mf, &namc, &nachr);
     convert_auto_mon(obb, mf, &nauto);
+    int nbtlbg = convert_btlbg(obb, mf);  /* owner 12-18: the i-mode battle backgrounds (Pixel mode phase 2) */
+    btlbg_mark(g_out, nbtlbg);
     cov_t cov = {obb, mf, 0, 0, 0};
     map_walk(obb, coverage_map, &cov);
     nfull = cov.nfull; n95 = cov.n95; nmaps = cov.nmaps;

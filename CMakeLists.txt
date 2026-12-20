@@ -190,6 +190,10 @@ list(APPEND GFX_SRC "${CMAKE_SOURCE_DIR}/src/third_party/xbrz/xbrz.cpp")  # Zenj
 # every src/host/*.c except the two entry points (static lib: only the members a host references are linked)
 file(GLOB HOST_SRC CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/host/*.c")
 list(FILTER HOST_SRC EXCLUDE REGEX "/main_[a-z]+\\.c$")
+if(APPLE)  # the native file-or-folder panel (datadir_pick_file); Cocoa is linked for SDL already
+  enable_language(OBJC)
+  list(APPEND HOST_SRC "${CMAKE_SOURCE_DIR}/src/host/mac_pick.m")
+endif()
 
 # -ffp-contract=off: the host compiler must not fuse a guest fmul + fadd into an FMA (different rounding).
 set(FFD_C_FLAGS -O2 -ffp-contract=off -Wall -Wno-unused-label -Wno-unused-variable -Wno-constant-conversion
@@ -333,7 +337,7 @@ if(WIN32)
     if(EXISTS "${FFD_WIN_RES}/version.txt")
       file(STRINGS "${FFD_WIN_RES}/version.txt" FFD_VERSION LIMIT_COUNT 1)
     endif()
-    set(FFD_RELEASE_VERSION "0.6.1")  # owner 12-11: the first public release was 0.1.0; 0.1.1 = 12-13 fixes; 0.1.2 = 12-13 features; 0.1.3 = 12-13 hotfix; 0.1.4 = 12-14 controller look; 0.5.0 = 12-15 frame rates, pacing, look hold; 0.5.1 = 12-16 walk-in / smoothing fix, launcher follow-ups, review nits; 0.6.0 = pixel mode; 0.6.1 = Pixel-perfect input fixes, issue #14 (Android versionName / macOS bundle use the same number)
+    set(FFD_RELEASE_VERSION "0.7.0")  # owner 12-11: the first public release was 0.1.0; 0.1.1 = 12-13 fixes; 0.1.2 = 12-13 features; 0.1.3 = 12-13 hotfix; 0.1.4 = 12-14 controller look; 0.5.0 = 12-15 frame rates, pacing, look hold; 0.5.1 = 12-16 walk-in / smoothing fix, launcher follow-ups, review nits; 0.6.0 = pixel mode; 0.6.1 = Pixel-perfect input fixes, issue #14; 0.7.0 = one pixel assets import, custom art, menu styles, Coins / slot fixes (Android versionName / macOS bundle use the same number)
     string(REPLACE "." "," FFD_VER_NUM "${FFD_RELEASE_VERSION},0")
     configure_file("${FFD_WIN_RES}/ffd.ico" "${CMAKE_BINARY_DIR}/res/ffd.ico" COPYONLY)
     configure_file("${CMAKE_SOURCE_DIR}/tools/win/ffd.rc.in" "${CMAKE_BINARY_DIR}/res/ffd.rc" @ONLY)

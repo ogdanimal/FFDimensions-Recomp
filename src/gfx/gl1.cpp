@@ -217,7 +217,7 @@ std::vector<DrawCmd> g_draws;
 int g_last_draws = 0;
 int g_layer_n = 0;  // map layer targets used this frame (Graphics B step 1b)
 // Graphics B step 1c: the layer targets of this frame, so a later layer can clear its opaque texels out of an earlier one (erase draws)
-struct LayerTgt { uint32_t ltex; int k, sx, sy, sw, sh, lw, lh; double tx, ty, TW, TH, offu, offv; };
+struct LayerTgt { uint32_t ltex; int k, sx, sy, sw, sh, lw, lh; double tx, ty, TW, TH, offu, offv; bool pack; };  // pack: Pixel mode art drawn into it
 std::vector<LayerTgt> g_lt;
 // the last layer target, while its composite quad (or a layer draw merged into it) is still the newest draw: a map draw that
 // follows with nothing in between and fits inside its rectangle is drawn into the SAME target (premultiplied over), so stacked
@@ -268,6 +268,10 @@ float g_canvas = 0;           // >1: game draws are clipped to that widened view
 float g_wide_y = 0;           // the same two on the y axis (order B: windows narrower than 5:3), about the centre
 float g_canvas_y = 0;
 bool g_drop = false;          // drop the game's draws until the frame ends (gl1_drop_game_draws)
+int g_fitbox = 0;             // gl1_set_fitbox: game draws in the game's own fit box (Large battle windows)
+float g_fitbox_f = 1.0f;      // ... scaled by this about the target's centre (gl1_set_fitbox_scale: Large's margin)
+struct FitBox { float x0, y0, x1, y1; };
+std::vector<FitBox> g_fitbox_cur, g_fitbox_last;  // the fit-box draws' extents (NDC) this frame / the last recorded frame
 void update_render_size();
 
 // ------------------------------------------------------------------ GPU
@@ -395,12 +399,16 @@ void current_scissor(int &x, int &y, int &w, int &h, bool use_viewport) {
     }
     if (S.scissor_test) {
         int sx = S.sc_x, sy = S.sc_y, sw = S.sc_w, sh = S.sc_h;
-        if (int pk = g_game_draws == SIZE_MAX ? ws_pixel_k(g_tw, g_th) : 0) {  // pixel-perfect prototype: the game sets its scissors in
+        if (int pk = g_game_draws == SIZE_MAX && !g_fitbox ? ws_pixel_k(g_tw, g_th) : 0) {  // pixel-perfect prototype: the game sets its scissors in
             // its own fit box (scale min(W/640, H/384), centred); map them into the whole-scale box 640k x 384k (wsaxis.h)
             double fs = std::min((double)g_tw / 640.0, (double)g_th / 384.0), r = pk / fs;
             double fox = (g_tw - 640.0 * fs) / 2, foy = (g_th - 384.0 * fs) / 2, pox = (g_tw - 640.0 * pk) / 2, poy = (g_th - 384.0 * pk) / 2;
             sx = (int)std::lround((sx - fox) * r + pox); sy = (int)std::lround((sy - foy) * r + poy);
             sw = (int)std::lround(sw * r); sh = (int)std::lround(sh * r);
+        } else if (g_fitbox && g_fitbox_f != 1.0f && g_game_draws == SIZE_MAX) {  // Large's margin: the game's fit-box scissors scaled with the box
+            double f = g_fitbox_f, cx = g_tw * 0.5, cy = g_th * 0.5;
+            sx = (int)std::lround(cx + (sx - cx) * f); sy = (int)std::lround(cy + (sy - cy) * f);
+            sw = (int)std::lround(sw * f); sh = (int)std::lround(sh * f);
         }
         sy -= g_moff_scissor;  // #9: GL y is bottom-up, the box moved down
         x0 = std::max(x0, sx); y0 = std::max(y0, sy);
@@ -540,6 +548,11 @@ bool map_canvas(uint32_t start, uint32_t n, DrawCmd &d) {
     };
     std::vector<Vtx> src(g_verts.begin() + start, g_verts.begin() + start + n);
     g_verts.resize(start);
+    // the map cell grid (canvas units): the first quad's corner and size (every quad of a map draw is one cell)
+    double cell_x = 1e9, cell_y = 1e9, cell_x1 = -1e9, cell_y1 = -1e9;
+    for (uint32_t i = 0; i < 6 && i < n; i++) { cell_x = std::min(cell_x, u[i]); cell_x1 = std::max(cell_x1, u[i]); cell_y = std::min(cell_y, v[i]); cell_y1 = std::max(cell_y1, v[i]); }
+    const double cell_w = cell_x1 - cell_x, cell_h = cell_y1 - cell_y;
+    static const bool g_no_celledge = test_getenv("FFD_NO_CELLEDGE") != nullptr;  // TEST: the composite's cell edges as before 12-19
     // erase draws: this layer's texels that are fully opaque are cleared out of every EARLIER layer target of the frame with the same
     // geometry (colour half and weight of the mask half), so that lower layer neither draws nor bleeds colour that this layer covers.
     // The draws belong to the earlier target's pass, after its own draws; nothing in the game's draw order moves
@@ -585,6 +598,7 @@ bool map_canvas(uint32_t start, uint32_t n, DrawCmd &d) {
             g_draws.push_back(md);
         }
         erase_into_earlier(L.ltex);
+        if (t.pack) for (LayerTgt &T : g_lt) if (T.ltex == L.ltex) T.pack = true;
         g_ll.end = g_draws.size();
         if (log) { static int c; if (c++ < 12) fprintf(stderr, "maplayer: merged tex %u into layer %#x\n", S.bound, L.ltex); }
         return true;
@@ -609,7 +623,7 @@ bool map_canvas(uint32_t start, uint32_t n, DrawCmd &d) {
         g_draws.push_back(ld);
     }
     erase_into_earlier(ld.ltex);
-    g_lt.push_back({ld.ltex, k, d.sx, d.sy, d.sw, d.sh, lw, lh, tx, ty, TW, TH, offu, offv});
+    g_lt.push_back({ld.ltex, k, d.sx, d.sy, d.sw, d.sh, lw, lh, tx, ty, TW, TH, offu, offv, t.pack});
     // composite quad: the map's canvas rectangle (plus the constant sub-unit offset) back in render-target clip space; UVs are
     // that rectangle inside the layer target, and mc clamps the sample to its edge texel centres (hard map edge, as the game)
     auto cxp = [&](double x) { return (float)((X.a * x + X.b) * X.sx + X.ox); };
@@ -634,6 +648,11 @@ bool map_canvas(uint32_t start, uint32_t n, DrawCmd &d) {
     {
         Uniforms cu{};
         cu.tex_on = 1; cu.env_mode = 0; cu.alpha_func = 7; cu.flags = 32u;  // 32: normalise by the cell mask
+        if (cell_w > 0 && cell_h > 0 && !g_no_celledge) {  // 256: cell edges as the game (shader); env_color = the cell grid in target texels
+            cu.flags |= 256u;
+            cu.env_color[0] = (float)((cell_x - tx) * k); cu.env_color[1] = (float)((cell_y - ty) * k);
+            cu.env_color[2] = (float)(cell_w * k); cu.env_color[3] = (float)(cell_h * k);
+        }
         if (g_filter == GL1_FILTER_SHARP) { cu.flags |= 8u; cu.tex_size[0] = (float)lw; cu.tex_size[1] = (float)(2 * lh); }
         cd.uniform = push_uniform_copy(cu);
     }
@@ -669,7 +688,8 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
     // below reaches the whole window height so the FillRect edge rule's strips cover the top
     int moff = game && in_box ? padui_menu_off_px(g_tw, g_th) : 0;
     if (((g_canvas > 1.0f || g_canvas_y > 1.0f) && game && in_box) || moff) {
-        if (int pk = ws_pixel_k(g_tw, g_th)) { S.vp.w = 640 * pk; S.vp.h = 384 * pk; }  // pixel-perfect prototype: whole-scale box (wsaxis.h)
+        if (int pk = g_fitbox ? 0 : ws_pixel_k(g_tw, g_th)) { S.vp.w = 640 * pk; S.vp.h = 384 * pk; }  // pixel-perfect prototype: whole-scale box (wsaxis.h)
+        else if (g_fitbox) { S.vp.w = (int)std::lround(640 * box_s * g_fitbox_f); S.vp.h = (int)std::lround(384 * box_s * g_fitbox_f); }  // Large: the game's own fit box (x f: the margin)
         S.vp.x = (g_tw - S.vp.w) / 2;
         S.vp.y = (g_th - S.vp.h) / 2 - moff;  // GL y is bottom-up
         vp_restore.on = true;
@@ -760,6 +780,14 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
             v.fog = std::clamp(f, 0.0f, 1.0f);
         }
         v.pad = 0;
+    }
+    if (g_fitbox && game && count > 0) {  // Large: where this battle-UI draw landed (taps there go to the game unconverted)
+        FitBox b{1e30f, 1e30f, -1e30f, -1e30f};
+        for (const Vtx &v : tv) { float w = v.pos[3] != 0.0f ? v.pos[3] : 1.0f, x = v.pos[0] / w, y = v.pos[1] / w;
+            b.x0 = std::min(b.x0, x); b.x1 = std::max(b.x1, x); b.y0 = std::min(b.y0, y); b.y1 = std::max(b.y1, y); }
+        b.x0 = std::max(b.x0, -1.0f); b.x1 = std::min(b.x1, 1.0f); b.y0 = std::max(b.y0, -1.0f); b.y1 = std::min(b.y1, 1.0f);
+        if (b.x1 > b.x0 && b.y1 > b.y0 && (b.x1 - b.x0) * (b.y1 - b.y0) < 2.0f && g_fitbox_cur.size() < 4096)  // < half the window: not a fade
+            g_fitbox_cur.push_back(b);
     }
     int grey_seq = g_grey.seq++;
     {   // TEST FFD_TINT_LOG=1 (owner 12-14, map 2116): during the widened / zoomed field pass, the frame's blended untextured quads of one
@@ -1202,12 +1230,25 @@ fn alpha_pass(f: u32, a: f32, r: f32) -> bool {
   let d = fract(texel) - 0.5;
   let suv = (floor(texel) + (d - clamp(d, -region, region)) * scale + 0.5) / max(u.alpha_ref.yz, vec2f(1.0));
   var t = textureSample(tex, smp, select(uv, suv, (u.mode.w & 8u) != 0u));
+  // map layer composite, cell edges (owner 12-19, the slot game's seam left of the lever): where the filter across a map cell's edge
+  // changes the alpha (an opaque cell next to an empty / transparent one), the game's own tile path (each cell sampled inside its own
+  // texel centres: a hard edge) is used, so the layer below, which starts at that edge, is never uncovered by a half-transparent pixel;
+  // between two opaque cells the smooth filter stays (no seams). env_color = cell origin x / y and size w / h in target texels
+  let dimc = vec2f(textureDimensions(tex));
+  let tcx = select(uv, suv, (u.mode.w & 8u) != 0u) * dimc;
+  let cel = floor((tcx - u.env_color.xy) / max(u.env_color.zw, vec2f(1.0)));
+  let clo = u.env_color.xy + cel * u.env_color.zw + 0.5;
+  let uvc = clamp(tcx, clo, clo + max(u.env_color.zw, vec2f(1.0)) - 1.0) / dimc;
+  let tc = textureSample(tex, smp, uvc);
+  let mlc = 1.0 - textureSample(tex, smp, uvc + vec2f(0.0, 0.5)).r;
+  let cedge = (u.mode.w & 256u) != 0u && abs(tc.a - t.a) > 0.02;
+  if (cedge) { t = tc; }
   if ((u.mode.w & 32u) != 0u) {
     // map layer composite (Graphics B step 1c): the lower half of the target holds, in r, how much of each texel a LATER layer
     // covers opaquely (erase draws). Those texels carry no colour; the filtered layer is divided by the filtered weight 1 - r
     // (normalised convolution), so a pixel next to a covered texel takes its colour from the uncovered ones only
     let uvm = select(uv, suv, (u.mode.w & 8u) != 0u) + vec2f(0.0, 0.5);
-    let ml = 1.0 - textureSample(tex, smp, uvm).r;
+    let ml = select(1.0 - textureSample(tex, smp, uvm).r, mlc, cedge);
     t = clamp(t / max(ml, 0.01), vec4f(0.0), vec4f(1.0));
   }
   var c = i.col;
@@ -1652,6 +1693,10 @@ static void drop_alt(uint32_t name) {  // a texture re-uploaded or deleted: its 
     g_tex.erase(it->second.alt);
     it->second.alt = 0;
 }
+int gl1_tex_pack_active(uint32_t name) {
+    auto it = g_tex.find(name);
+    return it != g_tex.end() && it->second.alt && g_tex.count(it->second.alt) && pixpack_use(it->second.pack_kind, it->second.pack_auto);
+}
 void gl1_tex_pack_alt(int w, int h, const uint8_t *rgba, int kind, int is_auto) {  // Pixel mode: the bound texture's pack version
     if (w <= 0 || h <= 0 || !rgba || S.bound >= 0x40000000u) return;
     uint32_t name = S.bound, an = 0x40000000u | name;  // names glGenTextures never reaches (the overlays sit at 0xfffffff0 and up)
@@ -1664,7 +1709,7 @@ void gl1_tex_pack_alt(int w, int h, const uint8_t *rgba, int kind, int is_auto) 
     a.pack = true;
     upload(a, an, w, h, GL_RGBA, rgba);
     Tex &o2 = g_tex[name];  // upload may have rehashed the map
-    o2.alt = an; o2.pack_kind = (uint8_t)kind; o2.pack_auto = (uint8_t)(is_auto != 0);
+    o2.alt = an; o2.pack_kind = (uint8_t)kind; o2.pack_auto = (uint8_t)(is_auto < 0 ? 0 : is_auto > 2 ? 2 : is_auto);  // 2 = custom art (pixpack_use)
 }
 void gl1_draw_arrays(GLenum1 mode, int first, int count) { record(mode, count, nullptr, nullptr, nullptr, first); }
 void gl1_draw_elements(GLenum1 mode, int count, GLenum1 type, const void *ind) {
@@ -1810,6 +1855,17 @@ void gl1_set_wide(float factor) { g_wide = factor > 1.0f ? factor : 0.0f; }
 void gl1_set_canvas(float factor) { g_canvas = factor > 1.0f ? factor : 0.0f; }
 void gl1_set_wide_y(float factor) { g_wide_y = factor > 1.0f ? factor : 0.0f; }
 void gl1_set_canvas_y(float factor) { g_canvas_y = factor > 1.0f ? factor : 0.0f; }
+void gl1_set_fitbox(int on) { g_fitbox = on; }
+int gl1_get_fitbox(void) { return g_fitbox; }
+void gl1_set_fitbox_scale(float f) { g_fitbox_f = f > 0.0f && f <= 1.0f ? f : 1.0f; }
+int gl1_fitbox_hit(float x, float y) {
+    int dw = 0, dh = 0;
+    gl1_window_size(&dw, &dh);
+    if (dw <= 0 || dh <= 0) return 0;
+    float nx = x / dw * 2.0f - 1.0f, ny = 1.0f - y / dh * 2.0f;
+    for (const FitBox &b : g_fitbox_last) if (nx >= b.x0 && nx <= b.x1 && ny >= b.y0 && ny <= b.y1) return 1;
+    return 0;
+}
 extern "C" { int g_ws_pixel_on; }  // wsaxis.h ws_pixel_k
 /* owner playtest 42 (12-15): a wide field message is laid out (its box, its line breaks) for the canvas width at SetMessage; a Picture size
  * change while one is on screen waits until a frame draws none (gl1_pixel_hold from the engines' message-box draw, gl1_pixel_frame at each
@@ -2219,7 +2275,12 @@ void gl1_gpu_end_frame(void) {
     for (size_t k = 0; k < n_game; k++) {
         const DrawCmd &d = g_draws[k];
         if (d.lw <= 0 || !layers_done.insert(d.ltex).second) continue;  // a target's merged draws all run in its first pass
-        uint32_t want = g_filter == GL1_FILTER_NEAREST ? GL_NEAREST : GL_LINEAR;
+        // the composite samples the target with the user's filter; a layer with Pixel mode art keeps that art's own rule (sampler_for:
+        // nearest, the Sharp filter's shader on a linear sampler), or the map tiles came out soft at Original while the characters were
+        // sharp (B, 12-19; since the layer targets, v0.6.1)
+        bool lpack = false;
+        for (const LayerTgt &T : g_lt) if (T.ltex == d.ltex) { lpack = T.pack; break; }
+        uint32_t want = g_filter == GL1_FILTER_NEAREST || (lpack && g_filter != GL1_FILTER_SHARP) ? GL_NEAREST : GL_LINEAR;
         auto target = [&](uint32_t id) -> Tex & {
             Tex &t = g_tex[id];
             if (!t.tex || t.gw != (uint32_t)d.lw || t.gh != (uint32_t)d.lh) {
@@ -2424,6 +2485,7 @@ void gl1_gpu_end_frame(void) {
     }
     G.device.Tick();
     if (!g_replaying) {  // keep the game's part of this frame for gl1_replay_last_frame (swap: no copy)
+        std::swap(g_fitbox_cur, g_fitbox_last);  // Large: the battle UI's extents of this frame, for taps
         size_t n = std::min(g_game_draws, g_draws.size());
         std::swap(g_verts, g_snap_verts);
         std::swap(g_unis, g_snap_unis);
@@ -2434,6 +2496,8 @@ void gl1_gpu_end_frame(void) {
     }
     g_replaying = false;
     g_drop = false;
+    g_fitbox = 0;
+    g_fitbox_cur.clear();
     g_wide = 0;
     g_canvas = 0;
     g_wide_y = 0;

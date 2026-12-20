@@ -238,7 +238,7 @@ static jv java_call(const char *name, const char *sig, jv *a, int n) {
         if (cell > 0 && h > cell) h = cell;
         if (h < 1) h = 1;
         jobj *o = jints(h * h + 2);
-        font_draw(s && s->str ? s->str : "", s ? s->len : 0, (float)a[2].d, cell, (int32_t *)o->data, h * h + 2);
+        font_draw_game(s && s->str ? s->str : "", s ? s->len : 0, (float)a[2].d, cell, (int32_t *)o->data, h * h + 2);
         r.i = U(o);
     } else if (!strcmp(name, "IsResourceDLSuccess")) r.i = 1;
     else if (!strncmp(name, "IsResourceDL", 12) || !strcmp(name, "IsFileCheckExec") || !strcmp(name, "isCloudActive") ||

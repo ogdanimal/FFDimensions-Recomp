@@ -229,6 +229,7 @@ g32 *g32_thread_new(uint32_t stack_size) {
     return c;
 }
 
+void g32_thread_adopt(g32 *c) { t_cur = c; }
 g32 *g32_current(void) { return t_cur; }
 
 void g32_jit_rec_open(const char *path) {

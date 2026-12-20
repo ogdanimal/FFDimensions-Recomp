@@ -6,6 +6,7 @@ void proto_size(int w, int h);
 void proto_render(void);
 void proto_frame_end(void);  /* after each render(): advance the clock; under the fixed clock the guest threads run here */
 void proto_touch(int action, float x, float y);  /* 0 down, 1 move, 2 up (surface pixels) */
+void proto_touch_padui(int action, float x, float y);  /* padui's taps (already in the box the UI is drawn in) */
 double proto_now_ms(void);
 uint32_t proto_call(gaddr fn, int n, const uint32_t *args);  /* a guest call on the render thread (between frames) */
 int script113_option(const char *opt, const char *val);    /* script113.c: --map / --battle / --flag / --var / --mode (TEST) */

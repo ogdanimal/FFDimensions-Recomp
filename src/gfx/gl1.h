@@ -43,7 +43,8 @@ void gl1_bind_texture(GLenum1 target, uint32_t name);
 void gl1_tex_parameteri(GLenum1 target, GLenum1 pname, int v);
 void gl1_tex_image_2d(GLenum1 target, int level, int ifmt, int w, int h, GLenum1 fmt, GLenum1 type, const void *px);
 void gl1_mark_next_upload_map(int on);  /* the next compressed upload is a field map sheet (guest call stack contains LoadChipImage) */
-void gl1_tex_pack_alt(int w, int h, const uint8_t *rgba, int kind, int is_auto);  /* Pixel mode (pixpack.c): the bound texture's pack version (RGBA, its size) */
+void gl1_tex_pack_alt(int w, int h, const uint8_t *rgba, int kind, int is_auto);
+int gl1_tex_pack_active(uint32_t name);  /* Pixel mode draws this texture's pack version now (the same pick as record()) */  /* Pixel mode (pixpack.c): the bound texture's pack version (RGBA, its size) */
 void gl1_compressed_tex_image_2d(GLenum1 target, int level, GLenum1 ifmt, int w, int h, int size, const void *data);
 void gl1_draw_arrays(GLenum1 mode, int first, int count);
 void gl1_draw_elements(GLenum1 mode, int count, GLenum1 type, const void *indices);
@@ -101,6 +102,13 @@ void gl1_set_canvas(float factor);
  * grows about its centre vertically). 0 or 1 = off. */
 void gl1_set_wide_y(float factor);
 void gl1_set_canvas_y(float factor);
+/* F1 "Battle window size: Large" (owner 12-18): while on, the game's draws keep the game's own fit box (Fit's size) instead of
+ * pixel scaling's whole-scale box; their extents are kept, and gl1_fitbox_hit tells whether a window point (pixels, top-left
+ * origin) lies on one of them in the last frame (the host then hands that tap to the game unconverted). Off at every frame end. */
+void gl1_set_fitbox(int on);
+int gl1_get_fitbox(void);
+void gl1_set_fitbox_scale(float f);  /* Large's margin: the fit box scaled by f (<= 1) about the window centre (wsaxis.h ws_large_f) */
+int gl1_fitbox_hit(float x, float y);
 /* scaling=pixel (settings.c): a whole-number scale k, the canvas = window / k in both axes (wsaxis.h ws_pixel_k; docs/PIXEL-PERFECT-PLAN.md) */
 void gl1_set_pixel(int on);
 int gl1_pixel_on(void);

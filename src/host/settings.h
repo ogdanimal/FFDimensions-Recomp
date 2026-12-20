@@ -43,7 +43,12 @@ typedef struct {
     int invincible;      /* 0 off (default), 1 on: party members take no HP damage (rewards.h) */  /* random battles in percent: 100 (default, the original), 50, 25, 0 = off (rewards.h) */  /* battle reward rates in percent: 50..400 in steps of 50, 100 = the original (owner 12-11, rewards.c) */
     int difficulty;      /* owner 12-12: 0 easy, 1 normal (default, the original), 2 hard (rewards.h) */
     int level_cap;       /* owner v0.1.1: 99 (default, the original), 150, 255 (rewards.h levelcap_*) */
+    int battle_full, battle_lower, battle_large;  /* owner 12-18, F1 Display: the battle windows Full width (Pixel-perfect), Lower, Large (Pixel-perfect); 0 = Compact / Standard / Standard */
+    int dialog_full, dialog_lower, dialog_large;  /* owner 12-18, F1 Display: the field message window Full width / Lower / Large, as the battle rows; 0 = Compact / Standard / Standard */
     int pixel_mode;      /* W41: 1 = draw the player's imported 2010 FF Legends art (pixpack.c; needs <data dir>/pixel2010) */
+    int custom_assets;   /* owner 12-18: 1 (default) = the player's custom art (<data dir>/custom/art) over the i-mode pack, with Pixel mode on */
+    int menu_style;      /* owner 12-19: 0 Original 1.2.0, 1 i-mode thin, 2 i-mode thick (custom/styles, from Import custom assets; Pixel mode; next start) */
+    int font_custom;     /* owner 12-18: 1 = the game's text in the player's imported font (<data dir>/custom/fonts), from the next start */
     int always_run;      /* owner 12-12: 1 = walk at run speed without holding the run button (rewards.h run_*) */
     int field_zoom;      /* FZ_*: field zoom-out off / 1.25x / 1.5x (owner 12-12, docs/FIELD-ZOOM.md) */
     int turn_marker;     /* owner 12-13 (BACKLOG #10): 0 side (the original), 1 above the head, pointing down, 2 auto (default, owner 12-14): above in the controller look, side in the touch look */

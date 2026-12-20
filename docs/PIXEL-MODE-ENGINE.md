@@ -244,3 +244,16 @@ folder as FFD_PIXEL_DIR (set before either engine starts; after an in-game impor
 screen in 1.2.0 (Linux, Windows) and 1.1.3 (Windows): fields under rules A / B / C (`D:\ffd-win-build\pixtest\rules-*.png`), a battle
 with 2010 monsters and party, Fit / Pixel-perfect / Sharp filter (`battle-scaling.png`, `battle-crop.png`).
 **Not yet:** Mac and Android (M), the Android import screen (SAF), the character sub-option shot, phase 2 (battle backgrounds, effects, UI).
+
+## v0.7.0 additions (W, 12-18 / 12-19)
+
+- **One import** for the i-mode downloads, custom art and fonts: F1 "Import Final Fantasy Legends Pixel Assets (i-mode)..." and the
+  desktop first start; `src/host/pixassets.c`. Details, accepted formats and tests: [CUSTOM-ASSETS-PLAN.md](CUSTOM-ASSETS-PLAN.md).
+- **Custom art** over the i-mode pack (`custom/art`), per-map **variants** (LoadChipImage hint: 1.2.0 0x3bb5e0 via +0xdab0 + 16 slot,
+  1.1.3 hk_loadchip via +0xbdc8 + 16 slot) and **menu styles** (Original 1.2.0 / i-mode thin / i-mode thick, latched when sysimg0_0
+  loads: 8 gradient bands in DrawWindow's two FillRects; the thick frame from a 32x32 tile; list rows trimmed 6 units clear of it).
+- **Casino / slot game Coins box** (effect 7:45): drawn inside SetScissor on the original 640 x 384 screen (it starts off-screen on
+  the device; the wide-view shift showed that part). 1.2.0 0x370fa8 / 0x3710cc, 1.1.3 0x71ec5 / 0x72071.
+- **Slot game** (map 9901): no x wrap in the wide map pass; both margins repeat the right edge's plain gold columns (mapedge.h).
+- **Map-layer composite** (gl1.cpp, not pixel-mode specific): where filtering across a map cell's edge changes the alpha, the game's
+  per-cell sample is used (hard edge, as the tile path); fixed half-dark rows / columns at carpet, counter and slot-machine edges.

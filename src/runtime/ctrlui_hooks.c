@@ -51,7 +51,9 @@ static int bar_up(void) {
 /* owner 12-13 night (the FF6 Pixel Remaster layout): the band sits BAND_LIFT units off the bottom edge (the owner-approved
  * margin; v0.1.5: not a workaround, the RP5 strip was ours, BACKLOG #13); the battlefield itself is not moved (bar_up, 0 with no prompt bar) */
 #define BAND_LIFT 20
-static int band_up(void) { return bar_up() + BAND_LIFT; }
+/* owner 12-18 (F1 "Battle window position: Lower", mockup pixtest/p2/battle-menu-options.png): the band BAND_LOWER units closer to the edge */
+#define BAND_LOWER 16
+static int band_up(void) { return bar_up() + BAND_LIFT - (rt_bui_lower() ? BAND_LOWER : 0); }
 #define BAND_UP band_up()
 #define BAND_Y (275 - band_up())
 /* order B (owner 12-11): below 5:3 the battle UI sits flush with the bottom edge, dy lower. The window draws (party / enemy / target mode)
@@ -649,14 +651,16 @@ static uint64_t tgt_show(uint64_t w, int cur) {  /* returns the cursor's row */
 static int target_hand(cui_hook_t c, uint64_t off, uint64_t f) {
     static int inside;
     if (inside || !f || cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) != 4) return 0;
-    int up = (ctrlui_active() ? band_up() : 0) + rt_ui_pushed();
+    int up = (ctrlui_active() ? band_up() : 0) + rt_ui_pushed(), fb = gl1_get_fitbox();
     uint64_t gfx = cui_rd_ptr(f - O(CUI_GAME_FIELD) + O(CUI_GAME_172F8)), lr = cui_hook_lr(c);
-    if (!up || !gfx) return 0;
+    if ((!up && !fb) || !gfx) return 0;
     cui_gfx_matrix(c, gfx, 0, 0);
     cui_gfx_translate(c, gfx, 0, (float)-up);
+    gl1_set_fitbox(0);  /* F1 Large: the hand is on the battlefield, at the whole scale (owner 12-18) */
     inside = 1;
     cui_hook_call_orig(c, off);
     inside = 0;
+    gl1_set_fitbox(fb);
     cui_hook_set_lr(c, lr);
     cui_gfx_matrix(c, gfx, 2, 0);
     return 1;

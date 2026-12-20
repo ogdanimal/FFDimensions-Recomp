@@ -146,13 +146,22 @@ void game_resume(void) { guest_call(g_ctx, IMG(0x419f7c), 0, NULL); rt_log("resu
 
 void game_back(void) { jni_press_back(); }
 
-static void padui_tap(int action, float x, float y) { game_touch(action, 0, x, y); }
+static int g_padui_tapping;
+static void padui_tap(int action, float x, float y) { g_padui_tapping = 1; game_touch(action, 0, x, y); g_padui_tapping = 0; }
 
+int rt_bui_large(void);  /* enhance.c */
+float rt_bui_large_f(void);
 void game_touch(int action, int id, float x, float y) {
     uint64_t a[4] = {g_env, g_act, (uint64_t)(uint32_t)action, (uint64_t)(uint32_t)id};
     g_ctx->v[0].d[0] = g_ctx->v[0].d[1] = 0;
     g_ctx->v[1].d[0] = g_ctx->v[1].d[1] = 0;
-    { int dw, dh; gl1_window_size(&dw, &dh); ws_touch_to_fit(dw, dh, &x, &y); }  /* scaling=pixel: the pixel box -> the game's fit box */
+    /* F1 "Battle window size: Large" (owner 12-18): a touch that starts on the battle UI drawn in the fit box (gl1_fitbox_hit; padui's own
+     * taps are mapped through that box already) goes to the game as it is, for the whole touch */
+    static int fit_touch;
+    if (action == 0 || g_padui_tapping) fit_touch = g_padui_tapping ? rt_bui_large() : gl1_fitbox_hit(x, y);
+    { int dw, dh; gl1_window_size(&dw, &dh);
+      if (!fit_touch) ws_touch_to_fit(dw, dh, &x, &y);  /* scaling=pixel: the pixel box -> the game's fit box */
+      else ws_large_to_fit(dw, dh, rt_bui_large_f(), &x, &y); }  /* Large's margin: its box -> the fit box */
     g_ctx->v[0].f[0] = x;
     g_ctx->v[1].f[0] = rt_battle_tap_y(y);  /* controller UI: the battlefield is drawn higher (owner 12-08) */
     guest_call(g_ctx, g_sym_touch, 4, a);

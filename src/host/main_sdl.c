@@ -40,6 +40,8 @@
 #include "controls_page.h"
 #include "import.h"
 #include "pix2010.h"
+#include "custom_assets.h"
+#include "pixassets.h"
 #include "datadir.h"
 #include "launcher.h"
 #include "gpu_surface.h"
@@ -540,6 +542,30 @@ int main(int argc, char **argv) {
     }
     /* Pixel mode (docs/PIXEL-MODE-ENGINE.md): `ffd --pixel-import FOLDER` converts the player's FF Legends (2010) downloads into the data
      * folder's pixel2010/ (pix2010.c) with no window and exits; the 1.2.0 game files must be imported first */
+    if (argc >= 3 && !strcmp(argv[1], "--pixel-btlbg")) {  /* tests only: the i-mode battle backgrounds alone into a folder (pix2010.c) */
+        int n = pix2010_btlbg(argv[2]);
+        printf("btlbg: %d\n", n);
+        return n > 0 ? 0 : 1;
+    }
+    if (argc >= 3 && !strcmp(argv[1], "--custom-import")) {  /* `ffd --custom-import FOLDER|ZIP`: the F1 "Import custom assets" with no window */
+        custom_report_t r;
+        int rc = custom_import(argv[2], &r);
+        if (rc) { printf("custom: %s\n", r.error); return 1; }
+        printf("pictures %d:", r.total);
+        for (int k = 0; k < CUSTOM_KINDS; k++) printf(" %s %d", custom_kind_name(k), r.n[k]);
+        printf("\nfont %s (%d characters), fonts found %d\nkept %d: %s\nheld %d: %s\nunknown %d: %s\nsize %d: %s\ndamaged %d: %s\nmissing %d: %s\n", r.font, r.font_chars,
+               r.nfonts, r.nkept, r.kept, r.nheld, r.held, r.nunknown, r.unknown, r.nsize, r.size, r.ndamaged, r.damaged, r.nmissing, r.missing);
+        return 0;
+    }
+    if (argc >= 3 && !strcmp(argv[1], "--pixel-assets-import")) {  /* owner 12-19: the one F1 "Import pixel assets" with no window (pixassets.h) */
+        static pa_report_t r;
+        int rc = pa_import(argv[2], &r);
+        bp_page_t pg;
+        pa_page(&pg, rc ? PAP_FAILED : PAP_DONE, "Done", &r, 0);
+        printf("pixel assets: rc %d, i-mode %s (rc %d), art %s (rc %d)\n%s\n", rc, r.imode ? "found" : "none", r.imode_rc, r.custom ? "found" : "none", r.custom_rc, pg.title);
+        for (int i = 0; i < pg.n; i++) printf("  %s%s\n", pg.line[i].left, pg.line[i].right ? pg.line[i].right : "");
+        return rc ? 1 : 0;
+    }
     if (argc >= 3 && !strcmp(argv[1], "--pixel-import")) {
         static char msg[8192];
         if (argc >= 4) pix2010_set_pack(argv[3]);  /* `--pixel-import FOLDER [PACK_ASSETS [STANDINS]]`: a Jorsal1-format pack fills the gaps */
@@ -613,7 +639,10 @@ int main(int argc, char **argv) {
             remap_set_key_names(rm_sc_name, rm_sc_from);
             settings_load(datadir_settings_path());
             g_settings.pixel_mode = 1;
+            if (import_pixel_added() & 2) g_settings.custom_assets = 1;  /* owner 12-19: the one import's art part */
+            if (import_pixel_added() & 4) g_settings.font_custom = 1;    /* ... and its font */
             settings_save();
+            custom_env();  /* the folders the import just made (FFD_CUSTOM_DIR / FFD_FONT_FILE) */
         }
         if (ir == 3) {  /* 1.1.3 imported and chosen: its own host from a clean SDL state (launcher.c) */
             titlemusic_stop(600);  /* that engine has its own sound */
@@ -633,7 +662,9 @@ int main(int argc, char **argv) {
         else if (npos == 0) snprintf(sp, sizeof sp, "%s", datadir_settings_path());
         else snprintf(sp, sizeof sp, "%s/settings.ini", game_data_dir());
         remap_set_key_names(rm_sc_name, rm_sc_from);  /* SDL key names for the remap lines (remap.c) */
+        if (npos == 0) pix2010_topup();  /* the i-mode battle backgrounds for a pack imported before them (owner 12-18) */
         if (npos == 0 && pix2010_ready()) setenv("FFD_PIXEL_DIR", pix2010_dir(), 0);  /* W41 Pixel mode: the imported pack (pixpack.c) */
+        if (npos == 0) custom_env();  /* owner 12-18: the custom art / font folders (custom_assets.h) */
         settings_load(sp);
         if (g_settings_migrated) settings_save();  /* settings_version 2 written once (settings.c) */
     }

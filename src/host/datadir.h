@@ -63,6 +63,7 @@ int datadir_move_start(const char *new_root);       /* 0 = started (or switched 
 int datadir_move_status(int *pct, char *msg, size_t n);
 int datadir_moving(void);  /* Fable 1.2: a move is copying / renaming: Quit and the window close wait until it is done */  /* DM_*; msg = the new root (DM_DONE) or the reason (DM_FAILED) */
 int datadir_pick_folder(char *out, size_t n);       /* desktop: SDL_ShowOpenFolderDialog (W: Windows / Linux checks); Android: 0 */
+int datadir_pick_file(char *out, size_t n);  /* desktop: a .zip or a file in the folder (custom asset import); 1 = picked */
 #ifdef __ANDROID__
 /* W41 Pixel mode import: the system folder picker; the needed files of the chosen folder are copied into dir, a
  * folder called pix-src (FfdActivity.pixTree*). Any thread. state: 1 busy, 2 ready, 3 cancelled, 4 failed, -1 no Java side */
@@ -73,6 +74,14 @@ int datadir_tree_total(void);                       /* files to copy, 0 = not kn
 void datadir_tree_error(char *out, size_t n);
 void datadir_tree_clean(const char *dir);           /* delete the copy */
 void datadir_tree_report(const char *title, const char *text);  /* a system dialog, returns at once */
+/* M 12-18, custom asset import (custom_android.c): FfdActivity's Folder / Zip choice, picker and copy into dir (<data>/cu-src) */
+int datadir_cu_start(const char *dir);
+int datadir_cu_state(void);                         /* 1 choosing or copying, 2 ready, 3 cancelled, 4 failed */
+int datadir_cu_count(void);
+int datadir_cu_total(void);
+void datadir_cu_error(char *out, size_t n);
+int datadir_cu_path(char *out, size_t n);           /* the copied folder or zip; 0 = ok */
+void datadir_cu_clean(const char *dir);
 #endif
 int datadir_choices(char paths[][1024], const char **labels, int max);  /* Android pick-list (app folders, SD card if present); desktop: 0 */
 int datadir_remove_game(ffd_ver_t v);

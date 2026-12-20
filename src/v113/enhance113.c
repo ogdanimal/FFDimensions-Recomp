@@ -31,6 +31,7 @@
 int ctrlui_active(void);  /* src/runtime/ctrlui.c */
 void ctrlui_battle_relayout(void);  /* src/runtime/ctrlui_hooks.c: rebuild the docked command / target lists (2.4) */
 #include "../gfx/gl1.h"
+#include "../runtime/pixpack.h"
 #include "wsaxis.h"
 #include "../runtime/mapedge.h"
 #include "../runtime/edgeload.h"
@@ -65,9 +66,12 @@ static float bitsf(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
 static int ws_full_dx(void) { return g_frame && g_fx > 640.0f ? (int)ceilf((g_fx - 640.0f) * 0.5f) : 0; }  /* the whole screen: pictures, fills */
 static int ws_dy(void) { return ws_margin(g_fy, 384.0f); }
 /* owner 12-11 (16:9 cap, 1.2.0 enhance.c ws_ui_dx): UI anchoring uses at most the margin of a centred 16:9 box of the canvas height */
+static int anch_scene(void);
+static int g_blarge;  /* F1 "Battle window size: Large", fixed at InitBtl (large_on) */
+/* 1.2.0 enhance.c ws_ui_dx: Compact (Fit's layout, owner 12-18) for the battle windows only, v0.6.1's 16:9 box of the canvas elsewhere; Large: Fit's */
 static int ws_dx(void) {
-    int dx = ws_full_dx(), cap = ws_margin((384.0f + 2.0f * (float)ws_dy()) * 16.0f / 9.0f, 640.0f);
-    return dx < cap ? dx : cap;
+    float fy = g_fy > 0.0f ? g_fy : 384.0f;
+    return (!g_bui_full || g_blarge) && anch_scene() == 4 ? ws_ui_margin(ws_full_dx(), g_fx, fy) : ws_ui_margin_canvas(ws_full_dx(), fy);
 }
 static void set_wide(float f) { g_wide_now = f; gl1_set_wide(f); }
 
@@ -134,7 +138,7 @@ static uint32_t call_body(g32 *c, gaddr fn, int n, int *inside) {
 static void matrix(g32 *c, gaddr fn, gaddr gfx, float tx);  /* below: PushMatrix / Translate / PopMatrix */
 static gaddr g_scr_obj[39];
 static int g_scr_n;
-static float g_scr_sx, g_scr_sy;
+static float g_scr_sx, g_scr_sy, g_scr_tx, g_scr_ty;  /* tx, ty: the wide / tall view's margins (owner 12-18, 1.2.0 enhance.c) */
 static float g_far_sx, g_far_sy;  /* field zoom: DrawFar's backdrop at unit scale about the view's top-left (1.2.0 enhance.c); 0 = off */
 static void scr_effects_note(gaddr field, float sx, float sy) {
     static int off = -1;  /* TEST FFD_NO_SCRFX: the zoom applies to them too (before / after shots) */
@@ -168,8 +172,13 @@ static int scr_draw(g32 *c, gaddr body, int nargs, int *in) {  /* MtxObjCtrl::Dr
     uint32_t sc[5] = {gfx, fbits(g_scr_sx), fbits(g_scr_sy), fbits(1.0f), fbits(1.0f)};
     matrix(c, IMG32(0x725a1), gfx, 0);  /* PushMatrix */
     g32_call(c, IMG32(0x72711), 5, sc);  /* Scale */
+    if (g_scr_tx != 0 || g_scr_ty != 0) { uint32_t t[4] = {gfx, fbits(g_scr_tx), fbits(g_scr_ty), 0}; g32_call(c, IMG32(0x72679), 4, t); }  /* Translate, after the scale */
+    /* owner 12-19: the Coins box starts left of / above the original screen; clipped to the centred 640 x 384 (1.2.0 enhance.c) */
+    int clip = (g_scr_tx != 0 || g_scr_ty != 0) && !getenv("FFD_NO_SCRFX_CLIP");
+    if (clip) { uint32_t a[5] = {gfx, 0, 0, 640, 384}; g32_call(c, IMG32(0x71ec5), 5, a); }  /* MtxGraphics3D::SetScissor */
     c->r[0] = obj; c->r[1] = gfx; c->r[2] = m;
     call_body(c, body, nargs, in);
+    if (clip) { uint32_t a[1] = {gfx}; g32_call(c, IMG32(0x72071), 1, a); }  /* ResetScissor */
     matrix(c, IMG32(0x725dd), gfx, 0);  /* PopMatrix */
     return G32_HOOK_RETURN;
 }
@@ -177,6 +186,7 @@ static int hk_objdraw(g32 *c, gaddr pc, void *u) { static int in; (void)pc; (voi
 static int hk_efcdraw(g32 *c, gaddr pc, void *u) { static int in; (void)pc; (void)u; return scr_draw(c, IMG32(0x6f20f), 3, &in); }
 
 static int g_mapedge_pass;
+static int g_nowrap_pass;  /* the slot game's map in the wide pass: its x wrap off (mapedge_nowrap_map; 1.2.0 enhance.c) */
 /* the map extends its edges (mapedge.h; 1.1.3 offsets from B62, far flag from DrawFar 0xb1660): as 1.2.0 mapedge_map_on */
 static int g_mapedge_kept;  /* the sides of the current map that keep the game's outside (mapedge_kept_sides) */
 static int mapedge_map_on(gaddr f) {
@@ -207,6 +217,11 @@ static int hk_chippos(g32 *c, gaddr pc, void *u) {
     gaddr f = c->r[0];
     int layer = (int)c->r[1], col = (int)c->r[2], row = (int)c->r[3];
     if (layer < 0 || layer >= (int)gld32(f + 0xbf28)) return G32_HOOK_CONTINUE;
+    if (g_nowrap_pass) {  /* the slot game: past an edge, the edge's last two columns / rows (mapedge_repeat; 1.2.0 enhance.c) */
+        mapedge_repeat((int)gld32(f + 0xbf08), 0, &col, &row);  /* columns only: rows as the game */
+        c->r[2] = (uint32_t)col; c->r[3] = (uint32_t)row;
+        return G32_HOOK_CONTINUE;
+    }
     {   /* findings 25 / 26, B83: every cell past the edge from the game's own tiles (runtime/edgeload.h; 1.2.0 enhance.c 0x3be308); the B65
          * clamp below until the tables are ready and on 3D-view maps. Sheet sets f + 0xbdc8 + 0x10 i, scenario GameClass+0x190c0, map
          * f + 0xbf00, view mode f + 0xa5c */
@@ -352,14 +367,26 @@ static int hk_mapfield(g32 *c, gaddr pc, void *u) {
         gst32(c->r[0] + 0xc, fbits(zw));  /* view width; SceneDraw wrote 640 at its start */
         set_wide(vw / 640.0f);
     }
-    if (zoom != 1.0f && gld32(c->r[0] + 0xa5c) != 1) scr_effects_note(c->r[0], zw / (float)vw, zh / (float)vh);  /* not in the 3D view */
+    /* not in the 3D view. Zoomed: at unit scale; wide / tall view (owner 12-18, the casino's Coins panel): moved by the view's margins
+     * (1.2.0 enhance.c DrawMapField) */
+    if ((zoom != 1.0f || vw != 640 || vh != 384) && gld32(c->r[0] + 0xa5c) != 1) {
+        g_scr_tx = (float)(vw - 640) * 0.5f; g_scr_ty = (float)(vh - 384) * 0.5f;
+        scr_effects_note(c->r[0], zw / (float)vw, zh / (float)vh);
+    }
     if (zoom != 1.0f) g_far_sx = zw / (float)vw, g_far_sy = zh / (float)vh;
     if (zy) {  /* order B: view height +0x10, the pass grows vertically (shared rule, wsaxis.h) */
         gst32(c->r[0] + 0x10, fbits(zh));
         g_wide_now_y = vh / 384.0f; gl1_set_wide_y(g_wide_now_y);
     }
     g_mapedge_pass = 1;  /* map edges outdoors (mapedge.h): only in this wider / zoomed pass */
+    gaddr fld = c->r[0], lrec = gld32(fld + 0xbf2c);
+    int nl = (int)gld32(fld + 0xbf28);
+    uint8_t wx[8] = {0};
+    g_nowrap_pass = lrec && mapedge_nowrap_map((int)gld32(fld + 0xbf00));  /* the slot game: no x wrap in this pass (mapedge.h) */
+    for (int i = 0; g_nowrap_pass && i < nl && i < 8; i++) { wx[i] = (uint8_t)gld8(lrec + (gaddr)i * 0x1c + 3); *(uint8_t *)G2H(lrec + (gaddr)i * 0x1c + 3) = 0; }
     call_body(c, IMG32(0xa9ffd), 3, &in);
+    for (int i = 0; g_nowrap_pass && i < nl && i < 8; i++) *(uint8_t *)G2H(lrec + (gaddr)i * 0x1c + 3) = wx[i];
+    g_nowrap_pass = 0;
     g_mapedge_pass = 0;
     g_scr_n = 0;
     g_far_sx = g_far_sy = 0;
@@ -393,10 +420,53 @@ int ctrlui_active(void);
  * 1.2.0: enhance.c 0x3e1998. */
 static int btl_window_fill(g32 *c) {
     uint32_t from = (c->r[14] & ~1u) - IMG32(0);
-    return g_in_battle && from >= 0xc2c10 && from < 0xc2d40 && ctrlui_active();
+    return g_in_battle && from >= 0xc2c10 && from < 0xc2d40;  /* owner 12-18: the touch look too (its panel's fill ran past the frames to the screen edges) */
 }  /* owner 12-14: the battle bottom message box's fill stops at its frame in the controller look (hk_ui_push 0x7fcc4 .. hk_ui_pop; 1.2.0 enhance.c) */
 static int edge_rule_ok(void) { return ((g_frame && g_fx > 640.0f) || ws_dy() || padui_menu_off_u()) && g_wide_now <= 1.0f && g_wide_now_y <= 1.0f && !g_in_money && !g_band_nobleed && !g_bmsg_nofill; }
 
+/* owner 12-19 (v30 Menu-styles, i-mode thin / thick; 1.2.0 enhance.c menu_bands_fill): DrawWindow's two gradient halves (FillRect8 from
+ * 0xc2cc0 / 0xc2ce2) become eight flat bands; each band runs through hk_fill8 again (the edge rules apply) */
+static int g_dw_y, g_dw_h;
+static int menu_bands_fill(g32 *c) {
+    uint32_t from = (c->r[14] & ~1u) - IMG32(0);
+    static int in_bands;  /* the nested FillRect may keep DrawWindow's return address (lr): it must not split again */
+    const uint32_t *b = !in_bands && (from == 0xc2cc0 || from == 0xc2ce2) ? pixpack_menu_bands() : NULL;
+    if (!b) return 0;
+    uint32_t sp = c->r[13], gfx = c->r[0], a = gld32(sp + 4) & 0xff;
+    int32_t x = (int32_t)c->r[1], y = (int32_t)c->r[2], w = (int32_t)c->r[3], h = (int32_t)gld32(sp);
+    int y0 = g_dw_y + 1, y1 = g_dw_y + g_dw_h - 1;
+    if (y1 <= y0) return 0;
+    for (int i = 0; i < 8; i++) {
+        int t = y0 + (y1 - y0) * i / 8, e = y0 + (y1 - y0) * (i + 1) / 8;
+        if (t < y) t = y;
+        if (e > y + h) e = y + h;
+        if (e <= t) continue;
+        uint32_t col = b[i] | a, args[9] = {gfx, (uint32_t)x, (uint32_t)t, (uint32_t)w, (uint32_t)(e - t), col, col, col, col};
+        in_bands = 1;
+        g32_call(c, IMG32(0x73945), 9, args);
+        in_bands = 0;
+    }
+    return 1;
+}
+/* owner 12-19 (v30 Menu-styles, i-mode thick; 1.2.0 enhance.c 0x3e9628): GameClass::DrawWindowFrame(gc, gfx, style, ...) 0xc8300 reads
+ * the window skin's rects at [[gc + 0x488d8] + 0x18] + 10 id; skin 0x14's eight point at the thick tile of the style's sheet */
+static int hk_frame113(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    int16_t r[8][5];
+    if (!pixpack_thick_rects(r)) return G32_HOOK_CONTINUE;
+    gaddr anm = gld32(c->r[0] + 0x488d8), t = anm ? gld32(anm + 0x18) : 0;
+    if (!t || (int16_t)gld16(t + 10 * 0x14 + 2) == r[0][1]) return G32_HOOK_CONTINUE;
+    for (int i = 0; i < 8; i++) for (int j = 0; j < 5; j++) gst16(t + 10u * (gaddr)(0x14 + i) + 2u * (gaddr)j, (uint16_t)r[i][j]);
+    return G32_HOOK_CONTINUE;
+}
+/* i-mode thick (ORCH option b; 1.2.0 enhance.c 0x3e9ce4): GameClass::DrawBorderWindow(gc, gfx, x, y, w [sp], h [sp + 4], ...) 0xc8924: a row
+ * cell inside a window keeps clear of the window's 6 px frame */
+static int hk_border113(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    int x = (int32_t)c->r[2], y = (int32_t)c->r[3], w = (int32_t)gld32(c->r[13]), h = (int32_t)gld32(c->r[13] + 4);
+    if (pixpack_thick_clip(g_hook_frame, &x, &y, &w, &h)) { c->r[2] = (uint32_t)x; c->r[3] = (uint32_t)y; gst32(c->r[13], (uint32_t)w); gst32(c->r[13] + 4, (uint32_t)h); }
+    return G32_HOOK_CONTINUE;
+}
 /* FillRect(gfx, x, y, w, h): h [sp]. The x rule edits the registers in place (order A); the y rule (order B) calls the body with
  * the grown rect (h is on the caller's stack) and returns. */
 static int hk_fill5(g32 *c, gaddr pc, void *u) {
@@ -436,6 +506,13 @@ static int hk_fill5(g32 *c, gaddr pc, void *u) {
 static int hk_fill8(g32 *c, gaddr pc, void *u) {
     static int in;
     (void)pc; (void)u;
+    if (!in && menu_bands_fill(c)) return G32_HOOK_RETURN;
+    if (g_in_battle && !ctrlui_active() && (int32_t)c->r[1] == 171 && (int32_t)c->r[3] == 464) {
+        /* owner 12-18: the touch look's selected party row (two gradient fills from 0xc8bb4 / 0xc8bea, x 171 w 464) ends at the closed side
+         * tab's left edge (586 + dx), not under the half-transparent tab (it showed through it) */
+        uint32_t from = (c->r[14] & ~1u) - IMG32(0);
+        if (from == 0xc8bb4 || from == 0xc8bea) c->r[3] = (uint32_t)(586 + ws_dx() - 171 < 464 ? 586 + ws_dx() - 171 : 464);  /* never longer than the game's (Full) */
+    }
     if (in || !edge_rule_ok()) return G32_HOOK_CONTINUE;
     int32_t x = (int32_t)c->r[1], y = (int32_t)c->r[2], w = (int32_t)c->r[3], dx = ws_full_dx(), dy = ws_dy() + padui_menu_off_u();  /* #9 */
     uint32_t sp = c->r[13], h = gld32(sp);
@@ -492,15 +569,75 @@ static int g_anch_n, g_anch_next;
 static int g_btlinit;  /* inside InitBtl (hk_btl_init): it runs while the scene field still holds the old scene (3 = field), so its items and
                         * the enemy shift belong to the battle (4) (0 boot, 1 title, 3 field, 4 battle, 6 error, as 1.2.0) */
 static int anch_scene(void) { if (g_btlinit) return 4; gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0; return gc ? (int32_t)gld32(gc + 0x166dc) : -1; }
+/* 1.2.0 enhance.c ws_bdy: the battle window block's drop = order B's dy - PANEL_LIFT in the touch look (owner 12-18); F1 Lower (g_blower) moves
+ * the controller look's band (ctrlui_hooks.c band_up). Both fixed at InitBtl for the battle */
+enum { PANEL_LIFT = 6 };
+static int g_bpush, g_blower;
+int rt_bui_lower(void) { return g_blower; }
+/* F1 Large (1.2.0 enhance.c large_on): with pixel scaling the battle UI is drawn in the game's fit box (gl1_set_fitbox) with Fit's layout */
+/* owner 12-18 ("add a margin"): Large's box keeps PANEL_LIFT units free around the battle UI on every side (wsaxis.h ws_large_f) */
+static float large_f(void) {
+    int dw = 0, dh = 0;
+    gl1_window_size(&dw, &dh);
+    return ws_large_f(dw, dh, ws_dx(), ws_fit_dy(dw, dh), PANEL_LIFT);
+}
+/* Large only where it is larger than the whole scale (a 5:4 window: Fit's size = k, the margin would make it smaller: Standard) */
+static int large_on(void) {
+    if (!g_blarge || anch_scene() != 4) return 0;
+    int dw = 0, dh = 0;
+    gl1_window_size(&dw, &dh);
+    int k = ws_pixel_k(dw, dh);
+    return k > 0 && fminf((float)dw / 640.0f, (float)dh / 384.0f) * large_f() > (float)k + 0.01f;
+}
+float rt_bui_large_f(void);
+int rt_bui_large(void) { return rt_bui_large_f() > 0.0f; }  /* battle Large, or dialog Large while a message is up (W 12-19: padui's taps on a Large Yes / No missed) */
+/* F1 Dialog windows (owner 12-18, 1.2.0 enhance.c dlg_large_f / fm_lower): Large = the message window and the Yes / No list in Fit's box with
+ * the margin; Lower = a bottom message (FieldClass +0x330 = 1, y 292) 6 units above the screen's bottom edge */
+static float dlg_large_f(void) {
+    int dw = 0, dh = 0;
+    gl1_window_size(&dw, &dh);
+    float fy = g_fy > 0.0f ? g_fy : 384.0f;
+    return ws_large_f(dw, dh, ws_ui_margin(ws_full_dx(), g_fx, fy), ws_fit_dy(dw, dh), 0);
+}
+static int dlg_large_on(void) {
+    if (!g_dlg_large || anch_scene() == 4) return 0;
+    int dw = 0, dh = 0;
+    gl1_window_size(&dw, &dh);
+    int k = ws_pixel_k(dw, dh);
+    return k > 0 && fminf((float)dw / 640.0f, (float)dh / 384.0f) * dlg_large_f() > (float)k + 0.01f;
+}
+static int g_fm_bottom = 382;  /* the message window's bottom (y + h of its DrawWindow, latched each draw: hk_fmsg) */
+static int fm_lower(void) {  /* 1.2.0 enhance.c fm_lower: 6 units above the screen's bottom edge, or above the controller look's hint line */
+    if (!g_dlg_lower) return 0;
+    int dw = 0, dh = 0;
+    gl1_window_size(&dw, &dh);
+    if (dw <= 0 || dh <= 0) return 0;
+    float fs = fminf((float)dw / 640.0f, (float)dh / 384.0f), sc = ws_pixel_k(dw, dh) > 0 ? (float)ws_pixel_k(dw, dh) : fs;
+    if (dlg_large_on()) sc = fs * dlg_large_f();
+    float top = (float)dh * 0.5f - 192.0f * sc, target = (float)dh - 6.0f * sc - (ctrlui_active() ? (float)ws_hint_need(dh) : 0.0f);
+    return (int)floorf((target - top) / sc - (float)g_fm_bottom);  /* M 12-19: exactly to the target, up too (1.2.0 enhance.c) */
+}
+static int g_fm_low_now;  /* the Lower shift while DrawMessage runs: its text clip (0xaeae8, y r2) follows it (M 12-19 bug A) */
+static int g_dlg_fb_frame = -100;  /* the last frame a message / Yes-No list was drawn in the fit box */
+float rt_bui_large_f(void) { return large_on() ? large_f() : dlg_large_on() && g_hook_frame - g_dlg_fb_frame <= 2 ? dlg_large_f() : 0.0f; }
+static void fitbox_on(void) { gl1_set_fitbox_scale(large_f()); gl1_set_fitbox(1); }
+static int ws_bdy(void) {
+    int dy = ws_dy();
+    if (large_on()) { int dw = 0, dh = 0; gl1_window_size(&dw, &dh); dy = ws_fit_dy(dw, dh); }
+    return dy + (g_bpush && anch_scene() == 4 ? g_bpush : 0);
+}
 static void anchor_forget(gaddr it) { for (int i = 0; i < g_anch_n; i++) if (g_anch[i].it == it) g_anch[i].it = 0; }
 static void anchor_note(gaddr it, int kind, int ydy) {
     int k = -1;
     for (int i = 0; i < g_anch_n; i++) if (g_anch[i].it == it) k = i;
     if (k < 0) k = g_anch_n < ANCH113_N ? g_anch_n++ : g_anch_next++ % ANCH113_N;
-    g_anch[k] = (anch113_t){it, gld32(it), (int32_t)gld32(it + 4), kind, ydy, ws_dx(), ws_dy(), g_cmd_add, anch_scene(), bitsf(gld32(it + 0x24)), bitsf(gld32(it + 0x28))};
+    /* a battle item's y is moved by the battle block's drop (ws_bdy: dy - the touch panel's lift, or Large's fit dy): kept and compared in those
+     * terms (1.2.0 enhance.c anchor_resync) */
+    int bat = ydy == 1 && anch_scene() == 4;
+    g_anch[k] = (anch113_t){it, gld32(it), (int32_t)gld32(it + 4), kind, ydy, ws_dx(), bat ? ws_bdy() : ws_dy(), g_cmd_add, anch_scene(), bitsf(gld32(it + 0x24)), bitsf(gld32(it + 0x28))};
 }
-static void anchor_resync(int dx, int dy) {
-    int n = 0, fdx = ws_full_dx(), scene = anch_scene();
+static void anchor_resync(int dx, int dy0) {
+    int n = 0, fdx = ws_full_dx(), scene = anch_scene(), bdy = ws_bdy();
     for (int i = 0; i < g_anch_n; i++) {
         anch113_t *a = &g_anch[i];
         if (!a->it) continue;
@@ -510,6 +647,7 @@ static void anchor_resync(int dx, int dy) {
             if (g_log) g32_log("enh: resync drop %#x id %d\n", a->it, a->id);
             a->it = 0; continue;
         }
+        int dy = a->scene == 4 && a->ydy == 1 ? bdy : dy0;
         /* the command window in the controller look is docked into the band (ctrlui_hooks.c 0x394034: width and pill from the canvas):
          * it is rebuilt by the game's own builder (ctrlui_battle_relayout below), not moved (a plain dx move left it too wide / too far
          * left: RP5, Pixel -> Fit and 1920 -> 1440) */
@@ -525,7 +663,7 @@ static void anchor_resync(int dx, int dy) {
         a->adx = dx; a->ady = dy;
         n++;
     }
-    if (g_log) g32_log("enh: resync dx %d dy %d: %d items\n", dx, dy, n);
+    if (g_log) g32_log("enh: resync dx %d dy %d: %d items\n", dx, dy0, n);
 }
 
 static int hk_additem(g32 *c, gaddr pc, void *u) {
@@ -539,14 +677,14 @@ static int hk_additem(g32 *c, gaddr pc, void *u) {
                 (int32_t)gld32(it + 4), bitsf(gld32(it + 0x1c)), bitsf(gld32(it + 0x20)), bitsf(gld32(it + 0x24)), bitsf(gld32(it + 0x28)), g_field_add, g_pane_add, ws_dx());
     if (g_ui_dy_add && !g_pane_add) {  /* order B: the skill / item / equip lists, y only */
         float by0 = bitsf(gld32(it + 0x20));
-        gst32(it + 0x20, fbits(by0 + (float)ws_dy()));
+        gst32(it + 0x20, fbits(by0 + (float)ws_bdy()));
         anchor_note(it, 3, 1);
         return G32_HOOK_CONTINUE;
     }
     if (!g_field_add && !g_pane_add && !g_grp_add) return G32_HOOK_CONTINUE;
     int dx = ws_dx();
     float bx = bitsf(gld32(it + 0x1c)), by = bitsf(gld32(it + 0x20)), bw = bitsf(gld32(it + 0x24)), bh = bitsf(gld32(it + 0x28));
-    if (g_pane_add && !g_grp_add && !g_field_add) gst32(it + 0x20, fbits(by + (float)ws_dy()));  /* order B: battle items sit dy lower (the UI flush with the bottom edge) */
+    if (g_pane_add && !g_grp_add && !g_field_add) gst32(it + 0x20, fbits(by + (float)ws_bdy()));  /* order B: battle items sit dy lower (the UI flush with the bottom edge) */
     if (g_field_add && !(bx == 0 && by == 0 && bw == 640 && bh == 384) && by + bh <= 64.0f)
         gst32(it + 0x20, fbits(by - (float)ws_dy()));  /* top-edge anchor (12-11): a field HUD item in the top strip (the Menu pill) sits at the top edge (1.2.0 enhance.c) */
     int kind = 0, ydy = g_pane_add && !g_grp_add && !g_field_add ? 1 : g_field_add && by + bh <= 64.0f && !(bx == 0 && by == 0 && bw == 640 && bh == 384) ? -1 : 0;
@@ -726,10 +864,22 @@ static const gaddr DRAWIMAGEEX = IMG32(0x7451c) | 1;
  * +0x18 flag, +0x1c col, +0x20 mode. A mirrored copy (flag 1) beside each side; u / uw inset by half a texel on all three (no bilinear dark seam). */
 static int hk_btlbg(g32 *c, gaddr pc, void *u) {
     (void)pc; (void)u;
-    int dx = ws_full_dx(), dy = ws_dy();
-    if (!dx && (!dy || ws_btlbg_mode() == WS_BTLBG_OFF)) return G32_HOOK_CONTINUE;
+    if (!g_on && !pixpack_on()) return G32_HOOK_CONTINUE;
+    int dx = g_on ? ws_full_dx() : 0, dy = g_on ? ws_dy() : 0;
     uint32_t sp = c->r[13];
     float x0 = bitsf(c->r[2]), y0 = bitsf(c->r[3]), W = bitsf(gld32(sp)), H = bitsf(gld32(sp + 4)), iw = bitsf(gld32(sp + 0x10)), ih = bitsf(gld32(sp + 0x14));
+    if (pixpack_on() && gl1_tex_pack_active(gld32(c->r[1] + 4)) && iw > 0 && ih > 0) {  /* Pixel mode phase 2: the i-mode picture at exactly 2x */
+        float sc = W / (iw + 4.0f), shx = x0 - (640.0f - W) * 0.5f, shy = y0 - (384.0f - sc * ih) * 0.5f, f[3][8];  /* as 1.2.0 (w + 4) */
+        int n = pixbg_quads(sc, shx, shy, dx, dy, f);
+        for (int i = 0; i < n; i++) {
+            uint32_t a[13] = {c->r[0], c->r[1], fbits(f[i][0]), fbits(f[i][1]), fbits(f[i][2]), fbits(f[i][3]), fbits(f[i][4]), fbits(f[i][5]),
+                              fbits(f[i][6]), fbits(f[i][7]), 0, gld32(sp + 0x1c), gld32(sp + 0x20)};
+            g32_call(c, DRAWIMAGEEX, 13, a);
+        }
+        gst32(sp, fbits(0.0f)); gst32(sp + 4, fbits(0.0f));  /* the game's own quad: empty */
+        return G32_HOOK_CONTINUE;
+    }
+    if (!dx && (!dy || ws_btlbg_mode() == WS_BTLBG_OFF)) return G32_HOOK_CONTINUE;
     if (g_log) g32_log("enh: btlbg x0 %g y0 %g W %g H %g iw %g ih %g u %g v %g flag %d col %08x mode %d\n", x0, y0, W, H, iw, ih, bitsf(gld32(sp + 8)), bitsf(gld32(sp + 0xc)), (int)gld32(sp + 0x18), gld32(sp + 0x1c), (int)gld32(sp + 0x20));
     gst32(sp + 8, fbits(0.5f));
     gst32(sp + 0x10, fbits(iw - 1.0f));
@@ -761,12 +911,57 @@ static int hk_btl_draw(g32 *c, gaddr pc, void *u) {
     g_in_battle++;
     c->r[0] = call_body(c, IMG32(0x7f8e9), 2, &in);
     g_in_battle--;
+    gl1_set_fitbox(0);  /* F1 Large: the pause box's span (hk_pause_box) ends here */
     return G32_HOOK_RETURN;
+}
+/* F1 Large (owner 12-18, 1.2.0 enhance.c 0x387360 / 0x3855cc / 0x38543c): TopMessageDraw 0x814b4 (the action-name banner), BattleResultDraw
+ * 0x7fdcc (the victory screen) and BattleScaduleWinDraw 0x82750 (the results windows) are drawn in the fit box */
+static int hk_large_fn(g32 *c, gaddr pc, void *u) {
+    static int in[3];
+    (void)u;
+    int k = pc == IMG32(0x814b4) ? 0 : pc == IMG32(0x7fdcc) ? 1 : 2;
+    if (in[k] || !large_on()) return G32_HOOK_CONTINUE;
+    int was = gl1_get_fitbox();
+    fitbox_on();
+    c->r[0] = call_body(c, IMG32((k == 0 ? 0x814b4 : k == 1 ? 0x7fdcc : 0x82750) | 1u), 2, &in[k]);
+    gl1_set_fitbox(was);
+    return G32_HOOK_RETURN;
+}
+static void matrix_y(g32 *c, gaddr fn, gaddr gfx, float ty);
+/* DrawMessage 0xae8d6 / DrawMessageSelect 0xaeed8 (field, gfx): F1 Dialog windows Large (fit box) / Lower (DrawMessage: a translate) */
+static int hk_dlg_fn(g32 *c, gaddr pc, void *u) {
+    static int in[2];
+    (void)u;
+    int k = pc == IMG32(0xae8d6) ? 0 : 1;
+    if (in[k]) return G32_HOOK_CONTINUE;
+    gaddr field = c->r[0], gfx = c->r[1];
+    int lg = dlg_large_on(), low = k == 0 && gld32(field + 0x330) == 1 ? fm_lower() : 0;
+    if (!lg && !low) return G32_HOOK_CONTINUE;
+    int was = gl1_get_fitbox();
+    if (lg) { gl1_set_fitbox_scale(dlg_large_f()); gl1_set_fitbox(1); g_dlg_fb_frame = g_hook_frame; }
+    if (low) { matrix_y(c, IMG32(0x725a1), gfx, 0); matrix_y(c, IMG32(0x72679), gfx, (float)low); }
+    c->r[0] = field; c->r[1] = gfx;
+    if (k == 0) g_fm_low_now = low;
+    c->r[0] = call_body(c, IMG32((k == 0 ? 0xae8d6 : 0xaeed8) | 1u), 2, &in[k]);
+    g_fm_low_now = 0;
+    if (low) matrix_y(c, IMG32(0x725dd), gfx, 0);
+    if (lg) gl1_set_fitbox(was);
+    return G32_HOOK_RETURN;
+}
+static int hk_pause_box(g32 *c, gaddr pc, void *u) {  /* BattleSceneDraw after the pause's dark FillRect (0x7fa42): the box in the fit box */
+    (void)c; (void)pc; (void)u;
+    if (large_on()) fitbox_on();
+    return G32_HOOK_CONTINUE;
 }
 static int hk_btl_init(g32 *c, gaddr pc, void *u) {
     static int in;
     (void)pc; (void)u;
     if (in) return G32_HOOK_CONTINUE;
+    /* owner 12-18: 1.1.3's own touch panel sits ON the bottom edge (its frame cut): the touch look's block is lifted PANEL_LIFT units, the same
+     * route as order B's push (translate, items, lists, back rect), as 1.2.0. "Lower" has no room here: it moves the controller look's band */
+    g_bpush = g_on && !ctrlui_active() ? -PANEL_LIFT : 0;
+    g_blower = g_bui_lower;
+    g_blarge = g_bui_large;
     g_pane_add++; g_btlinit++;
     c->r[0] = call_body(c, IMG32(0x7de69), 1, &in);
     g_pane_add--; g_btlinit--;
@@ -793,7 +988,8 @@ static void matrix_y(g32 *c, gaddr fn, gaddr gfx, float ty) {
 }
 static int hk_ui_push(g32 *c, gaddr pc, void *u) {
     (void)pc; (void)u;
-    int dy = ws_dy();
+    if (large_on()) fitbox_on();  /* F1 Large: the battle UI from here to the drawer's end (hk_drawer_end) in the fit box */
+    int dy = ws_bdy();
     if (dy && !g_ui_pushed) { g_ui_pushed = dy; matrix_y(c, IMG32(0x725a1), c->r[4], 0); matrix_y(c, IMG32(0x72679), c->r[4], (float)dy); }
     if (pc == IMG32(0x7fcc4) && ctrlui_active()) g_bmsg_nofill = 1;
     return G32_HOOK_CONTINUE;
@@ -811,6 +1007,7 @@ static int hk_ui_pop(g32 *c, gaddr pc, void *u) {
 static int hk_drawer_end(g32 *c, gaddr pc, void *u) {
     (void)c; (void)pc; (void)u;
     if (g_drawer_clip) { g_drawer_clip = 0; gl1_set_canvas(g_fx / 640.0f); }
+    gl1_set_fitbox(0);  /* F1 Large: the UI span ends (hk_ui_push) */
     return G32_HOOK_CONTINUE;
 }
 /* MenuWidget::Draw calls inside the translated block (BattleMenuDraw 0x8273c, DrawBattleMenuMain / Skill / Item / EquipChange 0x8e17c /
@@ -836,7 +1033,7 @@ static int hk_ui_lists(g32 *c, gaddr pc, void *u) {
     static int in_sk, in_eq;
     (void)u;
     int sk = pc == IMG32(0x8a470), *in = sk ? &in_sk : &in_eq;
-    if (*in || !ws_dy()) return G32_HOOK_CONTINUE;
+    if (*in || !ws_bdy()) return G32_HOOK_CONTINUE;
     g_ui_dy_add++;
     c->r[0] = call_body(c, IMG32(sk ? 0x8a471 : 0x8afbd), 3, in);
     g_ui_dy_add--;
@@ -857,6 +1054,8 @@ static int hk_btl_target(g32 *c, gaddr pc, void *u) {
 /* GameClass::DrawWindow(this, gfx, x, y, w [sp], h [sp+4], a [sp+8]) at entry: a battle window touching an edge bleeds to the wide edge */
 static int hk_drawwindow(g32 *c, gaddr pc, void *u) {
     (void)pc; (void)u;
+    g_dw_y = (int32_t)c->r[3]; g_dw_h = (int32_t)gld32(c->r[13] + 4);  /* the i-mode menu styles' bands (hk_fill8 from 0xc2cc0 / 0xc2ce2) */
+    pixpack_thick_window(g_hook_frame, (int32_t)c->r[2], (int32_t)c->r[3], (int32_t)gld32(c->r[13]), (int32_t)gld32(c->r[13] + 4));
     int dx = ws_dx();
     if (!dx || !g_in_battle || g_band_nobleed) return G32_HOOK_CONTINUE;
     int32_t x = (int32_t)c->r[2], w = (int32_t)gld32(c->r[13]);
@@ -889,8 +1088,8 @@ void cui113_pre_at(g32 *c, uint32_t pc113);
 int g_enh113_touchrect, g_enh113_wmpanel;  /* hk_touchrect installed (widescreen on) */
 static int hk_touchrect(g32 *c, gaddr pc, void *u) {
     (void)pc; (void)u;
-    int dx = ws_dx(), dy = ws_dy();
-    if (!ws_full_dx() && !dy) { cui113_pre_at(c, 0x7be7e); return G32_HOOK_CONTINUE; }
+    int dx = ws_dx(), dy = ws_dy(), bdy = ws_bdy();
+    if (!ws_full_dx() && !dy && !bdy) { cui113_pre_at(c, 0x7be7e); return G32_HOOK_CONTINUE; }
     float x = bitsf(c->r[1]), y = bitsf(c->r[2]), w = bitsf(c->r[3]), h = bitsf(gld32(c->r[13]));
     if (g_log) g32_log("enh: SetTouchRect %g %g %g %g\n", x, y, w, h);
     /* order B: h is the caller's stack argument [sp]; the rect is rewritten there before the body reads it (as 1.2.0's s3) */
@@ -903,7 +1102,7 @@ static int hk_touchrect(g32 *c, gaddr pc, void *u) {
         }
     } else if (x == 498 && y == 274 && w == 142 && h == 110) {
         if (dx) c->r[1] = fbits(x + (float)dx);
-        if (dy) c->r[2] = fbits(y + (float)dy);  /* order B: under the pane, which sits dy lower */
+        if (bdy) c->r[2] = fbits(y + (float)bdy);  /* order B: under the pane, which sits bdy lower */
     }
     if (g_log) g32_log("enh: SetTouchRect -> %g %g %g %g\n", bitsf(c->r[1]), bitsf(c->r[2]), bitsf(c->r[3]), bitsf(gld32(c->r[13])));
     cui113_pre_at(c, 0x7be7e);  /* the controller UI's SetTouchRect case (cui_eng113.c k_pre), after the widescreen edit as on 1.2.0 */
@@ -1450,6 +1649,12 @@ static void hk_nt_end(g32 *c, gaddr pc, void *u) { (void)c; (void)pc; (void)u; i
 static int hk_fmsg(g32 *c, gaddr pc, void *u) {
     (void)u;
     uint32_t off = (uint32_t)(pc - IMG32(0));
+    if (off == 0xae2b0) {  /* StartMessageSelect: the list y (r0 = float bits: 292 - h under a bottom message, 92 at the top, 0): F1 Dialog
+        * windows Lower moves it with the message (its taps follow; 1.2.0 enhance.c 0x3c4af8) */
+        uint32_t b = c->r[0];
+        if (b && b != 0x42b80000u) { float y; memcpy(&y, &b, 4); y += (float)fm_lower(); memcpy(&c->r[0], &y, 4); }
+        return G32_HOOK_CONTINUE;
+    }
     if (g_fm_cui && (off == 0xaec32 || off == 0xaeca6)) {  /* #16 / #47: text 16 in from the box, lines on the wider area (enhance.c
         * 0x3c5590 / 0x3c563c): every line 26 left. 0xaec32: x r3; 0xaeca6: x r2 (stored to [sp+0x44]) */
         int r = off == 0xaec32 ? 3 : 2;
@@ -1486,7 +1691,8 @@ static int hk_fmsg(g32 *c, gaddr pc, void *u) {
         gaddr sp = c->r[13];
         if (test_n > 0) { c->r[2] = g_fm_test; gst32(sp + 0x38, g_fm_test); }
         const char *nar = test_getenv("FFD_TEST_FIELD_NARROW");
-        g_fm_dx = bm_wide_on() && !(nar && atoi(nar) > 0) ? ws_dx() : -1;
+        {   float fy = g_fy > 0.0f ? g_fy : 384.0f;  /* owner 12-18, F1 Dialog windows: Compact = Fit's width, Full = the screen edges (1.2.0 fm_ui_dx) */
+            g_fm_dx = bm_wide_on() && !(nar && atoi(nar) > 0) ? (!g_dlg_full || g_dlg_large ? ws_ui_margin(ws_full_dx(), g_fx, fy) : ws_ui_margin_canvas(ws_full_dx(), fy)) : -1; }
         g_fm_cui = ctrlui_active();
         fm_word_guard();
         if (g_fm_dx < 0 && g_fm_cui && (int32_t)c->r[3] == 396) { c->r[3] = (uint32_t)fm_wrap_w(); gst32(sp + 0x10, c->r[3]); }  /* ja / ko: -1 */
@@ -1564,15 +1770,17 @@ static int hk_fmsg(g32 *c, gaddr pc, void *u) {
         } else if (g_fm_tb) c->r[2] = g_fm_tb;
         return G32_HOOK_CONTINUE;
     }
+    if (off == 0xaeae8 && g_fm_low_now) c->r[2] = (uint32_t)((int32_t)c->r[2] + g_fm_low_now);  /* the text clip follows Lower (M 12-19) */
     if (g_fm_dx < 0) return G32_HOOK_CONTINUE;
     switch (off) {
     case 0xae950: case 0xaea54: case 0xaee30: c->r[2] = (uint32_t)((int32_t)c->r[2] + fm_shift()); break;  /* x: the wide box's left */
     case 0xaed74: c->r[2] = (uint32_t)((int32_t)c->r[2] + 80 + g_fm_dx); break;  /* the arrow: x + 544 = 16 from the wide box's right */
-    case 0xaea94: case 0xaee60: gl1_pixel_hold(); gst32(c->r[13], (uint32_t)(640 + 2 * g_fm_dx)); /* DrawWindow w [sp]; a Picture size change waits (owner 42) */  /* fall through */
+    case 0xaea94: case 0xaee60: if ((int32_t)c->r[3] >= 192) g_fm_bottom = (int32_t)c->r[3] + (int32_t)gld32(c->r[13] + 4);  /* y + h (Lower) */
+        gl1_pixel_hold(); gst32(c->r[13], (uint32_t)(640 + 2 * g_fm_dx)); /* DrawWindow w [sp]; a Picture size change waits (owner 42) */  /* fall through */
     case 0xae9f8:  /* the speaker name tag's DrawWindow */
         /* owner 12-13 (issue #6, v0.1.4): wider than 16:9 the box and the name tag keep to their frame: no FillRect edge bleed behind them
          * out to the screen edges (cleared after the call, hk_fm_nobleed_end; 1.2.0: enhance.c 0x3e1998). Up to 16:9 unchanged. */
-        if (ws_full_dx() > ws_dx() && !g_band_nobleed) { g_band_nobleed = 1; g_fm_nobleed = 1; }
+        if (ws_full_dx() > 0 && !g_band_nobleed) { g_band_nobleed = 1; g_fm_nobleed = 1; }  /* owner 12-18: always (Compact dialog windows) */
         break;
     case 0xaeae8: c->r[3] = (uint32_t)(640 + 2 * g_fm_dx - 4); break;  /* the clip width */
     case 0xaec32: c->r[3] = (uint32_t)((int32_t)c->r[3] + fm_shift()); break;  /* DrawString x (122 + align) */
@@ -1593,7 +1801,12 @@ void rewards113_install(void);  /* rewards113.c: battle reward rates, every sett
 static int g_installed;  /* the widescreen hooks are in (enhance113_install) */
 
 static int ws_gate(g32 *c, gaddr pc, void *u) {  /* every widescreen hook: nothing while widescreen and pixel scaling are both off */
-    if (!g_on) return G32_HOOK_CONTINUE;
+    if (!g_on) {  /* owner 12-19: the i-mode menu styles' window bands also with widescreen and pixel scaling off */
+        if (u == (void *)hk_drawwindow) { g_dw_y = (int32_t)c->r[3]; g_dw_h = (int32_t)gld32(c->r[13] + 4);
+            pixpack_thick_window(g_hook_frame, (int32_t)c->r[2], (int32_t)c->r[3], (int32_t)gld32(c->r[13]), (int32_t)gld32(c->r[13] + 4)); }
+        else if (u == (void *)hk_fill8 && menu_bands_fill(c)) return G32_HOOK_RETURN;
+        return G32_HOOK_CONTINUE;
+    }
     return ((g32_hook_call_fn)u)(c, pc, NULL);
 }
 static void ws_hook(gaddr addr, g32_hook_call_fn fn, const char *name) { g32_hook_call(addr, ws_gate, (void *)fn, name); }
@@ -1682,12 +1895,14 @@ void enhance113_install(void) {
     g_installed = 1;
     ws_reconfigure();
     g32_hook_call(IMG32(0xab673), hk_chara_scissor, NULL, "DrawChara: split-draw scissor (owner 12-15)");
+    g32_hook_call(IMG32(0xc8925), hk_border113, NULL, "GameClass::DrawBorderWindow: i-mode thick rows (owner 12-19)");
+    g32_hook_call(IMG32(0xc8301), hk_frame113, NULL, "GameClass::DrawWindowFrame: i-mode thick frame rects (owner 12-19)");
     g32_hook_call(IMG32(0xab6d9), hk_chara_scissor, NULL, "DrawChara: split-draw scissor 2 (owner 12-15)");
     g32_hook_call(IMG32(0x8183a), hk_turnmark, NULL, "DrawMenuActCursor: the turn marker (BACKLOG #10)");
     g32_hook_call(IMG32(0x8183e), hk_turnmark, NULL, "DrawMenuActCursor: after the turn marker");
     {   /* field dialogue on the wide box (owner 12-13) */
         static const uint32_t a[] = {0xade92, 0xadf12, 0xadf3e, 0xadf70, 0xae950, 0xaea54, 0xaee30, 0xaed74, 0xaea94, 0xaee60, 0xaeae8,
-                                     0xaebf2, 0xaec92, 0xaec32, 0xaecd6, 0xaecf6, 0xaed12, 0xae27c, 0xae9f8};
+                                     0xaebf2, 0xaec92, 0xaec32, 0xaecd6, 0xaecf6, 0xaed12, 0xae27c, 0xae9f8, 0xae2b0};
         for (unsigned i = 0; i < sizeof a / sizeof a[0]; i++) g32_hook_call(IMG32(a[i]), hk_fmsg, NULL, "FieldClass message (wide box)");
         static const uint32_t e[] = {0xae9fc, 0xaea98, 0xaee64};  /* after the name tag / box DrawWindow calls: the edge bleed back on */
         for (unsigned i = 0; i < sizeof e / sizeof e[0]; i++) g32_hook_observe(IMG32(e[i]), hk_fm_nobleed_end, NULL, "FieldClass message (frame only)");
@@ -1726,7 +1941,7 @@ void enhance113_install(void) {
     }
     ws_hook(IMG32(0xedf36), hk_slidepad, "JobsMenuSlidePad::Update(ws)");
     ws_hook(IMG32(0xb222c), hk_timer, "FieldClass::DrawTimer(ws)");
-    ws_hook(IMG32(0x80fcc), hk_btlbg, "DrawBtlBg+DrawImageEx(ws)");
+    g32_hook_call(IMG32(0x80fcc), hk_btlbg, NULL, "DrawBtlBg+DrawImageEx(ws, Pixel mode)");  /* not ws_gate: Pixel mode needs it without widescreen */
     ws_hook(IMG32(0x7f8e8), hk_btl_draw, "BattleClass::BattleSceneDraw(ws)");
     ws_hook(IMG32(0x7de68), hk_btl_init, "BattleClass::BattleSceneInit(ws)");
     ws_hook(IMG32(0x8bd48), hk_btl_cmd, "BattleClass::SetBtlPlayerCommand(ws)");
@@ -1737,6 +1952,12 @@ void enhance113_install(void) {
     ws_hook(IMG32(0x7efb8), hk_panel_r0, "BattleMain+480.0 a(ws)");
     ws_hook(IMG32(0x7effa), hk_panel_r3, "BattleMain+480.0 b(ws)");
     ws_hook(IMG32(0x7fcc4), hk_ui_push, "BattleDraw+BottomMsgDraw push(ws)");
+    ws_hook(IMG32(0xae8d6), hk_dlg_fn, "FieldClass::DrawMessage(ws, Dialog windows)");
+    ws_hook(IMG32(0xaeed8), hk_dlg_fn, "FieldClass::DrawMessageSelect(ws, Dialog windows)");
+    ws_hook(IMG32(0x814b4), hk_large_fn, "BattleClass::TopMessageDraw(ws, Large)");
+    ws_hook(IMG32(0x7fdcc), hk_large_fn, "BattleClass::BattleResultDraw(ws, Large)");
+    ws_hook(IMG32(0x82750), hk_large_fn, "BattleClass::BattleScaduleWinDraw(ws, Large)");
+    ws_hook(IMG32(0x7fa46), hk_pause_box, "BattleSceneDraw: the pause box (ws, Large)");
     ws_hook(IMG32(0x7fd28), hk_ui_push, "BattleDraw+windows push(ws)");
     ws_hook(IMG32(0x7fcd0), hk_ui_pop, "BattleDraw+MenuWidget::Draw pop(ws)");
     ws_hook(IMG32(0x7fcdc), hk_drawer_end, "BattleDraw: after the drawer draw, canvas clip back(ws)");
@@ -1779,3 +2000,4 @@ void enhance113_install(void) {
 int rt_ws_capped(void) { return ws_full_dx() > ws_dx(); }
 int rt_ws_dx(void) { return ws_dx(); }  /* the controller-UI hooks (ctrlui_hooks.c cui_ws_dx) */
 int rt_ws_dy(void) { return ws_dy(); }  /* order B */
+int rt_ws_bdy(void) { return ws_bdy(); }  /* order B + the Pixel-mode push (battle) */

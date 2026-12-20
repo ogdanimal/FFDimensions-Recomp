@@ -397,7 +397,7 @@ static void install_hooks(void) {
 }
 void cui113_install(void) {
     g32_hook_observe(IMG32(0xe90ed), hk_menuwidget, NULL, "MenuWidget::Update (padui)");  /* padui core: always (item A) */
-    padui_touch = proto_touch;  /* padui's 640x384 -> surface px conversion (to_surface) feeds it */
+    padui_touch = proto_touch_padui;  /* padui's 640x384 -> surface px conversion (to_surface) feeds it; F1 Large: no second mapping */
     g_on = g_settings.controller_ui != CTRLUI_OFF;
     if (g_on) install_hooks();
 }

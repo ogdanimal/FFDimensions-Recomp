@@ -12,6 +12,8 @@ int pix2010_progress(void);         /* while the import runs on another thread: 
 void pix2010_coverage(int *n95, int *maps);  /* after a good import: maps drawn in pixel art, of all */
 /* tests only, never offered to players (owner 12-16): */
 void pix2010_set_pack(const char *assets);  /* a Jorsal1-format pack's assets folder (credit u/Jorsal1), "" = none; before the import */
+int pix2010_btlbg(const char *outdir);  /* tests only: the i-mode battle backgrounds alone into outdir; how many */
+void pix2010_topup(void);          /* a pack from before the battle backgrounds: makes them once (before FFD_PIXEL_DIR is set) */
 void pix2010_set_standins(const char *dir);  /* our stand-in pack ("ffd-standin"), "" = none; before the import */
 int pix2010_ready(void);            /* <data dir>/pixel2010/manifest.txt exists */
 const char *pix2010_dir(void);      /* <data dir>/pixel2010 */

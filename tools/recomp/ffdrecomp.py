@@ -166,6 +166,13 @@ HOST_OBSERVE = {
 # Enhancement hooks (src/runtime/enhance.c, docs/NOTES.md "Widescreen"): `if (g_enh_on && rt_enhance(c, off)) return;`
 # at entry. g_enh_on is 0 unless an enhancement that needs them is on, so by default the game runs as before.
 ENHANCE_HOOKS = {
+    0x3e9ce4,  # GameClass::DrawBorderWindow(gfx, x, y, w, h, ...): i-mode thick rows keep clear of the frame (owner 12-19)
+    0x3e9628,  # GameClass::DrawWindowFrame(gfx, style, x, y, w, h, a, tint): i-mode thick menu style frame rects (owner 12-19)
+    0x3bb5e0,  # FieldClass::LoadChipImage(slot, chipset, palette): custom map-sheet variants per map (owner 12-18, v30)
+    0x3c5184,  # FieldClass::DrawMessage: F1 Dialog windows Lower (translate) / Large (fit box) (owner 12-18)
+    0x3c58b0,  # FieldClass::DrawMessageSelect: the Yes / No list, F1 Dialog windows Large (fit box)
+    0x387360,  # BattleClass::TopMessageDraw: F1 Large, drawn in the game's fit box (owner 12-18)
+    0x3855cc,  # BattleClass::BattleResultDraw: the same
     0x3b0328,  # FieldClass::SceneDraw(gfx): the field opts in to a wide frame
     0x3beb1c,  # FieldClass::DrawMapField(gfx, zoom): the field pass, drawn through a widened viewport at view width W
     0x3be308,  # FieldClass::GetUpdateChipIDOfPosition(layer, col, row): map edges outdoors, the cell clamped to the map (mapedge.h)
@@ -218,6 +225,9 @@ INTERP_HOOKS = {
 
 # Instruction-level hooks: `if (g_enh_on) rt_enhance_pre(c, addr);` just before the instruction (registers may be edited).
 ENHANCE_PRE = {
+    0x3c4af8,  # StartMessageSelect: the list y (s8) for a bottom message: F1 Dialog windows Lower (owner 12-18)
+    0x38543c,  # BattleDraw: after BattleScaduleWinDraw: F1 Large's UI span ends (gl1_set_fitbox, owner 12-18)
+    0x385170,  # BattleSceneDraw: the pause box after its dark fill: F1 Large (off when BattleSceneDraw returns)
     0x37eb98,  # MtxTexture::LoadTextureFromICPFile: after LoadTextureFromICPBuffer (x20 = the texture): Pixel mode's monster size override (pixpack.c)
     0x3c068c, 0x3c06f0,  # FieldClass::DrawChara: SetScissor(gfx, 0, y, 640, h) around the split draw (a chara in deep snow / grass): the wide view's width (owner 12-15)
     0x3ac788, 0x3ac7ec,  # JobsMenuButton::Draw: bl DrawString / DrawStringMultiLine (the label): text fit (textfit.c, owner 12-13)

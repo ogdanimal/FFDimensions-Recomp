@@ -892,6 +892,35 @@ int datadir_pick_folder(char *out, size_t n) {
 #endif
 }
 
+/* desktop: the system file picker for the custom asset import (owner 12-18): a .zip, or any file inside the folder to import; 1 = picked */
+int datadir_pick_file(char *out, size_t n) {
+#ifdef __ANDROID__
+    (void)out; (void)n;
+    return 0;
+#else
+    static pick_t d;
+    d.done = 0; d.path[0] = 0;
+    if (rt_no_dialogs()) {
+        const char *e = getenv("FFD_PICK_FILE");  /* tests: the file the picker "returns" */
+        fprintf(stderr, "dialog (FFD_NO_DIALOGS): file picker -> %s\n", e && *e ? e : "cancelled");
+        if (!e || !*e) return 0;
+        snprintf(out, n, "%s", e);
+        return 1;
+    }
+#ifdef __APPLE__
+    { int ffd_mac_pick_any(char *o, size_t len), r = ffd_mac_pick_any(out, n); if (r >= 0) return r; }  /* src/host/mac_pick.m: a file or a folder (M 12-18) */
+#endif
+    static const SDL_DialogFileFilter f[] = {{"A .zip, or any file in the folder", "zip;png;csv;ttf;otf;sp;jar;jam"}, {"All files", "*"}};
+    SDL_ShowOpenFileDialog(pick_cb, &d, NULL, f, 2, NULL, false);
+    int quit = 0;
+    while (!d.done) { SDL_Event ev; while (SDL_PollEvent(&ev)) if (ev.type == SDL_EVENT_QUIT) quit = 1; SDL_Delay(30); }
+    if (quit) { SDL_Event q; SDL_zero(q); q.type = SDL_EVENT_QUIT; SDL_PushEvent(&q); }
+    if (!d.path[0]) return 0;
+    snprintf(out, n, "%s", d.path);
+    return 1;
+#endif
+}
+
 #ifdef __ANDROID__
 #include <jni.h>
 /* the second entry of Context.getExternalFilesDirs(null) = Android/data/<pkg>/files on a removable SD card (null or missing = none) */
@@ -959,6 +988,13 @@ int datadir_tree_total(void) { return pix_java("pixTreeTotal", "()I", NULL, NULL
 void datadir_tree_error(char *out, size_t n) { if (pix_java("pixTreeError", "()Ljava/lang/String;", NULL, NULL, out, n)) snprintf(out, n, "Could not copy the chosen folder"); }
 void datadir_tree_clean(const char *dir) { pix_java("pixTreeClean", "(Ljava/lang/String;)V", dir, NULL, NULL, 0); }
 void datadir_tree_report(const char *title, const char *text) { pix_java("pixReport", "(Ljava/lang/String;Ljava/lang/String;)V", title, text, NULL, 0); }
+int datadir_cu_start(const char *dir) { return pix_java("cuTreeStart", "(Ljava/lang/String;)V", dir, NULL, NULL, 0); }
+int datadir_cu_state(void) { return pix_java("cuTreeState", "()I", NULL, NULL, NULL, 0); }
+int datadir_cu_count(void) { return pix_java("cuTreeCount", "()I", NULL, NULL, NULL, 0); }
+int datadir_cu_total(void) { return pix_java("cuTreeTotal", "()I", NULL, NULL, NULL, 0); }
+void datadir_cu_error(char *out, size_t n) { if (pix_java("cuTreeError", "()Ljava/lang/String;", NULL, NULL, out, n)) snprintf(out, n, "Could not copy what you chose"); }
+int datadir_cu_path(char *out, size_t n) { return pix_java("cuTreePath", "()Ljava/lang/String;", NULL, NULL, out, n); }
+void datadir_cu_clean(const char *dir) { pix_java("cuTreeClean", "(Ljava/lang/String;)V", dir, NULL, NULL, 0); }
 #endif
 
 /* Android pick-list (owner 12-11: the app's own folders only, no permission): app-private internal, Android/data/<pkg>/files on the

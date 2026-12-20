@@ -103,6 +103,8 @@ public class FfdActivity extends SDLActivity {
     protected void onDestroy() {
         pixStop = true;
         if (pixState == 1) pixState = 3;
+        cuStop = true;
+        if (cuState == 1) cuState = 3;
         super.onDestroy();
         if (mSDLMainFinished) {
             android.util.Log.v("FFD", "main() finished: process exits with the activity");
@@ -424,6 +426,7 @@ public class FfdActivity extends SDLActivity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == CU_REQ_DIR || requestCode == CU_REQ_ZIP) { cuResult(requestCode, resultCode, data); return; }
         if (requestCode != PIX_REQ_ART) { super.onActivityResult(requestCode, resultCode, data); return; }
         if (pixState != 1) return;
         final android.net.Uri tree = resultCode == RESULT_OK && data != null ? data.getData() : null;
@@ -515,6 +518,200 @@ public class FfdActivity extends SDLActivity {
                 size += n;
                 if (size > PIX_MAX_FILE) throw new PixLimit(to.getName() + " is too large");
                 if (pixBytes.addAndGet(n) > PIX_MAX_TOTAL) throw new PixLimit("the folder holds too much; choose the download's own folder");
+                o.write(buf, 0, n);
+            }
+        }
+    }
+
+    /* ---- Custom asset import (owner 12-18, docs/CUSTOM-ASSETS-PLAN.md; M 12-18): the player's own pictures and font, a folder or a .zip,
+     * through the system picker (no permission). The importer (src/host/custom_assets.c) reads plain files, so a folder's PNG / CSV / TTF / OTF
+     * files (not Masters/) are copied into <data folder>/cu-src/<folder>, a zip as one file; custom_import reads it there, then it is deleted.
+     * Driven by src/host/custom_android.c: cuTreeStart, cuTreeState until it is not 1, cuTreePath, the import, cuTreeClean. ---- */
+    private static final int CU_REQ_DIR = 0x4355, CU_REQ_ZIP = 0x4356;
+    private static final int CU_MAX_FILES = 30000, CU_MAX_DEPTH = 12;
+    private static final long CU_MAX_FILE = 64L << 20, CU_MAX_TOTAL = 2048L << 20;
+    private volatile int cuState;   /* 0 idle, 1 choosing or copying, 2 ready (cuPath), 3 cancelled, 4 failed (cuError) */
+    private final java.util.concurrent.atomic.AtomicInteger cuCount = new java.util.concurrent.atomic.AtomicInteger();
+    private volatile int cuTotal;
+    private volatile String cuError = "", cuPath = "";
+    private volatile boolean cuStop;
+    private java.io.File cuDir;
+    private final java.util.concurrent.atomic.AtomicLong cuBytes = new java.util.concurrent.atomic.AtomicLong();
+
+    public void cuTreeStart(String dir) {
+        cuDir = new java.io.File(dir);
+        cuCount.set(0); cuTotal = 0; cuBytes.set(0); cuError = ""; cuPath = ""; cuStop = false;
+        cuState = 1;
+        runOnUiThread(new Runnable() { public void run() { cuChoose(); } });
+    }
+    public int cuTreeState() { return cuState; }
+    public int cuTreeCount() { return cuCount.get(); }
+    public int cuTreeTotal() { return cuTotal; }
+    public String cuTreeError() { return cuError; }
+    public String cuTreePath() { return cuPath; }
+    public void cuTreeClean(String dir) { cuDelete(new java.io.File(dir)); cuState = 0; }
+
+    private static void cuDelete(java.io.File f) {  /* our own copy only: the folder is always called cu-src */
+        if (!f.getName().equals("cu-src")) return;
+        java.util.ArrayDeque<java.io.File> todo = new java.util.ArrayDeque<>(), dirs = new java.util.ArrayDeque<>();
+        todo.push(f);
+        while (!todo.isEmpty()) {
+            java.io.File d = todo.pop();
+            java.io.File[] l = d.listFiles();
+            dirs.push(d);
+            if (l != null) for (java.io.File c : l) { if (c.isDirectory()) todo.push(c); else c.delete(); }
+        }
+        while (!dirs.isEmpty()) dirs.pop().delete();
+    }
+
+    /** Folder or zip: a dialog a controller can drive (A = the focused button, B = Cancel), then the matching system picker. */
+    private void cuChoose() {
+        /* the one pixel assets import (owner 12-19): the words of the desktop page (pixassets.c) */
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Add Final Fantasy Legends Pixel Assets (i-mode)")
+            .setMessage("Choose the folder or .zip with your Final Fantasy Legends (i-mode) downloads, art (PNGs or an art folder) and fonts.").setCancelable(false);
+        b.setPositiveButton("Folder", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { cuPick(CU_REQ_DIR); } });
+        b.setNeutralButton("Zip file", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { cuPick(CU_REQ_ZIP); } });
+        b.setNegativeButton("Cancel", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { cuState = 3; } });
+        final AlertDialog d = b.create();
+        final boolean[] down = {false};  /* the release of the A that opened the dialog must not press its first button */
+        d.setOnKeyListener(new DialogInterface.OnKeyListener() {
+            @Override
+            public boolean onKey(DialogInterface unused, int code, KeyEvent e) {
+                boolean a = code == KeyEvent.KEYCODE_BUTTON_A, back = code == KeyEvent.KEYCODE_BUTTON_B || code == KeyEvent.KEYCODE_BACK;
+                if (!a && !back) return false;
+                if (e.getAction() == KeyEvent.ACTION_DOWN) { down[0] = true; return true; }
+                if (e.getAction() != KeyEvent.ACTION_UP || e.isCanceled() || !down[0]) return true;
+                down[0] = false;
+                Button hit = d.getButton(DialogInterface.BUTTON_NEGATIVE);
+                if (a) for (int k : new int[] {DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEUTRAL, DialogInterface.BUTTON_NEGATIVE}) {
+                    Button x = d.getButton(k);
+                    if (x != null && x.isFocused()) hit = x;
+                }
+                if (hit != null) hit.performClick();
+                return true;
+            }
+        });
+        d.show();
+        Button p = d.getButton(DialogInterface.BUTTON_POSITIVE);
+        if (p != null) p.requestFocus();
+    }
+
+    private void cuPick(int req) {
+        try {
+            if (req == CU_REQ_DIR) startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), req);
+            else {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                i.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/zip", "application/x-zip-compressed", "application/x-zip", "application/octet-stream"});
+                startActivityForResult(i, req);
+            }
+        } catch (RuntimeException e) {  /* no documents app on this device */
+            cuError = "This device has no file picker.";
+            cuState = 4;
+        }
+    }
+
+    private void cuResult(final int req, int resultCode, Intent data) {
+        if (cuState != 1) return;
+        final android.net.Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
+        if (uri == null) { cuState = 3; return; }
+        new Thread(new Runnable() { public void run() {
+            try {
+                cuDelete(cuDir);  /* leftovers of an import that was cut off */
+                if (!cuDir.isDirectory() && !cuDir.mkdirs()) throw new java.io.IOException("cannot create " + cuDir);
+                if (req == CU_REQ_ZIP) {
+                    String name = null;
+                    try (android.database.Cursor c = getContentResolver().query(uri, new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+                        if (c != null && c.moveToFirst()) name = pixName(c.getString(0));
+                    }
+                    if (name == null || !name.toLowerCase(java.util.Locale.ROOT).endsWith(".zip")) name = "custom.zip";
+                    java.io.File to = new java.io.File(cuDir, name);
+                    cuTotal = 1;
+                    cuCopyFile(uri, to, CU_MAX_TOTAL);
+                    cuCount.set(1);
+                    cuPath = to.getPath();
+                } else {
+                    String id = android.provider.DocumentsContract.getTreeDocumentId(uri);
+                    String name = pixName(id.substring(Math.max(id.lastIndexOf('/'), id.lastIndexOf(':')) + 1));
+                    java.io.File out = new java.io.File(cuDir, name == null ? "folder" : name);
+                    if (!out.isDirectory() && !out.mkdirs()) throw new java.io.IOException("cannot create " + out);
+                    java.util.ArrayList<PixFile> todo = new java.util.ArrayList<>();
+                    cuListDir(uri, id, out, 0, todo);
+                    cuTotal = todo.size();
+                    cuCopyAll(todo);
+                    cuPath = out.getPath();
+                }
+                cuState = 2;
+            } catch (Exception e) {
+                android.util.Log.w("FFD", "custom import copy", e);
+                cuError = e instanceof PixLimit ? "Could not copy what you chose: " + e.getMessage() : "Could not copy what you chose. Is the storage full?";
+                cuState = 4;
+            }
+        } }, "cu-copy").start();
+    }
+
+    /** What the importer reads: PNG, CSV (Inventory.csv, Keep-originals.csv), TTF / OTF, and (owner 12-19, the one pixel assets import,
+     *  src/host/pixassets.c) the i-mode downloads' .sp / .jar / .jam. Masters/ is never read. Makes the folders too. */
+    private void cuListDir(android.net.Uri tree, String docId, java.io.File out, int depth, java.util.List<PixFile> todo) throws java.io.IOException {
+        if (depth > CU_MAX_DEPTH) return;
+        if (cuStop) throw new java.io.IOException("stopped");
+        java.util.ArrayList<String[]> dirs = new java.util.ArrayList<>(), files = new java.util.ArrayList<>();
+        String[] cols = {android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                         android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE, android.provider.DocumentsContract.Document.COLUMN_SIZE};
+        try (android.database.Cursor c = getContentResolver().query(
+                android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId), cols, null, null, null)) {
+            while (c != null && c.moveToNext()) {
+                String name = pixName(c.getString(1));
+                if (name == null) continue;
+                if (android.provider.DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2))) {
+                    if (!name.equalsIgnoreCase("Masters")) dirs.add(new String[] {c.getString(0), name});
+                } else if (c.isNull(3) || c.getLong(3) <= CU_MAX_FILE) files.add(new String[] {c.getString(0), name});
+            }
+        }
+        boolean made = out.isDirectory();
+        for (String[] f : files) {
+            String n = f[1].toLowerCase(java.util.Locale.ROOT);
+            if (!n.endsWith(".png") && !n.endsWith(".csv") && !n.endsWith(".ttf") && !n.endsWith(".otf")
+                && !n.endsWith(".sp") && !n.endsWith(".jar") && !n.endsWith(".jam")) continue;
+            if (todo.size() >= CU_MAX_FILES) throw new PixLimit("the folder holds too many files; choose the set's own folder");
+            if (!made && !(made = out.mkdirs())) throw new java.io.IOException("cannot create " + out);
+            todo.add(new PixFile(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, f[0]), new java.io.File(out, f[1])));
+        }
+        for (String[] d : dirs) cuListDir(tree, d[0], new java.io.File(out, d[1]), depth + 1, todo);
+    }
+
+    private void cuCopyAll(final java.util.List<PixFile> todo) throws java.io.IOException {
+        final java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
+        final java.util.concurrent.atomic.AtomicReference<Exception> bad = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread[] t = new Thread[4];
+        for (int i = 0; i < t.length; i++) {
+            t[i] = new Thread(new Runnable() { public void run() {
+                for (int n; bad.get() == null && (n = next.getAndIncrement()) < todo.size(); ) {
+                    try {
+                        if (cuStop) throw new java.io.IOException("stopped");
+                        cuCopyFile(todo.get(n).from, todo.get(n).to, CU_MAX_FILE);
+                        cuCount.incrementAndGet();
+                    } catch (Exception e) { bad.compareAndSet(null, e); }
+                }
+            } }, "cu-copy-" + i);
+            t[i].start();
+        }
+        for (Thread x : t) {
+            while (x.isAlive()) try { x.join(); } catch (InterruptedException e) { bad.compareAndSet(null, e); }
+        }
+        if (bad.get() instanceof PixLimit) throw (PixLimit) bad.get();
+        if (bad.get() != null) throw new java.io.IOException(bad.get().getMessage(), bad.get());
+    }
+
+    private void cuCopyFile(android.net.Uri from, java.io.File to, long max) throws java.io.IOException {
+        byte[] buf = new byte[1 << 16];
+        long size = 0;
+        try (java.io.InputStream in = getContentResolver().openInputStream(from); java.io.OutputStream o = new java.io.FileOutputStream(to)) {
+            if (in == null) throw new java.io.IOException("cannot read " + to.getName());
+            for (int n; (n = in.read(buf)) > 0; ) {
+                size += n;
+                if (cuStop) throw new java.io.IOException("stopped");
+                if (size > max) throw new PixLimit(to.getName() + " is too large");
+                if (cuBytes.addAndGet(n) > CU_MAX_TOTAL) throw new PixLimit("it holds too much (more than 2 GB)");
                 o.write(buf, 0, n);
             }
         }

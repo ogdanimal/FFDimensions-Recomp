@@ -52,6 +52,7 @@ typedef struct g32 {
 } g32;
 typedef void (*g32_fn)(g32 *c);
 g32 *g32_thread_new(uint32_t stack_size);   /* a CPU for the calling host thread */
+void g32_thread_adopt(g32 *c);              /* a CPU of an ended (joined) thread, for the calling host thread (shims_libc.c reuses it) */
 g32 *g32_current(void);
 /* Call a guest function (bit 0 = Thumb) with up to n args (r0..r3, then the stack); returns r0 (r1 in hi). Reentrant:
  * shims may call back into the guest (qsort comparators, pthread start routines run on their own thread's CPU). */
