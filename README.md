@@ -10,7 +10,7 @@ A native port of **Final Fantasy Dimensions** for **Windows, Linux, macOS and An
 ## Bring your own copy
 
 **No game files are included.**
-- [Buy Final Fantasy Dimensions on Google Play](https://play.google.com/store/apps/details?id=com.square_enix.android_googleplay.ffl_gp), about $12
+- [Buy Final Fantasy Dimensions on Google Play](https://play.google.com/store/apps/details?id=com.square_enix.android_googleplay.ffl_gp), **currently on sales for $5.99!** (US, as of 2025-12-20)
 - It's a great game, worth far more than its price; this project only enhances the experience
 - Buying it supports the people who made it, and tells Square Enix that players want more retro pixel-art Final Fantasy like FFD
 
