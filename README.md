@@ -53,9 +53,24 @@ Settings: **F1** · gamepad **Back / View** · Android **Back** or a two-finger 
 - **Controller look:** Auto *(default)*, On or Off
 
 #### Pixel mode
-- Maps, characters and monsters in the pixel art of **Final Fantasy Legends: Warriors of Light and Darkness**, the Japanese i-mode game that Final Fantasy Dimensions is based on
-- **Uses your own Final Fantasy Legends downloads,** which are not included: settings > Game
-- Up to 1,545 of 1,590 maps, depending on your downloads
+- **Where it started:** Final Fantasy Dimensions began in 2010 as **Final Fantasy Legends: Warriors of Light and Darkness**, a Japanese i-mode phone game
+- **The original look:** 16-bit pixel art, in the style of the Super Nintendo Final Fantasy games; the 2012 smartphone release redrew everything in a smoother, higher-resolution style
+- **What Pixel Mode does:** brings the original look back, across the whole game
+- **The whole world in 16-bit:** towns, dungeons, the world map, characters and monsters, drawn sharp at whole-pixel sizes
+- **16-bit battle backgrounds:** the originals, extended at the sides and bottom to fill a wide screen, and lined up with your party
+- **Menus and battles to match:** the classic windows, icons, status symbols and damage digits
+  - **Menu style:** Original, i-mode thin or i-mode thick (settings > Picture)
+- **A pixel font:**
+  - Replaces the smooth smartphone lettering to match the art
+  - Switches on by itself when you import the pack
+  - Settings > Game > **Font** switches between Game and Custom
+  - Any letter the font lacks falls back to the game's own
+- **What survived:**
+  - Only some i-mode chapter downloads were found and preserved: Chapters 1, 3, 4 and 5 and the Gladiators' Hall
+  - Shared art still covers most maps, characters, monsters and battle backgrounds
+  - The missing pieces were filled in with Astra 6.3, piece by piece, in the same 16-bit style, so the whole game matches
+- **Switch any time:** settings > Picture > **Pixel mode** On / Off; your import stays
+- **Uses your own Final Fantasy Legends downloads,** which are not included: import them once in settings > Game, from a folder or a .zip
 - **This file is the COMPLETE FFLegends assets for pixel mode. Most of it is only compatible with v0.7.0 and up.**
 https://www.mediafire.com/file/qnm8r7mjm2bhwy7/FFLegends_assets-Complete_%2528Only_v0.7.0_and_up%2529.zip/file
 
