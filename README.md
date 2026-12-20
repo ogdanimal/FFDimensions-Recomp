@@ -95,7 +95,9 @@ https://www.mediafire.com/file/qnm8r7mjm2bhwy7/FFLegends_assets-Complete_%2528On
 - **Music after battles:** Continue *(default)* or Restart
 
 #### Language
-- The game's own languages, plus **Spanish** (by joseas)
+- **English, Japanese, French, Simplified Chinese, Traditional Chinese and Korean:** the game's own languages
+- **Spanish:** fan translation by joseas (pictures with text in them stay in English)
+- **Auto** *(default)* follows your system language; change it in settings > Game > Language
 
 #### Controls
 - A gamepad plays the whole game; several can be connected
