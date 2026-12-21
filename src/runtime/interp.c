@@ -14,6 +14,7 @@
 #include <string.h>
 
 int g_interp_on;  /* the INTERP_HOOKS run */
+uint64_t g_paint_scene, g_paint_gfx;  /* MainScene::Paint's arguments, latest render */
 
 static int32_t rd32(uint64_t a) { int32_t v; memcpy(&v, (void *)(uintptr_t)a, 4); return v; }
 static uint64_t rd64(uint64_t a) { uint64_t v; memcpy(&v, (void *)(uintptr_t)a, 8); return v; }
@@ -81,7 +82,9 @@ void rt_interp(ctx_t *c, uint64_t off) {
         if (p && (rd32(p) >> 1 & 1)) interp_more_ratio((uintptr_t)p, (uint8_t *)(uintptr_t)(p + 20), (uint8_t *)(uintptr_t)(p + 24), 2);
         break;
     }
-    case 0x3f69bc: {  /* MainScene::Paint */
+    case 0x3f69bc: {  /* MainScene::Paint: its scene and gfx, for a draw-only frame while the settings menu is open (game_redraw) */
+        g_paint_scene = c->x[0];
+        g_paint_gfx = c->x[1];
         if (!g_interp_log || !g_field || !g_player) break;
         uint64_t p = g_player, lay = rd64(g_field + FIELD_LAYERS);
         char l[256] = "";

@@ -28,16 +28,20 @@ static inline int ws_even_up(float f) { return ((int)ceilf(f - 0.01f) + 1) & ~1;
  * the canvas is window / k in BOTH axes (dx and dy at once); 0 = off, also below k = 2 (owner 12-11: fit there). gl1 sizes the box 640k x 384k.
  * Test-only override: FFD_CANVAS=pixel or pixel@N (from frame N: the test tools' title / Resume taps stay in the fit layout). */
 #ifdef __cplusplus
-extern "C" int g_hook_frame, g_ws_pixel_on, g_ws_hint_inset;
+extern "C" int g_hook_frame, g_ws_pixel_on, g_ws_hint_inset, g_ws_side_inset;
 #else
-extern int g_hook_frame, g_ws_pixel_on, g_ws_hint_inset;
+extern int g_hook_frame, g_ws_pixel_on, g_ws_hint_inset, g_ws_side_inset;
 #endif
+/* the whole scale with pixel scaling on (on = the Picture size setting; the settings Preview passes the chosen value) */
+static inline int ws_pixel_k_for(int on, int dw, int dh) {
+    if (!on || dw <= 0 || dh <= 0) return 0;
+    int k = dw / 640 < dh / 384 ? dw / 640 : dh / 384;
+    return k >= 2 ? k : 0;
+}
 static inline int ws_pixel_k(int dw, int dh) {
     static int env = -1, from;
     if (env < 0) { const char *e = getenv("FFD_CANVAS"); env = e && !strncmp(e, "pixel", 5); from = env && e[5] == '@' ? atoi(e + 6) : 0; }
-    if (!(g_ws_pixel_on || (env && g_hook_frame >= from)) || dw <= 0 || dh <= 0) return 0;
-    int k = dw / 640 < dh / 384 ? dw / 640 : dh / 384;
-    return k >= 2 ? k : 0;
+    return ws_pixel_k_for(g_ws_pixel_on || (env && g_hook_frame >= from), dw, dh);
 }
 
 /* the picture box in window pixels: the whole-scale box with pixel scaling, else the game's fit box (min(W / 640, H / 384), centred).
@@ -90,9 +94,8 @@ static inline void ws_touch_to_fit(int dw, int dh, float *x, float *y) {
 }
 
 /* aspect setting: 0 off, -1 the window's shape, else width / height (a window narrower than the setting uses its own shape) */
-static inline ws_axes_t ws_axes(float aspect, int dw, int dh) {
+static inline ws_axes_t ws_axes_k(float aspect, int dw, int dh, int pk) {  /* pk = ws_pixel_k (the Preview: ws_pixel_k_for) */
     ws_axes_t r = {0, 0, 0};
-    int pk = ws_pixel_k(dw, dh);
     if (pk) {  /* pixel scaling: both axes, whatever the widescreen setting */
         float cw = (float)dw / pk, ch = (float)dh / pk;
         if (cw > 640.5f) { r.w = ws_even_up(cw); r.fx = cw; }
@@ -116,6 +119,7 @@ static inline ws_axes_t ws_axes(float aspect, int dw, int dh) {
     }
     return r;
 }
+static inline ws_axes_t ws_axes(float aspect, int dw, int dh) { return ws_axes_k(aspect, dw, dh, ws_pixel_k(dw, dh)); }
 
 /* the field view height for fy (even, as the width, rounded UP so the wide pass covers the window: 426.67 -> 428; rounded down it
  * was 2.25 px short at 1440x960 and left the bottom row black, 12-11 W): 0 when not taller than 384 */
@@ -158,6 +162,51 @@ static inline int ws_ui_margin(int dx, float fx, float fy) {
     float a = fx / fy, cap = 16.0f / 9.0f;
     int m = ws_margin(384.0f * (a < cap ? a : cap), 640.0f);
     return dx < m ? dx : m;
+}
+
+/* W 12-20 (B FULLWIDTH-FIT-B.md): the battle / message windows' margin each side of the 640 box. Full = the whole canvas margin dxc, at
+ * any Picture size (up to 16:9 the same as Compact: Fit already reaches the edges there), less the side safe-area inset (a notch, inset_u
+ * units) but never under Compact; Compact, or Large in use (with pixel scaling), = the 16:9 margin of Fit's layout (ws_ui_margin) */
+static inline int ws_win_dx(int full, int large_px, int dxc, float fx, float fy, int inset_u) {
+    int c = ws_ui_margin(dxc, fx, fy), f = dxc - inset_u;
+    return !full || large_px || f < c ? c : f;
+}
+static inline int ws_side_inset_u(int dw, int dh, int pk) {  /* g_ws_side_inset in units of the box scale */
+    float s = pk > 0 ? (float)pk : fminf((float)dw / 640.0f, (float)dh / 384.0f);
+    return s > 0.0f && g_ws_side_inset > 0 ? (int)ceilf((float)g_ws_side_inset / s) : 0;
+}
+/* W 12-20 (B WINPREVIEW-B.md): the F1 battle / dialog window geometry as pure functions of the window size and the settings. The hooks
+ * (enhance.c, enhance113.c, ctrlui_hooks.c) and the settings Preview (host settings_menu.inc) all use these: no second copy.
+ * Large is in use only where its box is larger than the whole scale k (f = ws_large_f's factor) */
+static inline int ws_large_beats(int dw, int dh, int k, float f) {
+    return k > 0 && fminf((float)dw / 640.0f, (float)dh / 384.0f) * f > (float)k + 0.01f;
+}
+/* Large in use: set, with pixel scaling, and its box (Fit's layout, the Compact margin, m units free) larger than the whole scale. Computed
+ * from the Compact margin, so the margin functions can ask it without asking themselves */
+static inline int ws_large_in_use(int large, int dw, int dh, int pk, int dxc, float fx, float fy, int m) {
+    return large && ws_large_beats(dw, dh, pk, ws_large_f(dw, dh, ws_ui_margin(dxc, fx, fy), ws_fit_dy(dw, dh), m));
+}
+/* Lower: the message window's shift down (game units) so its bottom (bottom, units) sits 6 units above the screen's bottom edge, or above
+ * the controller look's hint line (hint, window pixels); lf = the Large factor in use (0 = not Large). M 12-19: exactly to the target, up
+ * too (1280x720 Pixel-perfect falls back to Fit's scale, where the standard window ends 2 px above the edge; Large at 16:9 the same) */
+static inline int ws_fm_lower_by(int dw, int dh, int k, float lf, int hint, int bottom) {
+    if (dw <= 0 || dh <= 0) return 0;
+    float fs = fminf((float)dw / 640.0f, (float)dh / 384.0f), sc = k > 0 ? (float)k : fs;
+    if (lf > 0.0f) sc = fs * lf;
+    float top = (float)dh * 0.5f - 192.0f * sc, target = (float)dh - 6.0f * sc - (float)hint;
+    return (int)floorf((target - top) / sc - (float)bottom);
+}
+/* the controller look's battle band (owner 12-13 night, FF6 Pixel Remaster layout): [command][enemy][party] across 624 + 2 dx units,
+ * the command slot WS_BAND_CMD_W at the band's left, the party window 396 .. 440, the enemy window the rest */
+enum { WS_BAND_CMD_W = 124, WS_BAND_ENEMY_W = 140 };
+static inline void ws_band_rects(int dx, int *el, int *ew, int *pl, int *pw) {
+    int avail = 624 + 2 * dx;
+    *el = -dx + 4 + WS_BAND_CMD_W + 4;
+    *pw = avail - WS_BAND_CMD_W - 4 - WS_BAND_ENEMY_W - 4;
+    if (*pw < 396) *pw = 396;  /* 4:3: the columns need ~340 + gaps; the enemy window gets ~96 there */
+    if (*pw > 440) *pw = 440;
+    *ew = avail - WS_BAND_CMD_W - 4 - *pw - 4;
+    *pl = *el + *ew + 4;
 }
 
 /* The FillRect edge rule on both axes. A rect touching an edge of the box (x <= 0, x + w >= 640, y <= 0, y + h >= 384) reaches the

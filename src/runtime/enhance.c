@@ -113,11 +113,16 @@ void rt_turnmark_set(int mode) { g_turnmark = mode; if (mode) g_enh_on = 1; }
 static int tm_above(void) { return g_turnmark == 1 || (g_turnmark == 2 && ctrlui_active()); }
 
 static int g_fm_dx = -1;
+static int g_fm_prev, g_yn_dx = -1, g_yn_low;  /* W 12-20 (A): a preview box frame (rt_dlg_preview_box); the Yes / No list's box edge and Lower shift when it opened */
+static int g_fm_large = -1;  /* W 12-20: F1 dialog Size latched with the message's layout (SetMessage), as its width: -1 = none yet (the setting) */
+static int g_msg_frame = -100;  /* the last frame FieldClass::DrawMessage ran */
+int rt_msg_shown(void) { return g_hook_frame - g_msg_frame <= 1; }
 static void enh_recompute(void) {
     /* Fable N1 (12-13): a wide field message laid out before Widescreen went Off keeps its hooks until the next message (its long lines
      * do not fit the game's 128-byte draw buffer, 0x3c5680) */
     g_enh_on = g_ws_aspect != 0 || gl1_pixel_on() || gl1_field_zoom() > 1.0f || g_turnmark || langpack_active() || g_fm_dx >= 0 || pixpack_on();
 }
+void rt_enhance_recompute(void) { enh_recompute(); }  /* a language pack turned on / off live (game.c) */
 void rt_widescreen_set(float aspect) {
     g_ws_aspect = aspect;
     enh_recompute();  /* + text fit (textfit.c) */  /* pixel scaling, the field zoom and the turn marker
@@ -221,6 +226,9 @@ static void widget_resync(int dx, int dy) {
 static int ws_dy(void);
 static int ws_ui_dx(void);
 static void en_resync(void);
+static int g_bpush, g_blower, g_blarge;  /* (defined below) */
+static int anch_scene(void);
+static int ws_bdy(void);
 static int g_drawer_clip;  /* the battle drawer's draw is clipped to the 16:9 box (0x385418 .. 0x385424) */
 static void layout_sync(int dx) {
     static int last_dy;
@@ -231,12 +239,14 @@ static void layout_sync(int dx) {
     cmdlay_jobpop();
     /* a resize / Picture size change (ui dx, dy or the full margin): items, widget table, enemy rows; the docked battle lists are rebuilt
      * (Fable 2.4: before, only an exact-match item resync ran, on a ui dx or a dy-only change) */
-    static int last_dx = -1, last_fdx;
-    int fdx = ws_dx();
-    if (last_dx >= 0 && (dx != last_dx || dy != last_dy || fdx != last_fdx)) {
+    static int last_dx = -1, last_fdx, last_bdy, last_bl = -1;
+    int fdx = ws_dx(), bdy = ws_bdy(), bl = g_blower * 2 + g_blarge;
+    /* W 12-20 (B: battle Position / Size live mid-battle): the battle block's drop and the two settings are compared too (Large changes
+     * ws_bdy; Lower moves the controller look's band) */
+    if (last_dx >= 0 && (dx != last_dx || dy != last_dy || fdx != last_fdx || bdy != last_bdy || (last_bl >= 0 && bl != last_bl))) {
         anchor_resync(dx, dy); widget_resync(dx, dy); en_resync(); ctrlui_battle_relayout();
     }
-    last_dx = dx; last_dy = dy; last_fdx = fdx;
+    last_dx = dx; last_dy = dy; last_fdx = fdx; last_bdy = bdy; last_bl = bl;
     cmdlay_sync(dx, ctrlui_active());
     cmdlay_itempills(dy);
 }
@@ -248,6 +258,10 @@ static void layout_scope(int on) { cmdlay_scope(on, ws_ui_dx()); }
  * 4:3 box). Virtual x 0..640 is where it was; the clip rectangle of the game's draws reaches the side margins
  * (gl1_set_canvas), the full-screen fills reach them (FillRect hook), the pillar art is dropped (SetFixViewPort). */
 void rt_enhance_frame_begin(void) {
+    /* W 12-20 (B): F1 battle Position / Size are latched at BattleSceneInit; a change made in the settings menu during a battle is taken
+     * over here (the draw-only frame behind the menu, then every frame after), and layout_sync moves the battle windows */
+    if (anch_scene() == 4 && (g_blower != g_bui_lower || g_blarge != g_bui_large)) { g_blower = g_bui_lower; g_blarge = g_bui_large; }
+    if (pixpack_refresh_wanted()) pixpack_refresh(gl1_tex_has_alt, gl1_tex_pack_alt_for, gl1_tex_drop_alt);  /* Pixel mode turned on: the images already loaded */
     g_ws_frame = 0; g_wide_now = 0; g_ws_fx = 0; g_ws_fy = 0; g_ws_frame_h = 0; g_wide_now_y = 0;
     if (gl1_pixel_frame()) enh_recompute();  /* a Picture size change that waited for the field message (owner 42) */
     if (!g_enh_on) { layout_sync(0); return; }
@@ -291,8 +305,7 @@ static int large_on(void) {
     if (!g_blarge || anch_scene() != 4) return 0;
     int dw = 0, dh = 0;
     gl1_window_size(&dw, &dh);
-    int k = ws_pixel_k(dw, dh);
-    return k > 0 && fminf((float)dw / 640.0f, (float)dh / 384.0f) * large_f() > (float)k + 0.01f;
+    return ws_large_beats(dw, dh, ws_pixel_k(dw, dh), large_f());
 }
 float rt_bui_large_f(void);
 int rt_bui_large(void) { return rt_bui_large_f() > 0.0f; }  /* battle Large, or dialog Large while a message is up (W 12-19: padui's taps on a Large Yes / No missed) */
@@ -312,9 +325,18 @@ int rt_ws_bdy(void) { return ws_bdy(); }
  * current canvas height; pictures, backgrounds and fills keep ws_dx() and fill the screen. Equal to ws_dx() at 16:9 and narrower. */
 static int anch_scene(void);
 /* owner 12-18 (ORCH): Compact (Fit's layout) is for the BATTLE windows only, while a battle is shown or built; everything else keeps v0.6.1's box */
+static int ws_ui_dx_battle(void);
 static int ws_ui_dx(void) {
     float fy = g_ws_fy > 0.0f ? g_ws_fy : 384.0f;
-    return (!g_bui_full || g_blarge) && anch_scene() == 4 ? ws_ui_margin(ws_dx(), g_ws_fx, fy) : ws_ui_margin_canvas(ws_dx(), fy);  /* Large: Fit's layout */
+    if (anch_scene() != 4) return ws_ui_margin_canvas(ws_dx(), fy);
+    return ws_ui_dx_battle();
+}
+static int ws_ui_dx_battle(void) {  /* the battle windows' anchoring margin (the touch command column's shift), also before the scene is 4 */
+    float fy = g_ws_fy > 0.0f ? g_ws_fy : 384.0f;
+    int dw = 0, dh = 0;
+    gl1_window_size(&dw, &dh);
+    int pk = ws_pixel_k(dw, dh);  /* B FULLWIDTH-FIT: Full = the whole canvas margin at any Picture size; Large (in use with pixel scaling): Fit's layout */
+    return ws_win_dx(g_bui_full, ws_large_in_use(g_blarge, dw, dh, pk, ws_dx(), g_ws_fx, fy, PANEL_LIFT), ws_dx(), g_ws_fx, fy, ws_side_inset_u(dw, dh, pk));
 }
 int rt_ws_ui_dx(void) { return ws_ui_dx(); }
 int rt_ws_capped(void) { return ws_dx() > ws_ui_dx(); }  /* order B: the margin above and below the 384 box (0 = 5:3 and wider, or off) */
@@ -480,11 +502,15 @@ void rt_gfx_scale(ctx_t *c, uint64_t gfx, float sx, float sy) {  /* MtxGraphics3
 /* MtxGraphics3D::Scale 0x3717c4 (gfx, sx, sy, sz, w) with the registers saved around it */
 #define EN_EXTRA 40  /* owner 12-08: 16:9 moved too little with s = dx; k = dx + 40, still clamped by the formation's left edge */
 /* Widescreen battle: the enemies move left by s (B37). s for a full margin dx0 from the formation rows (this+0x6cec / 0x6cf0): the leftmost
- * row (a visible one first) to dx0 - 8 from the left edge, at most dx0 + EN_EXTRA, never right; a back attack (+0x7de8 bit 2) keeps them */
+ * row (a visible one first) to dx0 - 8 from the left edge, at most dx0 + EN_EXTRA, never right. A back attack too (owner 12-21, B's
+ * BACKATTACK-B.md fix A): the game draws it mirrored about x = 245 (draw only), so the same field shift puts the enemies s further RIGHT,
+ * away from the party at the left (they stood close together at 16:9); s = 0 at 4:3 */
 static int en_s;
+int ctrlui_back_k(void);
+static void en_resync(void);
 static int en_shift_for(uint64_t b, int dx0) {
     int s = 0;
-    if (dx0 > 0 && !(rd32(b + 0x7de8) & 4)) {
+    if (dx0 > 0) {
         int n = rd32(b + 0x6cec), lf = 1 << 30, lv = 1 << 30;
         for (int i = 0; i < n && i < 8; i++) {
             uint64_t r = b + 0x6cf0 + (uint64_t)i * 16;
@@ -496,9 +522,18 @@ static int en_shift_for(uint64_t b, int dx0) {
         }
         int L = lv < (1 << 30) ? lv : lf;
         if (L < (1 << 30)) { s = L + dx0 - 8; if (s > dx0 + EN_EXTRA) s = dx0 + EN_EXTRA; if (s < 0) s = 0; }
+        if (rd32(b + 0x7de8) & 4) {
+            if (ctrlui_active()) s += ctrlui_back_k();  /* owner 12-21: + the party's k of a normal battle (the party keeps its place) */
+            else if (s > ws_ui_dx_battle()) s = ws_ui_dx_battle() > 0 ? ws_ui_dx_battle() : 0;
+            /* M 12-21 (RP5, Pixel-perfect 1920x1080: s 200, the goblins under the touch command column): the touch look's column moves right
+             * by the battle windows' margin only; the enemies at most as far, so every formation stays as clear of it as in the game's own
+             * layout (the mirror puts them right of the party) */
+        }
     }
     return s;
 }
+int ctrlui_back_k(void);
+void ws_enemy_resync(void) { en_resync(); }  /* a look flip mid-battle (ctrlui_hooks.c): a back attack's k follows the look */
 /* Fable 2.4: the battle whose enemy slots got the shift (slots BattleClass +0x1a8 + i * 0x840, enemy flag +0x14, base x +0x63c), the shift
  * applied and each slot's x as written; a resize moves the live enemy slots by the difference (a slot whose x is no longer the one written
  * is left alone: battle over or reused), and the action scripts take the new shift (en_s) */
@@ -607,7 +642,10 @@ static char *g_fm_test_name;  /* TEST FFD_TEST_FMSG_FILE "@Name" */  /* the 1 Ki
  * Large keeps Fit's layout (drawn in the fit box). Equal at Fit up to 16:9. */
 static int fm_ui_dx(void) {
     float fy = g_ws_fy > 0.0f ? g_ws_fy : 384.0f;
-    return !g_dlg_full || g_dlg_large ? ws_ui_margin(ws_dx(), g_ws_fx, fy) : ws_ui_margin_canvas(ws_dx(), fy);
+    int dw = 0, dh = 0;
+    gl1_window_size(&dw, &dh);
+    int pk = ws_pixel_k(dw, dh);  /* (ws_ui_dx: B FULLWIDTH-FIT) */
+    return ws_win_dx(g_dlg_full, ws_large_in_use(g_dlg_large, dw, dh, pk, ws_dx(), g_ws_fx, fy, 0), ws_dx(), g_ws_fx, fy, ws_side_inset_u(dw, dh, pk));
 }
 /* Large (owner 12-18, as the battle rows): the message window and the Yes / No list drawn in Fit's box with the 6-unit margin, where that is
  * larger than the whole scale; Lower: a bottom message (FieldClass +0x368 = 1: y 292) moves down to 6 units above the screen's bottom edge */
@@ -618,11 +656,10 @@ static float dlg_large_f(void) {
     return ws_large_f(dw, dh, ws_ui_margin(ws_dx(), g_ws_fx, fy), ws_fit_dy(dw, dh), 0);
 }
 static int dlg_large_on(void) {
-    if (!g_dlg_large || anch_scene() == 4) return 0;
+    if (!(g_fm_large >= 0 ? g_fm_large : g_dlg_large) || anch_scene() == 4) return 0;
     int dw = 0, dh = 0;
     gl1_window_size(&dw, &dh);
-    int k = ws_pixel_k(dw, dh);
-    return k > 0 && fminf((float)dw / 640.0f, (float)dh / 384.0f) * dlg_large_f() > (float)k + 0.01f;
+    return ws_large_beats(dw, dh, ws_pixel_k(dw, dh), dlg_large_f());
 }
 static int g_fm_bottom = 382;  /* the message window's bottom (y + h of its DrawWindow, latched each draw) */
 /* Lower (M 12-18: the window was cut by the screen edge and the controller look's hint line drew over it): the window's bottom 6 units above
@@ -631,13 +668,7 @@ static int fm_lower(void) {
     if (!g_dlg_lower) return 0;
     int dw = 0, dh = 0;
     gl1_window_size(&dw, &dh);
-    if (dw <= 0 || dh <= 0) return 0;
-    float fs = fminf((float)dw / 640.0f, (float)dh / 384.0f), sc = ws_pixel_k(dw, dh) > 0 ? (float)ws_pixel_k(dw, dh) : fs;
-    if (dlg_large_on()) sc = fs * dlg_large_f();
-    float top = (float)dh * 0.5f - 192.0f * sc, target = (float)dh - 6.0f * sc - (ctrlui_active() ? (float)ws_hint_need(dh) : 0.0f);
-    /* M 12-19: the bottom goes exactly to the target, up when the window's own place is already lower (1280x720 Pixel-perfect falls back to
-     * Fit's scale, where the standard window ends 2 px above the edge; Large at 16:9 the same) */
-    return (int)floorf((target - top) / sc - (float)g_fm_bottom);
+    return ws_fm_lower_by(dw, dh, ws_pixel_k(dw, dh), dlg_large_on() ? dlg_large_f() : 0.0f, ctrlui_active() ? ws_hint_need(dh) : 0, g_fm_bottom);  /* (wsaxis.h) */
 }
 static int g_fm_low_now;  /* the Lower shift while DrawMessage runs: its text clip (0x3c548c) is in game units, outside the translate */
 static int fm_shift(void) { return -(80 + g_fm_dx); }  /* old box left 80 -> new box left -dx */
@@ -682,6 +713,7 @@ static int fm_hook(ctx_t *c, uint64_t addr) {
             if (test[0] == '@') { char *nl = strchr(test, '\n'); if (nl) { *nl = 0; g_fm_test_name = test + 1; test_text = nl + 1; } }
         }
         if (test_n > 0) c->x[2] = c->x[19] = (uint64_t)(uintptr_t)test_text;
+        g_fm_large = g_dlg_large;  /* a Size change made while a message is open starts with the next one (its lines are laid out for this box) */
         g_fm_dx = bm_wide_on() && !(test_getenv("FFD_TEST_FIELD_NARROW") && atoi(test_getenv("FFD_TEST_FIELD_NARROW")) > 0) ? fm_ui_dx() : -1;  /* TEST: the old box, for before shots */
         enh_recompute();  /* Fable N1: a narrow message ends the hold above */
         g_fm_cui = ctrlui_active();
@@ -749,12 +781,14 @@ static int fm_hook(ctx_t *c, uint64_t addr) {
     if (addr == 0x3c5398 && ctrlui_active()) { c->x[5] = (c->x[5] & ~(uint64_t)7) | 1; padui_centre_text(1); nt_ct = 1; }
     if (addr == 0x3c539c) { if (nt_ct) { nt_ct = 0; padui_centre_text(0); } return 1; }
     if (addr == 0x3c4af8) {  /* StartMessageSelect: the list y (s8 = 292 - h under a bottom message): F1 Dialog windows Lower (its taps follow) */
-        if (rd32(c->x[19] + 0x368) == 1) c->v[8].f[0] += (float)fm_lower();
+        g_yn_low = 0;
+        if (rd32(c->x[19] + 0x368) == 1) { g_yn_low = fm_lower(); c->v[8].f[0] += (float)g_yn_low; }
         return 1;
     }
     if (addr == 0x3c4abc) {  /* StartMessageSelect: the Yes / No (DIVERGE, inn, Moogle) list x23 = max(8, 600 - w), the window w + 4 wide.
         * B75 (12-14, controller look): its right edge = the message window's (80..560 narrow, -dx..640+dx wide); else the old + dx */
         int w = (int32_t)c->x[21], right = g_fm_dx < 0 ? 560 : 640 + g_fm_dx;
+        g_yn_dx = g_fm_dx;
         if (ctrlui_active()) c->x[23] = (uint64_t)(uint32_t)(right - (w + 4));
         else if (g_fm_dx >= 0) c->x[23] = (uint64_t)(uint32_t)((int32_t)c->x[23] + g_fm_dx);
         return 1;
@@ -987,7 +1021,8 @@ void rt_enhance_pre(ctx_t *c, uint64_t addr) {
     }
     if (addr == 0x383fe8) {
         /* InitBtl: right after bl InitBtlStatus (the back attack roll and the party passives that clear it are final): shift the enemy bases (x19 = BattleClass) */
-        if (en_s && !(rd32(c->x[19] + 0x7de8) & 4)) {
+        if (rd32(c->x[19] + 0x7de8) & 4) en_s = en_shift_for(c->x[19], ws_dx());  /* a back attack (decided now): + k */
+        if (en_s) {  /* (a back attack too: en_shift_for) */
             for (int i = 0; i < EN_SLOTS; i++) {  /* was 16: slots 13-15 ran into the formation rows (+0x6cec) */
                 uint64_t b = c->x[19] + 0x1a8 + (uint64_t)i * 0x840;
                 if (rd32(b + 0x14) == 1) wr32(b + 0x63c, rd32(b + 0x63c) - en_s);
@@ -1871,9 +1906,13 @@ int rt_enhance(ctx_t *c, uint64_t off) {
     case 0x3e9628: {  /* GameClass::DrawWindowFrame(gc, gfx, style, ...): owner 12-19 (v30 Menu-styles, i-mode thick): window skin 0x14's eight
                        * rects (sysanm block 0, [[gc + 0x4de58] + 0x20] + 10 id) point at the thick tile in the style's sheet (1.1.3: hk_frame113) */
         int16_t r[8][5];
-        if (!pixpack_thick_rects(r)) return 0;
+        static int16_t orig[8][5];  /* W 12-20 (B section 5): the game's own rects, written back when the style is no longer thick (live) */
+        static int have_orig;
         uint64_t anm = rd64(c->x[0] + 0x4de58), t = anm ? rd64(anm + 0x20) : 0;
-        if (!t || (int16_t)rd16(t + 10 * 0x14 + 2) == r[0][1]) return 0;
+        if (!t) return 0;
+        if (!have_orig) { for (int i = 0; i < 8; i++) for (int j = 0; j < 5; j++) orig[i][j] = (int16_t)rd16(t + 10 * (uint64_t)(0x14 + i) + 2 * (uint64_t)j); have_orig = 1; }
+        if (!pixpack_thick_rects(r)) memcpy(r, orig, sizeof r);
+        if ((int16_t)rd16(t + 10 * 0x14 + 2) == r[0][1]) return 0;
         for (int i = 0; i < 8; i++) for (int j = 0; j < 5; j++) wr16(t + 10 * (uint64_t)(0x14 + i) + 2 * (uint64_t)j, (uint16_t)r[i][j]);
         return 0;
     }
@@ -1898,15 +1937,22 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         int *in = off == 0x3c5184 ? &in_dm : &in_ds;
         if (*in) return 0;
         uint64_t field = c->x[0], gfx = c->x[1];
-        int lg = dlg_large_on(), low = off == 0x3c5184 && rd32(field + 0x368) == 1 ? fm_lower() : 0;
-        if (!lg && !low) return 0;
+        if (off == 0x3c5184 && rd32(field + 0x340) != 0) g_msg_frame = g_hook_frame;  /* a message is up (+0x340 the message state, 0 = none: B EVENTS.md; DrawMessage runs every field frame) */
+        int lg = dlg_large_on(), low = off == 0x3c5184 && rd32(field + 0x368) == 1 ? fm_lower() : 0, sx = 0, sy = 0;
+        if (off == 0x3c58b0 && g_fm_prev) {  /* (A) a preview box frame: where the Yes / No list would open elsewhere, it is left out (its own clip
+                                              * rect stays where it opened, so a translate cuts it; its place is set when it opens) */
+            sx = g_fm_dx >= 0 && g_yn_dx >= 0 ? g_fm_dx - g_yn_dx : 0;
+            sy = (rd32(field + 0x368) == 1 ? fm_lower() : 0) - g_yn_low;
+            if (sx || sy) return 1;
+        }
+        if (!lg && !low && !sx && !sy) return 0;
         int was = gl1_get_fitbox();
         if (lg) { gl1_set_fitbox_scale(dlg_large_f()); gl1_set_fitbox(1); g_dlg_fb_frame = g_hook_frame; }
-        if (low) { gfx_matrix_gy(c, gfx, 0, 0, 0); gfx_matrix_gy(c, gfx, 1, 0, (float)low); }
+        if (low || sx || sy) { gfx_matrix_gy(c, gfx, 0, 0, 0); gfx_matrix_gy(c, gfx, 1, (float)sx, (float)(low + sy)); }
         g_fm_low_now = low;
         call_body(c, off, in);
         g_fm_low_now = 0;
-        if (low) gfx_matrix_gy(c, gfx, 2, 0, 0);
+        if (low || sx || sy) gfx_matrix_gy(c, gfx, 2, 0, 0);
         if (lg) gl1_set_fitbox(was);
         return 1;
     }
@@ -1987,4 +2033,17 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         return 0;
     }
     return 0;
+}
+
+/* W 12-20 (owner OK, A: the settings Preview of the window rows = the game's own windows from hidden frames): the open message's box is
+ * latched at SetMessage (width, Size); a hidden frame lays it out with the dialog values set now (g_dlg_*), then the latched box comes back.
+ * The text keeps the wrapping it got for the latched box; the Yes / No list keeps its place (set at StartMessageSelect) */
+void rt_dlg_preview_box(int on) {
+    static int saved, sdx, slg;
+    if (on) {
+        if (!saved) { sdx = g_fm_dx; slg = g_fm_large; saved = 1; }
+        g_fm_large = g_dlg_large;
+        if (sdx >= 0) g_fm_dx = fm_ui_dx();
+        g_fm_prev = 1;
+    } else if (saved) { g_fm_dx = sdx; g_fm_large = slg; saved = 0; g_fm_prev = 0; }
 }

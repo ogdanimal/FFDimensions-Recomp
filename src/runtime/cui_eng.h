@@ -54,6 +54,21 @@
     X(CUI_BATTLE_6E50, 0x6e50, 0x6418)  /* 2 */ \
     X(CUI_BATTLE_6E58, 0x6e58, 0x641c)  /* 1 */ \
     X(CUI_BATTLE_6E60, 0x6e60, 0x6420)  /* 1 */ \
+    X(CUI_BTLACT_2B4, 0x2b4, 0x2a8)     /* issue #16 (B): a member's (BTLACT) command ids, int, -1 ends (max 64) */ \
+    X(CUI_BTLACT_SEL, 0x474, 0x454)     /* issue #16 (B, BATTLEMENU-B.md 4): the member's selection block (cleared on a chosen command), its length */ \
+    X(CUI_BTLACT_SEL_LEN, 0x60, 0x50)   \
+    X(CUI_BTLACT_NSEL, 0x478, 0x458)    /* the chosen targets: count (int), group (u32 each), target (pointer each), target slot (u32 each) */ \
+    X(CUI_BTLACT_SGRP, 0x490, 0x470)    \
+    X(CUI_BTLACT_SPTR, 0x4a0, 0x480)    \
+    X(CUI_BTLACT_SID, 0x4c0, 0x490)     \
+    X(CUI_BATTLE_ACTS, 0x1a8, 0x180)    /* the BTLACT array (the members' slots) and its stride */ \
+    X(CUI_BTLACT_SIZE, 0x840, 0x780)    \
+    X(CUI_BATTLE_6E28, 0x6e28, 0x63fc)  /* the chosen command */ \
+    X(CUI_BATTLE_6E2D, 0x6e2d, 0x6401)  \
+    X(CUI_BATTLE_6E30, 0x6e30, 0x6404)  \
+    X(CUI_BATTLE_7C58, 0x7c58, 0x720c)  \
+    X(CUI_BATTLE_7C5C, 0x7c5c, 0x7210)  /* the target slot (SetSelectTarget) */ \
+    X(CUI_BATTLE_7C60, 0x7c60, 0x7214)  /* the target (BTLACT pointer) */ \
     X(CUI_BATTLE_7C4C, 0x7c4c, 0x7200)  /* 1 */ \
     X(CUI_BATTLE_7C54, 0x7c54, 0x7208)  /* 1: the target group InitTargetCursor was called with (1.1.3: its literal pool, 12-11) */ \
     X(CUI_BATTLE_7C6D, 0x7c6d, 0x721d)  /* 1: TopMessageDraw's text buffer (B60) */ \
@@ -244,7 +259,9 @@ enum { CUI_IMG_MYAPPLET, CUI_IMG_TD_SLIDEPAD, CUI_IMG_TD_SCROLLBAR, CUI_IMG_TD_L
 enum { CUI_FN_HAND_DRAW, CUI_FN_SET_VIEW_ENABLE_ITEM, CUI_FN_RESERVE_SE, CUI_FN_DRAW_STRING, CUI_FN_FONT_SIZE,
        CUI_FN_DRAW_WINDOW /* W #11 */, CUI_FN_RESET_WIDGET /* W #11 */, CUI_FN_TITLE_SELECT_MODE /* W #11 */,
        CUI_FN_MENU_SCROLL_CURSOR /* W #11 */, CUI_FN_LAYOUT_CURSOR /* W #11 */,
-       CUI_FN_SET_COLOR /* W v0.1.5 */, CUI_FN_DRAW_LAYOUT /* W v0.1.5 */, CUI_FN_JOB_MASTER /* W v0.1.5 */, CUI_FN_COUNT };
+       CUI_FN_SET_COLOR /* W v0.1.5 */, CUI_FN_DRAW_LAYOUT /* W v0.1.5 */, CUI_FN_JOB_MASTER /* W v0.1.5 */,
+       CUI_FN_START_SELECT_COMMAND /* #16 */, CUI_FN_SET_SELECT_TARGET /* #16 */, CUI_FN_END_BATTLE_MENU /* #16 */,
+       CUI_FN_CHECK_BTL_CMD /* #16 */, CUI_FN_COUNT };
 #ifdef FFD_V113
 /* ---- 1.1.3 side (guest = flat 32-bit map at g_base, hooks = g32 *; implementations of the non-inline parts: src/v113/cui_eng113.c) */
 /* TD_*: the vtable slot holds the Thumb function address (bit 0 set; hookmap rows, V) */
@@ -344,6 +361,10 @@ static const uint32_t cui_fn120[CUI_FN_COUNT] = {
     0x3ad5b4,  /* W v0.1.5: GameClass::setColor(gc, rgba) */
     0x3e82a0,  /* W v0.1.5: GameClass::DrawLayoutData(gc, gfx, id, dx, dy) */
     0x40290c,  /* W v0.1.5: MenuClass::check_jobMaster(menu, member, job) */
+    0x393dec,  /* #16 (B): BattleClass::StartSelectCommand(B) */
+    0x397a70,  /* #16 (B): BattleClass::SetSelectTarget(B, slot) */
+    0x38911c,  /* #16 (B): BattleClass::EndBattleMenu(B, bool) */
+    0x3921f8,  /* #16: BattleClass::CheckBattleMenuCommand(B, BTLACT &) (through its hook: ctrlui_hooks.c bcmd_hook) */
 };
 /* call a guest function on the current guest thread; cui_call_nested from inside a hook: the registers are restored afterwards */
 static inline uint64_t cui_call(int fn, int nargs, const uint64_t *args) { return guest_call(ctx_current(), IMG(cui_fn120[fn]), nargs, args); }

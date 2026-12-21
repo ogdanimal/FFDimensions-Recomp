@@ -44,9 +44,10 @@ static int parse_rate(const char *v) {
     pct = (pct + 25) / 50 * 50;
     return pct < 50 ? 50 : pct > 400 ? 400 : pct;
 }
-static int parse_rate_any(const char *v) {  /* encounter_rate: 0.25x / 0.5x / 1x */
+static int parse_rate_any(const char *v) {  /* encounter_rate: 0.5x .. 4x by 0.5x (owner 12-19; the old 0.25x reads as 0.5x) */
     int pct = (int)(atof(v) * 100.0 + 0.5);
-    return pct == 25 || pct == 50 ? pct : 100;
+    if (pct == 25) return 50;
+    return pct >= 50 && pct <= 400 && pct % 50 == 0 ? pct : 100;
 }
 void settings_rate_text(int pct, char *out, int n) {
     if (pct == 0) { snprintf(out, (size_t)n, "Off"); return; }
@@ -63,6 +64,9 @@ static const char *const k_mode_tags[WM_COUNT] = {"windowed", "borderless", "exc
 const char *const k_filter_tags[3] = {"original", "sharp", "nearest"};
 const char *const k_post_tags[3] = {"off", "crt", "sharp"};
 const char *const k_ws_tags[WS_COUNT] = {"off", "16:9", "21:9", "fit"};
+const char *const k_pxpreset_tags[3] = {"full", "characters", "custom"};
+const char *const k_pxsrc_tags[PXS_COUNT] = {"auto", "imode", "yours", "original"};
+const char *const k_pxcat_tags[PXC_COUNT] = {"", "tiles", "fieldchr", "battlechr", "monsters", "battlebg", "effects", "cards", "portraits", "icons", "digits"};
 const char *const k_scaling_tags[SC_COUNT] = {"fit", "pixel"};
 /* v0.5.0 frame rates (0 = the display's) */
 const int k_frame_rates[FRAME_RATE_COUNT] = {60, 90, 120, 144, 165, 240, 0};
@@ -130,6 +134,18 @@ static void settings_env_overrides(void) {
     if (e && *e) { int p = atoi(e); g_settings.level_cap = p == 150 || p == 255 ? p : 99; rt_log("settings: FFD_LEVEL_CAP=%s\n", e); }
 }
 
+/* ORCH 12-20 / M's recheck 2: the Preset the Art source rows make: Full (all Pixel art), Characters only (the characters Pixel art, the rest
+ * HD Redrawn art), else Custom. Picking Full / Characters only sets the rows; a row changed by hand (or a file) gives the preset back */
+int settings_pix_preset_of(const settings_t *s) {
+    int full = 1, chars = 1;
+    for (int c = 1; c < PXC_COUNT; c++) {
+        const int is_char = c == PXC_FIELDCHR || c == PXC_BATTLECHR || c == PXC_PORTRAIT;
+        if (s->pix_src[c] == PXS_ORIG) full = 0;
+        if ((s->pix_src[c] == PXS_ORIG) == is_char) chars = 0;
+    }
+    return full ? 0 : chars ? 1 : 2;
+}
+
 void settings_load(const char *path) {
     snprintf(g_path, sizeof g_path, "%s", path);
     /* owner 12-11 (item B): controller_ui defaults to auto (touch look until a pad / key press) for a fresh install or a file without the key;
@@ -190,7 +206,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "exp_rate")) s->exp_rate = parse_rate(v);
         else if (!strcmp(k, "gil_rate")) s->gil_rate = parse_rate(v);
         else if (!strcmp(k, "ap_rate") || !strcmp(k, "jp_rate")) s->jp_rate = parse_rate(v);  /* BACKLOG #8: jp_rate = the old name (v0.1.1) */
-        else if (!strcmp(k, "battle_speed")) { int p = parse_rate(v); s->battle_speed = p == 150 || p == 200 || p == 300 || p == 400 ? p : 100; }
+        else if (!strcmp(k, "battle_speed")) { int p = parse_rate(v); s->battle_speed = p >= 100 && p <= 400 && p % 50 == 0 ? p : 100; }
         else if (!strcmp(k, "invincible")) s->invincible = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "music_resume")) s->music_resume = tag_index(v, k_onoff_tags, 2, 1);
         else if (!strcmp(k, "battle_windows")) s->battle_full = tag_index(v, k_bwidth_tags, 2, 0);
@@ -199,9 +215,18 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "dialog_windows")) s->dialog_full = tag_index(v, k_bwidth_tags, 2, 0);
         else if (!strcmp(k, "dialog_position")) s->dialog_lower = tag_index(v, k_bpos_tags, 2, 0);
         else if (!strcmp(k, "dialog_size")) s->dialog_large = tag_index(v, k_bsize_tags, 2, 0);
-        else if (!strcmp(k, "custom_assets")) s->custom_assets = tag_index(v, k_onoff_tags, 2, 1);
+        else if (!strcmp(k, "custom_assets")) {}  /* owner 12-20: no Custom assets switch: the player's art and the i-mode art are one Pixel art set (an old "off" is ignored) */
         else if (!strcmp(k, "font")) s->font_custom = !ci_cmp(v, "custom");
         else if (!strcmp(k, "menu_style")) s->menu_style = tag_index(v, k_mstyle_tags, 3, 0);
+        /* pixel_map_rule (complete / always): owner 12-20, the row is gone; 95 % covered is fixed, an old value is ignored and not written */
+        else if (!strcmp(k, "pixel_missing_art")) s->pix_missing = !ci_cmp(v, "half");
+        else if (!strcmp(k, "pixel_grid")) s->pix_smooth = !ci_cmp(v, "smooth");
+        else if (!strcmp(k, "pixel_field_zoom")) s->pix_zoom = !ci_cmp(v, "allowed");
+        else if (!strcmp(k, "pixel_map_variants")) s->pix_novariants = !ci_cmp(v, "off");
+        else if (!strcmp(k, "pixel_colours")) s->pix_c120 = !ci_cmp(v, "1.2.0");
+        else if (!strcmp(k, "pixel_preset")) s->pix_preset = tag_index(v, k_pxpreset_tags, 3, 0);
+        else if (!strcmp(k, "pixel_source_characters")) s->pix_src[PXC_FIELDCHR] = !ci_cmp(v, "original") ? PXS_ORIG : PXS_AUTO;  /* owner 12-20: one Characters row */
+        else if (!strncmp(k, "pixel_source_", 13)) { for (int c = 1; c < PXC_COUNT; c++) if (!strcmp(k + 13, k_pxcat_tags[c])) s->pix_src[c] = !ci_cmp(v, "original") ? PXS_ORIG : PXS_AUTO; }  /* pixel / auto / imode / yours: Pixel art */
         else if (!strcmp(k, "encounter_rate")) s->encounter_rate = !ci_cmp(v, "off") ? 0 : parse_rate_any(v);
         else if (!strcmp(k, "difficulty")) s->difficulty = tag_index(v, k_difficulty_tags, 3, 1);
         else if (!strcmp(k, "level_cap")) { int p = atoi(v); s->level_cap = p == 150 || p == 255 ? p : 99; }
@@ -217,6 +242,10 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "frame_rate")) s->frame_rate = !ci_cmp(v, "display") ? 0 : frame_rate_valid(atoi(v)) ? atoi(v) : 60;
     }
     fclose(f);
+    /* owner 12-20 (issue #18): ONE Characters choice for the field, the battle, the menus and the save list (fieldchr, battlechr, portraits);
+     * an older file with different values takes the field characters' */
+    g_settings.pix_src[PXC_BATTLECHR] = g_settings.pix_src[PXC_PORTRAIT] = g_settings.pix_src[PXC_FIELDCHR];
+    g_settings.pix_preset = settings_pix_preset_of(&g_settings);  /* ORCH 12-20: the Preset follows the rows (an older or hand-edited file) */
     if (ver < 3 && g_settings.turn_marker == 0) {  /* owner 12-14: the old default side becomes auto (above the head in the controller look); a Side chosen later is kept */
         g_settings.turn_marker = 2;
         g_settings_migrated = 1;
@@ -307,9 +336,9 @@ int settings_save(void) {
                "exp_rate=%s\n"
                "gil_rate=%s\n"
                "ap_rate=%s\n"
-               "# encounter_rate (random battles; scripted battles and bosses stay): 1x (default, the original), 0.5x, 0.25x, off\n"
+               "# encounter_rate (random battles: the chance per step; scripted battles and bosses stay): off, 0.5x .. 4x in steps of 0.5x; 1x (default) = the original\n"
                "encounter_rate=%s\n"
-               "# battle_speed (battles only): 1x (default), 1.5x, 2x, 3x, 4x\n"
+               "# battle_speed (battles only): 1x (default), 1.5x, 2x, 2.5x, 3x, 3.5x, 4x\n"
                "battle_speed=%s\n"
                "# invincible: off (default), on (party members take no HP damage; not in battles that are meant to be lost)\n"
                "invincible=%s\n",
@@ -355,14 +384,25 @@ int settings_save(void) {
                "# touch_movement (Android): stick (default: the on-screen analog stick), dpad (an on-screen d-pad: real d-pad presses, 8 ways)\n"
                "touch_movement=%s\n", k_difficulty_tags[s->difficulty], s->level_cap, k_onoff_tags[s->always_run], k_fzoom_tags[s->field_zoom],
             k_onoff_tags[s->low_latency], frame_rate_tag(s->frame_rate), s->turn_marker == 1 ? "above" : s->turn_marker == 0 ? "side" : "auto", s->ff_mode ? "toggle" : "hold", k_cui_tags[s->touch_controls], s->touch_size, s->touch_dpad ? "dpad" : "stick");
-    fprintf(f, "# pixel_mode: off (default), on (W41: the Final Fantasy Legends (i-mode) art you imported, where it covers the 1.2.0 art)\n"
+    fprintf(f, "# pixel_mode: off (default), on (W41: the Final Fantasy Legends (i-mode) art you imported, where it covers the HD Redrawn art)\n"
                "pixel_mode=%s\n", k_onoff_tags[s->pixel_mode]);
-    fprintf(f, "# custom_assets: on (default), off (the pictures you imported with Import custom assets, over the i-mode art, with Pixel mode on)\n"
-               "custom_assets=%s\n"
-               "# font: game (default), custom (the game's text in the font you imported; characters it lacks use the game's font; from the next start)\n"
+    fprintf(f, "# font: game (default), custom (the game's text in the font you imported; characters it lacks use the game's font; from the next start)\n"
                "font=%s\n"
-               "# menu_style: original (default), imode-thin, imode-thick (the i-mode menu styles from Import custom assets, with Pixel mode; from the next start)\n"
-               "menu_style=%s\n", k_onoff_tags[s->custom_assets != 0], s->font_custom ? "custom" : "game", k_mstyle_tags[s->menu_style >= 0 && s->menu_style <= 2 ? s->menu_style : 0]);
+               "# menu_style: original (default), imode-thin, imode-thick (the i-mode menu styles in the pixel art you imported, with Pixel mode)\n"
+               "menu_style=%s\n", s->font_custom ? "custom" : "game", k_mstyle_tags[s->menu_style >= 0 && s->menu_style <= 2 ? s->menu_style : 0]);
+    fprintf(f, "# pixel_preset: full (default; every source pixel), characters (the characters in pixel art, the rest in the HD Redrawn art), custom\n"
+               "pixel_preset=%s\n# pixel_source_<category>: pixel (your art where you have it, else the i-mode art, then the HD Redrawn art; older auto / imode / yours read the same), original (the HD Redrawn art)\n"
+               "# pixel_source_characters: the field, the battle, the menus and the save list (older files: pixel_source_fieldchr)\n", k_pxpreset_tags[s->pix_preset % 3]);
+    for (int c = 1; c < PXC_COUNT; c++)
+        if (c != PXC_BATTLECHR && c != PXC_PORTRAIT)
+            fprintf(f, "pixel_source_%s=%s\n", c == PXC_FIELDCHR ? "characters" : k_pxcat_tags[c], s->pix_src[c] == PXS_ORIG ? "original" : "pixel");
+    fprintf(f, "# pixel_missing_art: original (default: the HD Redrawn art as it is), half (half-size HD Redrawn stand-ins)\npixel_missing_art=%s\n"
+               "# pixel_grid: sharp (default: moves in whole pixel-art pixels), smooth\npixel_grid=%s\n"
+               "# pixel_field_zoom: locked (default: 1x in Pixel mode), allowed\npixel_field_zoom=%s\n"
+               "# pixel_map_variants: on (default), off\npixel_map_variants=%s\n"
+               "# pixel_colours: imode (default: the 2010 colours), 1.2.0 (the HD Redrawn art's colours where they differ; made by the pixel art import)\npixel_colours=%s\n",
+            s->pix_missing ? "half" : "original", s->pix_smooth ? "smooth" : "sharp", s->pix_zoom ? "allowed" : "locked", s->pix_novariants ? "off" : "on",
+            s->pix_c120 ? "1.2.0" : "imode");
     remap_write(f);
     if (fflush(f) != 0) { fclose(f); remove(tmp); return -1; }
 #ifdef _WIN32
@@ -390,13 +430,16 @@ void settings_apply_enhancements(void) {
          * (no i-mode art) too, the condition of the settings' "Off (pixel mode)" (settings_ui.c pix_available) */
         const char *pd = getenv("FFD_PIXEL_DIR"), *cd = getenv("FFD_CUSTOM_DIR");
         int pix = (pd && *pd) || (cd && *cd && s->custom_assets);
-        gl1_set_field_zoom(s->pixel_mode && pix ? 1.0f : k_fzoom_factor[s->field_zoom]); }
+        gl1_set_field_zoom(s->pixel_mode && pix && !s->pix_zoom ? 1.0f : k_fzoom_factor[s->field_zoom]); }  /* pix_zoom: owner 12-19 "allowed" */
     gl1_set_low_latency(s->low_latency);  /* before the aspect too: the zoom needs the hooks with widescreen off */
     rt_turnmark_set(s->turn_marker);  /* before the aspect: rt_widescreen_set turns the hooks on for it too */
     gl1_set_pixel(s->scaling == SC_PIXEL);  /* before the aspect: rt_widescreen_set turns the hooks on for pixel too */
     pixpack_custom(s->custom_assets);
+    for (int c = 1; c < PXC_COUNT; c++) pixpack_source(c, s->pix_src[c]);  /* issue #17: live (pixpack_refresh) */
+    pixpack_rule(0); pixpack_grid(!s->pix_smooth); pixpack_variants(!s->pix_novariants); pixpack_colours(s->pix_c120);  /* owner 12-19 rule rows */
+    if (!getenv("FFD_PIX_RULE")) pixpack_halfsize(s->pix_missing);
     pixpack_menu_style(s->menu_style);  /* owner 12-19: latched when the UI sheet loads (from the next start) */  /* owner 12-18: the custom art layer (FFD_CUSTOM_DIR) on / off, before pixpack_setting */
-    font_custom_on = s->font_custom;  /* the custom font (FFD_FONT_FILE): latched at the first text, so from the next start */
+    font_custom_set(s->font_custom, 0);  /* the custom font (FFD_FONT_FILE): live (W 12-20, font.c) */
     pixpack_setting(s->pixel_mode);  /* W41 Pixel mode: before the aspect too (its upload hook) */
     rt_widescreen_set(aspect[s->widescreen]);
     rt_ff_set_speed(s->ff_speed);

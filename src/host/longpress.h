@@ -14,3 +14,7 @@ int longpress_event(int action, float x, float y, int win_w, int win_h, int moda
  * mouse event SDL makes from the first finger; when the hold fires, the caller lifts it as for the frame hold. */
 int longpress_finger(int action, uint64_t id, float x, float y, int modal, uint64_t now_ms);
 int longpress_poll(uint64_t now_ms, int modal, float *x, float *y);
+/* M's RP5 pass 12-20: when the hold fires (longpress_poll 1) the caller cancels the game's touch at once (moved far off the picture, then
+ * released: a release where the finger was is a tap, which opened the inn bed); the menu opens 150 ms later, once the game has drawn frames
+ * without its touch pad (else the pad stays in the paused picture and the Preview). 1 = open the menu now */
+int longpress_open_due(uint64_t now_ms, int modal);

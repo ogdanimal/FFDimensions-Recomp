@@ -7,15 +7,36 @@ extern "C" {
 #endif
 void pixpack_set(const char *dir);   /* the pixel2010 folder, or NULL / "" = off */
 int pixpack_on(void);
+void pixpack_reimported(void);  /* a new import: the manifest again, every pixel version rebuilt */
 void pixpack_custom(int on);       /* the custom art layer (FFD_CUSTOM_DIR) on (default) / off; before pixpack_setting */
 void pixpack_setting(int on);      /* settings pixel_mode: on uses FFD_PIXEL_DIR (set by the host when the pack exists) */
 void pixpack_tag(const char *name);  /* LoadTextureFromICPFile's file name (entry hook) */
 void pixpack_untag(void);
+void pixpack_note(uint32_t tex, int w, int h);  /* after a game image's upload (on or off): remembered for pixpack_refresh */
+void pixpack_forget(uint32_t tex);              /* a texture re-uploaded outside the image loader */
+int pixpack_refresh_wanted(void);               /* Pixel mode / custom art turned on since: refresh at the next frame start */
+void pixpack_refresh(int (*has_alt)(uint32_t), void (*put_alt)(uint32_t, int, int, const uint8_t *, int, int), void (*drop_alt)(uint32_t));
 enum { PIX_OTHER, PIX_TILE, PIX_CHARA, PIX_MON };
+/* owner 12-19 / issue #17 (W 12-20): the art source per category (B SETTINGS-B.md section 6: the category from the texture name). The
+ * category rides in the kind's high bits (kind = PIX_* | category << 4) */
+enum { PXC_OTHER, PXC_TILES, PXC_FIELDCHR, PXC_BATTLECHR, PXC_MON, PXC_BTLBG, PXC_EFFECT, PXC_CARDS, PXC_PORTRAIT, PXC_ICONS, PXC_DIGITS, PXC_COUNT };
+enum { PXS_AUTO, PXS_IMODE, PXS_YOURS, PXS_ORIG, PXS_COUNT };  /* owner 12-20: two choices, PXS_AUTO = "Pixel art" (your art, else i-mode, then 1.2.0) and
+                                                                 * PXS_ORIG = 1.2.0; PXS_IMODE / PXS_YOURS only in older settings files (read as Pixel art) */
+void pixpack_source(int cat, int src);  /* live: a changed file choice rebuilds the pixel versions at the next frame start */
+int pixpack_cat_has_imode(int cat);
+int pixpack_cat_of(const char *name);  /* the PXC_* of a 1.2.0 picture name (sysimg0_0, mc12_0, ...) */
+void pixpack_rule(int r);       /* the map switch rule: 0 95 % covered (default), 1 complete maps only, 2 always (FFD_PIX_RULE wins) */
+void pixpack_halfsize(int on);  /* missing art: half-size 1.2.0 stand-ins (1) or the 1.2.0 art as it is (0) */
+void pixpack_grid(int on);      /* the 2-unit pixel grid of motion smoothing in Pixel mode (interp_core.c) */
+int pixpack_grid_on(void);
+void pixpack_variants(int on);
+void pixpack_colours(int c120);   /* owner 12-20: 1 = the importer's 1.2.0-colour copies where a picture differs (c120/) */
+int pixpack_colours_made(void);   /* 1 if this import made them */
+void pixpack_force_cat(int cat, int mode);  /* savedpics: one category forced to the pixel art (1) or 1.2.0 (0) for a hidden frame; -1 off */  /* the map variants (custom/variants) */     /* the i-mode importer makes this category (tiles, characters, monsters, battle backgrounds) */
 uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto); /* the pack image for the tagged upload, malloc'd RGBA w x h, or NULL; clears the tag */
 void pixpack_chip_hint(int scenario, int map, int slot);  /* around LoadChipImage: the map whose sheets load (-1 = none) */
 int pixpack_variant(int scenario, int map, int slot, int chipset, int palette);  /* a custom variant exists for this map's sheet */
-void pixpack_menu_style(int st);          /* owner 12-19: 0 Original 1.2.0, 1 i-mode thin, 2 i-mode thick (custom/styles); from the next start */
+void pixpack_menu_style(int st);          /* owner 12-19: 0 Original 1.2.0, 1 i-mode thin, 2 i-mode thick (custom/styles); live since W 12-20 */
 int pixpack_menu_style_started(void);     /* the style this run uses (-1 = not decided yet: before the UI sheet loads) */
 const uint32_t *pixpack_menu_bands(void);
 int pixpack_thick_rects(int16_t r[8][5]);
@@ -25,6 +46,7 @@ int pixpack_style_path(char *out, size_t n, const char *file);  /* the started s
 void pixpack_scene(int scenario, int map);  /* FieldClass::SceneDraw: this frame's field map */
 void pixpack_frame_end(void);               /* gl1, each frame */
 int pixpack_use(int kind, int is_auto);     /* gl1 record(): draw the pack version */
+int pixpack_use_battle(int kind, int is_auto);  /* as in a battle (gl1_replay_kept) */
 int pixpack_override(int *w, int *h);       /* after the texture load: its content size override (once) */
 #ifdef __cplusplus
 }

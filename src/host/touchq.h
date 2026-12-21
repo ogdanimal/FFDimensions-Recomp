@@ -8,3 +8,9 @@ void touchq_push(int action, float x, float y);  /* 0 down, 1 move, 2 up; window
 /* Hand the queued events to deliver() in order, up to an up that is still too early (kept for the next call). Once per frame, before render. */
 void touchq_flush(uint64_t now_ms, void (*deliver)(int action, float x, float y));
 void touchq_clear(void);  /* drop what came in while the game was paused */
+/* M's RP5 pass 12-20: end the press the game holds WITHOUT a release. B (1.2.0 decomp): on the field ANY release of finger 0 is the A key
+ * (FieldClass::SetTriggerKeyPush), wherever the finger is, so a fake up opened the inn bed's "rest?" box. The game's own resetTouch
+ * native (MtxTouchPanel::Clear) ends it with no release: the queued events are dropped and the reset runs at the start of the next flush
+ * (before the frame's render, between logic ticks). The host registers its engine's resetTouch once */
+void touchq_set_reset(void (*reset)(void));
+void touchq_cancel(void);

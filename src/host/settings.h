@@ -47,6 +47,9 @@ typedef struct {
     int dialog_full, dialog_lower, dialog_large;  /* owner 12-18, F1 Display: the field message window Full width / Lower / Large, as the battle rows; 0 = Compact / Standard / Standard */
     int pixel_mode;      /* W41: 1 = draw the player's imported 2010 FF Legends art (pixpack.c; needs <data dir>/pixel2010) */
     int custom_assets;   /* owner 12-18: 1 (default) = the player's custom art (<data dir>/custom/art) over the i-mode pack, with Pixel mode on */
+    int pix_preset;      /* owner 12-19 / issue #17: 0 Full (all Auto), 1 Characters (field + party pixel, the rest 1.2.0), 2 Custom */
+    int pix_src[11];     /* owner 12-20: per category (pixpack.h PXC_*) PXS_AUTO = Pixel art (your art, else i-mode), PXS_ORIG = 1.2.0 */
+    int pix_missing, pix_smooth, pix_zoom, pix_novariants, pix_c120;  /* pix_c120: Colours "1.2.0 where they differ" (owner 12-20) */  /* owner 12-19 rule rows: map switch rule 0..2, half size, smooth motion (no 2-unit grid), zoom allowed, variants off */
     int menu_style;      /* owner 12-19: 0 Original 1.2.0, 1 i-mode thin, 2 i-mode thick (custom/styles, from Import custom assets; Pixel mode; next start) */
     int font_custom;     /* owner 12-18: 1 = the game's text in the player's imported font (<data dir>/custom/fonts), from the next start */
     int always_run;      /* owner 12-12: 1 = walk at run speed without holding the run button (rewards.h run_*) */
@@ -82,6 +85,7 @@ static inline int settings_engine_language(int code) { return code == LANG_ES ? 
 
 /* Read path (missing file or keys = defaults). Remembers path for settings_save. */
 void settings_load(const char *path);
+int settings_pix_preset_of(const settings_t *s);  /* 0 Full, 1 Characters only, 2 Custom: what the Art source rows make */
 /* Write the file (atomically: a temporary file renamed over it). Returns 0 on success. */
 int settings_save(void);
 void settings_set_path(const char *path);  /* where settings_save writes from now on (a data folder move) */
@@ -96,4 +100,5 @@ int settings_lang_index(int code);
 void settings_apply_enhancements(void);
 void settings_rate_text(int pct, char *out, int n);  /* 50 -> "0.5x", 100 -> "1x", 150 -> "1.5x" */
 extern const char *const k_difficulty_tags[3];
+extern const char *const k_pxpreset_tags[3], *const k_pxsrc_tags[4], *const k_pxcat_tags[11];
 extern const char *const k_filter_tags[3], *const k_post_tags[3], *const k_ws_tags[WS_COUNT], *const k_upscale_tags[UP_COUNT], *const k_onoff_tags[2], *const k_scaling_tags[SC_COUNT];

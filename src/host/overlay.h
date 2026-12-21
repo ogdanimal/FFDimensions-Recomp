@@ -12,9 +12,16 @@ typedef struct {
 } ov_canvas;
 
 void ov_begin(ov_canvas *c, int w, int h, uint32_t bg);              /* resize + fill */
+/* W 12-21: a clip for the settings menu's partial redraws: ov_text, bluepage's shapes and the menu's skins write only inside x0 <= x < x1,
+ * y0 <= y < y1 while on (each pixel's result depends only on that pixel, so a clipped redraw gives the full redraw's pixels there) */
+typedef struct { int on, x0, y0, x1, y1; } ov_clip_t;
+extern ov_clip_t ov_clip;
+static inline int ov_clip_misses(int x0, int y0, int x1, int y1) { return ov_clip.on && (x1 <= ov_clip.x0 || y1 <= ov_clip.y0 || x0 >= ov_clip.x1 || y0 >= ov_clip.y1); }  /* a box wholly outside */
+static inline int ov_clipped(int x, int y) { return ov_clip.on && (x < ov_clip.x0 || y < ov_clip.y0 || x >= ov_clip.x1 || y >= ov_clip.y1); }
 void ov_fill(ov_canvas *c, int x, int y, int w, int h, uint32_t rgba);
 void ov_outline(ov_canvas *c, int x, int y, int w, int h, int t, uint32_t rgba);
 int ov_text(ov_canvas *c, int x, int y, float size, const char *s, uint32_t rgb);  /* returns the advance */
+int ov_text_ink(float size, const char *s, int *x0, int *y0, int *x1, int *y1);  /* the drawn pixels' box from ov_text's origin */
 int ov_text_width(float size, const char *s);
 int ov_font_height(float size);
 int ov_utf8_len(unsigned char c);

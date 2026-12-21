@@ -34,6 +34,9 @@
 #include "../gfx/gl1.h"
 #include "../runtime/audio.h"
 #include "titlemusic.h"
+#include "savedpics.h"
+#include "prelude.h"
+int rt_msg_shown(void);  /* enhance.c */
 #include "game.h"
 #include "textbox.h"
 #include "promptbar.h"
@@ -94,6 +97,23 @@ static int hint_bottom_inset(int win_h) {
     }
     SDL_free(ws);
     return bot < 0 ? 0 : bot;
+}
+/* B FULLWIDTH-FIT (W 12-20): the larger side inset (a notch / rounded corner) in drawing pixels: Full width stops short of it (wsaxis.h
+ * ws_win_dx). TEST: FFD_TEST_SAFE_INSET=l,t,r,b (window pixels), as the settings menu's */
+extern int g_ws_side_inset;  /* runtime/ctrlui.c */
+static int side_inset(int win_w) {
+    int l = 0, r = 0, n = 0;
+    const char *e = test_getenv("FFD_TEST_SAFE_INSET");
+    if (e && *e) { int t, b; if (sscanf(e, "%d,%d,%d,%d", &l, &t, &r, &b) < 3) l = r = 0; return l > r ? l : r; }
+    SDL_Window **ws = SDL_GetWindows(&n);
+    if (ws && n > 0) {
+        SDL_Rect sa;
+        int ww = 0, wh = 0;
+        SDL_GetWindowSize(ws[0], &ww, &wh);
+        if (ww > 0 && SDL_GetWindowSafeArea(ws[0], &sa) && sa.w > 0) { l = (int)((float)sa.x * (float)win_w / (float)ww); r = (int)((float)(ww - sa.x - sa.w) * (float)win_w / (float)ww); }
+    }
+    SDL_free(ws);
+    return l > r ? (l > 0 ? l : 0) : (r > 0 ? r : 0);
 }
 
 /* Mouse -> touch: the shared queue (touchq.c) holds each up until 60 ms after its down (the game's 30 Hz tick) */
@@ -270,11 +290,37 @@ static void apply_volume(void) {
     g_cli_volume = -1;  /* a menu change replaces --volume */
     if (g_audio) SDL_SetAudioStreamGain(g_audio, g_settings.volume / 100.0f);
     titlemusic_volume(g_settings.volume / 100.0f);
+    prelude_volume();
 }
+static float cur_volume(void) { return g_cli_volume >= 0 ? g_cli_volume : g_settings.volume / 100.0f; }
 
 static void host_quit(void) { g_running = 0; }
 
 static int g_ff_src;  /* the fast-forward inputs held now (FF_KEY / FF_TRIGGER, below) */
+/* B ANDROID-SETTINGS step 4 (W 12-20): FFD_MENU_TIME=1 (or 2: also each touch-layout redraw) logs the settings menu's frame time (the draw, the canvas upload, the frame's
+ * submit) every 120 menu frames: average and slowest, in ms (SDL_Log: logcat on Android). Plain getenv: M's builds read it from args.txt */
+static void menu_time(uint64_t t0) {
+    static int on = -1, n;
+    static double sum, mx;
+    if (on < 0) on = getenv("FFD_MENU_TIME") && *getenv("FFD_MENU_TIME") >= '1' && *getenv("FFD_MENU_TIME") <= '3';  /* 2: also each touch redraw; 3: the parts */
+    if (!on) return;
+    double ms = (double)(SDL_GetTicksNS() - t0) / 1e6;
+    sum += ms;
+    if (ms > mx) mx = ms;
+    if (++n == 120) { SDL_Log("menu frame: avg %.2f ms, max %.2f ms (%d frames)", sum / n, mx, n); n = 0; sum = mx = 0; }
+}
+static void menu_time_parts(const uint64_t *t) {
+    static int on = -1, n;
+    static double s[5], mx[5];
+    if (on < 0) on = getenv("FFD_MENU_TIME") && *getenv("FFD_MENU_TIME") == '3';
+    if (!on) return;
+    for (int i = 0; i < 5; i++) { double v = (double)(t[i + 1] - t[i]) / 1e6; s[i] += v; if (v > mx[i]) mx[i] = v; }
+    if (++n == 120) {
+        SDL_Log("menu parts (avg / max ms): audio %.2f / %.2f, update %.2f / %.2f, replay %.2f / %.2f, draw %.2f / %.2f, end frame %.2f / %.2f",
+                s[0] / n, mx[0], s[1] / n, mx[1], s[2] / n, mx[2], s[3] / n, mx[3], s[4] / n, mx[4]);
+        n = 0; memset(s, 0, sizeof s); memset(mx, 0, sizeof mx);
+    }
+}
 static void settings_toggle(void) {
     if (settings_ui_active()) { settings_ui_close(); return; }
     if (textbox_active()) return;  /* the name entry box is modal */
@@ -285,6 +331,15 @@ static void settings_toggle(void) {
     settings_ui_open();
 }
 
+static Uint32 SDLCALL restore_timer(void *ud, SDL_TimerID id, Uint32 iv) {  /* TEST minimize-MS */
+    (void)id; (void)iv;
+    SDL_Event e;
+    SDL_zero(e);
+    e.type = SDL_EVENT_WINDOW_RESTORED;
+    e.window.windowID = (SDL_WindowID)(uintptr_t)ud;  /* (a window event without its window is dropped) */
+    SDL_PushEvent(&e);
+    return 0;
+}
 /* script keys: f1 (settings menu), f11 (fullscreen), f12 (screenshot), click-X-Y (mouse); while the menu is open the PB names drive it */
 static int host_key(const char *name, int down) {
     if (!strcmp(name, "f12")) {  /* a real F12 key event through SDL's queue (tests the screenshot path) */
@@ -321,9 +376,30 @@ static int host_key(const char *name, int down) {
         SDL_PushEvent(&e);
         return 1;
     }
+    int ms;  /* TEST minimize-MS: the window minimised as SDL reports it, restored MS ms later from a timer (the frames stop counting while
+              * minimised, so a frame-numbered restore would never come) */
+    if (sscanf(name, "minimize-%d", &ms) == 1) {
+        if (down > 0) { SDL_Event e; SDL_zero(e); e.type = SDL_EVENT_WINDOW_MINIMIZED; e.window.windowID = SDL_GetWindowID(g_win); SDL_PushEvent(&e); SDL_AddTimer((Uint32)ms, restore_timer, (void *)(uintptr_t)SDL_GetWindowID(g_win)); }
+        return 1;
+    }
     int cx, cy;  /* click-X-Y: a left click at window pixel (X, Y) through SDL's own event queue (tests the mouse path) */
     if (sscanf(name, "size-%dx%d", &cx, &cy) == 2) {  /* size-WxH: a window resize mid-run (Fable 2.4 tests; the 1.1.3 host has the twin) */
         if (down > 0) SDL_SetWindowSize(g_win, cx, cy);
+        return 1;
+    }
+    int dx1, dy1;  /* drag-X0-Y0-X1-Y1 (TEST, W 12-20 touch settings swipe): pressed at the first point, released at the second */
+    if (sscanf(name, "drag-%d-%d-%d-%d", &cx, &cy, &dx1, &dy1) == 4) {
+        if (down < 0) return 1;
+        float d = SDL_GetWindowPixelDensity(g_win);
+        int px = down ? cx : dx1, py = down ? cy : dy1;
+        SDL_Event e;
+        SDL_zero(e);
+        e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(g_win); e.motion.x = px / d; e.motion.y = py / d;
+        SDL_PushEvent(&e);
+        SDL_zero(e);
+        e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP; e.button.windowID = SDL_GetWindowID(g_win);
+        e.button.button = SDL_BUTTON_LEFT; e.button.down = down != 0; e.button.x = px / d; e.button.y = py / d;
+        SDL_PushEvent(&e);
         return 1;
     }
     if (sscanf(name, "click-%d-%d", &cx, &cy) == 2) {
@@ -365,7 +441,8 @@ static int g_touch_src;  /* Fable N14: the event came from the Android on-screen
 static void pad_input(int b, int pressed) {
     if (pressed && !g_touch_src && settings_ui_capture_pad(b)) return;
     int a = g_touch_src ? remap_default_action_of_pad(b) : remap_action_of_pad(b);
-    if (a == RM_MENU) { if (pressed) settings_toggle(); return; }
+    if (a == RM_MENU && pressed && g_touch_src) padui_pointer();  /* M's recheck 2: the handle is a touch (as a tap on the game), so F1 opens in the touch layout (item 5 b) */
+    if (a == RM_MENU) { if (pressed) { if (g_touch_src && settings_ui_active()) settings_ui_back(SDL_GetTicks()); else settings_toggle(); } return; }  /* the overlay's handle: one level (owner 12-20) */
     if (a == RM_FF) { if (!settings_ui_active() || !pressed) ff_input(FF_TRIGGER, pressed); return; }
     if (a == RM_RUN) { run_hold(RUN_TRIGGER, pressed); return; }
     if (a < 0) return;
@@ -692,6 +769,7 @@ int main(int argc, char **argv) {
     sh.display_hz = winopts_display_hz;
     sh.pixel_density = winopts_pixel_density;
     sh.game_helper = rewards_helper;  /* owner 12-12: Refill HP / MP and Add Gil (rewards.c), in app and test mode */
+    if (cli_lang < 0 && !getenv("FFD_LANG")) { sh.lang_live = game_lang_request; sh.lang_now = game_lang_now; game_lang_set_boot(boot_lang); }  /* W 12-20 */
     settings_ui_init(&sh, boot_lang);
 #ifdef __ANDROID__
     const int fit_first = 0;
@@ -727,11 +805,13 @@ int main(int argc, char **argv) {
     SDL_GetWindowSizeInPixels(win, &pw, &ph);
 
     if (!mute) open_audio(volume);
+    { prelude_host_t ph_ = {pos[1], &g_audio, cur_volume, game_bgm, game_chiptune, game_sound_update}; prelude_init(&ph_, mute); }  /* the settings menu's music */
     rt_cov_init();
     if (game_load(pos[0], pos[1], pos[2]) != 0) return 1;
     jni_edit_open = edit_open;
     game_size(pw, ph);
     uint64_t r = game_init();
+    touchq_set_reset(game_touch_reset);  /* the two-finger hold / a resume end the game's press with no release (touchq.h) */
     rt_log("init() = %llu\n", (unsigned long long)r);
 
     int last = game_script_last_frame();
@@ -768,7 +848,10 @@ int main(int argc, char **argv) {
                                                      (ev.key.mod & SDL_KMOD_ALT))) && !ev.key.repeat)
                     winopts_toggle_fullscreen();
                 else if (!ev.key.repeat && settings_ui_capture_key((int)ev.key.scancode)) {}  /* the remap page is waiting for a key */
-                else if (remap_action_of_key((int)ev.key.scancode) == RM_MENU && !ev.key.repeat) settings_toggle();  /* F1 (+ any bound key) */
+                else if (remap_action_of_key((int)ev.key.scancode) == RM_MENU && !ev.key.repeat) {  /* F1 (+ any bound key); Android Back: one level (owner 12-20) */
+                    if (ev.key.scancode == SDL_SCANCODE_AC_BACK && settings_ui_active()) settings_ui_back(SDL_GetTicks());
+                    else settings_toggle();
+                }
                 else if (remap_action_of_key((int)ev.key.scancode) == RM_FF && !ev.key.repeat && !settings_ui_active() && !textbox_active())
                     ff_input(FF_KEY, 1);
                 else if (remap_action_of_key((int)ev.key.scancode) == RM_RUN && !settings_ui_active() && !textbox_active())
@@ -904,6 +987,8 @@ int main(int argc, char **argv) {
                     break;
                 if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && !focused) focused = 1;
                 else if (settings_ui_active()) {  /* modal: hover selects, a left click (on release) acts */
+                    if ((ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_BUTTON_UP) && ev.button.button == SDL_BUTTON_LEFT)
+                        settings_ui_pointer_press(x, y, ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN);  /* hold on the preview: larger */
                     settings_ui_pointer(x, y, ev.type == SDL_EVENT_MOUSE_BUTTON_UP && ev.button.button == SDL_BUTTON_LEFT);
                     if (down) { down = 0; queue_touch(2, x, y); }
                 }
@@ -924,12 +1009,22 @@ int main(int argc, char **argv) {
         winopts_fit_poll();  /* a display / scale fit held back during a drag */
         {
             float lx, ly;
-            if (longpress_poll(SDL_GetTicks(), settings_ui_active() || textbox_active(), &lx, &ly)) { settings_toggle(); if (down) { down = 0; queue_touch(2, lx, ly); } }
+            if (longpress_poll(SDL_GetTicks(), settings_ui_active() || textbox_active(), &lx, &ly) && down) {  /* the game's touch: cancelled (longpress.h) */
+                down = 0; touchq_cancel();
+            }
+            if (longpress_open_due(SDL_GetTicks(), settings_ui_active() || textbox_active())) settings_toggle();
+            static int cancel_ms = -2;  /* TEST FFD_TEST_CANCEL_MS=N: a mouse press held N ms is cancelled as the two-finger hold does it */
+            static uint64_t down_at;
+            if (cancel_ms == -2) { const char *e = test_getenv("FFD_TEST_CANCEL_MS"); cancel_ms = e ? atoi(e) : -1; }
+            if (!down) down_at = 0;
+            else if (!down_at) down_at = SDL_GetTicks();
+            else if (cancel_ms >= 0 && SDL_GetTicks() - down_at >= (uint64_t)cancel_ms) { down = 0; down_at = 0; touchq_cancel(); rt_log("test: press cancelled\n"); }
         }
         int want_pause = minimized || g_background || (!focused && !run_unfocused && g_settings.pause_unfocused);
         settings_ui_poll();
         int menu = settings_ui_active();
-        if (want_pause || menu) pause_game();
+        int pre = prelude_menu_frame(menu, want_pause);  /* always called (B review 12-20: after want_pause it never heard of a minimised window, the Prelude played on) */
+        if (want_pause || pre) pause_game();  /* the menu: once the game's music has faded (not at the title) */
         else if (g_paused) { resume_game(); down = 0; winopts_frame_reset(); }
         if (g_paused && !menu) {  /* Android stops rendering while paused; the game has no catch-up, so this pauses it */
             SDL_WaitEventTimeout(NULL, 100);
@@ -938,13 +1033,27 @@ int main(int argc, char **argv) {
         }
         if (menu) {  /* settings menu over the last game frame; render() is not called, so the game stays paused */
             if (want_pause) { SDL_WaitEventTimeout(NULL, 100); f--; continue; }
+            const uint64_t mt0 = SDL_GetTicksNS();
+            uint64_t mtp[6];  /* FFD_MENU_TIME=3: the parts (audio, update, replay, draw, end frame) */
+            mtp[0] = mt0;
+            if (!g_paused) feed_audio();  /* the game's music fading out, or the title's Prelude playing on (prelude.c) */
+            mtp[1] = SDL_GetTicksNS();
             settings_ui_update(SDL_GetTicks());
             game_script_before(f);  /* script keys / shots still run (tests); frames count on */
-            gl1_replay_last_frame();
-            gl1_overlay_fill(0, 0, pw, ph, 0, 0, 0, 0.45f);
-            settings_ui_draw(pw, ph);
+            mtp[2] = SDL_GetTicksNS();
+            if (!(settings_ui_take_redraw() && game_redraw())) gl1_replay_last_frame();  /* a picture / window value changed: the game draws once */
+            mtp[3] = SDL_GetTicksNS();
+            if (!settings_ui_peek()) {  /* Y held in the new menu: the game alone (filters, picture) */
+                gl1_overlay_fill(0, 0, pw, ph, 0, 0, 0, 0.45f);
+                settings_ui_draw(pw, ph);
+            }
             game_script_after();
+            mtp[4] = SDL_GetTicksNS();
             gl1_gpu_end_frame();
+            mtp[5] = SDL_GetTicksNS();
+            menu_time_parts(mtp);
+            menu_time(mt0);
+            savedpics_menu_frame();  /* the battle art rows' Preview: the last battle drawn again (a hidden frame) */
             if (last >= 0 && frames < 0 && f > last + 2) break;
             if (g_fixed_clock) continue;
             winopts_frame_wait();  /* v0.5.0 frame rate (winopts.c) */
@@ -954,6 +1063,7 @@ int main(int argc, char **argv) {
         flush_touches();
         game_script_before(f);
         g_ws_hint_inset = hint_bottom_inset(ph);  /* owner 12-14: the hint line / menu page stay above the bottom inset (wsaxis.h) */
+        g_ws_side_inset = side_inset(pw);  /* (Full width stops short of a notch) */
         uint64_t t0 = SDL_GetTicksNS();
         game_render();
         g_rendered = 1;
@@ -965,6 +1075,7 @@ int main(int argc, char **argv) {
         uint64_t t1 = SDL_GetTicksNS();
         gl1_gpu_end_frame();
         gl_frame_end();
+        savedpics_after_frame(game_scene(), game_field_quiet, game_battle_state, rt_msg_shown(), game_redraw);  /* the settings Preview's saved pictures */
         uint64_t t2 = SDL_GetTicksNS();
         feed_audio();
         titlemusic_poll();

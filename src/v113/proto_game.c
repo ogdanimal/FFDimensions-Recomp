@@ -36,7 +36,7 @@ void rt_log(const char *fmt, ...) {
 static g32 *g_c;
 g32 *proto_ctx(void) { return g_c; }
 uint32_t proto_call(gaddr fn, int n, const uint32_t *args) { return (uint32_t)g32_call(g_c, fn, n, args); }
-static gaddr g_env, g_act, s_size, s_init, s_render, s_touch, s_pause, s_snd_resume;
+static gaddr g_env, g_act, s_size, s_init, s_render, s_touch, s_reset_touch, s_pause, s_snd_resume;
 
 static gaddr sym(const char *n) {
     gaddr a = g32_image_symbol(n);
@@ -93,6 +93,7 @@ int proto_boot(const char *lib, const char *obb, const char *raw, int w, int h) 
     s_init = sym(JAVA("init"));
     s_render = sym(JAVA("render"));
     s_touch = sym(JAVA("touch"));
+    s_reset_touch = sym(JAVA("resetTouch"));  /* the same JNI export as 1.2.0 (V113-B44.md): touchq_cancel */
     s_pause = sym(JAVA("pause"));
     /* SoundCtrlClass::Resume (B 12-19, SETTINGS-B.md "1.1.3 resume": 1.1.3 vaddr 0xee8d0, Thumb), not the Java resume native: that one
      * also runs GameClass::Resume, which makes run() re-create every texture under new names from the game's own pixels (the Pixel mode
@@ -134,6 +135,8 @@ void proto_size(int w, int h) {
     g32_call(g_c, s_size, 4, a);
 }
 
+static gaddr font_reset(void);  /* (below) */
+static void lang_apply(void);
 void proto_render(void) {
     uint32_t a[2] = {g_env, g_act};
     static int stats = -1, nrender;
@@ -144,6 +147,8 @@ void proto_render(void) {
     /* fast-forward past 2x: the game runs at most one logic step per render(), so call it more often and show only the last picture.
      * Battle speed first: it sets the clock rate (and so rt_ff_factor) for this frame */
     rt_battle_speed_frame();
+    lang_apply();
+    font_reset();
     int k = rt_ff_factor(), renders = rt_clock_active() ? (k > 1 ? rt_clock_steps_owed() : 1) : (k + 1) / 2;  /* v0.5.0: steps owed (game.c) */
     for (int extra = renders - 1; extra > 0; extra--) {
         enhance113_frame_begin();
@@ -162,6 +167,91 @@ void proto_render(void) {
     rt_ff_render_end();
 }
 
+/* W 12-20 (B, SETTINGS-B.md "draw-only"): MainScene::Paint alone while the settings menu holds the game (no App::run: no timers, ATB,
+ * typing or input); the draw hooks read the live settings, so the picture re-lays out. B's caveat: a battle paused through the Java pause
+ * native (proto_suspend) may show its pause state. 0 = no Paint seen yet */
+extern gaddr g113_paint_scene, g113_paint_gfx;
+#include "../runtime/font.h"
+static gaddr s_font_init, s_font_sync;  /* MtxFont::InitGlyphData / Sync(bool), by symbol (B: 0x70430 Thumb) */
+static gaddr font_reset(void) {  /* B 12-20: MtxFont::InitGlyphData on App+4's font empties the glyph cache */
+    if (!font_reset_want) return 0;
+    font_reset_want = 0;
+    if (!s_font_init) { s_font_init = g32_image_symbol("_ZN7MtxFont13InitGlyphDataEv"); s_font_sync = g32_image_symbol("_ZN7MtxFont4SyncEb"); }
+    if (s_font_init && s_font_init != IMG32(0x70431)) g32_log("MtxFont::InitGlyphData: symbol %#x, expected %#x\n", (unsigned)s_font_init, (unsigned)IMG32(0x70431));
+    gaddr app = gld32(IMG32(0x28c808)), font = app ? gld32(app + 4) : 0;
+    if (font && s_font_init) { uint32_t a[1] = {font}; g32_call(g_c, s_font_init, 1, a); }
+    g32_log("[font] glyph cache emptied (font %s)\n", font && s_font_init ? "ok" : "not found");
+    return font && s_font_sync ? font : 0;
+}
+/* W 12-20 (B SETTINGS-B.md section 4, 1.2.0 game.c lang_apply): the language live at a quiet moment on the field (1.1.3 offsets) */
+static int g_lang_want = -1, g_lang_now = -1;
+void proto_lang_set_boot(int code) { g_lang_now = code; }
+void proto_lang_request(int code) { g_lang_want = code == g_lang_now ? -1 : code; }
+int proto_lang_now(void) { return g_lang_want >= 0 ? -2 : g_lang_now; }
+static int lang_quiet(gaddr gc) {
+    gaddr f = gc + 0x32c08u;
+    if (gld32(gc + 0x166dc) != 3 || gld8(gc + 0x3204c) || gld8(gc + 0x48938) || gld8(gc + 0x48544) || gld8(gc + 0x48a58)) return 0;
+    if ((int)gld32(f + 0xc350) > 0 || (int)gld32(f + 0xc354) > 0 || gld32(f + 0x308) != 0) return 0;  /* +0x308 = the message state (+0x340 is the list) */
+    uint32_t a[1] = {f};
+    return (int)g32_call(g_c, IMG32(0xb5fa9), 1, a) == 0;  /* FieldClass::CheckSyncEventActive */
+}
+int proto_bgm(void) { gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0; return gc ? (int)gld32(gc + 0xa0 + 0x54) : -1; }  /* B: SoundCtrlClass = GameClass+0xa0 */
+int proto_chiptune(void) { gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0; return gc && gld32(gc + 0x191cc) == 1; }
+void proto_sound_update(void) {  /* SoundCtrlClass::Update, by symbol (B: 0xeede8) */
+    static gaddr fn;
+    gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
+    if (!fn) fn = g32_image_symbol("_ZN14SoundCtrlClass6UpdateEv");
+    if (gc && fn) { uint32_t a[1] = {gc + 0xa0}; g32_call(g_c, fn, 1, a); }
+}
+int proto_scene(void) { gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0; return gc ? (int)gld32(gc + 0x166dc) : -1; }  /* 3 field, 4 battle */
+int proto_battle_state(void) {  /* B 12-20: 2 waiting for a command, 1 no message, 0 (1.1.3 offsets) */
+    gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0, b = gc + 0x40518u;
+    if (!gc || gld32(gc + 0x166dc) != 4) return 0;
+    if (gld8(b + 0x721c) || gld8(b + 0x7328)) return 0;
+    return gld32(b + 0x63c4) == 2 && gld32(b + 0x63d8) == 2 && gld8(b + 0x63e8) && gld8(b + 0x63e9) && !gld8(b + 0x7200) && gld32(b + 0x739c) == 0 ? 2 : 1;
+}
+int proto_field_quiet(void) { gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0; return gc && lang_quiet(gc); }  /* savedpics */
+void langpack_set(int on);  /* src/runtime/langpack.c */
+static void lang_apply(void) {
+    if (g_lang_want < 0) return;
+    gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
+    if (!gc || !lang_quiet(gc)) return;
+    int code = g_lang_want, eng = code == 5 ? 1 : code, idx = eng == 6 ? 3 : eng == 7 ? 4 : eng == 8 ? 5 : eng;
+    g_lang_want = -1;
+    jni32_set_language(eng);
+    font_language = eng;  /* (1.2.0 jni_set_language sets both) */
+    font_forget();
+    langpack_set(code == 5);
+    uint32_t a2[2] = {gc, (uint32_t)idx}, g1[1] = {gc}, p1[1] = {app};
+    g32_call(g_c, IMG32(0xba7a1), 2, a2);  /* SetJigenLanguageType */
+    g32_call(g_c, IMG32(0xbf135), 1, g1);  /* LoadMessageData */
+    g32_call(g_c, IMG32(0x9e8dd), 1, p1);  /* App::resetMemoryListType */
+    g32_call(g_c, IMG32(0xbf9a5), 1, g1);  /* SettingMessageData */
+    g32_call(g_c, IMG32(0xc2081), 1, g1);  /* ReadStoryMessageData */
+    font_reset_want = 1;
+    g32_log("language: now %d (engine %d, index %d), reloaded at a quiet moment\n", code, eng, idx);
+    g_lang_now = code;
+}
+int proto_redraw(void) {
+    lang_apply();
+    gaddr font = font_reset();
+    if (!g113_paint_scene || !g113_paint_gfx) return 0;
+    uint32_t a[2] = {g113_paint_scene, g113_paint_gfx};
+    int sm = g_interp_smooth;
+    g_interp_smooth = 0;
+    if (font) {  /* the emptied cache: a first draw queues the letters, MtxFont::Sync(true) draws them, then the frame */
+        enhance113_frame_begin();
+        g32_call(g_c, IMG32(0xd1f05), 2, a);
+        gl1_discard_frame();
+        uint32_t s[2] = {font, 1};
+        g32_call(g_c, s_font_sync, 2, s);
+    }
+    enhance113_frame_begin();
+    g32_call(g_c, IMG32(0xd1f05), 2, a);
+    g_interp_smooth = sm;
+    return 1;
+}
+
 /* after the frame: the fixed clock's next frame (lockstep guest threads run here) */
 void proto_frame_end(void) {
     if (g32_fixed) g32_frame_sync();
@@ -173,6 +263,7 @@ int rt_bui_large(void);  /* enhance113.c */
 float rt_bui_large_f(void);
 static int g_padui_tapping;
 void proto_touch_padui(int action, float x, float y) { g_padui_tapping = 1; proto_touch(action, x, y); g_padui_tapping = 0; }
+void proto_touch_reset(void) { uint32_t a[2] = {g_env, g_act}; g32_call(g_c, s_reset_touch, 2, a); }
 void proto_touch(int action, float x, float y) {
     static int fit_touch;  /* F1 Large: a touch that starts on the fit-box battle UI goes to the game as it is (1.2.0 game.c) */
     if (action == 0 || g_padui_tapping) fit_touch = g_padui_tapping ? rt_bui_large() : gl1_fitbox_hit(x, y);

@@ -44,7 +44,10 @@ static uint64_t cui_gcall(g32 *c, int fn, int nargs, const uint64_t *args) {
                   fn == CUI_FN_MENU_SCROLL_CURSOR ? 0xe69b1 /* W #11: MenuClass::DrawScrollCursor 0xe69b0 */ :
                   fn == CUI_FN_LAYOUT_CURSOR ? 0xc71dd /* W #11: GameClass::DrawLayoutCursor 0xc71dc */ :
                   /* W v0.1.5, the thunks DrawMemberInfo calls: setColor (-> 0x9ec2c), DrawLayoutData(gc, gfx, id, dx, dy on the stack), check_jobMaster */
-                  fn == CUI_FN_SET_COLOR ? 0x105c2d : fn == CUI_FN_DRAW_LAYOUT ? 0x1060fd : fn == CUI_FN_JOB_MASTER ? 0x10637d : 0;  /* GameClass::drawString(gc, str, x, y) 0x9ecd4 / MtxGraphics3D::GetFontSize(gfx) 0x72448 (Thumb, symbols) */  /* RESERVE_SE: SoundCtrlClass::ReserveSE(int) 0xeeef9 (V, hookmap) */  /* V: SetViewEnableItemID(list, cell), hookmap 0xd0995 (b1) */
+                  fn == CUI_FN_SET_COLOR ? 0x105c2d : fn == CUI_FN_DRAW_LAYOUT ? 0x1060fd : fn == CUI_FN_JOB_MASTER ? 0x10637d :
+                  /* #16 (B, BATTLEMENU-B.md 4): StartSelectCommand 0x8bcb4, SetSelectTarget 0x8efe0, EndBattleMenu 0x82eac */
+                  fn == CUI_FN_START_SELECT_COMMAND ? 0x8bcb5 : fn == CUI_FN_SET_SELECT_TARGET ? 0x8efe1 : fn == CUI_FN_END_BATTLE_MENU ? 0x82ead :
+                  fn == CUI_FN_CHECK_BTL_CMD ? 0x8a34d /* CheckBattleMenuCommand 0x8a34c (its hook runs: k_look) */ : 0;  /* GameClass::drawString(gc, str, x, y) 0x9ecd4 / MtxGraphics3D::GetFontSize(gfx) 0x72448 (Thumb, symbols) */  /* RESERVE_SE: SoundCtrlClass::ReserveSE(int) 0xeeef9 (V, hookmap) */  /* V: SetViewEnableItemID(list, cell), hookmap 0xd0995 (b1) */
     if (fn == CUI_FN_RESERVE_SE && nargs >= 2 && getenv("FFD_PADUI_LOG")) g32_log("cui: ReserveSE(this %#llx, id %d)\n", (unsigned long long)args[0], (int)args[1]);
     if (!fa) { g32_log("cui: guest fn %d not known on 1.1.3 (a2b-2)\n", fn); return 0; }
     uint32_t a[8] = {0};  /* W #11: up to 8 (DrawWindow takes 7) */
@@ -112,6 +115,8 @@ static const struct { uint32_t off120, fn113; const char *name; } k_look[] = {
     {0x386f3c, 0x8103c, "BattleClass::StatusDispDraw (ctrlui battle)"},
     {0x3f3a04, 0xcf104, "GameClass::DrawBtlIconAnime (ctrlui battle)"},
     {0x397850, 0x8ee4c, "BattleClass::DrawTargetCursor (ctrlui battle)"},
+    {0x3921f8, 0x8a34c, "BattleClass::CheckBattleMenuCommand (#16: Defend / Row off the list)"},
+    {0x388740, 0x826e0, "BattleClass::BattleMenuDraw (#16: the Row / Defend side window)"},
 };
 void cui_hook_call_orig(cui_hook_t c, uint64_t off) {
     for (unsigned i = 0; i < sizeof k_look / sizeof k_look[0]; i++)
@@ -404,7 +409,7 @@ void cui113_install(void) {
 /* every host frame (main thread, not inside a guest call): follow the live setting */
 int ctrlui_off_pad_on(void);
 static void cui113_poll(void) {
-    int want = g_settings.controller_ui != CTRLUI_OFF || ctrlui_off_pad_on();  /* #15: off + a pad in use (ctrlui.c) */
+    int want = g_settings.controller_ui != CTRLUI_OFF || ctrlui_off_pad_on() || ctrlui_pad_hidden();  /* #15: off + a pad in use (ctrlui.c); a two-finger cancel's hidden pad */
     if (want == g_on) return;
     if (want) install_hooks();
     else padui_release_all();

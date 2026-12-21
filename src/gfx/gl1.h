@@ -44,6 +44,10 @@ void gl1_tex_parameteri(GLenum1 target, GLenum1 pname, int v);
 void gl1_tex_image_2d(GLenum1 target, int level, int ifmt, int w, int h, GLenum1 fmt, GLenum1 type, const void *px);
 void gl1_mark_next_upload_map(int on);  /* the next compressed upload is a field map sheet (guest call stack contains LoadChipImage) */
 void gl1_tex_pack_alt(int w, int h, const uint8_t *rgba, int kind, int is_auto);
+uint32_t gl1_bound_texture(void);
+int gl1_tex_has_alt(uint32_t name);
+void gl1_tex_drop_alt(uint32_t name);  /* 1 = it has its pack version (or is gone) */
+void gl1_tex_pack_alt_for(uint32_t name, int w, int h, const uint8_t *rgba, int kind, int is_auto);  /* pixpack_refresh: a texture's pack version */
 int gl1_tex_pack_active(uint32_t name);  /* Pixel mode draws this texture's pack version now (the same pick as record()) */  /* Pixel mode (pixpack.c): the bound texture's pack version (RGBA, its size) */
 void gl1_compressed_tex_image_2d(GLenum1 target, int level, GLenum1 ifmt, int w, int h, int size, const void *data);
 void gl1_draw_arrays(GLenum1 mode, int first, int count);
@@ -73,6 +77,23 @@ void gl1_overlay_fill(int x, int y, int w, int h, float r, float g, float b, flo
 /* Re-record the game's draws of the last finished frame (without its overlays) into this still-empty frame: a
  * paused game stays visible under a host menu without calling render(). Returns 0, or -1 if there is nothing. */
 int gl1_replay_last_frame(void);
+/* settings previews (W 12-20, owner: "use actual images"): a CPU copy of the game picture (window-sized, before host overlays), taken at
+ * the end of the next frame after a request. gl1_capture returns the latest copy (RGBA, top row first) and its serial (0 = none yet) */
+void gl1_capture_request(void);
+void gl1_capture_cancel(void);
+/* asynchronous copy (no wait): gl1_capture_async asks for the next gl1_gpu_end_frame's picture and returns its ticket; _get returns it
+ * (RGBA, top row first) once the GPU is done, else NULL (*failed = 1: it never will be); _release frees it */
+int gl1_capture_async(void);
+const uint8_t *gl1_capture_async_get(int ticket, int *w, int *h, int *failed);
+void gl1_capture_async_release(int ticket);
+void gl1_hidden_next(void);  /* the next gl1_gpu_end_frame renders (and copies, if asked) but is not shown, and keeps the last shown frame for replay */
+/* W 12-20: gl1_keep_next keeps the next frame (its draws and textures); gl1_replay_kept fills an empty frame with it, each draw's Pixel
+ * mode texture chosen again by the current settings (with gl1_hidden_next: a picture of the last battle in today's art) */
+void gl1_overlay_rgba_keep(const uint8_t *rgba, int w, int h, int x, int y, int slot, int upload);  /* W 12-20: a kept overlay; upload 0 = last time's pixels */
+void gl1_keep_next(int slot);   /* slot 0 / 1: the battle background in the pixel art / the 1.2.0 art (its draws are replayed as kept) */
+int gl1_kept(int slot);
+int gl1_replay_kept(int slot);
+const uint8_t *gl1_capture(int *w, int *h, int *serial);
 /* Present with vsync (FIFO) or without (immediate). Default: on unless FFD_NO_VSYNC is set. */
 void gl1_set_vsync(int on);
 /* Low latency (owner 12-12): with vsync, present with Mailbox when the surface offers it (else Fifo, as before); live. Vsync off is

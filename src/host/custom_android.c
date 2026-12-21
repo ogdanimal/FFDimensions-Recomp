@@ -13,6 +13,8 @@
 #include "custom_assets.h"
 #include "pixassets.h"   /* owner 12-19: the one pixel assets import (i-mode downloads + art + fonts) */
 #include "pix2010.h"
+#include "../runtime/pixpack.h"
+#include "../runtime/font.h"  /* font_custom_set */
 #include "datadir.h"
 #include "settings.h"
 #include "../runtime/runtime.h"  /* rt_log */
@@ -156,12 +158,16 @@ void custom_android_poll(void) {
     SDL_SetAtomicInt(&g_state, 0);
     if (st != 2) return;
     g_err[0] = 0;
+    unsetenv("FFD_FONT_FILE");  /* B review 12-20: a newly imported font replaces the old one's path (as pg_poll does) */
     custom_env();  /* the new folders (unset by a remove before) */
+    font_custom_set(g_settings.font_custom, 1);  /* the font file changed: redraw the game's glyphs with it */
     if (g_pa.imode && g_pa.imode_rc == 0) { setenv("FFD_PIXEL_DIR", pix2010_dir(), 1); g_settings.pixel_mode = 1; }
     if (g_pa.custom && g_pa.custom_rc == 0) g_settings.custom_assets = 1;
     if (g_rep.total) g_settings.pixel_mode = 1;
     if (g_rep.font[0]) g_settings.font_custom = 1;
+    custom_art_changed();
     settings_apply_enhancements();
+    pixpack_reimported();  /* B review 12-20: the pictures already loaded show the new import */
     settings_save();
     rt_log("custom: assets imported (%d pictures, font \"%s\")\n", g_rep.total, g_rep.font);
 }

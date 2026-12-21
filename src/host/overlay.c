@@ -10,6 +10,7 @@
 
 int ov_utf8_len(unsigned char c) { return c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1; }
 
+ov_clip_t ov_clip;
 void ov_begin(ov_canvas *c, int w, int h, uint32_t bg) {
     if (w < 1) w = 1;
     if (h < 1) h = 1;
@@ -17,7 +18,10 @@ void ov_begin(ov_canvas *c, int w, int h, uint32_t bg) {
     if (need > c->cap) { c->px = realloc(c->px, need); c->cap = need; }
     c->w = w;
     c->h = h;
-    for (size_t i = 0; i < (size_t)w * h; i++) memcpy(c->px + i * 4, &bg, 4);
+    if (!c->px) return;
+    if (!bg) { memset(c->px, 0, need); return; }  /* Fable 12-20 (menu fps): a whole-window fill each frame, by rows */
+    for (int i = 0; i < w; i++) memcpy(c->px + (size_t)i * 4, &bg, 4);
+    for (int j = 1; j < h; j++) memcpy(c->px + (size_t)j * w * 4, c->px, (size_t)w * 4);
 }
 
 void ov_fill(ov_canvas *c, int x, int y, int w, int h, uint32_t rgba) {
@@ -37,6 +41,7 @@ int ov_font_height(float size) { return font_height(size); }
 int ov_text(ov_canvas *c, int x, int y, float size, const char *s, uint32_t rgb) {
     uint8_t r = rgb & 0xff, g = (rgb >> 8) & 0xff, b = (rgb >> 16) & 0xff;
     int h = font_height(size), x0 = x;
+    if (ov_clip.on && (y + h <= ov_clip.y0 || y >= ov_clip.y1)) return ov_text_width(size, s);  /* (rows outside the clip: nothing drawn) */
     int32_t *cell = malloc(sizeof(int32_t) * (size_t)(h * h + 2));
     for (const unsigned char *p = (const unsigned char *)s; *p;) {
         int n = ov_utf8_len(*p);
@@ -45,7 +50,7 @@ int ov_text(ov_canvas *c, int x, int y, float size, const char *s, uint32_t rgb)
             for (int i = 0; i < h; i++) {
                 unsigned a = (uint32_t)cell[2 + j * h + i] >> 24;
                 int px = x + i, py = y + j;
-                if (!a || px < 0 || py < 0 || px >= c->w || py >= c->h) continue;
+                if (!a || px < 0 || py < 0 || px >= c->w || py >= c->h || ov_clipped(px, py)) continue;
                 uint8_t *d = c->px + ((size_t)py * c->w + px) * 4;
                 d[0] = (uint8_t)((r * a + d[0] * (255 - a)) / 255);
                 d[1] = (uint8_t)((g * a + d[1] * (255 - a)) / 255);
@@ -59,14 +64,45 @@ int ov_text(ov_canvas *c, int x, int y, float size, const char *s, uint32_t rgb)
     return x - x0;
 }
 
-int ov_text_width(float size, const char *s) {
-    int h = font_height(size), w = 0;
+/* the ink of a text drawn at (0, 0) by ov_text: the box of its pixels with alpha >= 96 (x0..x1, y0..y1 inclusive); 0 = no ink. A small cache
+ * (the settings menu measures the same words every frame) */
+int ov_text_ink(float size, const char *s, int *x0, int *y0, int *x1, int *y1) {
+    enum { N = 256 };
+    static struct { char s[64]; float size; int b[4], ok, gen; } cache[N];
+    unsigned hsh = 2166136261u;
+    for (const char *p = s; *p; p++) hsh = (hsh ^ (unsigned char)*p) * 16777619u;
+    int gen = font_gen * 2 + font_menu;  /* the font the text is drawn in */
+    hsh = (hsh ^ (unsigned)(size * 16) ^ (unsigned)gen * 7919u) % N;
+    if (strlen(s) < 64 && cache[hsh].size == size && cache[hsh].gen == gen && !strcmp(cache[hsh].s, s)) {
+        *x0 = cache[hsh].b[0]; *y0 = cache[hsh].b[1]; *x1 = cache[hsh].b[2]; *y1 = cache[hsh].b[3];
+        return cache[hsh].ok;
+    }
+    int h = font_height(size), x = 0, bx0 = 1 << 30, by0 = 1 << 30, bx1 = -1, by1 = -1;
     int32_t *cell = malloc(sizeof(int32_t) * (size_t)(h * h + 2));
-    for (const unsigned char *p = (const unsigned char *)s; *p; p += ov_utf8_len(*p)) {
-        font_draw((const char *)p, ov_utf8_len(*p), size, 0, cell, h * h + 2);
-        w += cell[0];
+    for (const unsigned char *p = (const unsigned char *)s; cell && *p;) {
+        int n = ov_utf8_len(*p);
+        font_draw((const char *)p, n, size, 0, cell, h * h + 2);
+        for (int j = 0; j < h; j++)
+            for (int i = 0; i < h; i++)
+                if (((uint32_t)cell[2 + j * h + i] >> 24) >= 96) {
+                    if (x + i < bx0) bx0 = x + i;
+                    if (x + i > bx1) bx1 = x + i;
+                    if (j < by0) by0 = j;
+                    if (j > by1) by1 = j;
+                }
+        x += cell[0];
+        p += n;
     }
     free(cell);
+    int ok = bx1 >= 0;
+    *x0 = bx0; *y0 = by0; *x1 = bx1; *y1 = by1;
+    if (strlen(s) < 64) { snprintf(cache[hsh].s, sizeof cache[hsh].s, "%s", s); cache[hsh].size = size; cache[hsh].b[0] = bx0; cache[hsh].b[1] = by0; cache[hsh].b[2] = bx1; cache[hsh].b[3] = by1; cache[hsh].ok = ok; cache[hsh].gen = gen; }
+    return ok;
+}
+
+int ov_text_width(float size, const char *s) {  /* Fable 12-20 (menu fps): advances only (font_advance), no rasterising */
+    int w = 0;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p += ov_utf8_len(*p)) w += font_advance((const char *)p, ov_utf8_len(*p), size);
     return w;
 }
 

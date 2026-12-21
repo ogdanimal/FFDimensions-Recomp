@@ -20,6 +20,7 @@
 #include "../runtime/testhooks.h"
 #include "../third_party/stb/stb_image.h"        /* declarations: the implementation is in jni.c */
 #include "../third_party/stb/stb_image_write.h"  /* declarations: the implementation is in gl1.cpp */
+#include "../runtime/pixpack.h"  /* pixpack_cat_of, PXC_* */
 
 #include <SDL3/SDL.h>
 #include <math.h>
@@ -531,10 +532,25 @@ static int write_png(const char *name, int w, int h, const uint8_t *rgba) {
     if (ok) g_nfiles++;
     return ok ? 0 : -1;
 }
+/* what was written, for the Colours pass (colours_pass): the file's name and source, a map sheet's chips with i-mode art */
+typedef struct { char name[40], src[24], chips[65]; } rec_t;
+static rec_t *g_rec;
+static int g_nrec, g_caprec;
+static void rec_note(const char *line) {
+    char a[40], b[24], hex[65];
+    while (*line == '\n') line++;
+    if (sscanf(line, "file %39s %23s", a, b) == 2) {
+        if (g_nrec == g_caprec) { int c = g_caprec ? g_caprec * 2 : 1024; rec_t *r = realloc(g_rec, (size_t)c * sizeof *r); if (!r) return; g_rec = r; g_caprec = c; }
+        rec_t *r = &g_rec[g_nrec++];
+        snprintf(r->name, sizeof r->name, "%s", a); snprintf(r->src, sizeof r->src, "%s", b); r->chips[0] = 0;
+    } else if (sscanf(line, "chips %39s %64s", a, hex) == 2)
+        for (int i = g_nrec - 1; i >= 0; i--) if (!strcmp(g_rec[i].name, a)) { snprintf(g_rec[i].chips, sizeof g_rec[i].chips, "%s", hex); break; }
+}
 static void manifest(SDL_IOStream *mf, const char *f, ...) {
     char line[700];
     va_list ap; va_start(ap, f); int k = vsnprintf(line, sizeof line, f, ap); va_end(ap);
     if (k > 0) SDL_WriteIO(mf, line, (size_t)(k < (int)sizeof line ? k : (int)sizeof line - 1));
+    if (k > 0) { rec_note(line); const char *c = strstr(line, "\nchips "); if (c) rec_note(c); }
 }
 
 /* the 2010 picture as an index plane in the 1.2.0 texture's coordinates (2x nearest), 0 = clear */
@@ -2264,6 +2280,22 @@ void pix2010_topup(void) {
     SDL_Log("pix2010: %d battle backgrounds added to the pack (%u ms)", n, (unsigned)(SDL_GetTicks() - t0));
 }
 /* tests only (`ffd --pixel-btlbg OUTDIR`): the battle backgrounds alone into OUTDIR */
+/* W 12-20 (touch settings, B SETTINGS-B.md "Touch Config parts"): one of the game's pictures (e.g. sysimg0_0.dat), decoded from the player's
+ * own main.obb of that version; RGBA at the texture's size, free() it */
+uint8_t *pix2010_sheet(int v113, const char *name, int *w, int *h) {
+    ffd_paths_t pth;
+    ffd_ver_t v = v113 ? FFD_V113 : FFD_V120;
+    if (!datadir_root()[0] || !datadir_ready(v)) return NULL;
+    datadir_paths(v, &pth);
+    void *obb = ffobb_open(pth.obb);
+    if (!obb) return NULL;
+    icp_t t;
+    int r = icp_read(obb, name, &t, 1);
+    ffobb_close(obb);
+    if (r != 0) return NULL;
+    *w = t.tw; *h = t.th;
+    return t.rgba;
+}
 int pix2010_btlbg(const char *outdir) {
     if (datadir_open() != 0) return -2;
     ffd_paths_t pth;
@@ -2299,15 +2331,32 @@ int pix2010_ready(void) {
     return SDL_GetPathInfo(p, &pi) && pi.type == SDL_PATHTYPE_FILE;
 }
 
-static void rm_dir_files(const char *d) {  /* the pack folder holds only our files: delete them, then the folder */
+/* the pack folder holds only our files and our sub-folders (c120/): delete them, then the folder. B review 12-20 (critical): the glob does
+ * not go into a sub-folder, so c120 stayed, the folder could not be removed and the swap below lost the pack; one level of sub-folders now */
+static void rm_dir_level(const char *d, int depth) {
     int count = 0;
     char **list = SDL_GlobDirectory(d, "*", 0, &count);
-    for (int i = 0; list && i < count; i++) { char p[1400]; snprintf(p, sizeof p, "%s/%s", d, list[i]); SDL_RemovePath(p); }
+    for (int i = 0; list && i < count; i++) {
+        char p[1400];
+        SDL_PathInfo pi;
+        snprintf(p, sizeof p, "%s/%s", d, list[i]);
+        if (depth > 0 && SDL_GetPathInfo(p, &pi) && pi.type == SDL_PATHTYPE_DIRECTORY) rm_dir_level(p, depth - 1);
+        else SDL_RemovePath(p);
+    }
     SDL_free(list);
     SDL_RemovePath(d);
 }
+static void rm_dir_files(const char *d) { rm_dir_level(d, 2); }
+/* owner 12-20: Remove pixel art: the converted i-mode art (with its recoloured copies and menu portraits); 0 = gone */
+int pix2010_remove(void) {
+    if (!datadir_root()[0]) return -1;
+    rm_dir_files(pix2010_dir());
+    SDL_PathInfo pi;
+    return SDL_GetPathInfo(pix2010_dir(), &pi) ? -1 : 0;
+}
 
 static int import_inner(const char *folder, char *msg, size_t n);
+static int colours_pass(void *obb, SDL_IOStream *mf);
 static void import_reset(void) {  /* a second import in one session (another folder, a pack added) starts clean */
     for (int id = 0; id < MAX_ID; id++) {
         for (int i = 0; i < g_nchip[id]; i++) { asset_free(g_chip[id][i]); free(g_chip[id][i]); g_chip[id][i] = NULL; }
@@ -2318,6 +2367,97 @@ static void import_reset(void) {  /* a second import in one session (another fol
     for (int i = 0; i < 2; i++) { SDL_free(g_jlist[i]); g_jlist[i] = NULL; }
     g_jlisted = 0; g_notes = 0; g_nlawn = 0;
 }
+/* issue #18 (owner 12-20; B SETTINGS-B.md "Menu portraits", V on the data): the main menu, the job pages and the save list draw the
+ * strips fldchr<id>_<k>_1 (LoadCharaImage), which no pixel set has. 727 of the 728 strip frames are exact copies of a part of the 1.2.0
+ * sheet fldchr<id>_<k> (50 x 50 cells), so a pixel strip is made from the pixel sheet: each frame is found in the 1.2.0 sheet and its cell
+ * of the pixel sheet is copied at the same offset from the cell's corner (by cell: the 2x pixel figure stands a little differently in its
+ * cell), clipped to the cell and to the frame's slot in the strip (halfway to the next frame). A strip with a frame not found (the one miss:
+ * fldchr179_0_1, its header is damaged) keeps the 1.2.0 art. A strip already in the folder (the player's own) is kept. 0 = none made */
+#define PORT_CELL 50
+static int port_find(const icp_t *sh, const icp_t *st, int x0, int y0, int w, int h, int *mx, int *my) {
+    int fx = -1, fy = -1;  /* the frame's first opaque pixel: the quick test */
+    for (int y = 0; y < h && fx < 0; y++) for (int x = 0; x < w; x++) if (st->rgba[((size_t)(y0 + y) * st->tw + x0 + x) * 4 + 3]) { fx = x; fy = y; break; }
+    if (fx < 0) return -1;
+    const uint8_t *fc = st->rgba + ((size_t)(y0 + fy) * st->tw + x0 + fx) * 4;
+    for (int sy = 0; sy + h <= sh->ch; sy++)
+        for (int sx = 0; sx + w <= sh->cw; sx++) {
+            if (memcmp(sh->rgba + ((size_t)(sy + fy) * sh->tw + sx + fx) * 4, fc, 4)) continue;
+            int ok = 1;
+            for (int y = 0; y < h && ok; y++)
+                for (int x = 0; x < w; x++) {
+                    const uint8_t *a = st->rgba + ((size_t)(y0 + y) * st->tw + x0 + x) * 4, *b = sh->rgba + ((size_t)(sy + y) * sh->tw + sx + x) * 4;
+                    if (a[3] ? memcmp(a, b, 4) != 0 : b[3] != 0) { ok = 0; break; }
+                }
+            if (ok) { *mx = sx; *my = sy; return 0; }
+        }
+    return -1;
+}
+int pix2010_portraits(void *obb, const char *dir, SDL_IOStream *mf) {
+    int made = 0;
+    for (int id = 0; id < MAX_ID; id++)
+        for (int k = 0; k < 16; k++) {
+            char sname[48], tname[48], p[1400];
+            snprintf(sname, sizeof sname, "fldchr%d_%d", id, k);
+            snprintf(tname, sizeof tname, "fldchr%d_%d_1", id, k);
+            snprintf(p, sizeof p, "%s/%s.png", dir, tname);
+            SDL_PathInfo pi;
+            if (SDL_GetPathInfo(p, &pi)) continue;  /* the player's own strip */
+            snprintf(p, sizeof p, "%s/%s.png", dir, sname);
+            if (!SDL_GetPathInfo(p, &pi)) continue;  /* no pixel sheet */
+            char dat[56];
+            snprintf(dat, sizeof dat, "%s.dat", tname);
+            icp_t st, sh;
+            if (icp_read(obb, dat, &st, 1) != 0) continue;  /* no such strip (or fldchr179_0_1) */
+            snprintf(dat, sizeof dat, "%s.dat", sname);
+            if (icp_read(obb, dat, &sh, 1) != 0) { free(st.rgba); continue; }
+            size_t len = 0;
+            void *file = SDL_LoadFile(p, &len);
+            int pw = 0, ph = 0, nn = 0;
+            uint8_t *px = file ? stbi_load_from_memory(file, (int)len, &pw, &ph, &nn, 4) : NULL;
+            SDL_free(file);
+            uint8_t *out = px ? calloc((size_t)st.tw * st.th, 4) : NULL;
+            int fr[16][4], nf = 0, ok = out != NULL;
+            for (int x = 0, s = -1; ok && x <= st.cw; x++) {  /* the frames: runs of columns with any opaque pixel */
+                int on = 0;
+                for (int y = 0; x < st.cw && y < st.ch && !on; y++) on = st.rgba[((size_t)y * st.tw + x) * 4 + 3] != 0;
+                if (on && s < 0) s = x;
+                if (!on && s >= 0) { if (nf < 16) { fr[nf][0] = s; fr[nf][1] = x - 1; nf++; } s = -1; }
+            }
+            for (int f = 0; ok && f < nf; f++) {
+                int y0 = -1, y1 = -1;
+                for (int y = 0; y < st.ch; y++)
+                    for (int x = fr[f][0]; x <= fr[f][1]; x++) if (st.rgba[((size_t)y * st.tw + x) * 4 + 3]) { if (y0 < 0) y0 = y; y1 = y; break; }
+                int mx, my;
+                if (y0 < 0 || port_find(&sh, &st, fr[f][0], y0, fr[f][1] - fr[f][0] + 1, y1 - y0 + 1, &mx, &my) != 0) { ok = 0; break; }
+                const int dx = mx - fr[f][0], dy = my - y0, cx = mx / PORT_CELL * PORT_CELL, cy = my / PORT_CELL * PORT_CELL;
+                const int L = f ? (fr[f - 1][1] + fr[f][0]) / 2 + 1 : 0, R = f + 1 < nf ? (fr[f][1] + fr[f + 1][0]) / 2 : st.cw - 1;
+                for (int y = 0; y < st.ch; y++)
+                    for (int x = L; x <= R; x++) {
+                        int sx = x + dx, sy = y + dy;
+                        if (sx < cx || sx >= cx + PORT_CELL || sy < cy || sy >= cy + PORT_CELL || sx < 0 || sy < 0 || sx >= pw || sy >= ph) continue;
+                        memcpy(out + ((size_t)y * st.tw + x) * 4, px + ((size_t)sy * pw + sx) * 4, 4);
+                    }
+            }
+            if (ok && nf) {
+                snprintf(p, sizeof p, "%s/%s.png", dir, tname);
+                SDL_IOStream *io = SDL_IOFromFile(p, "wb");
+                int w_ok = io && stbi_write_png_to_func(png_cb, io, st.tw, st.th, 4, out, st.tw * 4);
+                if (io) w_ok = SDL_CloseIO(io) && w_ok;
+                if (w_ok) { made++; if (mf) manifest(mf, "file %s portrait from %s\n", tname, sname); }
+            } else if (nf) SDL_Log("pix2010: %s kept in the 1.2.0 art (a frame not found in %s)", tname, sname);
+            free(out);
+            if (px) stbi_image_free(px);
+            free(st.rgba); free(sh.rgba);
+        }
+    if (made) {  /* the marker the settings menu reads (an older import has none: its help says to import again) */
+        char p[1400];
+        snprintf(p, sizeof p, "%s/portraits.txt", dir);
+        SDL_IOStream *io = SDL_IOFromFile(p, "wb");
+        if (io) { char t[32]; int k = snprintf(t, sizeof t, "%d\n", made); SDL_WriteIO(io, t, (size_t)k); SDL_CloseIO(io); }
+    }
+    return made;
+}
+
 int pix2010_import(const char *folder, char *msg, size_t n) {
     import_reset();
     SDL_SetAtomicInt(&g_pct, 0);
@@ -2400,7 +2540,8 @@ static int import_inner(const char *folder, char *msg, size_t n) {
     char mp[1300];
     snprintf(mp, sizeof mp, "%s/manifest.txt.part", g_out);
     SDL_IOStream *mf = SDL_IOFromFile(mp, "wb");
-    if (!mf) { SDL_Log("pix2010: cannot write %s", g_out); say(NO_WRITE); for (int i = 0; i < nch; i++) chap_close(&ch[i]); free(ch); ffobb_close(obb); return 7; }
+    if (!mf) { SDL_Log("pix2010: cannot write %s", g_out); say(NO_WRITE); for (int i = 0; i < nch; i++) chap_close(&ch[i]); free(ch); ffobb_close(obb); rm_dir_files(g_out); return 7; }  /* Fable 12-20: the half-made folder goes */
+    free(g_rec); g_rec = NULL; g_nrec = g_caprec = 0;
     manifest(mf, "pixel2010 1\n");
     if (g_jdir[0]) manifest(mf, "credit Jorsal1 (Reddit u/Jorsal1): art from their pixel pack, the player's own download\n");
     for (int oi = 0; oi < nch; oi++) { chap_t *c = &ch[g_order[oi]]; manifest(mf, "chapter %s %d\n", c->label, c->ver); }
@@ -2434,6 +2575,15 @@ static int import_inner(const char *folder, char *msg, size_t n) {
     convert_auto_mon(obb, mf, &nauto);
     int nbtlbg = convert_btlbg(obb, mf);  /* owner 12-18: the i-mode battle backgrounds (Pixel mode phase 2) */
     btlbg_mark(g_out, nbtlbg);
+    int ncol = colours_pass(obb, mf);  /* owner 12-20: the Colours row's 1.2.0-colour copies */
+    {   /* issue #18 (owner 12-20): the menu and save-list faces (fldchr<id>_<k>_1) from the pixel sheets just written, the colour copies too */
+        char c120[1300];
+        int np = pix2010_portraits(obb, g_out, mf);
+        snprintf(c120, sizeof c120, "%s/c120", g_out);
+        SDL_PathInfo pi;
+        if (SDL_GetPathInfo(c120, &pi) && pi.type == SDL_PATHTYPE_DIRECTORY) pix2010_portraits(obb, c120, NULL);
+        if (np) SDL_Log("pix2010: %d menu portraits made from the pixel sheets", np);
+    }
     cov_t cov = {obb, mf, 0, 0, 0};
     map_walk(obb, coverage_map, &cov);
     nfull = cov.nfull; n95 = cov.n95; nmaps = cov.nmaps;
@@ -2446,16 +2596,230 @@ static int import_inner(const char *folder, char *msg, size_t n) {
     char mfin[1300];
     snprintf(mfin, sizeof mfin, "%s/manifest.txt", g_out);
     if (!ok || !SDL_RenamePath(mp, mfin)) { say(NO_WRITE); rm_dir_files(g_out); return 8; }
-    rm_dir_files(fin);
-    if (!SDL_RenamePath(g_out, fin)) { SDL_Log("pix2010: cannot move %s into place", g_out); say(NO_WRITE); return 9; }
+    /* the swap: the old pack aside first, the new one in, then the old one deleted; a failure puts the old pack back (never no pack) */
+    char old[1300];
+    snprintf(old, sizeof old, "%s.old", fin);
+    rm_dir_files(old);
+    SDL_PathInfo fpi;
+    int had = SDL_GetPathInfo(fin, &fpi);
+    if (had && !SDL_RenamePath(fin, old)) { SDL_Log("pix2010: cannot move the old %s aside", fin); say(NO_WRITE); rm_dir_files(g_out); return 9; }
+    if (!SDL_RenamePath(g_out, fin)) {
+        SDL_Log("pix2010: cannot move %s into place", g_out);
+        if (had) SDL_RenamePath(old, fin);
+        say(NO_WRITE);
+        return 9;
+    }
+    rm_dir_files(old);
     if (g_jdir[0]) say("From Jorsal1's pack (Reddit u/Jorsal1): %d character sheets, %d monsters, and tile chips in the sheets above", njc, njm);
-    say("Final Fantasy Legends Pixel Assets (i-mode): %d tile sheets, %d character sheets, %d monsters; at half size from 1.2.0: %d monsters and %d tile "
+    say("Final Fantasy Legends Pixel Assets (i-mode): %d tile sheets, %d character sheets, %d monsters; at half size from the HD Redrawn art: %d monsters and %d tile "
         "sheets (%d files, %.1f MB); %d of %d maps draw pixel art (95 %% or more of their tiles have it), %d of them in every tile", nmc, nchr, nmon, nauto, namc, g_nfiles,
         g_nbytes / 1048576.0, n95, nmaps, nfull);
+    say("Colours: %d pictures differ from the HD Redrawn colours (recoloured copies for Pixel Mode > Colours)", ncol);
     (void)skc; (void)skm;
     return 0;
 }
 /* what the player reads after a failed import, in the page and in Android's dialog: the title, *text = the line below */
+/* ---- Colours (owner 12-20, B SETTINGS-B.md "Colours"): a recoloured copy in 1.2.0's colours of each picture whose colours differ ----
+ * Per i-mode colour (one 2x2 block of the imported picture = one i-mode pixel): the opaque 1.2.0 pixels under it in coarse bins (top 3
+ * bits of R, G, B); the biggest bin's mean is the counterpart. Differs: Lab a/b distance > 18. Guards: outlines (L < 15), weak match
+ * (biggest bin < 25 % of the samples), a coloured trim inside white/grey (chroma > 25 vs < 10: the biggest coloured bin, chroma >= 10 and
+ * >= 10 % of the samples, else none). A picture differs at >= 5 % of its opaque pixels; the copy: new a, b = the counterpart's, L halfway.
+ * Map sheets: only the chips with i-mode art (the manifest's chips line). Skipped: 1.2.0-half monsters / sheets, other sizes, backgrounds */
+typedef struct { uint32_t rgb; int n, pix, ix; uint32_t out; } pc_t;  /* ix: the colour's bins (dense, so the bins fit the colours found) */
+static int pc_find(pc_t *t, int cap, uint32_t rgb, int *nc) {
+    uint32_t h = (rgb * 2654435761u) & (uint32_t)(cap - 1);
+    while (t[h].n >= 0 && t[h].rgb != rgb) h = (h + 1) & (uint32_t)(cap - 1);
+    if (t[h].n < 0) { if (*nc >= cap / 2) return -1; t[h].rgb = rgb; t[h].n = 0; t[h].pix = 0; t[h].out = rgb; t[h].ix = (*nc)++; }
+    return (int)h;
+}
+/* one picture: name = the 1.2.0 file's, src = the PNG to recolour, chips = a map sheet's chips to recolour (64 hex digits) or NULL (every
+ * chip; with chip_auto, the chips whose pixels differ from 1.2.0's: the player's own art, owner 12-20), out = where the copy goes (NULL:
+ * c120/<name> in the pack being made). 1 = a copy was written (*pct, *nd: its share of differing pixels, colours) */
+static int colours_core(void *obb, const char *name, const char *p, const char *chips, int chip_auto, const char *out, int *pct, int *nd) {
+    int mc = !strncmp(name, "mc", 2);
+    char dat[64];
+    size_t len = 0;
+    void *d = SDL_LoadFile(p, &len);
+    int w = 0, h = 0, nn;
+    uint8_t *O = d ? stbi_load_from_memory(d, (int)len, &w, &h, &nn, 4) : NULL;
+    SDL_free(d);
+    if (!O) return 0;
+    icp_t t;
+    snprintf(dat, sizeof dat, "%s.dat", name);
+    if (icp_read(obb, dat, &t, 1) || t.tw != w || t.th != h) { if (t.rgba) free(t.rgba); stbi_image_free(O); return 0; }  /* another size: keep i-mode */
+    const uint8_t *R = t.rgba;
+    uint8_t mask[32];
+    memset(mask, 0xff, sizeof mask);
+    if (mc && chips && chips[0]) for (int q = 0; q < 32; q++) { unsigned v = 0; sscanf(chips + 2 * q, "%2x", &v); mask[q] = (uint8_t)v; }
+    if (mc && chip_auto && w == 512 && h == 512) {  /* the player's sheet: a chip is theirs when >= 10 % of its pixels differ from 1.2.0's */
+        memset(mask, 0, sizeof mask);
+        for (int c = 0; c < 256; c++) {
+            int nd_ = 0, cx = c % 16 * 32, cy = c / 16 * 32;
+            for (int y = cy; y < cy + 32; y++)
+                for (int x = cx; x < cx + 32; x++) {
+                    const uint8_t *a = O + ((size_t)y * w + x) * 4, *b = R + ((size_t)y * w + x) * 4;
+                    if ((a[3] >= 128) != (b[3] >= 128) || (a[3] >= 128 && abs(a[0] - b[0]) + abs(a[1] - b[1]) + abs(a[2] - b[2]) > 48)) nd_++;
+                }
+            if (nd_ * 10 >= 32 * 32) mask[c >> 3] |= (uint8_t)(1 << (c & 7));
+        }
+    }
+    #define PC_IN(x, y) (!mc || (w == 512 && h == 512 && (mask[((y) / 32 * 16 + (x) / 32) >> 3] >> (((y) / 32 * 16 + (x) / 32) & 7) & 1)))
+    enum { CAP = 8192 };
+    pc_t *tab = malloc(CAP * sizeof *tab);
+    uint32_t (*bins)[512][4] = NULL;  /* per colour found (pc_t.ix): count, sum R, G, B (8 KB each; mc28_1 has 2316 colours) */
+    int nc = 0, opaque = 0, ok = tab != NULL;
+    if (ok) for (int i = 0; i < CAP; i++) tab[i].n = -1;
+    for (int y = 0; ok && y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const uint8_t *o = O + ((size_t)y * w + x) * 4;
+            if (o[3] < 128 || !PC_IN(x, y)) continue;
+            int s = pc_find(tab, CAP, (uint32_t)o[0] << 16 | o[1] << 8 | o[2], &nc);
+            if (s < 0) { ok = 0; break; }
+            tab[s].pix++;
+            opaque++;
+        }
+    if (ok && opaque) ok = (bins = calloc((size_t)nc, sizeof *bins)) != NULL;
+    for (int y = 0; ok && opaque && y + 1 < h; y += 2)
+        for (int x = 0; x + 1 < w; x += 2) {
+            const uint8_t *o = O + ((size_t)y * w + x) * 4;
+            if (o[3] < 128 || !PC_IN(x, y)) continue;
+            int s = pc_find(tab, CAP, (uint32_t)o[0] << 16 | o[1] << 8 | o[2], &nc);
+            for (int q = 0; s >= 0 && q < 4; q++) {
+                const uint8_t *c = R + ((size_t)(y + q / 2) * w + x + q % 2) * 4;
+                if (c[3] < 128) continue;
+                uint32_t *b = bins[tab[s].ix][(c[0] >> 5) << 6 | (c[1] >> 5) << 3 | c[2] >> 5];
+                b[0]++; b[1] += c[0]; b[2] += c[1]; b[3] += c[2];
+                tab[s].n++;
+            }
+        }
+    int ndiff = 0, diffpix = 0;
+    for (int s = 0; ok && opaque && s < CAP; s++) {
+        if (tab[s].n <= 0) continue;
+        uint32_t (*B_)[4] = bins[tab[s].ix];
+        uint8_t ic[3] = {(uint8_t)(tab[s].rgb >> 16), (uint8_t)(tab[s].rgb >> 8), (uint8_t)tab[s].rgb};
+        double li[3], lc[3];
+        to_lab(ic, li);
+        if (li[0] < 15) continue;  /* outlines */
+        int best = -1;
+        for (int b = 0; b < 512; b++) if (B_[b][0] && (best < 0 || B_[b][0] > B_[best][0])) best = b;
+        if (best < 0) continue;
+        {   /* a weak match: the biggest bin < 25 % of the samples, unless >= 75 % lie within ab 18 of its mean (B143 hue cluster, owner 12-20:
+             * a shade spread over neighbouring bins, the mc0_2 lava reds) */
+            int weak = B_[best][0] * 4 < (uint32_t)tab[s].n;
+            if (weak) {
+                uint8_t cb[3];
+                double lq[3], lb2[3];
+                for (int k = 0; k < 3; k++) cb[k] = (uint8_t)(B_[best][k + 1] / B_[best][0]);
+                to_lab(cb, lq);
+                uint64_t cl = 0;
+                for (int b = 0; b < 512; b++) {
+                    uint32_t *v = B_[b];
+                    if (!v[0]) continue;
+                    uint8_t m[3] = {(uint8_t)(v[1] / v[0]), (uint8_t)(v[2] / v[0]), (uint8_t)(v[3] / v[0])};
+                    to_lab(m, lb2);
+                    if (len2(lb2[1] - lq[1], lb2[2] - lq[2]) <= 18) cl += v[0];
+                }
+                weak = cl * 4 < (uint64_t)tab[s].n * 3;
+            }
+            if (weak) continue;
+        }
+        uint8_t cc[3];
+        for (int k = 0; k < 3; k++) cc[k] = (uint8_t)(B_[best][k + 1] / B_[best][0]);
+        to_lab(cc, lc);
+        if (len2(li[1], li[2]) > 25 && len2(lc[1], lc[2]) < 10) {  /* a coloured trim inside white / grey: the biggest coloured bin */
+            int bc = -1;
+            double lb[3];
+            for (int b = 0; b < 512; b++) {
+                uint32_t *v = B_[b];
+                if (!v[0] || v[0] * 10 < (uint32_t)tab[s].n || (bc >= 0 && v[0] <= B_[bc][0])) continue;
+                uint8_t m[3] = {(uint8_t)(v[1] / v[0]), (uint8_t)(v[2] / v[0]), (uint8_t)(v[3] / v[0])};
+                to_lab(m, lb);
+                if (len2(lb[1], lb[2]) >= 10) bc = b;
+            }
+            if (bc < 0) continue;
+            for (int k = 0; k < 3; k++) cc[k] = (uint8_t)(B_[bc][k + 1] / B_[bc][0]);
+            to_lab(cc, lc);
+        }
+        if (len2(li[1] - lc[1], li[2] - lc[2]) <= 18) continue;
+        uint8_t nc3[3];
+        from_lab((li[0] + lc[0]) / 2, lc[1], lc[2], nc3);
+        tab[s].out = (uint32_t)nc3[0] << 16 | nc3[1] << 8 | nc3[2];
+        ndiff++;
+        diffpix += tab[s].pix;
+    }
+    int made = 0;
+    if (ok && opaque && diffpix * 20 >= opaque) {  /* 5 % */
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++) {
+                uint8_t *o = O + ((size_t)y * w + x) * 4;
+                if (o[3] < 128 || !PC_IN(x, y)) continue;
+                int s = pc_find(tab, CAP, (uint32_t)o[0] << 16 | o[1] << 8 | o[2], &nc);
+                if (s >= 0) { o[0] = (uint8_t)(tab[s].out >> 16); o[1] = (uint8_t)(tab[s].out >> 8); o[2] = (uint8_t)tab[s].out; }
+            }
+        char nm[64];
+        snprintf(nm, sizeof nm, "c120/%s", name);
+        if (out ? stbi_write_png(out, w, h, 4, O, w * 4) != 0 : write_png(nm, w, h, O) == 0) { *pct = diffpix * 100 / opaque; *nd = ndiff; made = 1; }
+    }
+    #undef PC_IN
+    free(bins); free(tab); free(t.rgba); stbi_image_free(O);
+    return made;
+}
+static int colours_one(void *obb, const rec_t *r, SDL_IOStream *mf) {
+    int mc = !strncmp(r->name, "mc", 2), chr = !strncmp(r->name, "fldchr", 6), mon = !strncmp(r->name, "mon", 3);
+    if ((!mc && !chr && !mon) || !strcmp(r->src, "auto")) return 0;
+    char p[1400];
+    snprintf(p, sizeof p, "%s/%s.png", g_out, r->name);
+    int pct = 0, nd = 0;
+    if (!colours_core(obb, r->name, p, r->chips, 0, NULL, &pct, &nd)) return 0;
+    manifest(mf, "colours %s %d %d\n", r->name, pct, nd);
+    return 1;
+}
+/* owner 12-20 (via ORCH): the player's own art recoloured too (the Complete pack), the same rules: map sheets, characters and monsters of the
+ * 1.2.0 texture's size, a sheet's chips that are theirs; the menu faces are made after it from the recoloured sheets (pix2010_portraits).
+ * art = <custom>/art, out = <custom>/c120 (made.txt: the count). Returns the pictures written */
+static int g_ccol_seen;
+static SDL_EnumerationResult SDLCALL ccol_cb(void *u, const char *dir, const char *name) {
+    void **a = u;
+    size_t n = strlen(name);
+    if (n < 5 || n > 60 || strcmp(name + n - 4, ".png")) return SDL_ENUM_CONTINUE;
+    char nm[64], src[1400], dst[1400];
+    snprintf(nm, sizeof nm, "%.*s", (int)(n - 4), name);
+    if (strncmp(nm, "mc", 2) && strncmp(nm, "mon", 3) && strncmp(nm, "fldchr", 6)) return SDL_ENUM_CONTINUE;
+    if (!strncmp(nm, "fldchr", 6) && pixpack_cat_of(nm) == PXC_PORTRAIT) return SDL_ENUM_CONTINUE;  /* made from the recoloured sheets below */
+    snprintf(src, sizeof src, "%s%s%s", dir, dir[0] && dir[strlen(dir) - 1] == '/' ? "" : "/", name);
+    snprintf(dst, sizeof dst, "%s/%s", (const char *)a[1], name);
+    int pct, nd;
+    g_ccol_seen++;
+    *(int *)a[2] += colours_core(a[0], nm, src, NULL, 1, dst, &pct, &nd);
+    return SDL_ENUM_CONTINUE;
+}
+int pix2010_colours_art(void *obb, const char *art, const char *out) {
+    int n = 0;
+    void *a[3] = {obb, (void *)out, &n};
+    SDL_CreateDirectory(out);
+    g_ccol_seen = 0;
+    SDL_EnumerateDirectory(art, ccol_cb, a);
+    int np = n ? pix2010_portraits(obb, out, NULL) : 0;
+    char p[1400];
+    snprintf(p, sizeof p, "%s/made.txt", out);
+    SDL_IOStream *io = SDL_IOFromFile(p, "wb");
+    if (io) { char l[80]; int k = snprintf(l, sizeof l, "%d recoloured pictures\n", n + np); SDL_WriteIO(io, l, (size_t)k); SDL_CloseIO(io); }
+    SDL_Log("custom: Colours: %d of %d pictures differ from the HD Redrawn colours (+ %d menu faces)", n, g_ccol_seen, np);
+    return n + np;
+}
+static int colours_pass(void *obb, SDL_IOStream *mf) {
+    char dir[1300];
+    snprintf(dir, sizeof dir, "%s/c120", g_out);
+    SDL_CreateDirectory(dir);
+    int n = 0;
+    for (int i = 0; i < g_nrec; i++) n += colours_one(obb, &g_rec[i], mf);
+    snprintf(dir, sizeof dir, "%s/c120/made.txt", g_out);  /* the marker pixpack_colours_made reads */
+    SDL_IOStream *io = SDL_IOFromFile(dir, "wb");
+    if (io) { char l[80]; int k = snprintf(l, sizeof l, "%d recoloured pictures\n", n); SDL_WriteIO(io, l, (size_t)k); SDL_CloseIO(io); }
+    free(g_rec); g_rec = NULL; g_nrec = g_caprec = 0;
+    return n;
+}
+
 const char *pix2010_failed(int rc, const char **text) {
     *text = rc == 6 || rc == 5 ? "Choose the folder that holds your downloads." : rc == 3 ? "Import the game files of version 1.2.0 first." : NO_WRITE;
     return rc == 6 || rc == 5 ? NO_FILES : rc == 3 ? "Version 1.2.0 is needed" : "The import did not work";

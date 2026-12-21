@@ -24,7 +24,7 @@
 static ctx_t *g_ctx;
 static void padui_tap(int action, float x, float y);
 static uint64_t g_env, g_act;
-static uint64_t g_sym_size, g_sym_init, g_sym_render, g_sym_touch;
+static uint64_t g_sym_size, g_sym_init, g_sym_render, g_sym_touch, g_sym_reset_touch;
 
 static uint64_t sym(const char *n) {
     uint64_t a = image_symbol(n);
@@ -83,6 +83,7 @@ int game_load(const char *lib, const char *obb, const char *raw_dir) {
     g_sym_init = sym(JAVA("init"));
     g_sym_render = sym(JAVA("render"));
     g_sym_touch = sym(JAVA("touch"));
+    g_sym_reset_touch = sym(JAVA("resetTouch"));  /* MtxTouchPanel::Clear: a press ended with no release (touchq_cancel) */
     g_hook_log = getenv("FFD_HOOKS") != NULL;
     g_hook_on = g_hook_on || g_hook_log;  /* a script with tags turned it on already */
     rt_interp_init();  /* motion smoothing (src/runtime/interp.c) */
@@ -103,12 +104,16 @@ uint64_t game_init(void) {
     return guest_call(g_ctx, g_sym_init, 2, a);
 }
 
+static uint64_t font_reset(void);  /* (below) */
+static void lang_apply(void);
 void game_render(void) {
     uint64_t a[2] = {g_env, g_act};
     if (g_fixed_clock) rt_fixed_clock_set_frame((uint64_t)g_hook_frame);
     /* fast-forward past 2x: the game runs at most one logic step per render() (TIMING.md), so call it more often and
      * show only the last picture. Battle speed first: it sets the clock rate (and so k) for this frame */
     rt_battle_speed_frame();
+    lang_apply();
+    font_reset();
     int k = rt_ff_factor();
     /* v0.5.0: with the quantised clock, as many renders as steps are owed (any display rate); else (k + 1) / 2 for a 60 Hz host frame */
     int renders = rt_clock_active() ? (k > 1 ? rt_clock_steps_owed() : 1) : (k + 1) / 2;
@@ -141,6 +146,94 @@ void game_render(void) {
  * the game has no catch-up (TIMING.md), so that pauses the game. We call the sound functions directly
  * rather than the pause()/resume() natives: resume() assumes the GL context was lost and re-creates
  * every texture. */
+/* W 12-20 (B: SETTINGS-B.md, "draw-only"): the game's draw half alone, MainScene::Paint(scene, gfx), while the settings menu holds the game:
+ * no App::run, so no timers, ATB, animation, typing or input; the field / battle draw hooks read the live widescreen, zoom and window
+ * settings, so the frame re-lays out. Smoothing is off for it (no blend with nothing to blend towards). 0 = no Paint seen yet */
+extern uint64_t g_paint_scene, g_paint_gfx;
+#include "../runtime/interp_core.h"
+#include "../runtime/font.h"
+static uint64_t font_reset(void) {  /* B 12-20: MtxFont::InitGlyphData(App+8's font) empties the glyph cache; the next text uses the new font */
+    if (!font_reset_want) return 0;
+    font_reset_want = 0;
+    uint64_t app = 0, font = 0;
+    memcpy(&app, (void *)(uintptr_t)IMG(0x465268), 8);
+    if (app) memcpy(&font, (void *)(uintptr_t)(app + 8), 8);
+    if (font) guest_call(g_ctx, IMG(0x36eef8), 1, &font);
+    rt_log("[font] glyph cache emptied (font %s)\n", font ? "ok" : "not found");
+    return font;
+}
+/* W 12-20 (B SETTINGS-B.md section 4): the language changes live at a quiet moment on the field (nothing open, no message, no blocking
+ * event); a request made elsewhere waits for the next one. The reload in the game's own order: the host's answer to getLanguage, the
+ * fallback fonts and the Spanish pack, SetJigenLanguageType, LoadMessageData + App::resetMemoryListType, SettingMessageData,
+ * ReadStoryMessageData, then the glyph cache (font_reset). Texts already copied (open menus' widgets, names) stay until rebuilt */
+static int g_lang_want = -1, g_lang_now = -1;  /* settings codes (0 ja, 1 en, 2 fr, 5 es, 6 zh-Hans, 7 zh-Hant, 8 ko) */
+void game_lang_set_boot(int code) { g_lang_now = code; }
+void game_lang_request(int code) { g_lang_want = code == g_lang_now ? -1 : code; }
+int game_lang_now(void) { return g_lang_want >= 0 ? -2 : g_lang_now; }  /* -2 = waiting for a quiet moment */
+static uint64_t rd64g(uint64_t a) { uint64_t v; memcpy(&v, (void *)(uintptr_t)a, 8); return v; }
+static int32_t rd32g(uint64_t a) { int32_t v; memcpy(&v, (void *)(uintptr_t)a, 4); return v; }
+static uint8_t rd8g(uint64_t a) { return *(const uint8_t *)(uintptr_t)a; }
+static int lang_quiet(uint64_t gc) {  /* B's table: rewards.c field_idle + no message + no blocking event */
+    uint64_t f = gc + 0x350d0;
+    if (rd32g(gc + 0x175f8) != 3 || rd8g(gc + 0x34460) || rd8g(gc + 0x4def0) || rd8g(gc + 0x4d968) || rd8g(gc + 0x4e0c8)) return 0;
+    if (rd32g(f + 0xe468) > 0 || rd32g(f + 0xe46c) > 0 || rd32g(f + 0x340) != 0) return 0;
+    uint64_t a = f;
+    return (int)guest_call(g_ctx, IMG(0x3d051c), 1, &a) == 0;  /* FieldClass::CheckSyncEventActive */
+}
+static uint64_t game_gc(void) { uint64_t app = rd64g(IMG(0x465268)); return app ? rd64g(app) : 0; }
+int game_bgm(void) { uint64_t gc = game_gc(); return gc ? rd32g(gc + 0xb0 + 0x54) : -1; }  /* B: SoundCtrlClass (GameClass+0xb0) +0x54 = the BGM id */
+int game_chiptune(void) { uint64_t gc = game_gc(); return gc && rd32g(gc + 0x1a144) == 1; }
+void game_sound_update(void) { uint64_t gc = game_gc(); if (gc) { uint64_t a = gc + 0xb0; guest_call(g_ctx, IMG(0x41a190), 1, &a); } }  /* SoundCtrlClass::Update */
+int game_scene(void) { uint64_t app = rd64g(IMG(0x465268)), gc = app ? rd64g(app) : 0; return gc ? rd32g(gc + 0x175f8) : -1; }  /* 3 field, 4 battle */
+int game_battle_state(void) {  /* B 12-20 (SETTINGS-B.md "Battle messages and a clean moment"): 2 waiting for a command, 1 no message, 0 */
+    uint64_t app = rd64g(IMG(0x465268)), gc = app ? rd64g(app) : 0, b = gc + 0x44d80;
+    if (!gc || rd32g(gc + 0x175f8) != 4) return 0;
+    if (rd8g(b + 0x7c6c) || rd8g(b + 0x7d78)) return 0;
+    return rd32g(b + 0x6de8) == 2 && rd32g(b + 0x6dfc) == 2 && rd8g(b + 0x6e0c) && rd8g(b + 0x6e0d) && !rd8g(b + 0x7c4c) && rd32g(b + 0x7df4) == 0 ? 2 : 1;
+}
+int game_field_quiet(void) { uint64_t app = rd64g(IMG(0x465268)), gc = app ? rd64g(app) : 0; return gc && lang_quiet(gc); }  /* savedpics */
+void rt_enhance_recompute(void);
+static void lang_apply(void) {
+    if (g_lang_want < 0) return;
+    uint64_t app = rd64g(IMG(0x465268)), gc = app ? rd64g(app) : 0;
+    if (!gc || !lang_quiet(gc)) return;
+    int code = g_lang_want, eng = code == 5 ? 1 : code;  /* Spanish = English in the engine + the pack */
+    int idx = eng == 6 ? 3 : eng == 7 ? 4 : eng == 8 ? 5 : eng;
+    g_lang_want = -1;
+    jni_set_language(eng);
+    font_forget();
+    langpack_set(code == 5);
+    rt_enhance_recompute();
+    uint64_t a2[2] = {gc, (uint64_t)idx};
+    guest_call(g_ctx, IMG(0x3d67c4), 2, a2);                /* SetJigenLanguageType */
+    guest_call(g_ctx, IMG(0x3dcc58), 1, &gc);               /* LoadMessageData */
+    guest_call(g_ctx, IMG(0x376630), 1, &app);              /* App::resetMemoryListType (LoadMessageData leaves list 3 pushed) */
+    guest_call(g_ctx, IMG(0x3dd5bc), 1, &gc);               /* SettingMessageData */
+    guest_call(g_ctx, IMG(0x3e07d4), 1, &gc);               /* ReadStoryMessageData */
+    font_reset_want = 1;
+    rt_log("language: now %d (engine %d, index %d), reloaded at a quiet moment\n", code, eng, idx);
+    g_lang_now = code;
+}
+int game_redraw(void) {
+    lang_apply();
+    uint64_t font = font_reset();
+    if (!g_paint_scene || !g_paint_gfx) return 0;
+    uint64_t a[2] = {g_paint_scene, g_paint_gfx};
+    int sm = g_interp_smooth;
+    g_interp_smooth = 0;
+    if (font) {  /* the emptied cache: a first draw queues the letters, MtxFont::Sync(true) (0x36fa58, TEXT.md) draws them, then the frame */
+        rt_enhance_frame_begin();
+        guest_call(g_ctx, IMG(0x3f69bc), 2, a);
+        gl1_discard_frame();
+        uint64_t s[2] = {font, 1};
+        guest_call(g_ctx, IMG(0x36fa58), 2, s);
+    }
+    rt_enhance_frame_begin();
+    guest_call(g_ctx, IMG(0x3f69bc), 2, a);
+    g_interp_smooth = sm;
+    return 1;
+}
+
 void game_suspend(void) { guest_call(g_ctx, IMG(0x419f3c), 0, NULL); rt_log("suspend (sound paused)\n"); }
 void game_resume(void) { guest_call(g_ctx, IMG(0x419f7c), 0, NULL); rt_log("resume (sound resumed)\n"); }
 
@@ -151,6 +244,7 @@ static void padui_tap(int action, float x, float y) { g_padui_tapping = 1; game_
 
 int rt_bui_large(void);  /* enhance.c */
 float rt_bui_large_f(void);
+void game_touch_reset(void) { uint64_t a[2] = {g_env, g_act}; guest_call(g_ctx, g_sym_reset_touch, 2, a); }
 void game_touch(int action, int id, float x, float y) {
     uint64_t a[4] = {g_env, g_act, (uint64_t)(uint32_t)action, (uint64_t)(uint32_t)id};
     g_ctx->v[0].d[0] = g_ctx->v[0].d[1] = 0;

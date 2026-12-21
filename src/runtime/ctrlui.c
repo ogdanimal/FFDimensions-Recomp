@@ -9,7 +9,8 @@ int g_cui_on;
 /* owner 12-14 (v0.1.5, BACKLOG #15; ORCH: option A): controller_ui=off runs the controller-UI hooks only while a pad / key is in use
  * (padui: any press sets it, a touch / click clears it), so the game's hand follows the pad on touch-only pages; touch-only play in
  * off stays the original path (g_cui_on 0). ctrlui_active() stays 0 in off: the hooks take their touch-look paths. */
-static int g_off_pad, g_off_shift;
+static int g_off_pad, g_off_shift, g_pad_hidden;
+int g_ws_side_inset;  /* wsaxis.h ws_win_dx: the window's larger side inset (a notch), drawing pixels (host main_sdl.c sets it) */
 int g_ws_hint_inset;                      /* wsaxis.h: the window's bottom inset under the hint line (host/promptbar.c sets it) */                             /* mode != off: the generator's controller-UI hooks (ctrlui_hooks.c) run */
 static int g_mode = CTRLUI_OFF;
 static int g_glyph_setting;               /* 0 auto, else style + 1 */
@@ -31,6 +32,8 @@ static void changed(void);
 static int g_hold = 0, g_held;
 static int live_active(void) { return g_mode == CTRLUI_ON || (g_mode == CTRLUI_AUTO && !g_last_pointer); }
 int ctrlui_active(void) { return g_hold ? g_held : live_active(); }
+/* owner 12-20 (M's RP5 item 5, option b): the F1 settings menu's own layout follows the last input everywhere; the game keeps its hold */
+int ctrlui_live_active(void) { return live_active(); }
 void ctrlui_hold(int on) {  /* 0 follow the input, 1 hold (a pad press still switches to the controller look), 2 hold both ways */
     if (on < 0 || on > 2) on = 1;
     if (on == g_hold) return;
@@ -63,7 +66,7 @@ void ctrlui_configure(int mode, int glyph_setting) {
     int was = g_mode;
     g_mode = mode < CTRLUI_OFF || mode > CTRLUI_ON ? CTRLUI_OFF : mode;
     if (g_hold && g_mode != was) g_held = live_active();  /* Fable N2: a mode chosen in F1 applies to a held screen too (Off = touch at once) */
-    g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift;
+    g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift || g_pad_hidden;
     g_glyph_setting = glyph_setting < 0 || glyph_setting > 4 ? 0 : glyph_setting;
     changed();
 }
@@ -84,9 +87,19 @@ void ctrlui_off_pad(int on) {
     on = on != 0;
     if (on == g_off_pad) return;
     g_off_pad = on;
-    g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift;
+    g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift || g_pad_hidden;
     if (g_mode == CTRLUI_OFF) rt_log("ctrlui: off + pad %s (frame %d)\n", on ? "in use: hooks on" : "released: hooks off", g_hook_frame);
 }
+/* M's RP5 recheck 2 (12-20): the two-finger hold ends the game's press with resetTouch (touchq_cancel), but the field's slide pad stays
+ * drawn ~1.8 s and then fades over ~1.1 s, so the menu (which pauses the game 150 ms later) kept it in its backdrop and Preview. From the
+ * cancel to the next press handed to the game the pad is not drawn (rt_ctrlui 0x419458); the hooks run for it with controller_ui=off too. */
+void ctrlui_hide_pad(int on) {
+    on = on != 0;
+    if (on == g_pad_hidden) return;
+    g_pad_hidden = on;
+    g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift || g_pad_hidden;
+}
+int ctrlui_pad_hidden(void) { return g_pad_hidden; }
 int ctrlui_off_pad_on(void) { return g_mode == CTRLUI_OFF && (g_off_pad || g_off_shift); }
 /* controller_ui=off, and the picture has a margin above and below the 384 units (Pixel-perfect at most sizes, Fit in a 4:3 / 16:10 window): the battle
  * windows are drawn lower there, and the target hand has to be taken back up (ctrlui_hooks.c target_hand), so the hooks run as they do in the touch look
@@ -95,7 +108,7 @@ void ctrlui_off_shift(int on) {
     on = on != 0;
     if (on == g_off_shift) return;
     g_off_shift = on;
-    g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift;
+    g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift || g_pad_hidden;
 }
 
 void ctrlui_input_pointer(void) {

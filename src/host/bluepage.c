@@ -18,7 +18,7 @@ static int g_nhit;
 void bp_view(ov_canvas *c, float k, float ox, float oy) { V = c; K = k; OX = ox; OY = oy; }
 
 static void blend(int x, int y, uint32_t col, float a) {
-    if (x < 0 || y < 0 || x >= V->w || y >= V->h || a <= 0) return;
+    if (x < 0 || y < 0 || x >= V->w || y >= V->h || a <= 0 || ov_clipped(x, y)) return;
     if (a > 1) a = 1;
     uint8_t *d = V->px + ((size_t)y * V->w + x) * 4;
     float under = (float)d[3] / 255 * (1 - a), all = a + under;  /* straight alpha: over the game the view starts out clear */
@@ -35,13 +35,141 @@ static uint32_t mix(uint32_t a, uint32_t b, float t) {
     for (int i = 0; i < 3; i++) { float u = (float)(a >> (8 * i) & 0xff), v = (float)(b >> (8 * i) & 0xff); o |= (uint32_t)(u + (v - u) * t + .5f) << (8 * i); }
     return o;
 }
+/* W 12-21: pixels a later opaque fill replaces (its straight-copied inside, rr_fast_box): skipped by the layers under it (window_fill) */
+static struct { int on, x0, y0, x1, y1; } g_occ;
+static float *g_colav;     /* rrect's shadow: a column's coverage x alpha (g_colok[x] == g_colgen: worked out for this shape) */
+static unsigned *g_colok, g_colgen;
+static int g_colcap;
+static void rr_fast_box(float x, float y, float w, float h, float r, int box[4]) {  /* rrect's opaque fast path's pixels, the same arithmetic */
+    x = OX + x * K; y = OY + y * K; w *= K; h *= K; r *= K;
+    const float cx = x + w / 2, cy = y + h / 2;
+    box[0] = 1; box[2] = 0; box[1] = 1; box[3] = 0;
+    for (int py = (int)floorf(y - 1); py <= (int)ceilf(y + h + 1); py++) {
+        if (py < 0 || py >= V->h) continue;
+        float dy = fabsf(py + .5f - cy);
+        if (!(dy <= h / 2 - r && dy <= h / 2 - .5f)) continue;
+        if (box[1] > box[3]) box[1] = py;
+        box[3] = py;
+    }
+    box[0] = (int)ceilf(cx - (w / 2 - .5f) - .5f); box[2] = (int)floorf(cx + (w / 2 - .5f) - .5f);
+    if (box[0] < 0) box[0] = 0;
+    if (box[2] > V->w - 1) box[2] = V->w - 1;
+}
 /* a rounded rectangle in page units, colour a at its top to b at its bottom; soft > 0: a shadow that fades over that distance */
 static void rrect(float x, float y, float w, float h, float r, uint32_t a, uint32_t b, float soft, float alpha) {
     x = OX + x * K; y = OY + y * K; w *= K; h *= K; r *= K; soft *= K;
-    for (int py = (int)floorf(y - soft - 1); py <= (int)ceilf(y + h + soft + 1); py++) {
+    const float cx = x + w / 2, cy = y + h / 2;
+    int colcache = 0;
+    if (soft > 0) {  /* the column cache (below): sized to the canvas, a new generation for this shape (none: the per-pixel loop) */
+        if (g_colcap < V->w) {
+            float *a2 = realloc(g_colav, sizeof(float) * (size_t)V->w);
+            if (a2) g_colav = a2;
+            unsigned *o2 = a2 ? realloc(g_colok, sizeof(unsigned) * (size_t)V->w) : NULL;
+            if (o2) { g_colok = o2; memset(g_colok, 0, sizeof(unsigned) * (size_t)V->w); g_colcap = V->w; }
+        }
+        if (g_colcap >= V->w) {
+            colcache = 1;
+            if (++g_colgen == 0) { memset(g_colok, 0, sizeof(unsigned) * (size_t)g_colcap); g_colgen = 1; }
+        }
+    }
+    int ylo = (int)floorf(y - soft - 1), yhi = (int)ceilf(y + h + soft + 1);
+    if (ov_clip.on) { if (ylo < ov_clip.y0) ylo = ov_clip.y0; if (yhi > ov_clip.y1 - 1) yhi = ov_clip.y1 - 1; }  /* (only the clip's rows) */
+    const int cx0 = ov_clip.on ? ov_clip.x0 : 0, cx1 = ov_clip.on ? ov_clip.x1 - 1 : V->w - 1;  /* the columns written */
+    for (int py = ylo; py <= yhi; py++) {
         if (py < 0 || py >= V->h) continue;
         uint32_t c = a == b ? a : mix(a, b, (py + .5f - y) / h);
-        for (int px = (int)floorf(x - soft - 1); px <= (int)ceilf(x + w + soft + 1); px++) {
+        const int orow = g_occ.on && py >= g_occ.y0 && py <= g_occ.y1, ox0 = orow ? g_occ.x0 : 1, ox1 = orow ? g_occ.x1 : 0;  /* (this row's skipped pixels) */
+        /* W 12-20 (M's RP5 pass: the touch menu took ~195 ms a frame in rrect / blend): an opaque fill's pixels well inside the shape are
+         * written straight (blend at a = 1 gives exactly the colour); the edge pixels keep the distance and blend below. Inside: the row is
+         * not in a corner band (|dy| <= h/2 - r) and |dx| <= w/2 - 0.5, |dy| <= h/2 - 0.5 (then the distance is <= -0.5: coverage 1) */
+        int fx0 = 1, fx1 = 0;
+        if (soft <= 0 && alpha >= 1) {
+            float dy = fabsf(py + .5f - cy);
+            if (dy <= h / 2 - r && dy <= h / 2 - .5f) {
+                fx0 = (int)ceilf(cx - (w / 2 - .5f) - .5f); fx1 = (int)floorf(cx + (w / 2 - .5f) - .5f);
+                if (fx0 < 0) fx0 = 0;
+                if (fx1 > V->w - 1) fx1 = V->w - 1;
+                const int f0 = fx0 < cx0 ? cx0 : fx0, f1 = fx1 > cx1 ? cx1 : fx1;  /* (written: inside the clip; skipped below: all of fx0..fx1) */
+                if (f0 <= f1) {
+                    uint8_t *row = V->px + (size_t)py * V->w * 4, cb[4] = {(uint8_t)(c & 0xff), (uint8_t)(c >> 8 & 0xff), (uint8_t)(c >> 16 & 0xff), 255};
+                    uint32_t cv;
+                    memcpy(&cv, cb, 4);
+                    /* (two plain runs around the pixels a later fill writes, g_occ) */
+                    int a1 = f1, b0 = f1 + 1;  /* f0..a1 and b0..f1 */
+                    if (ox0 <= ox1) { a1 = ox0 - 1 < f1 ? ox0 - 1 : f1; b0 = ox1 + 1 > f0 ? ox1 + 1 : f0; }
+                    for (int px = f0; px <= a1; px++) memcpy(row + (size_t)px * 4, &cv, 4);
+                    for (int px = b0; px <= f1; px++) memcpy(row + (size_t)px * 4, &cv, 4);
+                }
+            }
+        }
+        /* W 12-21 (M's RP5 pass: a touch tap on a category ~190 ms, the windows' soft shadows): a shadow's pixels well inside it are past its
+         * fade (the distance <= -soft - 1 there: coverage exactly 1), so they blend at `alpha` without the distance; the result reused while
+         * the pixel under it repeats (the same inputs give the same output) */
+        int sx0 = 1, sx1 = 0;
+        if (soft > 0 || alpha < 1) {  /* (a see-through fill: inside, coverage 1 as the opaque fill's above) */
+            const float m = soft > 0 ? (r > soft ? r : soft) + 1 : (r > .5f ? r : .5f) + 1, dy = fabsf(py + .5f - cy);
+            if (dy <= h / 2 - m) {
+                sx0 = (int)ceilf(cx - (w / 2 - m) - .5f); sx1 = (int)floorf(cx + (w / 2 - m) - .5f);
+                if (sx0 < 0) sx0 = 0;
+                if (sx1 > V->w - 1) sx1 = V->w - 1;
+                if (alpha > 0 && sx0 <= sx1) {
+                    uint8_t in[4] = {0, 0, 0, 0}, out[4] = {0, 0, 0, 0};
+                    int have = 0;
+                    for (int px = sx0 < cx0 ? cx0 : sx0; px <= sx1 && px <= cx1; px++) {
+                        if (px >= ox0 && px <= ox1) { px = ox1; continue; }
+                        uint8_t *d = V->px + ((size_t)py * V->w + px) * 4;
+                        if (have && !memcmp(d, in, 4)) { memcpy(d, out, 4); continue; }
+                        memcpy(in, d, 4);
+                        blend(px, py, c, alpha > 1 ? 1 : alpha);
+                        memcpy(out, d, 4);
+                        have = 1;
+                    }
+                }
+            }
+        }
+        int xlo = (int)floorf(x - soft - 1), xhi = (int)ceilf(x + w + soft + 1);
+        if (xlo < cx0) xlo = cx0;
+        if (xhi > cx1) xhi = cx1;
+        if (colcache) {
+            /* W 12-21 (the shadow band: a square root a pixel): rr_dist's value depends on the column alone where the row is in the straight part
+             * (qy <= 0) and qx > qy, on the row alone where qy <= 0 and qx <= qy, or qy > 0 and qx <= 0 (the same arithmetic, the same float);
+             * those are worked out once (the first such pixel, by rr_dist itself) and reused; the corners per pixel. Equal inputs to blend
+             * give equal outputs: the last result reused */
+            const float qy = fabsf(py + .5f - y - h / 2) - h / 2 + r;
+            float rowav = 0;
+            int rowok = 0;
+            uint8_t in[4] = {0, 0, 0, 0}, out[4] = {0, 0, 0, 0};
+            float lastav = -1;
+            for (int px = xlo; px <= xhi; px++) {
+                if (px >= sx0 && px <= sx1) { px = sx1; continue; }
+                if (px >= ox0 && px <= ox1) { px = ox1; continue; }
+                const float qx = fabsf(px + .5f - x - w / 2) - w / 2 + r;
+                float av;
+                int kind = qy <= 0 ? (qx > qy ? 1 : 2) : (qx <= 0 ? 2 : 0);  /* 1 the column's, 2 the row's, 0 this pixel's */
+                if (kind == 1 && g_colok[px] == g_colgen) av = g_colav[px];
+                else if (kind == 2 && rowok) av = rowav;
+                else {
+                    float d = rr_dist(px + .5f, py + .5f, x, y, w, h, r), t = (soft - d) / (2 * soft);
+                    t = t < 0 ? 0 : t > 1 ? 1 : t;
+                    float cov = t * t * (3 - 2 * t);
+                    av = (cov > 1 ? 1 : cov) * alpha;
+                    if (kind == 1) { g_colav[px] = av; g_colok[px] = g_colgen; }
+                    else if (kind == 2) { rowav = av; rowok = 1; }
+                }
+                if (av <= 0) continue;  /* (blend draws nothing) */
+                uint8_t *dp = V->px + ((size_t)py * V->w + px) * 4;
+                if (av == lastav && !memcmp(dp, in, 4)) { memcpy(dp, out, 4); continue; }
+                memcpy(in, dp, 4);
+                blend(px, py, c, av);
+                memcpy(out, dp, 4);
+                lastav = av;
+            }
+            continue;
+        }
+        for (int px = xlo; px <= xhi; px++) {
+            if (px >= fx0 && px <= fx1) { px = fx1; continue; }
+            if (px >= sx0 && px <= sx1) { px = sx1; continue; }
+            if (px >= ox0 && px <= ox1) { px = ox1; continue; }
             float d = rr_dist(px + .5f, py + .5f, x, y, w, h, r), cov = .5f - d;
             if (soft > 0) { float t = (soft - d) / (2 * soft); t = t < 0 ? 0 : t > 1 ? 1 : t; cov = t * t * (3 - 2 * t); }
             blend(px, py, c, (cov > 1 ? 1 : cov) * alpha);
@@ -81,24 +209,86 @@ static void hand(float tx, float ty, float k) {
                 for (int i = 0; i < 4; i++) blend(px, py, i < 3 ? RGBC(120, 128, 168) : RGBC(150, 158, 196), .5f - rr_dist(hx, hy, L[i][0] - 1, L[i][1] - 1, L[i][2] + 2, L[i][3] + 2, 1) * s);
             }
 }
-static void blue_window(float x, float y, float w, float h) {
+static void window_fill(float x, float y, float w, float h, uint32_t top, uint32_t bottom) {
+    int box[4];
+    rr_fast_box(x + 9, y + 9, w - 18, h - 18, 11, box);  /* the last fill's straight-copied pixels: the layers under it skip them */
+    g_occ.on = box[0] <= box[2] && box[1] <= box[3]; g_occ.x0 = box[0]; g_occ.y0 = box[1]; g_occ.x1 = box[2]; g_occ.y1 = box[3];
     rrect(x, y + 10, w, h, 20, 0xff000000u, 0xff000000u, 30, .59f);
     rrect(x, y, w, h, 20, RGBC(96, 104, 140), RGBC(96, 104, 140), 0, 1);
     rrect(x + 2, y + 2, w - 4, h - 4, 18, C_WHITE, C_WHITE, 0, 1);
     rrect(x + 7, y + 7, w - 14, h - 14, 13, RGBC(150, 158, 190), RGBC(150, 158, 190), 0, 1);
-    rrect(x + 9, y + 9, w - 18, h - 18, 11, RGBC(44, 62, 176), RGBC(8, 12, 62), 0, 1);
+    g_occ.on = 0;
+    rrect(x + 9, y + 9, w - 18, h - 18, 11, top, bottom, 0, 1);
 }
+static void blue_window(float x, float y, float w, float h) { window_fill(x, y, w, h, RGBC(44, 62, 176), RGBC(8, 12, 62)); }
+/* the pieces for the settings menu (settings_ui.c, docs/SETTINGS-BUILD.md step 2), in page units of the current view */
+void bp_window(float x, float y, float w, float h) { blue_window(x, y, w, h); }
+/* owner 12-19: the settings windows follow Menu colour (window_color, 5 bits each): the first-start gradient scaled per channel from the
+ * classic blue (7, 10, 25), so that colour gives exactly the blue above */
+void bp_window_rgb555(float x, float y, float w, float h, int rgb555) {
+    static const int def[3] = {7, 10, 25}, top[3] = {44, 62, 176}, bot[3] = {8, 12, 62};
+    int c[3] = {rgb555 >> 10 & 31, rgb555 >> 5 & 31, rgb555 & 31}, t[3], b[3];
+    for (int i = 0; i < 3; i++) { t[i] = top[i] * c[i] / def[i]; b[i] = bot[i] * c[i] / def[i]; if (t[i] > 255) t[i] = 255; if (b[i] > 255) b[i] = 255; }
+    window_fill(x, y, w, h, RGBC(t[0], t[1], t[2]), RGBC(b[0], b[1], b[2]));
+}
+void bp_rect(float x, float y, float w, float h, float r, uint32_t top, uint32_t bottom, float alpha) { rrect(x, y, w, h, r, top, bottom, 0, alpha); }
+void bp_text(float x, float y, const char *s, float z, uint32_t c, int ax) { text(x, y, s, z, c, ax); }
+/* owner 12-20: a text centred in a box by its ink (the glyph pixels, not the advance width): horizontally on the ink, vertically on the
+ * ink from its top to the baseline (descenders hang below, so the words of one row keep one baseline). FFD_CENTRE_LOG: each placement, its
+ * offset from the box centre in pixels and whether it overflows the box */
+/* the same vertically, but placed by its pen position horizontally as bp_text (ax 0 left, 1 centre, 2 right): list labels keep their column */
+void bp_text_vc(float x, float by, float bh, const char *s, float z, uint32_t c, int ax) {
+    int x0, y0, x1, y1;
+    float size = z * K, base = .927734f * z * K;
+    if (!s[0] || !ov_text_ink(size, s, &x0, &y0, &x1, &y1)) return;
+    int bot = y1 < (int)base ? y1 : (int)base;
+    if (bot < y0) bot = y1;
+    int w = ax ? t_width(s, z) : 0, px = (int)(OX + x * K + .5f) - (ax == 1 ? w / 2 : ax == 2 ? w : 0), o = (int)(2 * K + .5f);
+    int py = (int)floorf(OY + (by + bh / 2) * K - (y0 + bot + 1) / 2.f + .5f);
+    ov_text(V, px + (o ? o : 1), py + (o ? o : 1), size, s, C_SHADOW);
+    ov_text(V, px, py, size, s, c);
+    static int lg = -1;
+    if (lg < 0) { const char *e = getenv("FFD_CENTRE_LOG"); lg = e && *e && *e != '0'; }
+    if (lg) fprintf(stderr, "centre: \"%s\" row %.0f %.0f off v %.2f px\n", s, by, bh, py + (y0 + bot + 1) / 2.f - (OY + (by + bh / 2) * K));
+}
+void bp_text_box(float bx, float by, float bw, float bh, const char *s, float z, uint32_t c) {
+    int x0, y0, x1, y1;
+    float size = z * K, base = .927734f * z * K;
+    if (!s[0] || !ov_text_ink(size, s, &x0, &y0, &x1, &y1)) return;
+    int bot = y1 < (int)base ? y1 : (int)base;
+    if (bot < y0) bot = y1;
+    float cx = OX + (bx + bw / 2) * K, cy = OY + (by + bh / 2) * K;
+    int px = (int)floorf(cx - (x0 + x1 + 1) / 2.f + .5f), py = (int)floorf(cy - (y0 + bot + 1) / 2.f + .5f), o = (int)(2 * K + .5f);
+    ov_text(V, px + (o ? o : 1), py + (o ? o : 1), size, s, C_SHADOW);
+    ov_text(V, px, py, size, s, c);
+    static int lg = -1;
+    if (lg < 0) { const char *e = getenv("FFD_CENTRE_LOG"); lg = e && *e && *e != '0'; }
+    if (lg) {
+        float dx = px + (x0 + x1 + 1) / 2.f - cx, dy = py + (y0 + bot + 1) / 2.f - cy;
+        int over = px + x0 < OX + bx * K - .5f || px + x1 + 1 > OX + (bx + bw) * K + .5f || py + y0 < OY + by * K - .5f || py + bot + 1 > OY + (by + bh) * K + .5f;
+        fprintf(stderr, "centre: \"%s\" box %.0f,%.0f %.0fx%.0f off %.2f,%.2f px%s\n", s, bx, by, bw, bh, dx, dy, over ? " OVERFLOW" : "");
+    }
+}
+float bp_text_width(const char *s, float z) { return (float)t_width(s, z) / K; }
+void bp_hand(float tx, float ty, float k) { hand(tx, ty, k); }
 /* the key line, h pixels high at the canvas's bottom edge: what the player used last, keys or their pad's buttons */
-void bp_keys(ov_canvas *c, float k, int style, const int *btn, const char *const *label, int n) {
-    float z = 24 * k, gh = 34 * k, barh = 54 * k;
-    int y0 = c->h - (int)(barh + .5f), x = c->w - (int)(36 * k);
+void bp_keys(ov_canvas *c, float k, int style, const int *btn, const char *const *label, int n) { bp_keys_z(c, k, style, btn, label, n, 24); }
+/* the same with text `tz` page units high (the settings menu's key bar: the mockup's 50-unit bar, 30-unit words); an empty label puts the
+ * next button right after this one (LB RB Category) */
+int g_bp_keys_lift;  /* W 12-20: the key line above a bottom safe-area inset (pixels) */
+void bp_keys_z(ov_canvas *c, float k, int style, const int *btn, const char *const *label, int n, float tz) {
+    float z = tz * k, gh = (tz + 10) * k, barh = (tz <= 24 ? 54 : 50) * k;
+    int y0 = c->h - g_bp_keys_lift - (int)(barh + .5f), x = c->w - (int)(36 * k);
     ov_fill(c, 0, y0, c->w, c->h - y0, RGBC(10, 14, 24));
     for (int i = n - 1; i >= 0; i--) {
-        x -= ov_text_width(z, label[i]);
-        ov_text(c, x, y0 + (int)((barh - 1.17f * z) / 2), z, label[i], RGBC(225, 230, 245));
-        x -= (int)(14 * k) + ov_glyph_width((int)gh, style, btn[i]);
+        if (label[i][0]) {
+            x -= ov_text_width(z, label[i]);
+            ov_text(c, x, y0 + (int)((barh - 1.17f * z) / 2), z, label[i], RGBC(225, 230, 245));
+            x -= (int)(14 * k);
+        }
+        x -= ov_glyph_width((int)gh, style, btn[i]);
         ov_glyph_raw(c, x, y0 + (int)((barh - gh) / 2), (int)gh, style, btn[i]);
-        x -= (int)(34 * k);
+        x -= (int)((i > 0 && !label[i - 1][0] ? 8 : 34) * k);
     }
 }
 void bp_page_keys(ov_canvas *c, float k, int style, const bp_page_t *p) {

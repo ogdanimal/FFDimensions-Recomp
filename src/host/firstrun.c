@@ -57,7 +57,7 @@ static void draw_box(const fr_page_t *p) {
 /* ---- window ---- */
 int fr_open(void) {
     if (g_w) return 0;
-    if (rt_no_dialogs()) return -1;
+    if (rt_no_dialogs() && !getenv("FFD_FR_SCRIPT")) return -1;  /* W 12-20: a scripted first run (hidden window, tests) also under FFD_NO_DIALOGS (tools/win/run.ps1) */
     SDL_Rect u = {0, 0, 1280, 720};
     SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &u);
     float s = fminf(1, fminf(u.w * .9f / 1280, u.h * .85f / 720));

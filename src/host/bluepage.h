@@ -22,5 +22,16 @@ float bp_draw(const bp_page_t *p, float min_height, int focus);   /* returns the
 float bp_progress(const char *title, const char *phase, const char *note);  /* the progress page without its bar; returns the same */
 void bp_bar(float top, int pct);
 int bp_at(float x, float y);                                      /* the button of the page drawn last at a canvas pixel, -1 = none */
-void bp_keys(ov_canvas *c, float k, int style, const int *btn, const char *const *label, int n);  /* 54 * k pixels at the canvas's bottom; style CTRLUI_* */
+void bp_keys(ov_canvas *c, float k, int style, const int *btn, const char *const *label, int n);
+extern int g_bp_keys_lift;  /* pixels the key line sits above the canvas bottom (a bottom safe-area inset) */
+void bp_keys_z(ov_canvas *c, float k, int style, const int *btn, const char *const *label, int n, float tz);  /* 54 * k pixels at the canvas's bottom; style CTRLUI_* */
+/* the first-start look's pieces, in page units of bp_view's view (the settings menu's three windows) */
+void bp_window(float x, float y, float w, float h);                                  /* the blue window: shadow, frame, gradient */
+void bp_window_rgb555(float x, float y, float w, float h, int rgb555);               /* the same in a menu colour (R, G, B 0..31) */
+void bp_rect(float x, float y, float w, float h, float r, uint32_t top, uint32_t bottom, float alpha);  /* a rounded rectangle */
+void bp_text(float x, float y, const char *s, float z, uint32_t c, int ax);          /* baseline y; ax 0 left, 1 centre, 2 right */
+void bp_text_vc(float x, float by, float bh, const char *s, float z, uint32_t c, int ax);  /* vertically centred by its ink in by..by+bh */
+void bp_text_box(float bx, float by, float bw, float bh, const char *s, float z, uint32_t c);  /* centred in the box by its ink (FFD_CENTRE_LOG) */
+float bp_text_width(const char *s, float z);
+void bp_hand(float tx, float ty, float k);                                           /* the hand, its finger tip at (tx, ty) */
 void bp_page_keys(ov_canvas *c, float k, int style, const bp_page_t *p);

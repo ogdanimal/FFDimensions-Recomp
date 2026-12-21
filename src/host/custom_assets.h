@@ -25,5 +25,8 @@ int custom_import(const char *pick, custom_report_t *rep);
 int custom_progress(void);         /* 0..100 while custom_import runs */
 const char *custom_kind_name(int k);
 int custom_remove(void);
+/* owner 12-20: bumped by every pixel art import / removal; the settings read what the art holds again (settings_ui.c pinv) */
+void custom_art_changed(void);
+int custom_art_gen(void);
 int custom_unzip(const char *zip, const char *dest, char *err, size_t en);  /* a whole .zip into dest (pixassets.c); 0 = ok */
 void custom_rm_tree(const char *p);           /* deletes <data dir>/custom; 0 = gone */

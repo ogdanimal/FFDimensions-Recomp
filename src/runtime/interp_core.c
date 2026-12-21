@@ -147,7 +147,7 @@ int interp_core_scene_draw(uintptr_t field, uint8_t *chara0, uint8_t *layers) {
         uint8_t *ad = val_addr(chara0, layers, i);
         if (!ad || rd32(ad) != q) continue;  /* changed outside the step (a tap moved it): leave it */
         int32_t v = (int32_t)(p + (q - p) * a + (q > p ? 0.5 : -0.5));
-        if (pixpack_on()) { int32_t d = q - v; v = q - (d >= 0 ? d & ~1 : -((-d) & ~1)); }  /* W41 Pixel mode: 2-unit steps (one 2010 pixel) toward the real value */
+        if (pixpack_grid_on()) { int32_t d = q - v; v = q - (d >= 0 ? d & ~1 : -((-d) & ~1)); }  /* W41 Pixel mode: 2-unit steps (one 2010 pixel) toward the real value */
         if (v == q) continue;
         r_addr[r_n] = ad; r_val[r_n] = q; r_n++;
         wr32(ad, v);

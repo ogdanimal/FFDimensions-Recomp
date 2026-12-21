@@ -35,11 +35,12 @@ FN(glCompressedTexImage2D) {  /* target, level, internalformat, width | height, 
     uint8_t *pk = g_in_icp ? pixpack_take(I_(3), I_(4), &kind, &aut) : NULL;  /* Pixel mode: hooks113.c hk_icpfile tagged it */
     gl1_compressed_tex_image_2d(U(0), I_(1), U(2), I_(3), I_(4), I_(6), P(7));
     if (pk) { gl1_tex_pack_alt(I_(3), I_(4), pk, kind, aut); free(pk); }  /* Pixel mode: its pack version beside it (record() picks) */
+    if (g_in_icp) pixpack_note(gl1_bound_texture(), I_(3), I_(4)); else pixpack_forget(gl1_bound_texture());  /* Pixel mode turned on later (pixpack_refresh) */
     g32_tex_n++; g32_tex_ms += tex_now() - t0;
 }
 FN(glDeleteFramebuffers) { (void)c; }
 FN(glDeleteRenderbuffers) { (void)c; }
-FN(glDeleteTextures) { gl1_delete_textures(I_(0), (const uint32_t *)P(1)); }
+FN(glDeleteTextures) { const uint32_t *t = (const uint32_t *)P(1); for (int i = 0; t && i < I_(0); i++) pixpack_forget(t[i]); gl1_delete_textures(I_(0), t); }
 FN(glDepthFunc) { gl1_depth_func(U(0)); }
 FN(glDepthMask) { gl1_depth_mask((int)(U(0) & 0xff)); }
 FN(glDisable) { gl1_enable(U(0), 0); }
@@ -83,6 +84,7 @@ FN(glTexImage2D) {  /* target, level, internalformat, width | height, border, fo
     uint8_t *pk = g_in_icp && I_(1) == 0 ? pixpack_take(I_(3), I_(4), &kind, &aut) : NULL;  /* Pixel mode: an INP sheet (plain RGBA), same loader */
     gl1_tex_image_2d(U(0), I_(1), I_(2), I_(3), I_(4), U(6), U(7), P(8));
     if (pk) { gl1_tex_pack_alt(I_(3), I_(4), pk, kind, aut); free(pk); }
+    if (g_in_icp && I_(1) == 0) pixpack_note(gl1_bound_texture(), I_(3), I_(4)); else if (I_(1) == 0) pixpack_forget(gl1_bound_texture());
     g32_tex_n++; g32_tex_ms += tex_now() - t0;
 }
 FN(glTexParameteri) { gl1_tex_parameteri(U(0), U(1), I_(2)); }

@@ -29,6 +29,7 @@ extern "C" int win32_replace(const char *from, const char *to);  // src/runtime/
 static int file_sync(FILE *f) { return _commit(_fileno(f)); }
 static int file_replace(const char *from, const char *to) { return win32_replace(from, to); }  // rename() refuses an existing target
 #else
+#include <pthread.h>  // hangdog: pthread_threadid_np (macOS)
 #include <unistd.h>
 static int file_sync(FILE *f) { return fsync(fileno(f)); }
 static int file_replace(const char *from, const char *to) { return rename(from, to); }
@@ -118,6 +119,10 @@ public:
     Dynarmic::A32::Jit *jit;
     uint32_t pending = 0;
     bool have_svc = false;
+    // hangdog (FFD_HANGDOG, 12-21): where this guest thread is, for a stall dump from the watchdog thread
+    std::atomic<const char *> hd_stub{nullptr}, hd_hook{nullptr};
+    std::atomic<int> hd_in_hook{0}, hd_in_jit{0};
+    int hd_tid = 0;
     bool inline_off = test_getenv("FFD113_NO_INLINE_SVC") != nullptr;
 
     // a memory callback that does not fault: fastmem missed it (dynarmic without fastmem, e.g. its signal handler failed, sends EVERY access here)
@@ -186,8 +191,10 @@ public:
             g32_svc_count++;
             g_stub_hits[swi]++;
             if (g32_trace) g32_log("[svc] %s (r0 %#x r1 %#x r2 %#x r3 %#x lr %#x)\n", g_stubs[swi].name, ctx->r[0], ctx->r[1], ctx->r[2], ctx->r[3], ctx->r[14]);
+            hd_stub.store(g_stubs[swi].name, std::memory_order_relaxed);
             if (g_stubtime) { double t0 = stub_now(); g_stubs[swi].fn(ctx); g_stub_ms[swi] += stub_now() - t0; } else
             g_stubs[swi].fn(ctx);
+            hd_stub.store(nullptr, std::memory_order_relaxed);
             regs[0] = ctx->r[0];
             regs[1] = ctx->r[1];
             return;
@@ -207,6 +214,38 @@ public:
 };
 
 thread_local g32 *t_cur;
+std::mutex g_cpus_lock;
+std::vector<Cpu *> g_cpus;  // hangdog: every guest thread's Cpu (never removed: threads live as long as the game)
+int hd_gettid() {  // a number for the log (Linux / Android: the kernel tid; macOS: the low bits of pthread_threadid_np)
+#if defined(_WIN32)
+    return 0;
+#elif defined(__APPLE__)
+    uint64_t id = 0;
+    pthread_threadid_np(nullptr, &id);
+    return (int)id;
+#else
+    return (int)gettid();
+#endif
+}
+void hd_dump_guest(Cpu *cpu, const char *where) {
+    auto &r = cpu->jit->Regs();
+    const char *st = cpu->hd_stub.load(), *hk = cpu->hd_hook.load();
+    g32_log("hangdog: guest thread tid %d %s: pc %#x (img %#x) lr %#x (img %#x) sp %#x r0 %#x r1 %#x r2 %#x r3 %#x cpsr %#x depth %d, last hook %s%s, stub %s\n",
+            cpu->hd_tid, where, r[15], r[15] - G_IMAGE_BASE, r[14], r[14] - G_IMAGE_BASE, r[13], r[0], r[1], r[2], r[3], cpu->jit->Cpsr(),
+            cpu->ctx->depth, hk ? hk : "-", cpu->hd_in_hook.load() ? " (inside it)" : "", st ? st : "-");
+}
+// Run, but a hangdog halt (UserDefined3) only logs where the guest is and carries on
+void jit_run(Cpu *cpu) {
+    for (;;) {
+        cpu->hd_in_jit.store(1, std::memory_order_relaxed);
+        auto hr = cpu->jit->Run();
+        cpu->hd_in_jit.store(0, std::memory_order_relaxed);
+        if (!Dynarmic::Has(hr, Dynarmic::HaltReason::UserDefined3)) return;
+        cpu->jit->ClearHalt(Dynarmic::HaltReason::UserDefined3);
+        hd_dump_guest(cpu, "running guest code");
+        if (cpu->have_svc || Dynarmic::Has(hr, Dynarmic::HaltReason::UserDefined1)) return;
+    }
+}
 
 }  // namespace
 
@@ -224,6 +263,8 @@ g32 *g32_thread_new(uint32_t stack_size) {
     init_return_stub();
     g32 *c = (g32 *)calloc(1, sizeof *c);
     c->jit = new Cpu(c);
+    static_cast<Cpu *>(c->jit)->hd_tid = hd_gettid();
+    { std::lock_guard<std::mutex> l(g_cpus_lock); g_cpus.push_back(static_cast<Cpu *>(c->jit)); }
     c->r[13] = g_stack_alloc(stack_size);
     t_cur = c;
     return c;
@@ -443,9 +484,9 @@ uint64_t g32_call(g32 *c, gaddr fn, int n, const uint32_t *args) {
                 cpu->jit->Step();
                 step_left--;
             }
-            if (!cpu->have_svc) cpu->jit->Run();
+            if (!cpu->have_svc) jit_run(cpu);
         } else
-            cpu->jit->Run();
+            jit_run(cpu);
         cpu->jit->ClearHalt(Dynarmic::HaltReason::UserDefined1);
         if (!cpu->have_svc) g32_fatal("JIT stopped without an SVC at pc %#x", regs[15]);
         uint32_t i = cpu->pending;
@@ -455,7 +496,10 @@ uint64_t g32_call(g32 *c, gaddr fn, int n, const uint32_t *args) {
             memcpy(c->r, regs.data(), sizeof c->r);
             c->r[15] = h->pc;
             if (h->ofn) h->ofn(c, h->pc, h->ouser);  // a joined observer: registers in, nothing out
+            cpu->hd_hook.store(h->name, std::memory_order_relaxed);
+            cpu->hd_in_hook.fetch_add(1, std::memory_order_relaxed);
             int act = h->cfn(c, h->pc, h->user);
+            cpu->hd_in_hook.fetch_sub(1, std::memory_order_relaxed);
             memcpy(regs.data(), c->r, 15 * sizeof c->r[0]);
             if (act == G32_HOOK_RETURN) {
                 regs[15] = c->r[14] & ~1u;
@@ -477,8 +521,10 @@ uint64_t g32_call(g32 *c, gaddr fn, int n, const uint32_t *args) {
         g_stub_hits[i]++;
         memcpy(c->r, regs.data(), sizeof c->r);
         if (g32_trace) g32_log("[svc] %s (r0 %#x r1 %#x r2 %#x r3 %#x lr %#x pc %#x cpsr %#x)\n", g_stubs[i].name, c->r[0], c->r[1], c->r[2], c->r[3], c->r[14], c->r[15], cpu->jit->Cpsr());
+        const char *outer_stub = cpu->hd_stub.exchange(g_stubs[i].name, std::memory_order_relaxed);
         if (g_stubtime) { double t0 = stub_now(); g_stubs[i].fn(c); g_stub_ms[i] += stub_now() - t0; } else
         g_stubs[i].fn(c);
+        cpu->hd_stub.store(outer_stub, std::memory_order_relaxed);
         memcpy(regs.data(), c->r, sizeof c->r);
         regs[15] = (regs[15] & ~1u);  // still the stub's `bx lr` (ARM)
     }
@@ -531,3 +577,145 @@ void g32_fatal(const char *fmt, ...) {
 }
 
 }  // extern "C"
+
+/* ---- hangdog (FFD_HANGDOG=1, 12-21: ORCH asked, the one-off 1.1.3 battle freeze): a watchdog thread; when no frame ends for 5 s it logs
+ * every host thread's stack (a signal per thread, raw pcs + dladdr) and every guest thread's pc / lr / hook / stub (a guest running JIT code
+ * is halted with UserDefined3 and carries on after the log). Up to 3 dumps, 5 s apart. g32_hangdog_frame(n) from the frame loop. */
+#if !defined(_WIN32)
+#include <dlfcn.h>
+#include <pthread.h>
+#include <signal.h>
+#include <unwind.h>
+#if defined(__APPLE__)  // macOS (M 12-21): no /proc, gettid, tgkill or SIGRTMIN: the task's threads from Mach, signalled with pthread_kill
+#include <mach/mach.h>
+#define HD_SIG SIGUSR2
+#else
+#include <dirent.h>
+#include <sys/syscall.h>
+#define HD_SIG (SIGRTMIN + 3)
+#endif
+namespace {
+std::atomic<int> g_hd_frame{0}, g_hd_on{0};
+struct HdBt { void *pc[40]; int n; };
+HdBt g_hd_bt;
+std::atomic<int> g_hd_done{0};
+_Unwind_Reason_Code hd_unwind(struct _Unwind_Context *ctx, void *arg) {
+    HdBt *b = (HdBt *)arg;
+    if (b->n >= 40) return _URC_END_OF_STACK;
+    b->pc[b->n++] = (void *)_Unwind_GetIP(ctx);
+    return _URC_NO_REASON;
+}
+void hd_signal(int) {
+    g_hd_bt.n = 0;
+    _Unwind_Backtrace(hd_unwind, &g_hd_bt);
+    g_hd_done.store(1);
+}
+// one host thread's stack: signal it (the handler unwinds its own stack), then name the pcs. send() returns 0 when the signal went out
+template <class Send> void hd_dump_one(long id, const char *name, Send send) {
+    g_hd_done.store(0);
+    if (send() != 0) return;
+    for (int i = 0; i < 100 && !g_hd_done.load(); i++) usleep(2000);
+    if (!g_hd_done.load()) { g32_log("hangdog: host thread %ld (%s): no answer\n", id, name); return; }
+    std::string line;
+    for (int i = 0; i < g_hd_bt.n; i++) {
+        Dl_info di{};
+        char buf[160];
+        if (dladdr(g_hd_bt.pc[i], &di) && di.dli_fname) {
+            const char *base = strrchr(di.dli_fname, '/');
+            snprintf(buf, sizeof buf, " %s+%#lx%s%s", base ? base + 1 : di.dli_fname, (unsigned long)((char *)g_hd_bt.pc[i] - (char *)di.dli_fbase),
+                     di.dli_sname ? ":" : "", di.dli_sname ? di.dli_sname : "");
+        } else snprintf(buf, sizeof buf, " %p", g_hd_bt.pc[i]);
+        line += buf;
+    }
+    g32_log("hangdog: host thread %ld (%s):%s\n", id, name, line.c_str());
+}
+void hd_dump_host() {
+#if defined(__APPLE__)
+    thread_act_array_t th = nullptr;
+    mach_msg_type_number_t n = 0;
+    if (task_threads(mach_task_self(), &th, &n) != KERN_SUCCESS) return;
+    pthread_t self = pthread_self();
+    for (mach_msg_type_number_t i = 0; i < n; i++) {
+        pthread_t pt = pthread_from_mach_thread_np(th[i]);
+        if (pt && !pthread_equal(pt, self)) {
+            uint64_t id = 0;
+            char name[64] = "";
+            pthread_threadid_np(pt, &id);
+            pthread_getname_np(pt, name, sizeof name);
+            hd_dump_one((long)id, name[0] ? name : "?", [pt] { return pthread_kill(pt, HD_SIG); });
+        }
+        mach_port_deallocate(mach_task_self(), th[i]);
+    }
+    vm_deallocate(mach_task_self(), (vm_address_t)th, n * sizeof th[0]);
+#else
+    DIR *d = opendir("/proc/self/task");
+    if (!d) return;
+    int self = hd_gettid();
+    while (struct dirent *e = readdir(d)) {
+        int tid = atoi(e->d_name);
+        if (tid <= 0 || tid == self) continue;
+        char path[64], comm[32] = "?";
+        snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+        if (FILE *f = fopen(path, "r")) { if (fgets(comm, sizeof comm, f)) comm[strcspn(comm, "\n")] = 0; fclose(f); }
+        hd_dump_one(tid, comm, [tid] { return (int)syscall(SYS_tgkill, getpid(), tid, HD_SIG); });
+    }
+    closedir(d);
+#endif
+}
+void *hd_thread(void *) {
+    int last = -1, dumps = 0;
+    auto t = std::chrono::steady_clock::now();
+    for (;;) {
+        usleep(250000);
+        int f = g_hd_frame.load();
+        auto now = std::chrono::steady_clock::now();
+        if (f != last) { last = f; t = now; dumps = 0; continue; }
+        if (dumps >= 3 || std::chrono::duration<double>(now - t).count() < 5.0) continue;
+        dumps++;
+        t = now;
+        g32_log("hangdog: no frame for 5 s after frame %d (dump %d of 3)\n", f, dumps);
+        hd_dump_host();
+        std::lock_guard<std::mutex> l(g_cpus_lock);
+        for (Cpu *c : g_cpus) {
+            const char *st = c->hd_stub.load();
+            if (st || c->hd_in_hook.load()) {  // in host code (a stub or a hook): its registers as of the call
+                g32 *x = c->ctx;
+                g32_log("hangdog: guest thread tid %d in host code: stub %s, hook %s%s, call pc %#x (img %#x) lr %#x (img %#x) depth %d\n", c->hd_tid,
+                        st ? st : "-", c->hd_hook.load() ? c->hd_hook.load() : "-", c->hd_in_hook.load() ? " (inside it)" : "", x->r[15], x->r[15] - G_IMAGE_BASE,
+                        x->r[14], x->r[14] - G_IMAGE_BASE, x->depth);
+            } else if (c->hd_in_jit.load())
+                c->jit->HaltExecution(Dynarmic::HaltReason::UserDefined3);  // in the JIT: it logs itself (jit_run) and carries on
+            else
+                g32_log("hangdog: guest thread tid %d outside guest code (host loop), depth %d\n", c->hd_tid, c->ctx->depth);
+        }
+    }
+    return nullptr;
+}
+}  // namespace
+extern "C" void g32_hangdog_frame(int n) {
+    g_hd_frame.store(n, std::memory_order_relaxed);
+    static int test = -2;
+    if (test == -2) test = test_getenv("FFD_HANGDOG_TEST") ? atoi(test_getenv("FFD_HANGDOG_TEST")) : -1;
+    if (n == test) {  // TEST: a 12 s stall after that frame (checks the dumps: at 5 and 10 s). Until a deadline: the dump's signal cuts a sleep short
+        auto end = std::chrono::steady_clock::now() + std::chrono::seconds(12);
+        while (std::chrono::steady_clock::now() < end) usleep(100000);
+    }
+}
+extern "C" void g32_hangdog_start(void) {
+    if (g_hd_on.exchange(1)) return;
+    struct sigaction sa{};
+    sa.sa_handler = hd_signal;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    sigaction(HD_SIG, &sa, nullptr);
+    HdBt b{};
+    _Unwind_Backtrace(hd_unwind, &b);  // load the unwinder outside a signal
+    pthread_t t;
+    pthread_create(&t, nullptr, hd_thread, nullptr);
+    pthread_detach(t);
+    g32_log("hangdog: on (dumps after 5 s without a frame)\n");
+}
+#else
+extern "C" void g32_hangdog_frame(int) {}
+extern "C" void g32_hangdog_start(void) {}
+#endif

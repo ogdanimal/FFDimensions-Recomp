@@ -32,7 +32,9 @@ int rewards_below_increase(int d, int q) {
 }
 
 int g_encounter_pct = 100;
-void encounter_set(int pct) { g_encounter_pct = pct == 50 || pct == 25 || pct == 0 ? pct : 100; }
+/* owner 12-19: Off, 0.5x .. 4x by 0.5x (B SETTINGS-B.md section 2: the roll is common event 262, rand(0..254) < ratio; above 255 it acts
+ * as 255, nothing wraps; the largest real case is 40 x 4). The old 0.25x reads as 0.5x */
+void encounter_set(int pct) { g_encounter_pct = pct == 25 ? 50 : pct >= 0 && pct <= 400 && pct % 50 == 0 ? pct : 100; }
 int encounter_scale(int ratio) {  /* Fable 2.3: a non-zero ratio stays at least 1 at 0.5x / 0.25x (only Off gives 0) */
     if (g_encounter_pct == 100 || ratio <= 0) return ratio;
     if (g_encounter_pct == 0) return 0;

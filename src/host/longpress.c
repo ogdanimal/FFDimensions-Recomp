@@ -4,7 +4,9 @@
 #include "../runtime/wsaxis.h"
 #include <stdlib.h>
 
-static int g_active, g_swallow, g_on = -1;
+static int g_active, g_swallow, g_swallow_up, g_pending, g_on = -1;
+static int g_nfingers;  /* fingers down now (any number) */
+static uint64_t g_open_at;
 static float g_x, g_y;
 static uint64_t g_t0;
 
@@ -34,9 +36,13 @@ static int outside_game(float x, float y, int pw, int ph) {
 
 int longpress_event(int action, float x, float y, int pw, int ph, int modal, uint64_t now) {
     if (!longpress_enabled()) return 0;
-    if (g_swallow) {  /* the touch that opened the menu: ignore until it is released */
-        if (action == 2) g_swallow = 0;
-        return 1;
+    if (g_swallow) {  /* the touch that opened the menu: ignore until it is released and every finger is up (M's RP5 pass 12-20) */
+        if (action == 0 && g_swallow_up) g_swallow = 0;  /* a new press after the release (a finger count that missed an up never locks it) */
+        else {
+            if (action == 2) g_swallow_up = 1;
+            if (g_swallow_up && g_nfingers == 0) g_swallow = 0;
+            return 1;
+        }
     }
     if (action == 0 && !modal && outside_game(x, y, pw, ph)) { g_active = 1; g_x = x; g_y = y; g_t0 = now; }
     else if (action == 2) g_active = 0;
@@ -46,7 +52,6 @@ int longpress_event(int action, float x, float y, int pw, int ph, int modal, uin
 
 /* two-finger hold: exactly two fingers down, neither moves more than 48 px, for 0.7 s */
 static struct { uint64_t id; float x, y; int down; } g_f[2];
-static int g_nfingers;  /* fingers down now (any number) */
 
 int longpress_finger(int action, uint64_t id, float x, float y, int modal, uint64_t now) {
     if (!longpress_enabled()) return 0;
@@ -64,6 +69,7 @@ int longpress_finger(int action, uint64_t id, float x, float y, int modal, uint6
         if (g_nfingers > 0) g_nfingers--;
         if (slot >= 0) g_f[slot].down = 0;
         if (g_active == 2) g_active = 0;
+        if (g_swallow && g_swallow_up && g_nfingers == 0) g_swallow = 0;  /* the last finger of the gesture that opened the menu */
     } else if (slot >= 0 && g_active == 2) {
         float dx = x - g_f[slot].x, dy = y - g_f[slot].y;
         if (dx * dx + dy * dy > 48 * 48) g_active = 0;
@@ -76,7 +82,14 @@ int longpress_poll(uint64_t now, int modal, float *x, float *y) {
     if (now - g_t0 < 700) return 0;
     g_active = 0;
     if (modal) return 0;
-    g_swallow = 1;
+    g_swallow = 1; g_swallow_up = 0;
+    g_pending = 1; g_open_at = now + 150;
     *x = g_x; *y = g_y;
     return 1;
+}
+
+int longpress_open_due(uint64_t now, int modal) {
+    if (!g_pending || now < g_open_at) return 0;
+    g_pending = 0;
+    return !modal;
 }

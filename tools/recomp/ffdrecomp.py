@@ -385,6 +385,8 @@ CTRLUI_HOOKS = {
     0x4138e4,  # MenuWidget::Draw(widget, gfx): step 2c, BattleClass+0x6e38 (the slide-out AUTO / PAUSE / ESCAPE drawer + the AUTO pill) is not drawn
     0x3ae7fc,  # walk W1: JobsMenuMemberInfoItem::Draw: in the member pick the row hand follows the pad's member (+0x38)
     0x40f06c, 0x40fcc0,  # walk W7: MenuClass::DrawLR (header edge arrows) and DrawPlayerIconList (portrait tabs) not drawn (LB / RB switch members)
+    0x388740,  # issue #16: BattleClass::BattleMenuDraw: then the Row / Defend side window (padui side_keys)
+    0x3921f8,  # issue #16 (owner 12-21): BattleClass::CheckBattleMenuCommand: in the controller look Defend / Row leave the command list (Left / Right)
     0x37ba38, 0x3776b8, 0x386f3c, 0x3f3a04, 0x397850,  # owner 12-08: in a battle the fighters (MtxSpriteManager::Draw), particles, status icons, turn marker (DrawBtlIconAnime) and target hand (DrawTargetCursor) are drawn band_up() higher
 }
 CTRLUI_PRE = {

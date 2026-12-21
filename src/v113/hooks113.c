@@ -75,7 +75,7 @@ static int hk_loadchip(g32 *c, gaddr pc, void *user) {
 int g_in_icp;
 static int hk_icpfile(g32 *c, gaddr pc, void *user) {
     (void)user;
-    if (g_in_icp || !pixpack_on()) return G32_HOOK_CONTINUE;
+    if (g_in_icp) return G32_HOOK_CONTINUE;  /* W 12-20: on or off (the upload is noted for a live Pixel mode, pixpack_note) */
     uint32_t a[3] = {c->r[0], c->r[1], c->r[2]};
     pixpack_tag(c->r[1] ? (const char *)G2H(c->r[1]) : NULL);
     g_in_icp = 1;

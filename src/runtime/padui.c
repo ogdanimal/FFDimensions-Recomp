@@ -1085,8 +1085,10 @@ static void cui_sync(void) {
 }
 
 /* JobsMenuListControl::Draw (ctrlui_hooks.c, 0x3f4f8c): the list holding the focus draws the game's hand at the focused cell */
+static int g_side_win;  /* issue #16: the Row / Defend side window open (side_keys): the cursor is in it, the command list draws no hand */
 int padui_list_hand(uint64_t list, int *col, int *row) {
     if (!pad_nav() || g_ctx_kind != CX_FALLBACK || padui_modal) return 0;
+    if (g_side_win) { g_hand_drawn = 1; return 0; }  /* (the side window draws the hand: no outline either) */
     int fi = focus_index();
     if (fi < 0 || g_t[fi].kind != T_CELL || g_t[fi].item != list) return 0;
     /* walk W19 had no list hand (the lit row was the cue); B69 (owner 12-14): the rows have no frames now, the hand marks the row */
@@ -1215,6 +1217,13 @@ static int is_slider(const target_t *t) {
     return t->kind == T_ITEM && cui_rd_ptr(cui_rd_ptr(t->item) + cui_off(CUI_VT_TOUCHDOWN)) == cui_img(CUI_IMG_TD_HBAR);
 }
 
+static int g_fresh[PB_COUNT];  /* this tick's pulse is a new press (not the auto-repeat of a held direction; pulse_of) */
+/* issue #16 (owner 12-21, the classic battle menu corrected): the battle's lists (commands, targets, magic / items) */
+static int battle_lists(void) {
+    return padui_scene() == 4 && g_ctx_kind == CX_FALLBACK && (!strncmp(g_fb_names, "Battle", 6) || !strncmp(g_fb_names, "SelectTargetExec", 16) ||
+                                                               !strncmp(g_fb_names, "StartBattleMenuSkill", 20));
+}
+static int all_row(const target_t *t);
 static void move_focus(int dir) {
     int fi = focus_index();
     if (fi < 0) { fi = default_focus(); if (fi >= 0) set_focus(fi); return; }
@@ -1238,6 +1247,22 @@ static void move_focus(int dir) {
         if (dir == PB_UP && i - cols >= 0) ni = i - cols;
         if (ni > 0 && ni < cols && cui_rd8(f->item + cui_off(CUI_ITEM_B8)) == 1) ni = dir == PB_UP ? 0 : -1;  /* walk W17: the header row is cell 0 only */
         if (dir == PB_DOWN && i + cols < count) ni = i + cols;
+        /* issue #16: in a battle Up on the first row goes to the last, Down on the last to the first (the same column); a new press only, a
+         * held direction stops at the end. A header row (cell 0 alone, +0xb8 == 1) counts as the first row */
+        const int head = cui_rd8(f->item + cui_off(CUI_ITEM_B8)) == 1;
+        if (ni >= 0 && dir == PB_DOWN && all_row(f) == 0) {  /* a target list's All row is reached by the side key only (below) */
+            for (int k = 0; k < g_nt; k++) if (g_t[k].kind == T_CELL && g_t[k].item == f->item && g_t[k].cell == ni && all_row(&g_t[k]) == 1) { ni = -1; break; }
+        }
+        if (ni < 0 && (dir == PB_UP || dir == PB_DOWN) && g_fresh[dir] && battle_lists() && count > 1) {
+            int last = count - 1;
+            for (int k = 0; k < g_nt; k++) if (g_t[k].kind == T_CELL && g_t[k].item == f->item && g_t[k].cell == last && all_row(&g_t[k]) == 1) { last--; break; }
+            if (dir == PB_UP) {
+                if (head && i == 0) ni = last - last % cols;
+                else { int c = i % cols; ni = c + (last - c) / cols * cols; if (ni > last || ni < 0) ni = last; if (head && ni > 0 && ni < cols) ni = 0; }
+            } else ni = head ? 0 : i % cols;
+            if (ni == i || ni > last) ni = -1;
+            else rt_log("padui: battle list wraps %s: cell %d -> %d, frame %d\n", dir == PB_UP ? "up" : "down", i, ni, g_hook_frame);
+        }
         if (ni >= 0) {
             for (int k = 0; k < g_nt; k++)
                 if (g_t[k].kind == T_CELL && g_t[k].item == f->item && g_t[k].cell == ni) {
@@ -1371,6 +1396,7 @@ static void select_sync(void) {
 static int pulse_of(int b) {
     int held = (held_all() >> b) & 1, p = g_presses[b] > 0;
     g_presses[b] = 0;
+    g_fresh[b] = p;
     if (b <= PB_RIGHT && held && !p) {  /* host auto-repeat for directions */
         int n = ++g_hold_ticks[b];
         if (n == 15 || (n > 15 && (n - 15) % 5 == 0)) return 1;
@@ -1523,6 +1549,14 @@ static int worldmap_tab_tap(int dir) {
 /* owner 12-08 night: battle target select (SelectTargetExec): the game's "all" pill (JobsMenuButton id -2 / -4, icon 0xa1, 64x40 at y 233;
  * B32: ChangeTargetOne_or_All) is touch only. X taps it (single -> all: the list's All row lights, the pill goes away); with the hand on the
  * All row (the pill gone), X moves the hand back to the first row (all -> single). Only in a target session that showed the pill. */
+/* issue #16: the target list's "All" row: its last cell while the game offers all on this side (the all pill, id -2 allies / -4 enemies, is
+ * there; runtime 12-21: the list holds the row the whole time, the pill too, X / the pill moves the selection onto it) */
+static int all_row(const target_t *t) {
+    if (t->kind != T_CELL || padui_scene() != 4 || g_ctx_kind != CX_FALLBACK || strncmp(g_fb_names, "SelectTargetExec", 16)) return 0;
+    int pill = 0;
+    for (int i = 0; i < g_nt && !pill; i++) pill = g_t[i].kind == T_ITEM && (g_t[i].id == -2 || g_t[i].id == -4);
+    return pill && t->cell == cui_rd32(t->item + cui_off(CUI_ITEM_C0)) - 1;
+}
 static int g_tgt_pill_seen;
 static int target_pill(void) {
     if (!ctrlui_active() || padui_scene() != 4 || g_ctx_kind != CX_FALLBACK || strncmp(g_fb_names, "SelectTargetExec", 16)) { g_tgt_pill_seen = 0; return -2; }
@@ -1569,6 +1603,116 @@ static int target_x(void) {
     for (int i = 0; i < g_nt; i++)
         if (g_t[i].kind == T_CELL && g_t[i].cell == 0 && g_t[i].mode == 1) { focus_to(i); rt_log("padui: target X = back to one target, frame %d\n", g_hook_frame); return 1; }
     return 0;
+}
+/* issue #16 (owner 12-21): Left / Right toward this side's own screen edge (enemies: the left, allies: the right; mirrored in a back attack) =
+ * all on this side (the all pill), where the spell allows it; the other way while all is chosen = back to the one target it came from,
+ * before the side switch (target_side: the next press). The X key stays as it is */
+static int g_all_from = -1;
+static int target_all(int dir) {
+    int k = target_pill();
+    if (k == -2 || !cui_touch_ok() || g_tap_up_tick >= 0) return 0;
+    int ally = 0, enemy = 0;
+    for (int i = 0; i < g_nt; i++) if (g_t[i].kind == T_ITEM) { ally |= g_t[i].id == -5 || g_t[i].id == -2; enemy |= g_t[i].id == -3 || g_t[i].id == -4; }
+    if (ally == enemy) return 0;  /* (neither: one target or self; both: unknown) */
+    uint64_t g = game_ptr();
+    int mirrored = g ? (cui_rd32(g + cui_off(CUI_GAME_BATTLE) + cui_off(CUI_BATTLE_7DE8)) >> 2) & 1 : 0;
+    int enemy_dir = mirrored ? PB_RIGHT : PB_LEFT, out = enemy ? enemy_dir : (enemy_dir == PB_LEFT ? PB_RIGHT : PB_LEFT);
+    int fi = focus_index(), on_all = fi >= 0 && all_row(&g_t[fi]);
+    if (dir == out) {
+        if (on_all) return 1;  /* (all already) */
+        if (k < 0) return 0;   /* (no all for this spell) */
+        g_all_from = fi >= 0 && g_t[fi].kind == T_CELL ? g_t[fi].cell : -1;
+        return tap_pill(k, dir == PB_LEFT ? "Left (all)" : "Right (all)");
+    }
+    if (!on_all) return 0;
+    for (int pass = 0; pass < 2; pass++)  /* the one it came from, else the first */
+        for (int i = 0; i < g_nt; i++)
+            if (g_t[i].kind == T_CELL && g_t[i].item == g_t[fi].item && g_t[i].cell == (pass ? 0 : g_all_from) && !all_row(&g_t[i])) {
+                focus_to(i);
+                rt_log("padui: target %s = back to one target (cell %d), frame %d\n", dir == PB_LEFT ? "Left" : "Right", g_t[i].cell, g_hook_frame);
+                return 1;
+            }
+    return 0;
+}
+/* issue #16 (owner 12-21, the SNES / Pixel Remaster way): in the controller look Defend and Row are not in the command list
+ * (ctrlui_hooks.c CheckBattleMenuCommand); from any command Left opens a small window with "Row" beside the list, Right one with "Defend";
+ * A there runs it (the whole action, no target step), B or the other direction closes it (the hand back on the same command). A member
+ * without the command: the key does nothing */
+enum { SIDE_DEFEND = 1, SIDE_ROW = 2 };
+static int g_side_cmds;  /* the hidden commands this member has (bits, set each tick by the hook); g_side_win (above): the window open, 0 none */
+void padui_battle_side_cmds(int bits) { g_side_cmds = bits; }
+/* for the window's drawing: which one (0 none) and the focused command's row among the list's shown rows */
+int padui_battle_side_win(int *row) {
+    if (!g_side_win) return 0;
+    int fi = focus_index(), r = 0;
+    if (fi >= 0 && g_t[fi].kind == T_CELL)
+        for (int k = 0; k < g_nt; k++) r += g_t[k].kind == T_CELL && g_t[k].item == g_t[fi].item && g_t[k].vis && g_t[k].y + 1.0f < g_t[fi].y;
+    if (row) *row = r;
+    return g_side_win;
+}
+/* the command run as the game does on a chosen row and a confirmed target (B, BATTLEMENU-B.md 4): between the logic ticks (padui_frame) */
+static void side_run(int which) {
+    const int cmd = which == SIDE_ROW ? 4 : 3;
+    uint64_t g = game_ptr();
+    if (!g) return;
+    uint64_t b = g + cui_off(CUI_GAME_BATTLE), act = cui_rd_ptr(b + cui_off(CUI_BATTLE_6E20));
+    int has = 0;
+    for (int i = 0; act && i < 64; i++) { int32_t id = (int32_t)cui_rd32(act + cui_off(CUI_BTLACT_2B4) + 4u * (uint32_t)i); if (id < 0) break; has |= id == cmd; }
+    if (cui_rd32(b + cui_off(CUI_BATTLE_6DFC)) != 2 || !cui_rd8(b + cui_off(CUI_BATTLE_6E0D)) || cui_rd32(b + cui_off(CUI_BATTLE_6E18)) != 1 ||
+        cui_rd8(b + cui_off(CUI_BATTLE_7C4C)) || !act || !has) {
+        rt_log("padui: battle side window: %s not run (the menu is not waiting), frame %d\n", cmd == 4 ? "Row" : "Defend", g_hook_frame);
+        return;
+    }
+    const uint64_t acts = b + cui_off(CUI_BATTLE_ACTS), size = cui_off(CUI_BTLACT_SIZE);
+    if (act < acts || (act - acts) % size) return;
+    const uint64_t slot = (act - acts) / size;
+    for (uint64_t o = 0; o < cui_off(CUI_BTLACT_SEL_LEN); o += 4) cui_wr32(act + cui_off(CUI_BTLACT_SEL) + o, 0);  /* the selection block cleared */
+    cui_wr8(b + cui_off(CUI_BATTLE_6E2D), 0);
+    cui_wr32(b + cui_off(CUI_BATTLE_6E28), (uint32_t)cmd);
+    cui_wr32(b + cui_off(CUI_BATTLE_6E30), 2);
+    uint64_t a[2] = {b, 0};
+    cui_call(CUI_FN_START_SELECT_COMMAND, 1, a);  /* 3 / 4 aim at the member (target byte 0x20): a one-row target selection */
+    a[1] = slot;
+    cui_call(CUI_FN_SET_SELECT_TARGET, 2, a);     /* confirmed at once: the member */
+    /* the commit after a confirmed target (BattleMain): one target for 3 / 4 */
+    int i = (int)cui_rd32(act + cui_off(CUI_BTLACT_NSEL));
+    if (i < 0 || i > 3) i = 0;
+    uint32_t g58 = cui_rd32(b + cui_off(CUI_BATTLE_7C58)), grp = (g58 | 2) == 0xb ? g58 : cui_rd32(b + cui_off(CUI_BATTLE_7C54));
+    cui_wr32(act + cui_off(CUI_BTLACT_SGRP) + 4u * (uint32_t)i, grp);
+    cui_wr_ptr(act + cui_off(CUI_BTLACT_SPTR) + (uint64_t)cui_ptr_size * (uint64_t)i, cui_rd_ptr(b + cui_off(CUI_BATTLE_7C60)));
+    cui_wr32(act + cui_off(CUI_BTLACT_SID) + 4u * (uint32_t)i, cui_rd32(b + cui_off(CUI_BATTLE_7C5C)));
+    cui_wr32(act + cui_off(CUI_BTLACT_NSEL), (uint32_t)(i + 1));
+    cui_wr8(b + cui_off(CUI_BATTLE_7C4C), 0);
+    a[1] = 1;
+    cui_call(CUI_FN_END_BATTLE_MENU, 2, a);
+    cursor_se();
+    rt_log("padui: battle side window: %s run for slot %d (group %u), frame %d\n", cmd == 4 ? "Row" : "Defend", (int)slot, grp, g_hook_frame);
+}
+static int side_keys(int *p) {
+    const int menu = ctrlui_active() && padui_scene() == 4 && g_ctx_kind == CX_FALLBACK && !strcmp(g_fb_names, "BattleMenuMain");
+    if (!menu) { g_side_win = 0; return 0; }
+    if (!g_side_win) {
+        int want = p[PB_LEFT] ? SIDE_ROW : p[PB_RIGHT] ? SIDE_DEFEND : 0;
+        if (!want) return 0;
+        p[PB_LEFT] = p[PB_RIGHT] = 0;  /* (no spatial move from the command list) */
+        if (!(g_side_cmds & want)) return 1;
+        g_side_win = want;
+        cursor_se();
+        rt_log("padui: battle side window %s open, frame %d\n", want == SIDE_ROW ? "Row" : "Defend", g_hook_frame);
+        return 1;
+    }
+    const int back = g_side_win == SIDE_ROW ? PB_RIGHT : PB_LEFT;
+    if (p[PB_B] || p[back]) {
+        rt_log("padui: battle side window closed, frame %d\n", g_hook_frame);
+        g_side_win = 0;
+        p[PB_B] = 0;
+    } else if (p[PB_A]) {
+        int w = g_side_win;
+        g_side_win = 0;
+        side_run(w);
+    } else if (p[PB_L] || p[PB_R]) g_side_win = 0;  /* (the next member: L / R go on to the game) */
+    p[PB_A] = p[PB_UP] = p[PB_DOWN] = p[PB_LEFT] = p[PB_RIGHT] = p[PB_X] = p[PB_Y] = 0;
+    return 1;
 }
 /* the side pill's window rect for the host's d-pad Left / Right badge; 0 = none */
 int padui_side_badge(float r[4]) {
@@ -2125,8 +2269,9 @@ void padui_frame(void) {
         if (p[PB_R]) trig |= KB_NEXT;
         break;
     case CX_FALLBACK: {
-        if (p[PB_LEFT] && target_side(PB_LEFT)) p[PB_LEFT] = 0;
-        else if (p[PB_RIGHT] && target_side(PB_RIGHT)) p[PB_RIGHT] = 0;
+        side_keys(p);  /* issue #16: the Row / Defend side windows in the battle command list */
+        if (p[PB_LEFT] && (target_all(PB_LEFT) || target_side(PB_LEFT))) p[PB_LEFT] = 0;
+        else if (p[PB_RIGHT] && (target_all(PB_RIGHT) || target_side(PB_RIGHT))) p[PB_RIGHT] = 0;
         if (p[PB_X] && target_x()) p[PB_X] = 0;  /* owner 12-08 night: X = the single <-> all pill in battle target select */
         int was_shown = g_show || ctrlui_active();  /* step 3: the hand is drawn also after a mouse use, so the first press moves it (the outline-only first press is for controller_ui off) */
         if (p[PB_B] && sel_cancel()) p[PB_B] = 0;  /* step 2d: the result is written, no key bit (it would do nothing anyway) */

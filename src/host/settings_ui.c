@@ -8,6 +8,8 @@
 #include "remap.h"
 #include "settings.h"
 #include "../runtime/pixpack.h"
+#include "savedpics.h"
+#include "../third_party/stb/stb_image.h"  /* declarations: the implementation is in jni.c */
 #include "overlay.h"
 #include "datadir.h"
 #include "gameicon.h"
@@ -21,8 +23,12 @@
 #include "../gfx/gl1.h"
 #include "../runtime/runtime.h"
 #include "../runtime/testhooks.h"
+#include "../runtime/wsaxis.h"  /* the window rows' drawn Preview (settings_winprev.inc) */
 
 #include <SDL3/SDL.h>
+/* owner 12-20: the game's own (non-pixel) art is "HD Redrawn art" (1.1.3 players see the same art, so not "1.2.0"); the one place for the word */
+#define V2_HD_ART "HD Redrawn art"
+#define V2_HD "HD Redrawn"
 #include <stdio.h>
 #include <string.h>
 
@@ -36,8 +42,8 @@
 
 enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_VOLUME, R_PAUSE, R_MUSRES, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE, R_PIXEL, R_MSTYLE,
        R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE,  /* battle reward rates, encounter rate (owner 12-11) */
-       R_DIFF, R_LVCAP, R_RUN, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_FFMODE, R_TURNMARK, R_WINR, R_WING, R_WINB, R_FONT, R_CUSTOM,  /* owner 12-18: custom font / art (value rows) */  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
-       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_SHORTCUT, R_REFILL, R_ADDGIL, R_REMAP, R_WINRESET, R_BACK, R_QUIT, R_COUNT };  /* R_IMPORT on: action rows */
+       R_DIFF, R_LVCAP, R_RUN, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_FFMODE, R_TURNMARK, R_WINR, R_WING, R_WINB, R_FONT, R_PXPRESET, R_PXSRC0, R_PXSRC_LAST = R_PXSRC0 + 9, R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXCOLOURS, R_PXVARIANTS,  /* issue #17 (W 12-20): Pixel mode art source rows */  /* owner 12-18: custom font / art (value rows) */  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
+       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_SHORTCUT, R_REFILL, R_ADDGIL, R_REMAP, R_WINRESET, R_WINPOP, R_CHEATS, R_BACK, R_QUIT, R_COUNT };  /* R_WINPOP / R_CHEATS: the new menu's pop-ups (settings_menu.inc) */  /* R_IMPORT on: action rows */
 
 static settings_host_t g_host;
 /* owner 12-12: save backups (datadir.c): the Game-tab row lists them; Left / Right picks one, A twice stages it for the next start */
@@ -68,7 +74,7 @@ static float g_last_x = -1, g_last_y = -1;  /* pointer: hover selects only when 
 static int g_tab, g_tab_set;
 static int g_shortcut_state;  /* R_SHORTCUT: 0 not asked, 1 asked the launcher, 2 not supported */
 static const struct { const char *name; int rows[18]; } k_groups[] = {  /* rows + the -1 end mark */
-    {"Game", {R_VER, R_LANG, R_FONT, R_DATADIR, R_IMPORT, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTOM, R_CUSTRM, R_SHORTCUT, -1}},
+    {"Game", {R_VER, R_LANG, R_FONT, R_DATADIR, R_IMPORT, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_SHORTCUT, -1}},
     {"Gameplay", {R_EXP, R_GIL, R_JP, R_ENC, R_TURNMARK, R_BSPEED, R_INVINCIBLE, R_DIFF, R_LVCAP, R_RUN, R_REFILL, R_ADDGIL, R_WINR, R_WING, R_WINB, R_WINRESET, -1}},  /* owner 12-15: the turn marker + menu colour moved here from Display */
     {"Display", {R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_FZOOM, -1}},  /* owner 12-18: the dialog rows, a dup of the battle rows */
     {"Picture", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_PIXEL, R_MSTYLE, R_MOTION, -1}},
@@ -103,6 +109,7 @@ static void tab_step(int d) {
 }
 
 
+static unsigned g_ui_inputs;  /* W 12-20 (M's RP5 pass): every input that can change what the menu shows; the touch layout redraws on a change */
 void settings_ui_init(const settings_host_t *host, int boot_language) {
     g_host = *host;
     g_boot_lang = boot_language;
@@ -112,15 +119,29 @@ void settings_ui_init(const settings_host_t *host, int boot_language) {
 
 int settings_ui_active(void) { return g_open; }
 
+static int v2_on(void);  /* the new menu (settings_menu.inc, docs/SETTINGS-BUILD.md), the default; FFD_SETTINGS_V2=0 (tests only): the old one */
+static void v2_open(void);
+static void v2_press(int pb);
+static void v2_pointer(float x, float y, int click);
+static void v2_draw(int w, int h);
+static void v2_peek(int down);
+static void v2_big(int down);
+static void v2_pointer_press(float x, float y, int down);
 static int row_visible(int r);
 static int dd_state(void);
 static void dd_refresh(void);
 #ifndef __ANDROID__
 static int pg_busy(void);
 #endif
+static void pinv_dirty(void);
+static int g_opened_once;
+int settings_ui_opened(void) { return g_opened_once; }
 void settings_ui_open(void) {
+    g_ui_inputs++;
     if (g_open) return;
     g_open = 1;
+    g_opened_once = 1;
+    /* (what the pixel art holds is read again after an import or a removal, custom_art_gen; Fable 12-20: not at every opening, a hitch) */
     g_sel = R_LANG;
     for (int r = 0; r < R_LANG; r++) if (row_visible(r)) { g_sel = r; break; }  /* the top row */
     g_quit_armed = g_remove_armed = 0;
@@ -134,6 +155,7 @@ void settings_ui_open(void) {
       if (!g_tab_set || !group_count(g_tab)) { g_tab = 0; while (!group_count(g_tab) && g_tab < NGROUPS - 1) g_tab++; g_tab_set = 1; }
       layout_rows(l); g_sel = l[0]; }
     if (test_getenv("FFD_TEST_F1_PIXIMP")) g_sel = R_PIXIMP;  /* TEST: the menu opens on the pixel assets import row (W 12-19, the F1 path) */
+    if (v2_on()) v2_open();
     rt_log("settings: menu open\n");
 }
 
@@ -308,7 +330,108 @@ static int SDLCALL pix_import_main(void *u) {
     SDL_SetAtomicInt(&g_pix_state, rc == 0 ? 2 : 3);
     return rc;
 }
-static int pix_available(void) { const char *e = getenv("FFD_PIXEL_DIR"), *c = getenv("FFD_CUSTOM_DIR"); return (e && *e) || (c && *c && g_settings.custom_assets); }
+static int pix_available(void) { const char *e = getenv("FFD_PIXEL_DIR"), *c = getenv("FFD_CUSTOM_DIR"); return (e && *e) || (c && *c); }
+
+/* owner 12-20 (via ORCH): rows whose choice can change nothing for THIS player's files are hidden (greyed rows stay for the ones another
+ * setting turns on). What the imported pixel art holds, read from the folders: per kind, whether any picture is there (the player's own
+ * art, custom/art, or the i-mode conversion, pixel2010/manifest.txt); the half-size stand-ins (manifest "auto") and the recoloured copies
+ * (pixel2010/c120) the player's own art does not cover (it is looked up first, pixpack_take); the map variants; the two i-mode menu
+ * styles. Read again when the menu opens and after an import or a removal (pinv_dirty) */
+typedef struct { int ok, gen, any, has[PXC_COUNT], half[PXC_COUNT], c120[PXC_COUNT], variants, style[3]; } pinv_t;
+static pinv_t g_pinv;
+static void pinv_dirty(void) { custom_art_changed(); }
+typedef struct { char **v; int n, cap; } pinv_names;
+static SDL_EnumerationResult SDLCALL pinv_png(void *u, const char *dir, const char *name) {
+    (void)dir;
+    pinv_names *l = u;
+    size_t n = strlen(name);
+    if (n > 4 && n < 64 && !strcmp(name + n - 4, ".png")) {
+        if (l->n == l->cap) { int c = l->cap ? l->cap * 2 : 512; char **nv = realloc(l->v, (size_t)c * sizeof *nv); if (!nv) return SDL_ENUM_FAILURE; l->v = nv; l->cap = c; }
+        if ((l->v[l->n] = malloc(n - 3))) { memcpy(l->v[l->n], name, n - 4); l->v[l->n][n - 4] = 0; l->n++; }
+    }
+    return SDL_ENUM_CONTINUE;
+}
+static int pinv_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+static int pinv_in(const pinv_names *l, const char *name) { return l->n && bsearch(&name, l->v, (size_t)l->n, sizeof *l->v, pinv_cmp) != NULL; }
+static void pinv_free(pinv_names *l) { for (int i = 0; i < l->n; i++) free(l->v[i]); free(l->v); memset(l, 0, sizeof *l); }
+static const pinv_t *pinv(void) {
+    if (g_pinv.ok && g_pinv.gen == custom_art_gen()) return &g_pinv;
+    memset(&g_pinv, 0, sizeof g_pinv);
+    g_pinv.ok = 1; g_pinv.gen = custom_art_gen();
+    if (!datadir_root()[0]) return &g_pinv;
+    char p[1300];
+    pinv_names art = {0}, c120 = {0}, var = {0};
+    snprintf(p, sizeof p, "%s/art", custom_dir());
+    if (custom_ready()) SDL_EnumerateDirectory(p, pinv_png, &art);
+    qsort(art.v, (size_t)art.n, sizeof *art.v, pinv_cmp);
+    for (int i = 0; i < art.n; i++) g_pinv.has[pixpack_cat_of(art.v[i])]++;
+    if (pix2010_ready()) {
+        snprintf(p, sizeof p, "%s/manifest.txt", pix2010_dir());
+        FILE *f = fopen(p, "rb");
+        char line[800], name[64], src[24];
+        while (f && fgets(line, sizeof line, f))
+            if (sscanf(line, "file %63s %23s", name, src) == 2) {
+                int c = pixpack_cat_of(name);
+                if (strcmp(src, "auto")) g_pinv.has[c]++;
+                else if (!pinv_in(&art, name)) g_pinv.half[c]++;
+            }
+        if (f) fclose(f);
+        snprintf(p, sizeof p, "%s/c120/made.txt", pix2010_dir());
+        if (SDL_GetPathInfo(p, NULL)) {
+            snprintf(p, sizeof p, "%s/c120", pix2010_dir());
+            SDL_EnumerateDirectory(p, pinv_png, &c120);
+            for (int i = 0; i < c120.n; i++) if (!pinv_in(&art, c120.v[i])) g_pinv.c120[pixpack_cat_of(c120.v[i])]++;
+        }
+    }
+    if (custom_ready()) {  /* owner 12-20: the player's art has recoloured copies of its own (custom/c120) */
+        pinv_names cc = {0};
+        snprintf(p, sizeof p, "%s/c120", custom_dir());
+        SDL_EnumerateDirectory(p, pinv_png, &cc);
+        for (int i = 0; i < cc.n; i++) g_pinv.c120[pixpack_cat_of(cc.v[i])]++;
+        pinv_free(&cc);
+        snprintf(p, sizeof p, "%s/variants", custom_dir());
+        SDL_EnumerateDirectory(p, pinv_png, &var);
+        g_pinv.variants = var.n;
+        for (int st = 1; st <= 2; st++) { snprintf(p, sizeof p, "%s/styles/%s/sysimg0_0.png", custom_dir(), st == 1 ? "thin" : "thick"); g_pinv.style[st] = SDL_GetPathInfo(p, NULL); }
+    }
+    for (int c = 0; c < PXC_COUNT; c++) g_pinv.any |= g_pinv.has[c] != 0;
+    pinv_free(&art); pinv_free(&c120); pinv_free(&var);
+    return &g_pinv;
+}
+/* Fable 12-20 (menu fps): the folder checks the rows ask every frame (stat, a folder listing, fopen), read once per menu opening / import /
+ * removal (custom_art_gen) */
+static struct { int gen, cready, pready, font, cmade; } g_fsc = {-1, 0, 0, 0, 0};
+static void fsc(void) {
+    if (g_fsc.gen == custom_art_gen()) return;
+    char fp[1300];
+    g_fsc.gen = custom_art_gen(); g_fsc.cready = custom_ready(); g_fsc.pready = pix2010_ready();
+    g_fsc.font = custom_font_file(fp, sizeof fp); g_fsc.cmade = pixpack_colours_made();
+}
+static int fs_custom_ready(void) { fsc(); return g_fsc.cready; }
+static int fs_pix_ready(void) { fsc(); return g_fsc.pready; }
+static int fs_font(void) { fsc(); return g_fsc.font; }
+static int fs_colours_made(void) { fsc(); return g_fsc.cmade; }
+static int pinv_kind_on(int c) { return g_settings.pix_src[c] != PXS_ORIG; }  /* this kind is drawn in Pixel art */
+/* the pictures the Missing art row changes: the half-size stand-ins drawn on the field (map tiles; pixpack_use: monsters and battles
+ * always take theirs, characters never), of a kind in Pixel art */
+static int pinv_missing_n(void) { return pinv_kind_on(PXC_TILES) ? pinv()->half[PXC_TILES] : 0; }
+static int pinv_c120_n(void) { int n = 0; for (int c = 1; c < PXC_COUNT; c++) if (pinv_kind_on(c)) n += pinv()->c120[c]; return n; }
+static int pinv_src_has(int c) {  /* an Art source row (c: PXC_*) has pictures; Characters = the field, battle and menu characters */
+    const pinv_t *v = pinv();
+    return c == PXC_FIELDCHR ? v->has[PXC_FIELDCHR] + v->has[PXC_BATTLECHR] + v->has[PXC_PORTRAIT] > 0 : v->has[c] > 0;
+}
+static int pinv_style_ok(int st) { return st == 0 || pinv()->style[st]; }
+/* owner 12-20: the Missing art help says how many pictures it is about (-1: the row's help, else the value's) */
+static const char *pinv_missing_help(int v) {
+    static char h[320];
+    int n = pinv_missing_n();
+    char cnt[80];
+    snprintf(cnt, sizeof cnt, "%d %s your pixel art doesn't have.", n, n == 1 ? "map picture" : "map pictures");
+    if (v < 0) snprintf(h, sizeof h, "Map tiles your pixel art doesn't have: the HD Redrawn art as it is, or shrunk to half size to match. %s", cnt);
+    else if (v) snprintf(h, sizeof h, "Half size: map tiles your pixel art doesn't have are shrunk to half size to match it. %s", cnt);
+    else snprintf(h, sizeof h, "HD Redrawn as is: map tiles your pixel art doesn't have keep the HD Redrawn art at its size. %s", cnt);
+    return h;
+}
 static void pix_poll(void) {
     int st = SDL_GetAtomicInt(&g_pix_state);
     if (st < 2 || !g_pix_thread) return;
@@ -388,12 +511,16 @@ static void pg_poll(void) {
         g_cu_thread = NULL;
         SDL_SetAtomicInt(&g_cu_state, 0);
         if (cs == 2) {
+            unsetenv("FFD_FONT_FILE");  /* a newly imported font replaces the old one's path */
             custom_env();  /* the new folders (unset by a remove before) */
+            font_custom_set(g_settings.font_custom, 1);
             if (g_pa.imode && g_pa.imode_rc == 0) { setenv("FFD_PIXEL_DIR", pix2010_dir(), 1); g_settings.pixel_mode = 1; }
             if (g_pa.custom && g_pa.custom_rc == 0) g_settings.custom_assets = 1;
+            pinv_dirty();
             if (g_cu_rep.total) g_settings.pixel_mode = 1;
             if (g_cu_rep.font[0]) g_settings.font_custom = 1;
             settings_apply_enhancements();
+            pixpack_reimported();  /* B review 12-20: the pictures already loaded show the new import */
             settings_save();
         }
         g_pg = cs == 2 ? PG_DONE : PG_FAILED; g_pg_focus = 0; g_pg_x = g_pg_y = -1;
@@ -492,16 +619,28 @@ static int row_visible(int r) {
     if (r == R_SAVEIMP) return g_host.save_import != NULL && datadir_root()[0] != 0;
     if (r == R_PIXIMP) return datadir_root()[0] != 0;
     if (r == R_CUSTIMP) return 0;  /* owner 12-19: one import (R_PIXIMP), Android too (custom_android.c runs pixassets.c) */
-    if (r == R_CUSTOM || r == R_CUSTRM) return datadir_root()[0] != 0 && custom_ready();
-    if (r == R_MSTYLE) { char sp[1300]; snprintf(sp, sizeof sp, "%s/styles", custom_dir()); return datadir_root()[0] != 0 && custom_ready() && SDL_GetPathInfo(sp, NULL); }
-    if (r == R_FONT) { char fp[1300]; return datadir_root()[0] != 0 && custom_font_file(fp, sizeof fp); }
+    if (r == R_CUSTRM) return datadir_root()[0] != 0 && (fs_pix_ready() || fs_custom_ready());  /* owner 12-20: Remove pixel art (all of it) */
+    if (r == R_MSTYLE) return datadir_root()[0] != 0 && (pinv()->style[1] || pinv()->style[2]);  /* owner 12-20: hidden until a style is imported */
+    if (r == R_LOWLAT && gl1_low_latency_available() == 0) return 0;  /* owner 12-20: this display has no Mailbox mode (was greyed) */
+    if (r == R_FONT) return datadir_root()[0] != 0 && fs_font();
+    if (r == R_PXSRC0 + PXC_BATTLECHR - 1 || r == R_PXSRC0 + PXC_PORTRAIT - 1) return 0;  /* owner 12-20: in the one Characters row (PXC_FIELDCHR) */
+    if (r == R_PXPRESET || (r >= R_PXSRC0 && r <= R_PXVARIANTS)) {  /* issue #17: with Pixel mode on and some pixel art imported */
+        if (!g_settings.pixel_mode || !datadir_root()[0] || !(pix_available() || fs_custom_ready())) return 0;
+        /* owner 12-20: hidden when the choice changes nothing for this player's pixel art (pinv) */
+        if (r >= R_PXSRC0 && r <= R_PXSRC_LAST) return pinv_src_has(r - R_PXSRC0 + 1);
+        if (r == R_PXMISSING) return pinv_missing_n() > 0;
+        if (r == R_PXCOLOURS) return pinv_c120_n() > 0;
+        if (r == R_PXVARIANTS) return pinv()->variants > 0;
+        return 1;
+    }
     if (r == R_SAVEEXP) return g_host.save_export != NULL && datadir_root()[0] != 0;
 #ifdef __ANDROID__
     if (r == R_SHORTCUT) { char p[1300]; return datadir_root()[0] != 0 && gameicon_path(g_host.running_version, p, sizeof p); }  /* owner 12-15 */
 #else
     if (r == R_SHORTCUT) return 0;  /* Android only: the desktop window already carries the game's icon */
 #endif
-    if (r == R_REFILL || r == R_ADDGIL) return g_host.game_helper != NULL;
+    if (r == R_REFILL || r == R_ADDGIL || r == R_CHEATS) return g_host.game_helper != NULL;
+    if (r == R_WINPOP) return row_visible(R_WINR);
     if ((g_host.features & SHF_NO_CONTROLLER) && (r == R_CUI || r == R_GLYPH || r == R_WINR || r == R_WING || r == R_WINB || r == R_WINRESET)) return 0;
     if ((r == R_WINR || r == R_WING || r == R_WINB || r == R_WINRESET) && g_settings.controller_ui == CTRLUI_OFF) return 0;  /* the colour is the controller look's */
 #ifdef __ANDROID__
@@ -555,7 +694,56 @@ static void step_size(int d) {
 }
 
 /* change the selected row's value by d (-1 / +1); action rows run on d > 0 */
+/* owner 12-20 (ORCH): a setting that does nothing because of another one is greyed: still selectable (the help says why and what turns it
+ * on), drawn dim, and Left / Right / taps leave it. NULL = live. Re-read every frame, so it follows the other setting at once */
+static int v2_style_now(void);  /* settings_menu.inc: the i-mode menu style shown now (0 = Original) */
+static int wp_no_change(int r, int dw, int dh, int cui);  /* settings_winprev.inc: the row's two values give the same windows here */
+static int wp_large_works(int battle, int dw, int dh);
+static const char *row_off(int r) {
+    const settings_t *S = &g_settings;
+    switch (r) {
+    case R_WINPOP: case R_WINR: case R_WING: case R_WINB: case R_WINRESET:  /* owner 12-20 (a): the game draws an i-mode style's windows in its own bands */
+        return v2_style_now() ? "The i-mode menu style has its own colours." : NULL;
+    case R_BPOS: return ctrlui_active() ? NULL : "Only in the controller look: the touch look's battle windows stay where the game puts them.";
+    /* B FULLWIDTH-FIT (W 12-20): computed for this window and these settings, not from the setting names */
+    case R_BWIDTH: case R_DWIDTH: {
+        int lg = r == R_BWIDTH ? S->battle_large : S->dialog_large;
+        if (lg && S->scaling == SC_PIXEL && wp_large_works(r == R_BWIDTH, g_pix_w, g_pix_h)) return r == R_BWIDTH ? "Needs battle Size: Standard." : "Needs dialog Size: Standard.";
+        return wp_no_change(r, g_pix_w, g_pix_h, ctrlui_active()) ? "The windows already reach the screen edges on this screen." : NULL;
+    }
+    case R_BSIZE: case R_DSIZE:
+        if (S->scaling != SC_PIXEL) return "Needs Picture size: Pixel-perfect (Display).";
+        return wp_large_works(r == R_BSIZE, g_pix_w, g_pix_h) ? NULL : "On this screen Large is not larger than Standard.";
+    case R_LOWLAT: return gl1_low_latency_available() == 0 ? "This display has no Mailbox mode: pictures are shown as with VSync." : !S->vsync ? "Needs VSync on." : NULL;
+    case R_SIZE: return S->window_mode == WM_BORDERLESS ? "Borderless fullscreen fills the desktop. The window size is set in a window (Window mode)." : NULL;
+    case R_TSIZE: case R_TMOVE: return S->touch_controls == 0 ? "Needs Touch controls on." : NULL;
+    case R_FZOOM: return S->pixel_mode && pix_available() && !S->pix_zoom ? "Pixel mode keeps the field at 1x, every pixel the same size (Pixel Mode > Field zoom in Pixel mode)." : NULL;
+    default: return NULL;
+    }
+}
+/* Fable 12-20 (v2t_choose): a touch choice steps change() until the row shows it; the settings are applied once at the end, not for each
+ * value passed on the way */
+static int g_apply_defer, g_apply_pending;
+static void apply_settings(void) { if (g_apply_defer) g_apply_pending = 1; else settings_apply_enhancements(); }
 static void change(int d) {
+    if (row_off(g_sel)) return;  /* greyed: nothing to change (row_off) */
+    if (g_sel >= R_PXMISSING && g_sel <= R_PXVARIANTS) {  /* owner 12-19 rule rows (owner 12-20: the Map switch rule row is gone, 95 % covered is fixed) */
+        if (g_sel == R_PXMISSING) g_settings.pix_missing = !g_settings.pix_missing;
+        else if (g_sel == R_PXGRID) g_settings.pix_smooth = !g_settings.pix_smooth;
+        else if (g_sel == R_PXZOOM) g_settings.pix_zoom = !g_settings.pix_zoom;
+        else if (g_sel == R_PXCOLOURS) g_settings.pix_c120 = !g_settings.pix_c120;
+        else g_settings.pix_novariants = !g_settings.pix_novariants;
+        apply_settings();
+        return;
+    }
+    if (g_sel >= R_PXSRC0 && g_sel <= R_PXSRC_LAST) {  /* issue #17: Auto / i-mode / Your art / 1.2.0 (no i-mode where the importer makes none) */
+        int c = g_sel - R_PXSRC0 + 1, *v = &g_settings.pix_src[c];
+        *v = *v == PXS_ORIG ? PXS_AUTO : PXS_ORIG; (void)d;  /* owner 12-20: Pixel art / HD Redrawn art */
+        if (c == PXC_FIELDCHR) g_settings.pix_src[PXC_BATTLECHR] = g_settings.pix_src[PXC_PORTRAIT] = *v;  /* Characters: every place they appear */
+        g_settings.pix_preset = settings_pix_preset_of(&g_settings);  /* M's recheck 2: all back to Pixel art = Full again */
+        apply_settings();
+        return;
+    }
     switch (g_sel) {
     case R_VER:
         g_version = (g_version + d + FFD_NVER) % FFD_NVER;
@@ -565,6 +753,7 @@ static void change(int d) {
         int i = g_settings.language < 0 ? -1 : settings_lang_index(g_settings.language);
         i = (i + 1 + d + LANG_COUNT + 1) % (LANG_COUNT + 1) - 1;
         g_settings.language = i < 0 ? -1 : k_lang_codes[i];
+        if (g_host.lang_live) g_host.lang_live(settings_language());  /* W 12-20: live at the next quiet moment */
         break;
     }
     case R_MODE:
@@ -580,7 +769,7 @@ static void change(int d) {
         g_settings.vsync = !g_settings.vsync;
         if (g_host.apply_vsync) g_host.apply_vsync();
         break;
-    case R_LOWLAT: g_settings.low_latency = !g_settings.low_latency; settings_apply_enhancements(); break;
+    case R_LOWLAT: g_settings.low_latency = !g_settings.low_latency; apply_settings(); break;
     case R_FPS: {  /* v0.5.0: the choices this display can run, then "Display rate" (0) */
         int ok[FRAME_RATE_COUNT], n = 0, mx = fps_max();
         for (int i = 0; i < FRAME_RATE_COUNT; i++) if (k_frame_rates[i] == 0 || k_frame_rates[i] <= mx + 1) ok[n++] = k_frame_rates[i];
@@ -594,55 +783,47 @@ static void change(int d) {
         if (g_host.apply_volume) g_host.apply_volume();
         break;
     case R_PAUSE: g_settings.pause_unfocused = !g_settings.pause_unfocused; break;
-    case R_MUSRES: g_settings.music_resume = !g_settings.music_resume; settings_apply_enhancements(); break;
-    case R_FILTER: g_settings.filter = (g_settings.filter + d + 3) % 3; settings_apply_enhancements(); break;
-    case R_SS: g_settings.supersample = g_settings.supersample == 2 ? 1 : 2; settings_apply_enhancements(); break;
-    case R_POST: g_settings.post = (g_settings.post + d + 3) % 3; settings_apply_enhancements(); break;
-    case R_WS: g_settings.widescreen = (g_settings.widescreen + d + WS_COUNT) % WS_COUNT; settings_apply_enhancements(); break;
-    case R_SCALING: g_settings.scaling = (g_settings.scaling + d + SC_COUNT) % SC_COUNT; settings_apply_enhancements(); break;
-    case R_BWIDTH: g_settings.battle_full = !g_settings.battle_full; settings_apply_enhancements(); break;
-    case R_BPOS: g_settings.battle_lower = !g_settings.battle_lower; settings_apply_enhancements(); break;
-    case R_BSIZE: g_settings.battle_large = !g_settings.battle_large; settings_apply_enhancements(); break;
-    case R_DWIDTH: g_settings.dialog_full = !g_settings.dialog_full; settings_apply_enhancements(); break;
-    case R_DPOS: g_settings.dialog_lower = !g_settings.dialog_lower; settings_apply_enhancements(); break;
-    case R_DSIZE: g_settings.dialog_large = !g_settings.dialog_large; settings_apply_enhancements(); break;
-    case R_TURNMARK: g_settings.turn_marker = (g_settings.turn_marker + 2) % 3; settings_apply_enhancements(); break;  /* auto -> side -> above -> auto */
+    case R_MUSRES: g_settings.music_resume = !g_settings.music_resume; apply_settings(); break;
+    case R_FILTER: g_settings.filter = (g_settings.filter + d + 3) % 3; apply_settings(); break;
+    case R_SS: g_settings.supersample = g_settings.supersample == 2 ? 1 : 2; apply_settings(); break;
+    case R_POST: g_settings.post = (g_settings.post + d + 3) % 3; apply_settings(); break;
+    case R_WS: g_settings.widescreen = (g_settings.widescreen + d + WS_COUNT) % WS_COUNT; apply_settings(); break;
+    case R_SCALING: g_settings.scaling = (g_settings.scaling + d + SC_COUNT) % SC_COUNT; apply_settings(); break;
+    case R_BWIDTH: g_settings.battle_full = !g_settings.battle_full; apply_settings(); break;
+    case R_BPOS: g_settings.battle_lower = !g_settings.battle_lower; apply_settings(); break;
+    case R_BSIZE: g_settings.battle_large = !g_settings.battle_large; apply_settings(); break;
+    case R_DWIDTH: g_settings.dialog_full = !g_settings.dialog_full; apply_settings(); break;
+    case R_DPOS: g_settings.dialog_lower = !g_settings.dialog_lower; apply_settings(); break;
+    case R_DSIZE: g_settings.dialog_large = !g_settings.dialog_large; apply_settings(); break;
+    case R_TURNMARK: g_settings.turn_marker = (g_settings.turn_marker + 2) % 3; apply_settings(); break;  /* auto -> side -> above -> auto */
     case R_WINR: case R_WING: case R_WINB: {  /* #11: 0..31 per component, as the classic games' window-colour Config */
         int sh = g_sel == R_WINR ? 10 : g_sel == R_WING ? 5 : 0, v = (g_settings.window_color >> sh & 31) + d;
         v = v < 0 ? 0 : v > 31 ? 31 : v;
         g_settings.window_color = (g_settings.window_color & ~(31 << sh)) | v << sh;
-        settings_apply_enhancements();
+        apply_settings();
         break; }
-    case R_FZOOM: g_settings.field_zoom = (g_settings.field_zoom + d + FZ_COUNT) % FZ_COUNT; settings_apply_enhancements(); break;
-    case R_FFMODE: g_settings.ff_mode = !g_settings.ff_mode; rt_ff_hold(0); settings_apply_enhancements(); break;
-    case R_FF: g_settings.ff_speed = (g_settings.ff_speed - 2 + d + 3) % 3 + 2; settings_apply_enhancements(); break;
-    case R_MOTION: g_settings.motion_smoothing = !g_settings.motion_smoothing; settings_apply_enhancements(); break;
-    case R_CUI: g_settings.controller_ui = (g_settings.controller_ui + d + 3) % 3; settings_apply_enhancements(); break;
-    case R_GLYPH: g_settings.button_glyphs = (g_settings.button_glyphs + d + BG_COUNT) % BG_COUNT; settings_apply_enhancements(); break;
-    case R_UPSCALE: g_settings.upscale = (g_settings.upscale + d + UP_COUNT) % UP_COUNT; settings_apply_enhancements(); break;
+    case R_FZOOM: g_settings.field_zoom = (g_settings.field_zoom + d + FZ_COUNT) % FZ_COUNT; apply_settings(); break;
+    case R_FFMODE: g_settings.ff_mode = !g_settings.ff_mode; rt_ff_hold(0); apply_settings(); break;
+    case R_FF: g_settings.ff_speed = (g_settings.ff_speed - 2 + d + 3) % 3 + 2; apply_settings(); break;
+    case R_MOTION: g_settings.motion_smoothing = !g_settings.motion_smoothing; apply_settings(); break;
+    case R_CUI: g_settings.controller_ui = (g_settings.controller_ui + d + 3) % 3; apply_settings(); break;
+    case R_GLYPH: g_settings.button_glyphs = (g_settings.button_glyphs + d + BG_COUNT) % BG_COUNT; apply_settings(); break;
+    case R_UPSCALE: g_settings.upscale = (g_settings.upscale + d + UP_COUNT) % UP_COUNT; apply_settings(); break;
     case R_EXP: case R_GIL: case R_JP: {  /* Off, 0.5x .. 4x in steps of 0.5x, wrapping like the other rows (owner v0.1.5: Off) */
         int *v = g_sel == R_EXP ? &g_settings.exp_rate : g_sel == R_GIL ? &g_settings.gil_rate : &g_settings.jp_rate;
         *v = ((*v / 50 + d + 9) % 9) * 50;
-        settings_apply_enhancements();
+        apply_settings();
         break;
     }
-    case R_ENC: {  /* 1x, 0.5x, 0.25x, Off */
-        static const int v[4] = {100, 50, 25, 0};
-        int i = 0;
-        while (i < 3 && v[i] != g_settings.encounter_rate) i++;
-        g_settings.encounter_rate = v[(i + d + 4) % 4];
-        settings_apply_enhancements();
+    case R_ENC:  /* owner 12-19: Off, 0.5x .. 4x by 0.5x, as the reward rates */
+        g_settings.encounter_rate = ((g_settings.encounter_rate / 50 + d + 9) % 9) * 50;
+        apply_settings();
         break;
-    }
-    case R_BSPEED: {  /* 1x, 1.5x, 2x, 3x, 4x (the effect: src/runtime/battle_speed.c, worker W) */
-        static const int v[5] = {100, 150, 200, 300, 400};
-        int i = 0;
-        while (i < 4 && v[i] != g_settings.battle_speed) i++;
-        g_settings.battle_speed = v[(i + d + 5) % 5];
-        settings_apply_enhancements();
+    case R_BSPEED:  /* 1x .. 4x by 0.5x (2.5x / 3.5x owner 12-20; the effect: src/runtime/battle_speed.c) */
+        g_settings.battle_speed = ((g_settings.battle_speed / 50 - 2 + d + 7) % 7 + 2) * 50;
+        apply_settings();
         break;
-    }
-    case R_INVINCIBLE: g_settings.invincible = !g_settings.invincible; settings_apply_enhancements(); break;
+    case R_INVINCIBLE: g_settings.invincible = !g_settings.invincible; apply_settings(); break;
     case R_IMPORT: if (d > 0) { memset(g_held, 0, sizeof g_held); g_host.import_files(); } break;
     case R_SAVEIMP: if (d > 0) { memset(g_held, 0, sizeof g_held); g_save_ok = g_host.save_import(g_save_msg, sizeof g_save_msg) == 0; } break;
     case R_SAVEEXP: if (d > 0) { memset(g_held, 0, sizeof g_held); g_save_ok = g_host.save_export(g_save_msg, sizeof g_save_msg) == 0; } break;
@@ -656,10 +837,18 @@ static void change(int d) {
 #endif
         }
         break;
-    case R_PIXEL: if (pix_available()) { g_settings.pixel_mode = !g_settings.pixel_mode; settings_apply_enhancements(); } break;
-    case R_FONT: g_settings.font_custom = !g_settings.font_custom; break;  /* applies after a restart (the game keeps its glyphs) */
-    case R_CUSTOM: g_settings.custom_assets = !g_settings.custom_assets; settings_apply_enhancements(); break;
-    case R_MSTYLE: g_settings.menu_style = (g_settings.menu_style + (d < 0 ? 2 : 1)) % 3; settings_apply_enhancements(); break;  /* from the next start */
+    case R_PIXEL: if (pix_available()) { g_settings.pixel_mode = !g_settings.pixel_mode; apply_settings(); } break;
+    case R_FONT: g_settings.font_custom = !g_settings.font_custom; apply_settings(); break;  /* live (W 12-20: font.c font_custom_set) */
+    case R_PXPRESET:  /* issue #17: Full (every source Auto), Characters (field characters + party pixel, the rest 1.2.0), Custom (the rows as set) */
+        g_settings.pix_preset = (g_settings.pix_preset + d + 3) % 3;
+        for (int c = 1; c < PXC_COUNT && g_settings.pix_preset < 2; c++)
+            g_settings.pix_src[c] = g_settings.pix_preset == 0 || c == PXC_FIELDCHR || c == PXC_BATTLECHR || c == PXC_PORTRAIT ? PXS_AUTO : PXS_ORIG;
+        apply_settings();
+        break;
+    case R_MSTYLE:  /* live (W 12-20: pixpack_refresh); owner 12-20: only the styles imported */
+        for (int i = 0; i < 3; i++) { g_settings.menu_style = (g_settings.menu_style + (d < 0 ? 2 : 1)) % 3; if (pinv_style_ok(g_settings.menu_style)) break; }
+        apply_settings();
+        break;
 #ifdef __ANDROID__
     case R_CUSTIMP: if (d > 0) { memset(g_held, 0, sizeof g_held); custom_android_start(); } break;
 #else
@@ -669,12 +858,18 @@ static void change(int d) {
         if (d <= 0) break;
         if (!g_cu_rm_armed) { g_cu_rm_armed = 1; g_cu_rm_failed = 0; break; }
         g_cu_rm_armed = 0;
-        g_cu_rm_failed = custom_remove() != 0;
-        unsetenv("FFD_CUSTOM_DIR"); unsetenv("FFD_FONT_FILE");
-        if (!g_cu_rm_failed) g_settings.font_custom = 0;
-        settings_apply_enhancements();
+        {   /* owner 12-20: Remove pixel art: the whole imported set (the i-mode conversion and the player's art, fonts, styles, variants) */
+            int a = pix2010_remove(), b = custom_remove();
+            g_cu_rm_failed = a != 0 || b != 0;
+        }
+        /* Fable 12-20: only what is gone (a removal that failed part way keeps the rest in use) */
+        if (!custom_ready()) { unsetenv("FFD_CUSTOM_DIR"); unsetenv("FFD_FONT_FILE"); g_settings.font_custom = 0; g_settings.menu_style = 0; }
+        if (!pix2010_ready()) unsetenv("FFD_PIXEL_DIR");
+        if (!pix_available()) g_settings.pixel_mode = 0;
+        pinv_dirty();
+        apply_settings();
         settings_save();
-        if (!row_visible(g_sel)) g_sel = R_CUSTIMP;
+        if (!row_visible(g_sel)) g_sel = R_PIXIMP;
         break;
     case R_SHORTCUT: if (d > 0) { memset(g_held, 0, sizeof g_held); g_shortcut_state = gameicon_shortcut(g_host.running_version) ? 1 : 2; } break;
     case R_DATADIR:
@@ -690,10 +885,10 @@ static void change(int d) {
             if (!row_visible(g_sel)) g_sel = R_BACK;
         } else { g_remove_armed = 1; g_remove_failed = 0; }
         break;
-    case R_DIFF: g_settings.difficulty = (g_settings.difficulty + d + 3) % 3; settings_apply_enhancements(); break;
+    case R_DIFF: g_settings.difficulty = (g_settings.difficulty + d + 3) % 3; apply_settings(); break;
     case R_LVCAP: { static const int v[3] = {99, 150, 255}; int i = g_settings.level_cap == 150 ? 1 : g_settings.level_cap == 255 ? 2 : 0;
-        g_settings.level_cap = v[(i + d + 3) % 3]; settings_apply_enhancements(); break; }
-    case R_RUN: g_settings.always_run = !g_settings.always_run; settings_apply_enhancements(); break;
+        g_settings.level_cap = v[(i + d + 3) % 3]; apply_settings(); break; }
+    case R_RUN: g_settings.always_run = !g_settings.always_run; apply_settings(); break;
     case R_TOUCH: g_settings.touch_controls = (g_settings.touch_controls + d + 3) % 3; break;  /* FfdActivity polls it (touch_android.c) */
     case R_TSIZE: {
         static const int k[6] = {70, 85, 100, 115, 130, 150};
@@ -705,9 +900,9 @@ static void change(int d) {
     }
     case R_TMOVE: g_settings.touch_dpad = !g_settings.touch_dpad; break;  /* issue #7: polled by the overlay (touch_android.c) */
     case R_DEADZONE: remap_deadzone_pct = remap_deadzone_pct + 5 * d < 10 ? 10 : remap_deadzone_pct + 5 * d > 50 ? 50 : remap_deadzone_pct + 5 * d;
-        settings_apply_enhancements(); break;
+        apply_settings(); break;
     case R_REMAP: if (d > 0) rm_open(); break;
-    case R_WINRESET: if (d > 0) { g_settings.window_color = WINDOW_COLOR_DEFAULT; settings_apply_enhancements(); } break;
+    case R_WINRESET: if (d > 0) { g_settings.window_color = WINDOW_COLOR_DEFAULT; apply_settings(); } break;
     case R_REFILL: case R_ADDGIL: {
         int k = g_sel == R_REFILL ? 0 : 1;
         if (d <= 0) break;
@@ -766,7 +961,7 @@ int settings_ui_capture_pad(int b) {
 int settings_ui_capture_key(int sc) {
     if (!g_open || !g_rm || !g_rm_wait) return 0;
     g_rm_wait = 0;
-    if (sc == SDL_SCANCODE_F1 && !(g_rm_col != 0 && g_rm_sel == RM_MENU)) { snprintf(g_rm_msg, sizeof g_rm_msg, "Cancelled."); return 1; }
+    if (sc == SDL_SCANCODE_AC_BACK || (sc == SDL_SCANCODE_F1 && !(g_rm_col != 0 && g_rm_sel == RM_MENU))) { snprintf(g_rm_msg, sizeof g_rm_msg, "Cancelled."); return 1; }  /* B: Android Back cancels, never bound */
     if (g_rm_col == 0) { snprintf(g_rm_msg, sizeof g_rm_msg, "That column takes a gamepad button."); return 1; }
     remap_bind_key(g_rm_sel, g_rm_col - 1, sc);
     snprintf(g_rm_msg, sizeof g_rm_msg, "%s: %s", remap_action_label(g_rm_sel), remap_key_name(sc));
@@ -776,6 +971,7 @@ int settings_ui_capture_key(int sc) {
 
 static void press(int pb) {
     if (g_rm) { rm_press(pb); return; }
+    if (v2_on()) { v2_press(pb); return; }
     switch (pb) {
     case PB_UP: select_row(step_row(g_sel, -1)); break;
     case PB_DOWN: select_row(step_row(g_sel, 1)); break;
@@ -790,12 +986,15 @@ static void press(int pb) {
 
 static void ui_button(int pb, int down, uint64_t ms, int keyboard) {
     if (!g_open || pb < 0 || pb >= PB_COUNT) return;
+    g_ui_inputs++;
 #ifndef __ANDROID__
     if (down) g_pg_keys = keyboard;
 #else
     (void)keyboard;
 #endif
     int dir = pb == PB_UP || pb == PB_DOWN || pb == PB_LEFT || pb == PB_RIGHT;
+    if (pb == PB_Y && v2_on() && !g_rm) { v2_peek(down); return; }  /* hold to see the game */
+    if (pb == PB_X && v2_on() && !g_rm) { v2_big(down); return; }   /* hold: the preview larger */
     if (!down) { g_held[pb] = 0; return; }
     if (g_held[pb]) return;
 #ifndef __ANDROID__
@@ -805,8 +1004,30 @@ static void ui_button(int pb, int down, uint64_t ms, int keyboard) {
     press(pb);
 }
 
-void settings_ui_button(int pb, int down, uint64_t ms) { ui_button(pb, down, ms, 0); }
-void settings_ui_key(int pb, int down, uint64_t ms) { ui_button(pb, down, ms, 1); }
+/* owner 12-20 (ORCH): Auto's look follows the input in the open menu too, so the menu switches layout at once (the selected row is shared);
+ * padui's hold still applies (a menu over a battle keeps the controller look until the field) */
+/* M's RP5 pass 12-20: the press that switches the open menu from the touch layout to the controller layout only switches (DOWN moved the
+ * hand a row, UP on the first row wrapped to the last); its release is dropped too. A touch that switches to the touch layout acts where it lands */
+static int v2t_on(void);
+static unsigned char g_switch_up[PB_COUNT];
+static int switch_press(int pb, int down, int src) {
+    if (pb < 0 || pb >= PB_COUNT) return 0;
+    if (!down) { if (g_switch_up[pb]) { g_switch_up[pb] = 0; return 1; } return 0; }
+    if (!g_open) return 0;
+    const int touch_before = v2_on() && v2t_on();
+    ctrlui_input(src);
+    if (touch_before && !v2t_on()) { g_switch_up[pb] = 1; return 1; }
+    return 0;
+}
+void settings_ui_button(int pb, int down, uint64_t ms) { if (switch_press(pb, down, KEYS_GAMEPAD)) return; ui_button(pb, down, ms, 0); }
+void settings_ui_key(int pb, int down, uint64_t ms) { if (switch_press(pb, down, KEYS_KEYBOARD)) return; ui_button(pb, down, ms, 1); }
+/* owner 12-20: Android's Back (and the overlay's menu handle) goes one level up, as the menu's B: a Yes / No window or pop-up closes, the
+ * rows go back to the categories, the remap page back to the menu, then the menu closes. Not a pad press: Auto's look stays */
+void settings_ui_back(uint64_t ms) {
+    if (!g_open) return;
+    ui_button(PB_B, 1, ms, 0);
+    ui_button(PB_B, 0, ms, 0);
+}
 
 void settings_ui_update(uint64_t ms) {
     g_rm_now = ms;
@@ -822,6 +1043,7 @@ void settings_ui_update(uint64_t ms) {
             /* a stall (a slow fullscreen switch) can hold back the key-up event: do not repeat for the time we were away */
             if (ms - g_next_repeat[b] > 250) { g_next_repeat[b] = ms + 400; continue; }
             g_next_repeat[b] = ms + 90;
+            g_ui_inputs++;
             press(b);
         }
 }
@@ -831,8 +1053,14 @@ static int inside(const int r[4], float x, float y) { return r[2] > 0 && x >= r[
 
 void settings_ui_pointer_reset(void) { g_last_x = g_last_y = -1; }
 
+void settings_ui_pointer_press(float x, float y, int down) {
+    g_ui_inputs++;
+    if (g_open && down) ctrlui_input_pointer();  /* (Auto: touch / mouse, see settings_ui_button) */
+    if (g_open && v2_on() && !g_rm) v2_pointer_press(x, y, down);
+}
 void settings_ui_pointer(float x, float y, int click) {
     if (!g_open) return;
+    if (click) g_ui_inputs++;  /* a move alone: the touch layout's key sees what it changes (a held button, the row under a mouse) */
     /* the first position after opening or a window change is only noted: a resize moves the pointer relative to the
      * window without the user touching the mouse */
     int moved = g_last_x >= 0 && (x != g_last_x || y != g_last_y);
@@ -848,6 +1076,7 @@ void settings_ui_pointer(float x, float y, int click) {
     }
 #endif
     if (click && SDL_getenv("FFD_LOG_TOUCH")) rt_log("settings_ui: click %.0f %.0f, panel %d %d %d %d\n", x, y, (int)g_px, (int)g_py, (int)g_pw, (int)g_ph);
+    if (v2_on() && !g_rm) { v2_pointer(x, y, click); return; }
     if (click)
         for (int g = 0; g < NGROUPS; g++) if (inside(g_tab_rect_ext(g), x, y)) { g_tab = g; g_tab = (g_tab + NGROUPS - 1) % NGROUPS; tab_step(1); return; }
     for (int r = 0; r < R_COUNT; r++) {
@@ -864,7 +1093,16 @@ void settings_ui_pointer(float x, float y, int click) {
 }
 
 /* ------------------------------------------------------------------ drawing */
+static const char *const k_pxcat_names[PXC_COUNT] = {"", "Map tiles", "Characters", "Party in battle", "Monsters", "Battle backgrounds",
+                                                     "Effects", "Title cards", "Menu portraits", "Icons", "Damage numbers"};
 static const char *row_label(int r) {
+    if (r >= R_PXSRC0 && r <= R_PXSRC_LAST) return k_pxcat_names[r - R_PXSRC0 + 1];
+    if (r == R_PXPRESET) return "Preset";
+    if (r == R_PXMISSING) return "Missing art";
+    if (r == R_PXGRID) return "Pixel grid";
+    if (r == R_PXZOOM) return "Field zoom in Pixel mode";
+    if (r == R_PXCOLOURS) return "Colours";
+    if (r == R_PXVARIANTS) return "Map variants";
     switch (r) {  /* owner 12-11: no two rows called "Scaling"; "Display" was the window mode */
         case R_MODE: return "Window mode";
         case R_SCALING: return "Picture size";
@@ -872,7 +1110,6 @@ static const char *row_label(int r) {
         case R_UPSCALE: return "Art upscaler";
         case R_PIXEL: return "Pixel mode";
         case R_FONT: return "Font";
-        case R_CUSTOM: return "Custom assets";
         case R_MSTYLE: return "Menu style";
         default: break;
     }
@@ -924,6 +1161,8 @@ static const char *row_label(int r) {
     case R_DEADZONE: return "Stick dead zone";
     case R_REMAP: return "Remap buttons...";
     case R_WINRESET: return "Reset menu colour";
+    case R_WINPOP: return "Menu colour...";
+    case R_CHEATS: return "Cheats...";
     case R_REFILL: case R_ADDGIL: {
         int k = r == R_REFILL ? 0 : 1;
         static const char *const what[2] = {"Refill HP / MP", "Add 10,000 Gil"};
@@ -943,7 +1182,7 @@ static const char *row_label(int r) {
         if (custom_android_line()) return custom_android_line();  /* M 12-18: copying / importing / why it failed */
 #endif
         return SDL_GetAtomicInt(&g_cu_state) == 1 ? "Importing the custom assets..." : "Import custom assets (folder or zip)...";
-    case R_CUSTRM: return g_cu_rm_armed ? "Remove the custom assets? Press again" : g_cu_rm_failed ? "Could not remove all custom assets (see the log)" : "Remove custom assets";
+    case R_CUSTRM: return g_cu_rm_armed ? "Remove the pixel art? Press again" : g_cu_rm_failed ? "Could not remove all of the pixel art (see the log)" : "Remove pixel art";
     case R_PIXIMP: {
         pix_poll();
 #ifndef __ANDROID__
@@ -983,6 +1222,12 @@ static const char *row_label(int r) {
 }
 
 static void row_value(int r, char *out, size_t n) {
+    if (r == R_PXMISSING) { snprintf(out, n, "%s", g_settings.pix_missing ? "Half size" : V2_HD " as is"); return; }
+    if (r == R_PXGRID) { snprintf(out, n, "%s", g_settings.pix_smooth ? "Smooth" : "Sharp"); return; }
+    if (r == R_PXZOOM) { snprintf(out, n, "%s", g_settings.pix_zoom ? "Allowed" : "Locked to 1x"); return; }
+    if (r == R_PXCOLOURS) { snprintf(out, n, "%s", g_settings.pix_c120 ? V2_HD " colours" : "i-mode"); return; }
+    if (r == R_PXVARIANTS) { snprintf(out, n, "%s", g_settings.pix_novariants ? "Off" : "On"); return; }
+    if (r >= R_PXSRC0 && r <= R_PXSRC_LAST) { snprintf(out, n, "%s", g_settings.pix_src[r - R_PXSRC0 + 1] == PXS_ORIG ? V2_HD_ART : "Pixel art"); return; }
     switch (r) {
     case R_VER: snprintf(out, n, "%s", datadir_version_name((ffd_ver_t)g_version)); break;
     case R_RESTORE:
@@ -1055,14 +1300,14 @@ static void row_value(int r, char *out, size_t n) {
     case R_TURNMARK: snprintf(out, n, "%s", g_settings.turn_marker == 1 ? "Above head" : g_settings.turn_marker == 0 ? "Side" : "Auto"); break;
     case R_WINR: case R_WING: case R_WINB: snprintf(out, n, "%d", g_settings.window_color >> (r == R_WINR ? 10 : r == R_WING ? 5 : 0) & 31); break;
     case R_FZOOM: { static const char *v[FZ_COUNT] = {"Off", "1.25x", "1.5x"};
-        if (g_settings.pixel_mode && pix_available() && g_settings.field_zoom) snprintf(out, n, "Off (pixel mode)");
+        if (g_settings.pixel_mode && pix_available() && g_settings.field_zoom && !g_settings.pix_zoom) snprintf(out, n, "Off (pixel mode)");
         else snprintf(out, n, "%s", v[g_settings.field_zoom]);
         break; }
     case R_PIXEL: snprintf(out, n, "%s", !pix_available() ? "Import the assets first" : g_settings.pixel_mode ? "On" : "Off"); break;
-    case R_FONT: snprintf(out, n, "%s%s", g_settings.font_custom ? "Custom" : "Game", g_settings.font_custom != (font_custom_started < 0 ? g_settings.font_custom : font_custom_started) ? " (after restart)" : ""); break;
-    case R_CUSTOM: snprintf(out, n, "%s", g_settings.custom_assets ? "On" : "Off"); break;
-    case R_MSTYLE: { static const char *const nm[3] = {"Original 1.2.0", "i-mode thin", "i-mode thick"}; int st = pixpack_menu_style_started(), m = g_settings.menu_style % 3;
-        snprintf(out, n, "%s%s", nm[m], st >= 0 && st != m ? " (after restart)" : ""); break; }
+    case R_FONT: snprintf(out, n, "%s", g_settings.font_custom ? "Custom" : "Game"); break;  /* live (W 12-20) */
+    case R_PXPRESET: { static const char *const v[3] = {"Full", "Characters only", "Custom"}; snprintf(out, n, "%s", v[g_settings.pix_preset % 3]); break; }
+    case R_MSTYLE: { static const char *const nm[3] = {V2_HD, "i-mode thin", "i-mode thick"};  /* live (W 12-20) */
+        snprintf(out, n, "%s", nm[g_settings.menu_style % 3]); break; }
     case R_FF: snprintf(out, n, "%dx", g_settings.ff_speed); break;
     case R_FFMODE: snprintf(out, n, "%s", g_settings.ff_mode ? "Toggle" : "Hold"); break;
     case R_MOTION: snprintf(out, n, "%s", g_settings.motion_smoothing ? "On" : "Off"); break;
@@ -1088,9 +1333,21 @@ static void row_value(int r, char *out, size_t n) {
 }
 
 static const char *row_help(int r) {
+    { const char *o = row_off(r); if (o) return o; }  /* greyed: why, and what turns it on */
+    if (r == R_PXMISSING) return pinv_missing_help(-1);
+    if (r == R_PXGRID) return "Sharp: with Motion smoothing, characters move in whole pixel-art pixels, so they never sit half a pixel off the map. Smooth: every in-between step.";
+    if (r == R_PXZOOM) return "Locked: the field stays at 1x in Pixel mode, every pixel the same size. Allowed: Field zoom (Display) applies, the pixels a little smaller.";
+    if (r == R_PXCOLOURS) return fs_colours_made() ? "i-mode: the 2010 colours. HD Redrawn colours: the pixel art recoloured to the HD Redrawn colours where the two games differ (red water turns blue)."
+                                                        : "HD Redrawn colours needs the pixel art imported again (Import pixel art): the import makes the recoloured pictures.";
+    if (r == R_PXVARIANTS) return "Your map sheets made for one map only (custom/variants). Off: those maps use the shared sheet. From the next map.";
+    if (r >= R_PXSRC0 && r <= R_PXSRC_LAST)
+        return "Pixel art: the pixel art you imported, and the HD Redrawn art where it has none. HD Redrawn art: the game's own art.";  /* owner 12-20: no art sets named */
     switch (r) {
     case R_VER: return "The version chosen here starts next time. One save is shared by both versions.";
-    case R_LANG: return settings_language() == LANG_ES ? "Spanish translation by joseas. The language applies after a restart."
+    case R_LANG: if (g_host.lang_live)  /* W 12-20: live at a quiet moment */
+                     return settings_language() == LANG_ES ? "Spanish translation by joseas. The text changes at once; in a battle, a message or an event, once it ends."
+                                                           : "The text changes at once; in a battle, a message or an event, once it ends. Names already shown change when they are shown again.";
+                 return settings_language() == LANG_ES ? "Spanish translation by joseas. The language applies after a restart."
                                                        : "The game reads the language when it starts: a change applies after a restart.";
     case R_MODE:
 #ifdef __APPLE__
@@ -1120,41 +1377,46 @@ static const char *row_help(int r) {
 #else
                                                            : "Shows each picture sooner with VSync on (Mailbox mode). Applies at once.";
 #endif
-    case R_VOLUME: return "Music and sound effect volumes are in the game's own Config menu.";
+    case R_VOLUME: return "All of the game's sound. Music and sound effect volumes are in the game's own Config menu.";
     case R_PAUSE: return "Pause the game and its sound while another window has the focus.";
     case R_MUSRES: return "Continue: after a battle the area's music goes on from where it was. Restart: it starts over, as in the original game.";
-    case R_FILTER: return "Original = the game's smoothing; Sharp = crisp, even pixels; Nearest = hard pixels.";
+    case R_FILTER: return g_settings.pixel_mode && pix_available() ? "Original = the game's smoothing; Sharp = crisp, even pixels; Nearest = hard pixels. With Pixel mode on, the pixel art stays sharp in Original and Sharp; Nearest makes its pixels hard. The HD Redrawn art follows all three."
+                                                         : "Original = the game's smoothing; Sharp = crisp, even pixels; Nearest = hard pixels.";
     case R_SS: return "2x draws the picture at twice the size and averages it down: smoother edges, more GPU work.";
     case R_POST: return "CRT-lite adds scanlines; Sharp pixels draws the game at 640x384 and scales it up crisply.";
     case R_WS: return "A wider picture on the field, world map, menus and battles.";
     case R_BWIDTH: return "Compact: the battle windows keep Fit's layout, centred. Full: they reach the screen edges. Only changes something with Pixel-perfect and Size Standard.";
-    case R_BPOS: return "Lower: the battle windows sit closer to the bottom edge. Only changes the Controller look's battle windows. Starts with the next battle.";
-    case R_BSIZE: return "Large: the battle windows about as big as with Fit, with a margin (the battle stays pixel-perfect). Only changes something with Pixel-perfect where Fit is larger. Starts with the next battle.";
+    case R_BPOS: return "Lower: the battle windows sit closer to the bottom edge. Only changes the Controller look's battle windows.";
+    case R_BSIZE: return "Large: the battle windows about as big as with Fit, with a margin (the battle stays pixel-perfect). Only changes something with Pixel-perfect where Fit is larger.";
     case R_DWIDTH: return "Compact: the message window keeps Fit's width, centred. Full: it reaches the screen edges. Only changes something with Pixel-perfect and Size Standard. Starts with the next message.";
-    case R_DPOS: return "Lower: a message at the bottom sits closer to the bottom edge. Messages at the top stay. Starts with the next message.";
-    case R_DSIZE: return "Large: the message window about as big as with Fit, with a margin (the game stays pixel-perfect). Only changes something with Pixel-perfect where Fit is larger.";
+    case R_DPOS: return "Lower: a message at the bottom sits closer to the bottom edge. Messages at the top stay.";
+    case R_DSIZE: return "Large: the message window about as big as with Fit, with a margin (the game stays pixel-perfect). Only changes something with Pixel-perfect where Fit is larger. Starts with the next message.";
     case R_SCALING: return gl1_pixel_pending() ? "The open message keeps its size: the change shows when it closes."
                                                : "Pixel-perfect: whole-number scale, more of the game around the edges. Needs 1280x768 or larger.";
     case R_WINRESET: return "Back to the classic blue (7, 10, 25).";
-    case R_WINR: case R_WING: case R_WINB: return "The colour of the game's menus in the controller look (red, green and blue, 0 to 31 each; 7, 10, 25 is the classic blue).";
+    case R_WINPOP: return "The colour of the game's menus and this settings menu in the controller look: red, green and blue sliders, as the classic games' Config.";
+    case R_CHEATS: return "Refill HP / MP and add 10,000 Gil. Only on the field, with no event, menu or battle running.";
+    case R_WINR: case R_WING: case R_WINB: return "The colour of the game's menus and this settings menu in the controller look (red, green and blue, 0 to 31 each; 7, 10, 25 is the classic blue).";
     case R_TURNMARK: return "The battle marker on the member whose turn it is: Auto (above the head with a controller, the original with touch), "
                              "Side (the original, a triangle to their left) or Above head (pointing down, smaller, as in the older Final Fantasy games).";
-    case R_FZOOM: return g_settings.pixel_mode && pix_available() ? "Pixel mode keeps the field at 1x, so every pixel stays the same size."
+    case R_FZOOM: return g_settings.pixel_mode && pix_available() && !g_settings.pix_zoom ? "Pixel mode keeps the field at 1x, so every pixel stays the same size (Pixel Mode > Field zoom in Pixel mode)."
                                                                    : "Shows more of towns, dungeons and the world map around you. Menus, battles and buttons keep their size.";
     case R_PIXEL: return pix_available() ? "Draws the Final Fantasy Legends (i-mode) art you imported: map tiles, characters and monsters, 2x and sharp. Maps this art "
-                                           "does not cover keep the 1.2.0 art. New maps and battles show the change."
-                                         : "Import your Final Fantasy Legends Pixel Assets (i-mode) first (Game tab).";
+                                           "does not cover keep the HD Redrawn art."
+                                         : "Import the pixel art first, with the import row on this page.";
 #ifdef __ANDROID__
     case R_FFMODE: return "Hold: fast-forward while the button is held. Toggle: each press turns fast-forward on or off (Tab, the right "
                            "trigger, the touch FF button). Opening this menu turns it off.";
     case R_FF: return "Hold the gamepad's right trigger to fast-forward; the sound is muted meanwhile.";
 #else
+    case R_FFMODE: return "Hold: fast-forward while Tab or the right trigger is held. Toggle: each press turns fast-forward on or off. Opening this menu turns it off.";
     case R_FF: return "Hold Tab or the gamepad's right trigger to fast-forward; the sound is muted meanwhile.";
 #endif
     case R_MOTION: return "Smooth 60 fps walking and scrolling on the field (the game steps at 30); one step of display lag.";
     case R_CUI: return "Gamepad and keyboard look: button prompts, no touch buttons. Auto follows the last input. Applies at once.";
     case R_GLYPH: return "Which button icons the controller look shows: Auto follows the last used device.";
-    case R_UPSCALE: return "Smooths pixel art: characters, monsters, icons, map tiles, the title logo. Applies at once.";
+    case R_UPSCALE: return g_settings.pixel_mode && pix_available() ? "Smooths pixel art: characters, monsters, icons, map tiles, the title logo. With Pixel mode on it smooths only the HD Redrawn art left in the picture; the pixel art stays sharp."
+                                                          : "Smooths pixel art: characters, monsters, icons, map tiles, the title logo. Applies at once.";
     case R_BSPEED: return "Battles run faster all the time (the field is unchanged). 1x = the original game.";
     case R_INVINCIBLE: return "The party takes no HP damage. Not in battles where losing continues the story.";
     case R_DIFF: return "Easy: enemies have 0.75x HP and deal half damage. Hard: 1.5x HP, 1.5x damage. Normal = the original game. "
@@ -1165,7 +1427,7 @@ static const char *row_help(int r) {
         : "Party members can level up to this level, with the LV90-99 growth past 99; max HP / MP can pass 9999 / 999. 99 = the original game. "
           "A lower cap keeps the EXP.";
     case R_TOUCH: return "An on-screen gamepad over the game. Auto: shown until a gamepad is used, back at the next touch. Hold its menu button (three lines) "
-                         "button for opacity, vibration and moving the buttons.";
+                         "for opacity, vibration and moving the buttons.";
     case R_TSIZE: return "The size of the on-screen gamepad.";
     case R_TMOVE: return "What the on-screen gamepad moves with. Stick: an analog stick. D-pad: four direction buttons; slide your thumb "
                          "between two for a diagonal.";
@@ -1176,27 +1438,29 @@ static const char *row_help(int r) {
     case R_REFILL: return "Cheat: every party member's HP and MP to full (KO'd members are not revived). Only on the field, with no event, "
                           "menu or battle running. Press twice.";
     case R_ADDGIL: return "Cheat: adds 10,000 Gil (up to 9,999,999). Only on the field, with no event, menu or battle running. Press twice.";
-    case R_ENC: return "Random battles only (Off = none); story battles and bosses always happen.";
+    case R_ENC: return "The chance of a random battle per step: 2x about halves the steps between battles. Off = none; story battles and bosses always happen.";
     case R_JP: return "AP: the job level progress each battle gives. Battle rewards only; applies from the next battle. 1x = the original game, Off = none.";
     case R_EXP: case R_GIL: return "Battle rewards only; applies from the next battle. 1x = the original game, Off = none.";
     case R_SAVEIMP: return g_save_msg[0] ? g_save_msg : "Choose a save.bin (or a .zip with one inside), e.g. from an older install or another device. It replaces the "
                                                           "save at the next start; the current save is kept as a backup.";
-    case R_FONT: return "Custom: the game's text in the font you imported. Characters it lacks use the game's font. Applies after you restart the game.";
-    case R_MSTYLE: return "The menu windows, hand and arrows from your imported art: Original 1.2.0, i-mode thin (eight blue bands, 3 px frame) or i-mode thick (6 px frame). With Pixel mode on. Applies after you restart the game.";
-    case R_CUSTOM: return "On: the pictures you imported are drawn over the i-mode art, with Pixel mode on. Off: they stay in the data folder, unused.";
+    case R_FONT: return "Custom: the game's text in the font you imported. Characters it lacks use the game's font.";
+    case R_MSTYLE: return "The menu windows, hand and arrows from your imported art: HD Redrawn, i-mode thin (eight blue bands, 3 px frame) or i-mode thick (6 px frame). With Pixel mode on.";
+    case R_PXPRESET: return "Full: every kind of picture in pixel art where you have it. Characters only: the field characters and the party in pixel art, "
+                            "everything else in the HD Redrawn art. Custom: as set in the Art source rows.";
 #ifdef __ANDROID__
-    case R_CUSTIMP: return "Choose the folder with your pictures and font, or a .zip file (an art handoff with Inventory.csv, or PNGs named like the game's textures). They are copied into the data folder; nothing leaves your device.";
+    case R_CUSTIMP: return "Choose the folder with your pictures and font, or a .zip file (an art pack with Inventory.csv, or PNGs named like the game's textures). They are copied into the data folder; nothing leaves your device.";
 #else
     case R_CUSTIMP:
 #ifdef __APPLE__  /* M 12-18: the Mac's picker takes a folder or a .zip (mac_pick.m); the SDL picker elsewhere takes files only */
-        return "Choose the folder or a .zip with your pictures and fonts (an art handoff with Inventory.csv, or PNGs named like "
+        return "Choose the folder or a .zip with your pictures and fonts (an art pack with Inventory.csv, or PNGs named like "
                "the game's textures). They are copied into the data folder; nothing leaves your device.";
 #else
-        return "Choose a .zip, or any file in the folder with your pictures and fonts (an art handoff with Inventory.csv, or PNGs named like "
+        return "Choose a .zip, or any file in the folder with your pictures and fonts (an art pack with Inventory.csv, or PNGs named like "
                "the game's textures). They are copied into the data folder; nothing leaves your device.";
 #endif
 #endif
-    case R_CUSTRM: return "Deletes the pictures and the font you imported from the data folder. The i-mode art and the game stay.";
+    case R_CUSTRM: return "Deletes all the pixel art you imported from the data folder: the pictures, fonts, menu styles and map variants. "
+                          "The game and your saves stay. Import pixel art brings it back.";
     case R_PIXIMP:  /* two help lines at most (M 12-19: the longer text was cut off with "..."; these fill ~90% / ~84%) */
 #ifndef __ANDROID__  /* owner 12-19: one import for the i-mode downloads and your own art and font */
 #ifdef __APPLE__
@@ -1244,6 +1508,115 @@ static const char *row_help(int r) {
                            "the current save is kept as save.bin.before-import.";
     case R_BACK: return "Settings are saved when this menu closes.";
     default: return "Unsaved progress is lost.";
+    }
+}
+
+/* owner 12-20 (ORCH): the new menu's help explains the highlighted value. The text for the row's current value, from the row help's own
+ * sentences; NULL = the row's help (its help is not about values: language, sizes, rates, ...) */
+/* issue #18: an import from before 12-20 made no menu / save-list faces (pix2010_portraits writes portraits.txt beside the ones it makes);
+ * looked at again at most every 60 calls (the touch layout reads the help every frame) */
+static int portraits_missing(void) {
+    static int miss = -1, age;
+    if (miss >= 0 && age++ < 60) return miss;
+    age = 0;
+    char p[1400];
+    SDL_PathInfo pi;
+    int have = 0;
+    if (pix2010_ready()) { snprintf(p, sizeof p, "%s/portraits.txt", pix2010_dir()); have |= SDL_GetPathInfo(p, &pi); }
+    if (custom_ready()) { snprintf(p, sizeof p, "%s/art/portraits.txt", custom_dir()); have |= SDL_GetPathInfo(p, &pi); }
+    return miss = (pix2010_ready() || custom_ready()) && !have;
+}
+static const char *row_value_help(int r) {
+    const settings_t *S = &g_settings;
+    if (row_off(r)) return NULL;  /* greyed: row_help says why */
+    if (r == R_PXSRC0 + PXC_FIELDCHR - 1 && S->pix_src[PXC_FIELDCHR] != PXS_ORIG && portraits_missing())
+        return "Pixel art: on the field, in battle, in the menus and on the save list. For the menu and save-list faces, import the pixel art again.";
+    if (r == R_PXSRC0 + PXC_FIELDCHR - 1)
+        return S->pix_src[PXC_FIELDCHR] == PXS_ORIG ? V2_HD_ART ": the characters in the game's own art, everywhere."
+                                                    : "Pixel art: the characters on the field, in battle, in the menus and on the save list.";
+    if (r >= R_PXSRC0 && r <= R_PXSRC_LAST)
+        return S->pix_src[r - R_PXSRC0 + 1] == PXS_ORIG ? "HD Redrawn art: these pictures in the game's own art." : "Pixel art: the pixel art you imported, and the HD Redrawn art where it has none.";
+    switch (r) {
+    case R_PXMISSING: return pinv_missing_help(S->pix_missing);
+    case R_PXGRID: return S->pix_smooth ? "Smooth: with Motion smoothing, characters move through every in-between step."
+                                        : "Sharp: with Motion smoothing, characters move in whole pixel-art pixels, so they never sit half a pixel off the map.";
+    case R_PXCOLOURS: if (!fs_colours_made()) return NULL;
+        return S->pix_c120 ? "HD Redrawn colours: the pixel art recoloured to the HD Redrawn colours where the two games differ (red water turns blue, the black mage's robe blue). Shapes stay."
+                           : "i-mode: the pixel art in its own 2010 colours.";
+    case R_PXZOOM: return S->pix_zoom ? "Allowed: Field zoom (Display) applies in Pixel mode, the pixels a little smaller."
+                                      : "Locked to 1x: the field stays at 1x in Pixel mode, every pixel the same size.";
+    case R_PXVARIANTS: return S->pix_novariants ? "Off: maps with sheets of their own (custom/variants) use the shared sheet. From the next map."
+                                                : "On: map sheets made for one map only (custom/variants) are used on that map. From the next map.";
+    case R_PXPRESET: return S->pix_preset == 1 ? "Characters only: the characters in pixel art, everything else in the HD Redrawn art."
+                          : S->pix_preset == 2 ? "Custom: as set in the Art source rows."
+                                               : "Full: every kind of picture in pixel art where you have it.";
+    case R_PIXEL: return !pix_available() ? NULL : S->pixel_mode ? "On: draws the Final Fantasy Legends (i-mode) art you imported: map tiles, characters and monsters, 2x and sharp. "
+                                                                   "Maps this art does not cover keep the HD Redrawn art." : "Off: the game's HD Redrawn art.";
+    case R_FONT: return S->font_custom ? "Custom: the game's text in the font you imported. Characters it lacks use the game's font." : "Game: the game's own font.";
+    case R_MSTYLE: return S->menu_style == 1 ? "i-mode thin: the menu windows, hand and arrows from your imported art, eight blue bands and a 3 px frame. With Pixel mode on."
+                        : S->menu_style == 2 ? "i-mode thick: the menu windows, hand and arrows from your imported art with a 6 px frame. With Pixel mode on."
+                                             : "HD Redrawn: the game's own menu windows, hand and arrows.";
+    case R_VSYNC: return S->vsync ? "On: each picture waits for the display, so it never tears." : "Off: pictures may tear; the game still runs at 60 frames per second.";
+    case R_LOWLAT: if (gl1_low_latency_available() == 0) return NULL;
+#ifdef __ANDROID__
+        return S->low_latency ? "On: shows each picture sooner (Mailbox mode); may stutter on some devices." : "Off: the usual presentation (the default here).";
+#else
+        return S->low_latency ? "On: shows each picture sooner with VSync on (Mailbox mode). Applies at once." : "Off: the usual VSync presentation, a little more delay. Applies at once.";
+#endif
+    case R_PAUSE: return S->pause_unfocused ? "On: the game and its sound pause while another window has the focus." : "Off: the game keeps running while another window has the focus.";
+    case R_MUSRES: return S->music_resume ? "Continue: after a battle the area's music goes on from where it was." : "Restart: after a battle the area's music starts over, as in the original game.";
+    case R_FILTER:
+        if (S->pixel_mode && pix_available())  /* owner 12-20: what the filter still changes with Pixel mode on */
+            return S->filter == 2 ? "Nearest: hard pixels, the pixel art too. The HD Redrawn art left in the picture follows the filter as well."
+                                  : S->filter == 1 ? "Sharp: crisp, even pixels. With Pixel mode on, the pixel art looks the same in Original and Sharp; only the HD Redrawn art changes."
+                                                   : "Original: the game's smoothing. With Pixel mode on, the pixel art stays sharp (as with Sharp); only the HD Redrawn art is smoothed.";
+        return S->filter == 1 ? "Sharp: crisp, even pixels." : S->filter == 2 ? "Nearest: hard pixels." : "Original: the game's smoothing.";
+    case R_SS: return S->supersample == 2 ? "2x: draws the picture at twice the size and averages it down: smoother edges, more GPU work." : "Off: the picture is drawn at the window's size.";
+    case R_POST: return S->post == 1 ? "CRT-lite: scanlines and a faint colour mask over the picture." : S->post == 2 ? "Sharp pixels: the game is drawn at 640x384 and scaled up crisply."
+                                                                                : "Off: the picture as the game draws it.";
+    case R_WS: return S->widescreen == WS_OFF ? "Off: the original picture, with bars at the sides."
+                    : S->widescreen == 1 ? "16:9: a wider picture on the field, world map, menus and battles."
+                    : S->widescreen == 2 ? "21:9: an even wider picture on the field, world map, menus and battles."
+                                         : "Fit window: the picture as wide as the window, on the field, world map, menus and battles.";
+    case R_SCALING: if (gl1_pixel_pending()) return NULL;
+        return S->scaling == SC_PIXEL ? "Pixel-perfect: whole-number scale, more of the game around the edges. Needs 1280x768 or larger." : "Fit: the picture as large as the window allows.";
+    case R_FZOOM: if (S->pixel_mode && pix_available() && !S->pix_zoom) return NULL;
+        return S->field_zoom ? "Shows more of towns, dungeons and the world map around you. Menus, battles and buttons keep their size." : "Off: the field at the game's own size.";
+    case R_BWIDTH: return S->battle_full ? "Full: the battle windows reach the screen edges. Only changes something with Pixel-perfect and Size Standard."
+                                         : "Compact: the battle windows keep Fit's layout, centred.";
+    case R_BPOS: return S->battle_lower ? "Lower: the battle windows sit closer to the bottom edge. Only changes the Controller look's battle windows."
+                                        : "Standard: the battle windows where the game puts them.";
+    case R_BSIZE: return S->battle_large ? "Large: the battle windows about as big as with Fit, with a margin (the battle stays pixel-perfect). Only changes something with Pixel-perfect where Fit is larger."
+                                         : "Standard: the battle windows at the game's own size.";
+    case R_DWIDTH: return S->dialog_full ? "Full: the message window reaches the screen edges. Only changes something with Pixel-perfect and Size Standard. Starts with the next message."
+                                         : "Compact: the message window keeps Fit's width, centred. Starts with the next message.";
+    case R_DPOS: return S->dialog_lower ? "Lower: a message at the bottom sits closer to the bottom edge. Messages at the top stay." : "Standard: messages where the game puts them.";
+    case R_DSIZE: return S->dialog_large ? "Large: the message window about as big as with Fit, with a margin (the game stays pixel-perfect). Only changes something with Pixel-perfect where Fit is larger. Starts with the next message."
+                                         : "Standard: the message window at the game's own size. Starts with the next message.";
+    case R_TURNMARK: return S->turn_marker == 1 ? "Above head: the turn marker points down over the member whose turn it is, smaller, as in the older Final Fantasy games."
+                          : S->turn_marker == 0 ? "Side: the original turn marker, a triangle to the left of the member whose turn it is."
+                                                : "Auto: the turn marker above the head with a controller, the original with touch.";
+    case R_MOTION: return S->motion_smoothing ? "On: smooth 60 fps walking and scrolling on the field (the game steps at 30); one step of display lag."
+                                              : "Off: the field moves in the game's own 30 steps a second.";
+    case R_CUI: return S->controller_ui == 2 ? "On: the gamepad and keyboard look: button prompts, no touch buttons. Applies at once."
+                     : S->controller_ui == 0 ? "Off: the game's own touch look. Applies at once."
+                                             : "Auto: the gamepad and keyboard look follows the last input. Applies at once.";
+    case R_GLYPH: return S->button_glyphs == 1 ? "Xbox: Xbox button icons." : S->button_glyphs == 2 ? "PlayStation: PlayStation button icons."
+                       : S->button_glyphs == 3 ? "Nintendo: Nintendo button icons." : S->button_glyphs == 4 ? "Keyboard: the keyboard's keys."
+                                               : "Auto: the button icons follow the last used device.";
+    case R_INVINCIBLE: return S->invincible ? "On: the party takes no HP damage. Not in battles where losing continues the story." : "Off: the party takes damage as in the original game.";
+    case R_DIFF: return S->difficulty == 0 ? "Easy: enemies have 0.75x HP and deal half damage. From the next battle; not in battles where losing continues the story."
+                      : S->difficulty == 2 ? "Hard: enemies have 1.5x HP and deal 1.5x damage. From the next battle; not in battles where losing continues the story."
+                                           : "Normal: the original game.";
+    case R_RUN: return S->always_run ? "On: always walk twice as fast on the field and the world map (not on the chocobo or the airship)."
+                                     : "Off: hold the left trigger or Shift to walk twice as fast on the field and the world map (not on the chocobo or the airship).";
+    case R_TOUCH: return S->touch_controls == 0 ? "Off: no on-screen gamepad."
+                       : S->touch_controls == 2 ? "Always: the on-screen gamepad stays over the game. Hold its menu button (three lines) for opacity, vibration and moving the buttons."
+                                                : "Auto: the on-screen gamepad is shown until a gamepad is used, and back at the next touch. Hold its menu button (three lines) for opacity, vibration and moving the buttons.";
+    case R_FFMODE: return S->ff_mode ? "Toggle: each press turns fast-forward on or off. Opening this menu turns it off."
+                                     : "Hold: fast-forward while the button is held.";
+    case R_TMOVE: return S->touch_dpad ? "D-pad: four direction buttons; slide your thumb between two for a diagonal." : "Stick: the on-screen gamepad moves with an analog stick.";
+    default: return NULL;
     }
 }
 
@@ -1407,12 +1780,20 @@ static int draw_remap(float s, int t, float big, float small, int mx, int y0) {
     return bottom + (int)(14 * s);
 }
 
-void settings_ui_draw(int win_w, int win_h) {
+static void settings_ui_draw_in(int win_w, int win_h);
+void settings_ui_draw(int win_w, int win_h) {  /* owner 12-20: the menu's text in the imported font when Font = Custom (font.c font_menu) */
+    if (!g_open) return;
+    font_menu = font_custom_on;
+    settings_ui_draw_in(win_w, win_h);
+    font_menu = 0;
+}
+static void settings_ui_draw_in(int win_w, int win_h) {
     if (!g_open) return;
     g_pix_w = win_w; g_pix_h = win_h;
 #ifndef __ANDROID__
     if (g_pg) { pg_draw(win_w, win_h); return; }
 #endif
+    if (v2_on() && !g_rm) { v2_draw(win_w, win_h); return; }
     /* keep the panel (its footer hint line) inside the window's safe area (cutouts, bottom inset on handhelds) */
     int top = 0, bot = 0, n = 0;
     SDL_Window **ws = SDL_GetWindows(&n);
@@ -1482,9 +1863,10 @@ void settings_ui_draw(int win_w, int win_h) {
         char note[160];
         snprintf(note, sizeof note, "Restart the game to play version %s.", datadir_version_name((ffd_ver_t)g_version));
         ov_text(&g_cv, mx, fy + (int)(44 * s), small, note, 0x60d0ff);
-    } else if (want != g_boot_lang) {
+    } else if (g_host.lang_now ? g_host.lang_now() == -2 : want != g_boot_lang) {
         char note[160];
-        snprintf(note, sizeof note, "Restart the game to play in %s.", k_lang_names[settings_lang_index(want)]);
+        if (g_host.lang_now) snprintf(note, sizeof note, "%s: once the battle, message or event ends.", k_lang_names[settings_lang_index(want)]);
+        else snprintf(note, sizeof note, "Restart the game to play in %s.", k_lang_names[settings_lang_index(want)]);
         ov_text(&g_cv, mx, fy + (int)(44 * s), small, note, 0x60d0ff);
     } else if ((g_host.features & SHF_WS_RESTART) && g_settings.widescreen != g_boot_ws)
         ov_text(&g_cv, mx, fy + (int)(44 * s), small, "Restart the game to apply the widescreen change.", 0x60d0ff);
@@ -1496,3 +1878,5 @@ void settings_ui_draw(int win_w, int win_h) {
     ov_text(&g_cv, mx, g_ph - (int)(34 * s), small, ctl, 0xa0a0a0);
     gl1_overlay_rgba(g_cv.px, g_pw, g_ph, g_px, g_py);
 }
+
+#include "settings_menu.inc"  /* the new menu (owner 12-19): three windows, nine categories */

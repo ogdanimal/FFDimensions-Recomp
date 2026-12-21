@@ -18,6 +18,8 @@
 #define FIELD_LAYERS 0xbea0u
 
 static void hk_step(g32 *c, gaddr pc, void *user) { (void)c; (void)pc; (void)user; interp_core_step(); interp_more_step(); }
+gaddr g113_paint_scene, g113_paint_gfx;  /* MainScene::Paint's arguments, latest render (proto_redraw) */
+static void hk_paint(g32 *c, gaddr pc, void *user) { (void)pc; (void)user; g113_paint_scene = c->r[0]; g113_paint_gfx = c->r[1]; }
 static void hk_loadmap(g32 *c, gaddr pc, void *user) { (void)c; (void)pc; (void)user; interp_core_loadmap(); }
 static void hk_scene_draw(g32 *c, gaddr pc, void *user) {
     (void)pc; (void)user;
@@ -102,6 +104,7 @@ void interp113_install(void) {
     interp_core_init();
     g32_hook_observe(IMG32(0x9f293), hk_step, NULL, "App::run(interp)");
     g32_hook_observe(IMG32(0xa1f67), hk_loadmap, NULL, "FieldClass::LoadMap+2(interp)");
+    g32_hook_observe(IMG32(0xd1f05), hk_paint, NULL, "MainScene::Paint(redraw)");  /* B 12-20: the game's draw half (Thumb) */
     g32_hook_observe(IMG32(0xa10b1), hk_scene_draw, NULL, "FieldClass::SceneDraw(interp)");
     g32_hook_observe(IMG32(0x7f8e9), hk_battle_draw, NULL, "BattleClass::BattleSceneDraw(interp+)");
     g32_hook_observe(IMG32(0xaf4dd), hk_fade, NULL, "FieldClass::DrawFade(interp+)");

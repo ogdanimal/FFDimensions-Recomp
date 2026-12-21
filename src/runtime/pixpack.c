@@ -30,12 +30,14 @@ int pixpack_on(void) { return g_dir[0] != 0 || g_cdir[0] != 0; }
 /* settings: on = the folder the host found (FFD_PIXEL_DIR: <data dir>/pixel2010 once imported; both engines read it); the custom art
  * (FFD_CUSTOM_DIR, set by the host while Settings > Game > Custom assets is On) layers over it, also without an i-mode pack */
 static int g_custom_on = 1;
+static int g_refresh_want;  /* pixpack_refresh (below) */
 /* owner 12-18 (v30 Variants): a map sheet with its own version on one map (custom/variants/<scenario>_<map>_<slot>_<name>.png). The engines
  * set the hint around FieldClass::LoadChipImage and force its reload when a variant is in or out (it skips a sheet already in the slot) */
 static int g_vsc = -1, g_vmap = -1, g_vslot = -1;
 void pixpack_chip_hint(int scenario, int map, int slot) { g_vsc = scenario; g_vmap = map; g_vslot = slot; }
+static int g_variants = 1;  /* (pixpack_variants, below) */
 static int variant_path(char *out, size_t n, const char *name) {
-    if (!g_cdir[0] || g_vsc < 0 || strncmp(name, "mc", 2)) return 0;
+    if (!g_variants || !g_cdir[0] || g_vsc < 0 || strncmp(name, "mc", 2)) return 0;
     snprintf(out, n, "%s/../variants/%d_%d_%d_%s.png", g_cdir, g_vsc, g_vmap, g_vslot, name);
     FILE *f = fopen(out, "rb");
     if (f) fclose(f);
@@ -47,7 +49,32 @@ static int variant_path(char *out, size_t n, const char *name) {
 static int g_style_req, g_style = -1;
 static uint32_t g_bands[8];  /* 0xRRGGBB00 */
 static const char *style_dir(int st) { return st == 1 ? "thin" : st == 2 ? "thick" : NULL; }
-void pixpack_menu_style(int st) { g_style_req = st >= 0 && st <= 2 ? st : 0; }
+static int g_style_refresh;  /* W 12-20: the style changed after it was latched: pixpack_refresh swaps the UI sheet's replacement */
+static int g_src_pick[PXC_COUNT], g_refresh_all;  /* the art source per category (PXS_*); a file choice changed: rebuild every pixel version */
+int pixpack_cat_has_imode(int cat) { return cat == PXC_TILES || cat == PXC_FIELDCHR || cat == PXC_BATTLECHR || cat == PXC_MON || cat == PXC_BTLBG || cat == PXC_PORTRAIT; }  /* #18: portraits made from the sheets */
+static int file_pick(int s) { return s == PXS_ORIG ? PXS_AUTO : s; }  /* 1.2.0 keeps the Auto file (hidden per draw), so switching back is instant */
+void pixpack_source(int cat, int src) {
+    if (cat <= 0 || cat >= PXC_COUNT) return;
+    src = src == PXS_ORIG ? PXS_ORIG : PXS_AUTO;  /* owner 12-20: Pixel art or 1.2.0 (older i-mode / your art = Pixel art) */
+    if (file_pick(src) != file_pick(g_src_pick[cat])) g_refresh_all = 1;
+    g_src_pick[cat] = src;
+}
+int pixpack_cat_of(const char *n) {  /* B section 6 */
+    if (!strncmp(n, "mc", 2)) return PXC_TILES;
+    if (!strncmp(n, "fldchr", 6)) { size_t l = strlen(n); return l > 2 && !strcmp(n + l - 2, "_1") && strchr(n + 6, '_') != strrchr(n, '_') ? PXC_PORTRAIT : PXC_FIELDCHR; }
+    if (!strncmp(n, "mon", 3)) return PXC_MON;
+    if (!strncmp(n, "btlbg", 5)) return PXC_BTLBG;
+    if (!strncmp(n, "efcimg3", 7)) return PXC_CARDS;
+    if (!strncmp(n, "efcimg", 6)) return PXC_EFFECT;
+    if (!strcmp(n, "sysimg0_0")) return PXC_ICONS;
+    if (!strcmp(n, "sysimg1_0")) return PXC_DIGITS;
+    return PXC_OTHER;
+}
+void pixpack_menu_style(int st) {
+    st = st >= 0 && st <= 2 ? st : 0;
+    if (st != g_style_req && g_style >= 0) g_style_refresh = 1;
+    g_style_req = st;
+}
 int pixpack_menu_style_started(void) { return g_style; }
 int pixpack_style_path(char *out, size_t n, const char *file) {  /* the started style's file (custom/styles/<s>/<file>); 0 = none */
     const char *d = style_dir(g_style);
@@ -129,18 +156,97 @@ int pixpack_variant(int scenario, int map, int slot, int chipset, int palette) {
 void pixpack_custom(int on) { g_custom_on = on != 0; }
 void pixpack_setting(int on) {
     const char *d = getenv("FFD_PIXEL_DIR"), *cd = getenv("FFD_CUSTOM_DIR");
+    if (on && ((d && *d && !g_dir[0]) || (g_custom_on && cd && *cd && !g_cdir[0]))) g_refresh_want = 1;  /* turned on: the images already loaded */
     if (on && g_custom_on && cd && *cd) snprintf(g_cdir, sizeof g_cdir, "%s", cd); else g_cdir[0] = 0;
     pixpack_set(on && d && *d ? d : NULL);
 }
 
+static char g_seen[64];  /* the last image file name the loader opened, Pixel mode on or off (pixpack_note) */
 void pixpack_tag(const char *name) {
     g_tag[0] = 0;
-    if ((!g_dir[0] && !g_cdir[0]) || !name) return;
+    g_seen[0] = 0;
+    if (!name) return;
     size_t n = strnlen(name, sizeof g_tag);
     if (n == 0 || n >= sizeof g_tag) return;
+    memcpy(g_seen, name, n + 1);
+    if (!g_dir[0] && !g_cdir[0]) return;
     memcpy(g_tag, name, n + 1);
 }
 void pixpack_untag(void) { g_tag[0] = 0; }
+
+/* W 12-20 (settings step 6, owner: Pixel mode changes live): every game image the loader uploads is noted with its GL texture and size,
+ * Pixel mode on or off; when Pixel mode or the custom art turns on later, pixpack_refresh builds the pixel versions of the images already
+ * loaded (the same pixpack_take as at load) beside them. An image with a content size override (some monsters) waits for its next load:
+ * its game object is not reachable here. A texture re-uploaded outside the image loader is forgotten (pixpack_forget) */
+typedef struct { uint32_t tex; int w, h; char name[24]; } known_t;
+static known_t *g_known;
+static int g_nknown, g_capknown;
+void pixpack_note(uint32_t tex, int w, int h) {
+    if (!tex || !g_seen[0] || strlen(g_seen) >= sizeof g_known[0].name) return;
+    int k = -1;
+    for (int i = 0; i < g_nknown; i++) if (g_known[i].tex == tex) { k = i; break; }
+    if (k < 0) {
+        if (g_nknown == g_capknown) {
+            int nc = g_capknown ? g_capknown * 2 : 256;
+            known_t *nk = realloc(g_known, (size_t)nc * sizeof *nk);
+            if (!nk) return;
+            g_known = nk; g_capknown = nc;
+        }
+        k = g_nknown++;
+    }
+    g_known[k].tex = tex; g_known[k].w = w; g_known[k].h = h;
+    snprintf(g_known[k].name, sizeof g_known[k].name, "%s", g_seen);
+    g_seen[0] = 0;
+}
+void pixpack_forget(uint32_t tex) {
+    for (int i = 0; i < g_nknown; i++) if (g_known[i].tex == tex) { g_known[i] = g_known[--g_nknown]; return; }
+}
+/* B review 12-20: a new import replaced the files: read its manifest again and rebuild the pixel versions already made (pixpack_refresh) */
+void pixpack_reimported(void) {
+    if (g_dir[0]) load_manifest();
+    g_refresh_all = 1;
+}
+int pixpack_refresh_wanted(void) { return g_refresh_want || g_style_refresh || g_refresh_all; }
+void pixpack_refresh(int (*has_alt)(uint32_t), void (*put_alt)(uint32_t, int, int, const uint8_t *, int, int), void (*drop_alt)(uint32_t)) {
+    if (g_style_refresh) {  /* the menu style (B section 5): latch again (bands), rebuild the UI sheet's replacement or drop it */
+        g_style_refresh = 0;
+        g_style = -1;
+        style_latch();
+        int found = 0;
+        for (int i = 0; i < g_nknown; i++) {
+            const char *nm = g_known[i].name;
+            if (strncmp(nm, "sysimg0_0", 9) || (nm[9] && nm[9] != '.')) continue;  /* the loader's name may carry ".dat" */
+            found = 1;
+            snprintf(g_tag, sizeof g_tag, "%s", nm);
+            int kind = 0, aut = 0;
+            uint8_t *pk = g_dir[0] || g_cdir[0] ? pixpack_take(g_known[i].w, g_known[i].h, &kind, &aut) : NULL;
+            g_tag[0] = 0;
+            if (pk) { put_alt(g_known[i].tex, g_known[i].w, g_known[i].h, pk, kind, aut); free(pk); }
+            else drop_alt(g_known[i].tex);
+            rt_log("pixpack: menu style %d, UI sheet %s\n", g_style, pk ? "replaced" : "the game's own");
+        }
+        if (!found) rt_log("pixpack: menu style %d, the UI sheet is not loaded yet\n", g_style);
+    }
+    if (!g_refresh_want && !g_refresh_all) return;
+    int all = g_refresh_all;
+    g_refresh_want = g_refresh_all = 0;
+    if (!g_dir[0] && !g_cdir[0]) return;
+    int made = 0, skipped = 0;
+    for (int i = 0; i < g_nknown; i++) {
+        known_t *k = &g_known[i];
+        if (!all && has_alt(k->tex)) continue;
+        snprintf(g_tag, sizeof g_tag, "%s", k->name);
+        int kind = 0, aut = 0, ow, oh;
+        uint8_t *pk = pixpack_take(k->w, k->h, &kind, &aut);
+        /* a monster with its own size (pixpack_override): its pixel version stays as made at its load, the new one comes with its next
+         * load (Fable 12-20: dropping it first lost it until then) */
+        if (pk && pixpack_override(&ow, &oh)) { free(pk); skipped++; continue; }
+        if (all) drop_alt(k->tex);  /* an art source changed: every pixel version from its file again */
+        if (pk) { put_alt(k->tex, k->w, k->h, pk, kind, aut); free(pk); made++; }
+    }
+    g_tag[0] = 0;
+    rt_log("pixpack: refresh: %d pixel versions made, %d wait for their next load (%d images known)\n", made, skipped, g_nknown);
+}
 
 /* ---- the rule: which draws use the pack. Owner 12-16: C at 95 % (the default; FFD_PIX_RULE / FFD_PIX_THRESH only for test shots) ----
  *   A: tiles + field characters on maps whose drawn tiles are all 2010 art (manifest "map" lines), else the 1.2.0 art
@@ -149,6 +255,27 @@ void pixpack_untag(void) { g_tag[0] = 0; }
  * Monsters, and characters outside the field (battle), always use the pack. */
 static char g_rule = 'C';
 static int g_thresh = 95, g_in_field, g_field_ok;
+static int g_halfsize = -1, g_grid = 1;  /* W 12-20 (owner 12-19 rule rows): half-size stand-ins (-1 = as the rule: B), the
+                                                          * 2-unit pixel grid, the map variants */
+void pixpack_rule(int r) { if (!getenv("FFD_PIX_RULE")) g_rule = r == 1 ? 'A' : r == 2 ? 'B' : 'C'; }  /* 0: 95 % covered, 1: complete maps, 2: always */
+void pixpack_halfsize(int on) { g_halfsize = on != 0; }
+void pixpack_grid(int on) { g_grid = on != 0; }
+int pixpack_grid_on(void) { return g_grid && pixpack_on(); }
+void pixpack_variants(int on) { g_variants = on != 0; }
+/* owner 12-20: Colours "1.2.0 where they differ": the importer's recoloured copies (pixel2010/c120/<name>.png, B SETTINGS-B.md "Colours")
+ * in place of the i-mode pictures that differ from 1.2.0; the others stay. A change rebuilds every pixel version */
+static int g_c120;
+void pixpack_colours(int c120) { if ((c120 != 0) != g_c120) { g_c120 = c120 != 0; g_refresh_all = 1; } }
+int pixpack_colours_made(void) {
+    char p[1200];
+    FILE *f = NULL;
+    if (g_dir[0]) { snprintf(p, sizeof p, "%s/c120/made.txt", g_dir); f = fopen(p, "rb"); }  /* the importer's marker (pix2010.c colours_pass) */
+    if (!f && g_cdir[0]) { snprintf(p, sizeof p, "%s/../c120/made.txt", g_cdir); f = fopen(p, "rb"); }  /* the player's art (pix2010_colours_art) */
+    if (f) fclose(f);
+    return f != NULL;
+}
+static int g_force_cat = -1, g_force_mode = -1;
+void pixpack_force_cat(int cat, int mode) { g_force_cat = mode < 0 ? -1 : cat; g_force_mode = mode; }
 typedef struct { int key; int cov, drawn; } mapcov_t;
 static mapcov_t *g_maps; static int g_nmaps;
 typedef struct { char name[24]; char src; short ow, oh; } srcrow_t;  /* src: 'r' 2010 / derived, 'a' half-size 1.2.0; ow / oh: a monster's size override */
@@ -208,13 +335,27 @@ int pixpack_override(int *w, int *h) {
 }
 int pixpack_use(int kind, int is_auto) {
     if (!g_dir[0] && !g_cdir[0]) return 0;
+    int cat = kind >> 4;
+    if (cat == PXC_FIELDCHR && !g_in_field) cat = PXC_BATTLECHR;  /* the same sheet: the field or a battle */
+    if (cat == g_force_cat && g_force_mode == 0) return 0;
+    if (cat > 0 && cat < PXC_COUNT && g_src_pick[cat] == PXS_ORIG && !(cat == g_force_cat && g_force_mode == 1)) return 0;  /* this category in 1.2.0 art */
+    kind &= 15;
     if (is_auto == 2) return 1;  /* the player's custom art: always (they chose it; no coverage rule) */
     if (kind == PIX_MON) return 1;
     if (!g_in_field) return 1;  /* battles, menus over no field */
     if (!g_field_ok) return 0;
     if (!is_auto) return 1;
     if (kind == PIX_CHARA) return 0;  /* owner 12-16: never a half-size character (an older pack may hold some): the 1.2.0 sprite */
-    return g_rule == 'B';
+    return g_halfsize >= 0 ? g_halfsize : g_rule == 'B';  /* Missing art: half size, or the 1.2.0 art as it is */
+}
+
+/* the same as in a battle (the kept battle frame replayed in the settings Preview, gl1_replay_kept) */
+int pixpack_use_battle(int kind, int is_auto) {
+    int f = g_in_field;
+    g_in_field = 0;
+    int r = pixpack_use(kind, is_auto);
+    g_in_field = f;
+    return r;
 }
 
 /* the image for the tagged upload (w x h = the texture the game uploads), malloc'd RGBA; NULL = the game's own pixels. Clears the tag */
@@ -229,11 +370,20 @@ uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
         if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_')) return NULL;
     int custom = 0;
     FILE *f = NULL;
+    int cat = pixpack_cat_of(name);
+    (void)file_pick;
+    /* owner 12-20 (issue #17): one "Pixel art" set per category: the player's own art where they have it, else the i-mode art, then the 1.2.0
+     * art (no file): the owner's order (12-20: their changed versions win). 1.2.0 is a per-draw choice (pixpack_use), so
+     * the file is the same either way */
+    int yours = 1, imode = 1;
     if (!strcmp(name, "sysimg0_0")) style_latch();
-    if (!strcmp(name, "sysimg0_0") && g_style > 0 && pixpack_style_path(path, sizeof path, "sysimg0_0.png")) { f = fopen(path, "rb"); custom = f != NULL; }
-    if (!f && variant_path(path, sizeof path, name)) { f = fopen(path, "rb"); custom = f != NULL; if (g_log && f) rt_log("pixpack: %s variant for map %d-%d\n", name, g_vsc, g_vmap); }
-    if (!f && g_cdir[0]) { snprintf(path, sizeof path, "%s/%s.png", g_cdir, name); f = fopen(path, "rb"); custom = f != NULL; }
-    if (!f && g_dir[0]) { snprintf(path, sizeof path, "%s/%s.png", g_dir, name); f = fopen(path, "rb"); }
+    if (yours && !strcmp(name, "sysimg0_0") && g_style > 0 && pixpack_style_path(path, sizeof path, "sysimg0_0.png")) { f = fopen(path, "rb"); custom = f != NULL; }
+    if (yours && !f && variant_path(path, sizeof path, name)) { f = fopen(path, "rb"); custom = f != NULL; if (g_log && f) rt_log("pixpack: %s variant for map %d-%d\n", name, g_vsc, g_vmap); }
+    int recol = 0;
+    if (yours && !f && g_cdir[0] && g_c120) { snprintf(path, sizeof path, "%s/../c120/%s.png", g_cdir, name); f = fopen(path, "rb"); custom = recol = f != NULL; }  /* owner 12-20: their art, recoloured */
+    if (yours && !f && g_cdir[0]) { snprintf(path, sizeof path, "%s/%s.png", g_cdir, name); f = fopen(path, "rb"); custom = f != NULL; }
+    if (imode && !f && g_dir[0] && g_c120) { snprintf(path, sizeof path, "%s/c120/%s.png", g_dir, name); f = fopen(path, "rb"); if (g_log > 0 && f) rt_log("pixpack: %s in 1.2.0 colours\n", name); }
+    if (imode && !f && g_dir[0]) { snprintf(path, sizeof path, "%s/%s.png", g_dir, name); f = fopen(path, "rb"); }
     if (!f) return NULL;
     uint8_t *file = NULL;
     long len = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
@@ -256,12 +406,12 @@ uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
     if (out && padded) for (int y = 0; y < ih; y++) memcpy(out + (size_t)y * w * 4, px + (size_t)y * iw * 4, (size_t)iw * 4);
     else if (out) memcpy(out, px, (size_t)w * h * 4);
     stbi_image_free(px);
-    *kind = !strncmp(name, "mc", 2) ? PIX_TILE : !strncmp(name, "fldchr", 6) ? PIX_CHARA : !strncmp(name, "mon", 3) ? PIX_MON : PIX_OTHER;
+    *kind = (!strncmp(name, "mc", 2) ? PIX_TILE : !strncmp(name, "fldchr", 6) ? PIX_CHARA : !strncmp(name, "mon", 3) ? PIX_MON : PIX_OTHER) | cat << 4;
     srcrow_t key, *r;
     snprintf(key.name, sizeof key.name, "%s", name);
     r = g_src ? bsearch(&key, g_src, (size_t)g_nsrc, sizeof *g_src, cmp_src) : NULL;
     *is_auto = custom ? 2 : r && r->src == 'a';  /* 2: custom art (pixpack_use) */
     g_ovw = r && !custom ? r->ow : 0; g_ovh = r && !custom ? r->oh : 0;
-    if (g_log && out) rt_log("pixpack: %s %dx%d%s%s%s\n", name, w, h, padded ? " (padded)" : "", *is_auto == 1 ? " (half-size 1.2.0)" : "", custom ? " (custom)" : "");
+    if (g_log && out) rt_log("pixpack: %s %dx%d%s%s%s\n", name, w, h, padded ? " (padded)" : "", *is_auto == 1 ? " (half-size 1.2.0)" : "", recol ? " (custom, 1.2.0 colours)" : custom ? " (custom)" : "");
     return out;
 }

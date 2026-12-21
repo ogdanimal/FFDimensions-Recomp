@@ -6,6 +6,7 @@
 #include "../runtime/win32.h"  /* Windows: setenv (nothing elsewhere) */
 #include "custom_assets.h"
 #include "datadir.h"
+#include "pix2010.h"     /* pix2010_portraits */
 #include "../runtime/edgeload.h"  /* ffobb_* */
 #include "../runtime/font.h"      /* font_probe */
 #include "../runtime/sha256.h"
@@ -74,6 +75,9 @@ static int rm_tree(const char *p) {
     SDL_EnumerateDirectory(p, rm_cb, &depth);
     return SDL_RemovePath(p) ? 0 : -1;
 }
+static int g_art_gen;
+void custom_art_changed(void) { g_art_gen++; }
+int custom_art_gen(void) { return g_art_gen; }
 int custom_remove(void) { return rm_tree(custom_dir()) == 0 && !is_dir(custom_dir()) ? 0 : -1; }
 
 static int save_file(const char *p, const void *d, size_t n) {
@@ -487,6 +491,15 @@ int custom_import(const char *pick, custom_report_t *r) {
             snprintf(p, sizeof p, "%s/%s", src, fl.p[i]);
             take_picture(obb, p, nm, NULL, kind_of(nm), tmp, r, &done);
         }
+    }
+    {   /* issue #18 (owner 12-20): the menu / save-list strips (fldchr<id>_<k>_1) from the set's character sheets, where it has none */
+        char ad[1400];
+        snprintf(ad, sizeof ad, "%s/art", tmp);
+        int np = pix2010_portraits(obb, ad, NULL);
+        if (np) rt_log("custom: %d menu portraits made from the character sheets\n", np);
+        char cd[1400];  /* owner 12-20 (via ORCH): Pixel Mode > Colours for the player's art too (custom/c120) */
+        snprintf(cd, sizeof cd, "%s/c120", tmp);
+        pix2010_colours_art(obb, ad, cd);
     }
     ffobb_close(obb);
     /* the font: the first .ttf / .otf (by path) that reads, outside Review/ */

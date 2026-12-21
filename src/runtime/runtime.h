@@ -82,6 +82,9 @@ int rt_cmd_layout(void);                            /* step 4a: the main-menu si
 int rt_save_compact(void);                         /* step 6c: the compact save list is applied (latched at the save scene's widget build) */
 void ctrlui_window_color(int rgb15);                /* #11: the controller look's window colour, r << 10 | g << 5 | b (0..31) */
 int ctrlui_active(void);                             /* 1 = controller presentation now */
+void ctrlui_hide_pad(int on);                       /* the field slide pad not drawn: from a two-finger cancel to the next press (touchq.c) */
+int ctrlui_pad_hidden(void);
+int ctrlui_live_active(void);                        /* the last input's look, without the screen hold (the F1 menu's layout only) */
 void ctrlui_hold(int on);                            /* padui: 0 follow the input, 1 keep the look (a pad press may still switch to controller), 2 keep it both ways */
 void ctrlui_battle_relayout(void);                   /* Fable 2.4: rebuild the docked battle lists after a resize (ctrlui_hooks.c) */
 float rt_battle_tap_y(float y);                    /* controller UI: a battle tap mapped to the unshifted battlefield (ctrlui_hooks.c) */

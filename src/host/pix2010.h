@@ -12,9 +12,16 @@ int pix2010_progress(void);         /* while the import runs on another thread: 
 void pix2010_coverage(int *n95, int *maps);  /* after a good import: maps drawn in pixel art, of all */
 /* tests only, never offered to players (owner 12-16): */
 void pix2010_set_pack(const char *assets);  /* a Jorsal1-format pack's assets folder (credit u/Jorsal1), "" = none; before the import */
-int pix2010_btlbg(const char *outdir);  /* tests only: the i-mode battle backgrounds alone into outdir; how many */
+int pix2010_btlbg(const char *outdir);
+uint8_t *pix2010_sheet(int v113, const char *name, int *w, int *h);  /* a game picture from the player's obb (RGBA, texture size; free()) */  /* tests only: the i-mode battle backgrounds alone into outdir; how many */
 void pix2010_topup(void);          /* a pack from before the battle backgrounds: makes them once (before FFD_PIXEL_DIR is set) */
 void pix2010_set_standins(const char *dir);  /* our stand-in pack ("ffd-standin"), "" = none; before the import */
+/* issue #18: the menu / save-list strips fldchr<id>_<k>_1 made from the pixel sheets in dir (any importer's folder); a strip already there
+ * is kept; mf (or NULL) gets a manifest line each. How many were made */
+struct SDL_IOStream;
+int pix2010_portraits(void *obb, const char *dir, struct SDL_IOStream *mf);
+int pix2010_colours_art(void *obb, const char *art, const char *out);  /* owner 12-20: the player's art recoloured (custom/c120) */
+int pix2010_remove(void);            /* owner 12-20 (Remove pixel art): deletes <data dir>/pixel2010; 0 = gone */
 int pix2010_ready(void);            /* <data dir>/pixel2010/manifest.txt exists */
 const char *pix2010_dir(void);      /* <data dir>/pixel2010 */
 

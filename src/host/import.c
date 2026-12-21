@@ -708,7 +708,7 @@ static void SDLCALL dlg_cb(void *ud, const char *const *list, int filter) {
 static int pick_folder(dlg_t *d) {
     d->done = 0;
     d->path[0] = 0;
-    if (rt_no_dialogs()) { fprintf(stderr, "dialog (FFD_NO_DIALOGS): folder picker -> cancelled\n"); return 0; }
+    if (rt_no_dialogs() && !getenv("FFD_FR_SCRIPT")) { fprintf(stderr, "dialog (FFD_NO_DIALOGS): folder picker -> cancelled\n"); return 0; }  /* (a scripted run: FFD_PICK_FOLDER) */
     const char *home = getenv("HOME");
 #ifndef __ANDROID__
     if (getenv("FFD_FR_SCRIPT")) {  /* scripted first run: FFD_PICK_FOLDER = the answers, separated by | (an empty one, or none left = cancelled) */

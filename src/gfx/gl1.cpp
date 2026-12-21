@@ -31,6 +31,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <memory>
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "../third_party/stb/stb_image_write.h"
@@ -187,6 +188,7 @@ struct DrawCmd {
     // in the list samples that target as an ordinary texture
     uint32_t ltex;
     int lw, lh;
+    uint32_t base = ~0u;   // W 12-20: the bound texture before a Pixel mode swap (the kept battle frame picks again at its replay)
 };
 
 struct State {
@@ -222,7 +224,7 @@ std::vector<LayerTgt> g_lt;
 // the last layer target, while its composite quad (or a layer draw merged into it) is still the newest draw: a map draw that
 // follows with nothing in between and fits inside its rectangle is drawn into the SAME target (premultiplied over), so stacked
 // layers are filtered as one image and no line shows where an upper layer ends over a different lower one
-struct LastLayer { size_t end = 0; uint32_t ltex = 0; double ox, oy, W, H, offu, offv; int k, sx, sy, sw, sh; double tx, ty, TW, TH; } g_ll;
+struct LastLayer { size_t end = 0; uint32_t ltex = 0; double ox, oy, W, H, offu, offv; int k, sx, sy, sw, sh; double tx, ty, TW, TH; size_t comp = 0; } g_ll;  // comp: its composite draw
 int g_frame_no = 0;
 // host overlays: each one this frame gets its own texture name (256 per frame, cycling after); the first marks where the game's draws end
 int g_overlay_n = 0;
@@ -375,7 +377,7 @@ uint32_t push_uniforms() {
     u.alpha_ref = S.alpha_ref;
     u.flags = (t && t->base_fmt == GL_ALPHA ? 1u : 0u) | (S.fog ? 2u : 0u) |
               (t && (t->base_fmt == GL_RGB || t->base_fmt == GL_LUMINANCE) ? 4u : 0u);
-    if (t && g_filter == GL1_FILTER_SHARP && !t->host && (t->mag_f != GL_NEAREST || t->pack)) {  // sharp-bilinear (shader, linear sampler)
+    if (t && !t->host && ((g_filter == GL1_FILTER_SHARP && t->mag_f != GL_NEAREST) || (t->pack && g_filter != GL1_FILTER_NEAREST))) {  // sharp-bilinear (shader, linear sampler); Pixel mode art: always unless Nearest (B SETTINGS-B.md section 7: even pixels at any scale)
         u.flags |= 8u;
         u.tex_size[0] = (float)t->gw;  // GPU texel count (an upscaled sprite has k times the game's)
         u.tex_size[1] = (float)t->gh;
@@ -598,7 +600,14 @@ bool map_canvas(uint32_t start, uint32_t n, DrawCmd &d) {
             g_draws.push_back(md);
         }
         erase_into_earlier(L.ltex);
-        if (t.pack) for (LayerTgt &T : g_lt) if (T.ltex == L.ltex) T.pack = true;
+        if (t.pack) for (LayerTgt &T : g_lt) if (T.ltex == L.ltex && !T.pack) {
+            T.pack = true;
+            if (g_filter == GL1_FILTER_ORIGINAL && g_ll.comp < g_draws.size()) {  // the composite now samples Pixel mode art: the sharp shader too
+                Uniforms cu = g_unis[g_draws[g_ll.comp].uniform];
+                cu.flags |= 8u; cu.tex_size[0] = (float)T.lw; cu.tex_size[1] = (float)(2 * T.lh);
+                g_draws[g_ll.comp].uniform = push_uniform_copy(cu);
+            }
+        }
         g_ll.end = g_draws.size();
         if (log) { static int c; if (c++ < 12) fprintf(stderr, "maplayer: merged tex %u into layer %#x\n", S.bound, L.ltex); }
         return true;
@@ -653,11 +662,11 @@ bool map_canvas(uint32_t start, uint32_t n, DrawCmd &d) {
             cu.env_color[0] = (float)((cell_x - tx) * k); cu.env_color[1] = (float)((cell_y - ty) * k);
             cu.env_color[2] = (float)(cell_w * k); cu.env_color[3] = (float)(cell_h * k);
         }
-        if (g_filter == GL1_FILTER_SHARP) { cu.flags |= 8u; cu.tex_size[0] = (float)lw; cu.tex_size[1] = (float)(2 * lh); }
+        if (g_filter == GL1_FILTER_SHARP || (t.pack && g_filter != GL1_FILTER_NEAREST)) { cu.flags |= 8u; cu.tex_size[0] = (float)lw; cu.tex_size[1] = (float)(2 * lh); }
         cd.uniform = push_uniform_copy(cu);
     }
     g_draws.push_back(cd);
-    g_ll = {g_draws.size(), ld.ltex, ox, oy, W, H, offu, offv, k, d.sx, d.sy, d.sw, d.sh, tx, ty, TW, TH};
+    g_ll = {g_draws.size(), ld.ltex, ox, oy, W, H, offu, offv, k, d.sx, d.sy, d.sw, d.sh, tx, ty, TW, TH, g_draws.size() - 1};
     return true;
 }
 
@@ -858,6 +867,7 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
     d.key.depth_write = S.depth_test && S.depth_mask;
     d.key.color_write = 1;
     d.tex = S.enabled_tex2d ? S.bound : ~0u;
+    d.base = bind_restore.on ? bind_restore.v : d.tex;
     d.uniform = push_uniforms();
     d.first = start;
     d.count = n;
@@ -946,8 +956,8 @@ bool to_rgba(uint32_t fmt, uint32_t type, int w, int h, const uint8_t *src, std:
 wgpu::Sampler sampler_for(const Tex &t) {
     bool min_lin = !(t.min_f == GL_NEAREST || t.min_f == GL_NEAREST_MIPMAP_NEAREST || t.min_f == GL_NEAREST_MIPMAP_LINEAR);
     bool mag_lin = t.mag_f != GL_NEAREST;
-    if (t.pack) min_lin = mag_lin = g_filter == GL1_FILTER_SHARP;  // Pixel mode art: nearest (the game re-sets LINEAR on 2D map sheets every frame); the
-                                                                    // sharp filter's shader needs the linear sampler
+    if (t.pack) min_lin = mag_lin = g_filter != GL1_FILTER_NEAREST;  // Pixel mode art: the sharp-bilinear shader (push_uniform) on a linear sampler, unless the
+                                                                      // filter is Nearest (the game re-sets LINEAR on 2D map sheets every frame)
     if (!t.host && g_filter == GL1_FILTER_NEAREST) min_lin = mag_lin = false;
     else if (!t.host && g_rs < 1 && t.base_fmt == GL_ALPHA) min_lin = mag_lin = true;  // native size: the font atlas is minified
     auto wrap = [](uint32_t w) { return w == GL_CLAMP_TO_EDGE ? 0u : w == GL_MIRRORED_REPEAT ? 2u : 1u; };
@@ -1508,6 +1518,55 @@ void ensure_buffer(wgpu::Buffer &b, uint64_t &size, uint64_t need, wgpu::BufferU
 
 std::vector<uint8_t> g_shot;  // RGBA of the last screenshot request
 const char *g_shot_path = nullptr;
+static bool g_cap_want;
+static std::vector<uint8_t> g_cap;  // gl1_capture: RGBA of the game picture
+static int g_cap_w, g_cap_h, g_cap_serial;
+/* Fable 12-20 (menu hitches): the settings menu's capture (menu open, a picture setting changed) waited for the GPU read-back in the frame;
+ * it goes through the asynchronous copy now (the same frame's picture, ready a frame or two later: gl1_capture bumps the serial then) */
+extern "C" int gl1_capture_async(void);
+extern "C" void gl1_capture_async_release(int ticket);
+static int g_cap_ticket;
+extern "C" void gl1_capture_request(void) { if (g_cap_ticket) gl1_capture_async_release(g_cap_ticket); g_cap_ticket = gl1_capture_async(); }
+extern "C" void gl1_capture_cancel(void) { g_cap_want = false; if (g_cap_ticket) { gl1_capture_async_release(g_cap_ticket); g_cap_ticket = 0; } }
+static bool g_hidden;  // gl1_hidden_next: this frame is not presented (savedpics.c)
+extern "C" void gl1_hidden_next(void) { g_hidden = true; }
+// W 12-20 (ORCH: no hitch in battles): an asynchronous copy of the game picture. The frame copies G.out into a buffer of its own and asks
+// for the mapping without waiting; gl1_capture_async_get finds it done a frame or more later (instance.ProcessEvents runs the callback)
+struct AsyncCap { int ticket = 0, w = 0, h = 0; uint32_t row = 0; wgpu::Buffer buf; int state = 0; std::vector<uint8_t> px; };  // 0 waiting 1 done 2 failed
+static std::vector<std::unique_ptr<AsyncCap>> g_acaps;
+static std::vector<int> g_acap_wants;  // Fable 12-20: one ticket per request (two in a frame shared one: a job never completed)
+static int g_acap_next = 1;
+extern "C" int gl1_capture_async(void) { g_acap_wants.push_back(g_acap_next); return g_acap_next++; }
+extern "C" const uint8_t *gl1_capture_async_get(int ticket, int *w, int *h, int *failed) {
+    if (G.instance) G.instance.ProcessEvents();
+    for (auto &c : g_acaps) if (c->ticket == ticket) {
+        if (failed) *failed = c->state == 2;
+        if (c->state != 1) return nullptr;
+        if (w) *w = c->w;
+        if (h) *h = c->h;
+        return c->px.data();
+    }
+    if (failed) *failed = std::find(g_acap_wants.begin(), g_acap_wants.end(), ticket) == g_acap_wants.end();  // unknown (and not the next frame's): gone
+    return nullptr;
+}
+extern "C" void gl1_capture_async_release(int ticket) {
+    for (size_t i = 0; i < g_acaps.size(); i++) if (g_acaps[i]->ticket == ticket && g_acaps[i]->state != 0) { g_acaps.erase(g_acaps.begin() + (long)i); return; }
+}
+extern "C" const uint8_t *gl1_capture(int *w, int *h, int *serial) {
+    if (g_cap_ticket) {
+        int cw = 0, ch = 0, failed = 0;
+        const uint8_t *p = gl1_capture_async_get(g_cap_ticket, &cw, &ch, &failed);
+        if (p && cw > 0 && ch > 0) {
+            g_cap.assign(p, p + (size_t)cw * ch * 4);
+            g_cap_w = cw; g_cap_h = ch; g_cap_serial++;
+        }
+        if (p || failed) { gl1_capture_async_release(g_cap_ticket); g_cap_ticket = 0; }
+    }
+    if (w) *w = g_cap_w;
+    if (h) *h = g_cap_h;
+    if (serial) *serial = g_cap_serial;
+    return g_cap.empty() ? nullptr : g_cap.data();
+}
 
 // render target size from the window size and the image options
 void update_render_size() {
@@ -1697,9 +1756,13 @@ int gl1_tex_pack_active(uint32_t name) {
     auto it = g_tex.find(name);
     return it != g_tex.end() && it->second.alt && g_tex.count(it->second.alt) && pixpack_use(it->second.pack_kind, it->second.pack_auto);
 }
-void gl1_tex_pack_alt(int w, int h, const uint8_t *rgba, int kind, int is_auto) {  // Pixel mode: the bound texture's pack version
-    if (w <= 0 || h <= 0 || !rgba || S.bound >= 0x40000000u) return;
-    uint32_t name = S.bound, an = 0x40000000u | name;  // names glGenTextures never reaches (the overlays sit at 0xfffffff0 and up)
+void gl1_tex_pack_alt(int w, int h, const uint8_t *rgba, int kind, int is_auto) { gl1_tex_pack_alt_for(S.bound, w, h, rgba, kind, is_auto); }  // the bound texture's
+uint32_t gl1_bound_texture(void) { return S.bound; }
+void gl1_tex_drop_alt(uint32_t name) { drop_alt(name); }
+int gl1_tex_has_alt(uint32_t name) { auto it = g_tex.find(name); return it == g_tex.end() || (it->second.alt && g_tex.count(it->second.alt)); }  // gone: nothing to add
+void gl1_tex_pack_alt_for(uint32_t name, int w, int h, const uint8_t *rgba, int kind, int is_auto) {  // Pixel mode: a texture's pack version
+    if (w <= 0 || h <= 0 || !rgba || name >= 0x40000000u || !g_tex.count(name)) return;
+    uint32_t an = 0x40000000u | name;  // names glGenTextures never reaches (the overlays sit at 0xfffffff0 and up)
     drop_alt(name);
     Tex &o = g_tex[name];
     Tex &a = g_tex[an];
@@ -1727,21 +1790,20 @@ static void overlay_mark(void) {
     if (g_game_draws == SIZE_MAX) g_game_draws = g_draws.size();
 }
 
-void gl1_overlay_rgba(const uint8_t *rgba, int w, int h, int x, int y) {
-    if (w <= 0 || h <= 0) return;
-    overlay_mark();
-    const uint32_t kName = 0xfffffff0u - (uint32_t)(g_overlay_n++ & 255);  // names gl1_gen_textures never reaches; 256 images per frame (the upload is by name, a reused name would overwrite an earlier image)
+static void overlay_rgba_named(const uint8_t *rgba, int w, int h, int x, int y, uint32_t kName, bool upload) {
     State saved = S;
     S = State{};
     S.next_name = saved.next_name;
     gl1_bind_texture(GL_TEXTURE_2D, kName);
-    gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    g_host_upload = true;  // known before the upload: host images are never upscaled
-    gl1_tex_image_2d(GL_TEXTURE_2D, 0, GL_RGBA, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-    g_host_upload = false;
+    if (upload) {
+        gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        g_host_upload = true;  // known before the upload: host images are never upscaled
+        gl1_tex_image_2d(GL_TEXTURE_2D, 0, GL_RGBA, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+        g_host_upload = false;
+    }
     if (!g_tex[kName].host) { g_tex[kName].host = true; g_tex[kName].bg = nullptr; }
     S.enabled_tex2d = 1;
     S.blend = 1;
@@ -1759,6 +1821,22 @@ void gl1_overlay_rgba(const uint8_t *rgba, int w, int h, int x, int y) {
     S.tc = {2, GL_FLOAT, 0, (const uint8_t *)uv, true};
     record(GL_TRIANGLE_STRIP, 4, nullptr, nullptr, nullptr, 0);
     S = saved;
+}
+void gl1_overlay_rgba(const uint8_t *rgba, int w, int h, int x, int y) {
+    if (w <= 0 || h <= 0) return;
+    overlay_mark();
+    // names gl1_gen_textures never reaches; 256 images per frame (the upload is by name, a reused name would overwrite an earlier image)
+    overlay_rgba_named(rgba, w, h, x, y, 0xfffffff0u - (uint32_t)(g_overlay_n++ & 255), true);
+}
+// W 12-20 (M's RP5 pass: the touch menu re-uploaded 8 MB a frame): an overlay kept under its own name (slot 0..15); upload = 0 draws the
+// texture uploaded last time for this slot (same size), without sending the pixels again
+void gl1_overlay_rgba_keep(const uint8_t *rgba, int w, int h, int x, int y, int slot, int upload) {
+    if (w <= 0 || h <= 0 || slot < 0 || slot > 15) return;
+    overlay_mark();
+    const uint32_t kName = 0xfffffe00u - (uint32_t)slot;  // below the per-frame names (0xfffffef1 ..)
+    auto it = g_tex.find(kName);
+    if (it == g_tex.end() || (int)it->second.w != w || (int)it->second.h != h) upload = 1;
+    overlay_rgba_named(rgba, w, h, x, y, kName, upload != 0);
 }
 
 void gl1_overlay_fill(int x, int y, int w, int h, float r, float g, float b, float a) {
@@ -1792,6 +1870,86 @@ int gl1_replay_last_frame(void) {
             if (d.lw > 0) continue;  // a layer target's own scissor
             int x1 = (d.sx + d.sw) * g_rw / g_snap_w, y1 = (d.sy + d.sh) * g_rh / g_snap_h;
             d.sx = d.sx * g_rw / g_snap_w; d.sy = d.sy * g_rh / g_snap_h;
+            d.sw = std::max(x1 - d.sx, 1); d.sh = std::max(y1 - d.sy, 1);
+        }
+    g_replaying = true;
+    return 0;
+}
+
+/* W 12-20 (owner: the battle art rows' preview outside a battle): a battle frame kept with its textures (both the 1.2.0 one and the Pixel
+ * mode one of each draw), replayed later with each draw's texture chosen again by the current settings (pixpack_use), so a Monsters /
+ * Party / Effects / Backgrounds change shows on the last battle. The kept textures are copies of the handles: they outlive the battle */
+struct KeptDraw { DrawCmd d; uint32_t alt; uint8_t kind, aut; };
+struct KeptFrame {
+    std::vector<Vtx> verts; std::vector<Uniforms> unis; std::vector<KeptDraw> draws;
+    std::unordered_map<uint32_t, Tex> tex;     // the kept textures by name
+    int w = 0, h = 0;
+};
+/* two frames of the same battle moment: [0] the background in the pixel art, [1] in the 1.2.0 art. The background's layout depends on
+ * its art (enhance.c pixel_btlbg), so its draws stay as kept and the frame is chosen by the Battle backgrounds setting; every other
+ * draw picks its art again */
+static struct {
+    int want = -1;
+    bool swapped = false;
+    KeptFrame f[2];
+    std::unordered_map<uint32_t, Tex> saved;   // during a replay: the game's own textures under those names
+    std::vector<uint32_t> absent;              // ... and the names it did not have
+} g_kept;
+extern "C" void gl1_keep_next(int slot) { g_kept.want = slot & 1; }
+extern "C" int gl1_kept(int slot) { return !g_kept.f[slot & 1].draws.empty(); }
+static void kept_take(size_t n_game) {  // in gl1_gpu_end_frame, while the frame's lists are intact
+    KeptFrame &F = g_kept.f[g_kept.want];
+    g_kept.want = -1;
+    F.verts = g_verts; F.unis = g_unis; F.draws.clear(); F.tex.clear();
+    auto keep = [&](uint32_t id) { if (id == ~0u || id >= 0xF0000000u || F.tex.count(id)) return; auto it = g_tex.find(id); if (it != g_tex.end()) F.tex[id] = it->second; };
+    for (size_t i = 0; i < n_game && i < g_draws.size(); i++) {
+        KeptDraw k{g_draws[i], 0, 0, 0};
+        auto it = k.d.base != ~0u ? g_tex.find(k.d.base) : g_tex.end();
+        if (it != g_tex.end() && it->second.alt) { k.alt = it->second.alt; k.kind = it->second.pack_kind; k.aut = it->second.pack_auto; }
+        keep(k.d.tex); keep(k.d.base); keep(k.alt);
+        F.draws.push_back(k);
+    }
+    F.w = g_rw; F.h = g_rh;
+    log_msg("kept frame: %zu draws, %zu textures\n", F.draws.size(), F.tex.size());
+}
+static void kept_restore(void) {  // after the replayed frame: the game's own textures back under their names
+    if (!g_kept.swapped) return;
+    for (auto &kv : g_kept.saved) g_tex[kv.first] = kv.second;
+    for (uint32_t id : g_kept.absent) g_tex.erase(id);
+    g_kept.saved.clear(); g_kept.absent.clear(); g_kept.swapped = false;
+}
+extern "C" int gl1_replay_kept(int slot) {  // fills this frame with a kept one (a hidden frame: gl1_hidden_next first)
+    KeptFrame &F = g_kept.f[slot & 1];
+    if (F.draws.empty() || !g_draws.empty()) return -1;
+    for (auto &kv : F.tex) {
+        auto it = g_tex.find(kv.first);
+        if (it != g_tex.end()) g_kept.saved[kv.first] = it->second; else g_kept.absent.push_back(kv.first);
+        g_tex[kv.first] = kv.second;
+    }
+    g_kept.swapped = true;
+    g_verts = F.verts;
+    g_unis.clear();
+    for (const KeptDraw &k : F.draws) {
+        DrawCmd d = k.d;
+        Uniforms u = F.unis[d.uniform];
+        if (d.base != ~0u && d.lw <= 0 && (k.kind >> 4) != PXC_BTLBG) {
+            d.tex = k.alt && F.tex.count(k.alt) && pixpack_on() && pixpack_use_battle(k.kind, k.aut) ? k.alt : d.base;
+            auto it = g_tex.find(d.tex);
+            const Tex *t = it != g_tex.end() && it->second.tex ? &it->second : nullptr;  // the texture-dependent parts of push_uniforms
+            u.flags = (u.flags & ~(1u | 4u | 8u)) | (t && t->base_fmt == GL_ALPHA ? 1u : 0u) | (t && (t->base_fmt == GL_RGB || t->base_fmt == GL_LUMINANCE) ? 4u : 0u);
+            if (t && !t->host && ((g_filter == GL1_FILTER_SHARP && t->mag_f != GL_NEAREST) || (t->pack && g_filter != GL1_FILTER_NEAREST))) {
+                u.flags |= 8u; u.tex_size[0] = (float)t->gw; u.tex_size[1] = (float)t->gh;
+            }
+        }
+        g_unis.push_back(u);
+        d.uniform = (uint32_t)g_unis.size() - 1;
+        g_draws.push_back(d);
+    }
+    if (F.w > 0 && (F.w != g_rw || F.h != g_rh))  // resized since
+        for (DrawCmd &d : g_draws) {
+            if (d.lw > 0) continue;
+            int x1 = (d.sx + d.sw) * g_rw / F.w, y1 = (d.sy + d.sh) * g_rh / F.h;
+            d.sx = d.sx * g_rw / F.w; d.sy = d.sy * g_rh / F.h;
             d.sw = std::max(x1 - d.sx, 1); d.sh = std::max(y1 - d.sy, 1);
         }
     g_replaying = true;
@@ -2280,7 +2438,8 @@ void gl1_gpu_end_frame(void) {
         // sharp (B, 12-19; since the layer targets, v0.6.1)
         bool lpack = false;
         for (const LayerTgt &T : g_lt) if (T.ltex == d.ltex) { lpack = T.pack; break; }
-        uint32_t want = g_filter == GL1_FILTER_NEAREST || (lpack && g_filter != GL1_FILTER_SHARP) ? GL_NEAREST : GL_LINEAR;
+        uint32_t want = g_filter == GL1_FILTER_NEAREST ? GL_NEAREST : GL_LINEAR;  // Pixel mode layers: the sharp shader on linear (lpack, B section 7)
+        (void)lpack;
         auto target = [&](uint32_t id) -> Tex & {
             Tex &t = g_tex[id];
             if (!t.tex || t.gw != (uint32_t)d.lw || t.gh != (uint32_t)d.lh) {
@@ -2378,6 +2537,47 @@ void gl1_gpu_end_frame(void) {
         pass.Draw(3);
         pass.End();
     }
+    wgpu::Buffer cap_rb;  // gl1_capture: the game picture before the host overlays
+    uint32_t cap_row = ((uint32_t)g_tw * 4 + 255) & ~255u;
+    if (g_cap_want) {
+        wgpu::BufferDescriptor bd{};
+        bd.size = (uint64_t)cap_row * g_th;
+        bd.usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst;
+        cap_rb = G.device.CreateBuffer(&bd);
+        wgpu::TexelCopyTextureInfo src{};
+        src.texture = G.out;
+        wgpu::TexelCopyBufferInfo dst{};
+        dst.buffer = cap_rb;
+        dst.layout.bytesPerRow = cap_row;
+        dst.layout.rowsPerImage = (uint32_t)g_th;
+        wgpu::Extent3D ext{(uint32_t)g_tw, (uint32_t)g_th, 1};
+        enc.CopyTextureToBuffer(&src, &dst, &ext);
+    }
+    std::vector<AsyncCap *> acaps;  // gl1_capture_async: one copy per ticket asked for this frame
+    for (int want : g_acap_wants) {
+        auto c = std::make_unique<AsyncCap>();
+        c->ticket = want; c->w = g_tw; c->h = g_th; c->row = cap_row;
+        wgpu::BufferDescriptor bd{};
+        bd.size = (uint64_t)cap_row * g_th;
+        bd.usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst;
+        c->buf = G.device.CreateBuffer(&bd);
+        wgpu::TexelCopyTextureInfo src{};
+        src.texture = G.out;
+        wgpu::TexelCopyBufferInfo dst{};
+        dst.buffer = c->buf;
+        dst.layout.bytesPerRow = cap_row;
+        dst.layout.rowsPerImage = (uint32_t)g_th;
+        wgpu::Extent3D ext{(uint32_t)g_tw, (uint32_t)g_th, 1};
+        enc.CopyTextureToBuffer(&src, &dst, &ext);
+        acaps.push_back(c.get());
+        g_acaps.push_back(std::move(c));
+    }
+    g_acap_wants.clear();
+    /* never collected: the oldest FINISHED ones go (Fable 12-20: a waiting one's MapAsync callback still holds its pointer) */
+    for (size_t i = 0; g_acaps.size() > 8 && i < g_acaps.size();) {
+        if (g_acaps[i]->state != 0 && std::find(acaps.begin(), acaps.end(), g_acaps[i].get()) == acaps.end()) g_acaps.erase(g_acaps.begin() + (long)i);
+        else i++;
+    }
     if (n_game < g_draws.size()) {  // host overlays (menus, text box, focus frames) at window resolution, over the result
         wgpu::RenderPassColorAttachment ca{};
         ca.view = G.out_view;
@@ -2418,7 +2618,7 @@ void gl1_gpu_end_frame(void) {
     // present: blit the offscreen frame to the window
     wgpu::SurfaceTexture st{};
     bool present = false;
-    if (G.surface && G.surface_ok) {
+    if (G.surface && G.surface_ok && !g_hidden) {
         G.surface.GetCurrentTexture(&st);
         if (st.status == wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal ||
             st.status == wgpu::SurfaceGetCurrentTextureStatus::SuccessSuboptimal) {
@@ -2483,8 +2683,36 @@ void gl1_gpu_end_frame(void) {
         } else log_msg("screenshot: map failed\n");
         g_shot_path = nullptr;
     }
+    if (g_cap_want) {
+        g_cap_want = false;
+        bool done = false;
+        auto f = cap_rb.MapAsync(wgpu::MapMode::Read, 0, (uint64_t)cap_row * g_th, wgpu::CallbackMode::WaitAnyOnly,
+                                 [&](wgpu::MapAsyncStatus s, wgpu::StringView) { done = s == wgpu::MapAsyncStatus::Success; });
+        G.instance.WaitAny(f, 60000000000ull);
+        if (done) {
+            const uint8_t *p = (const uint8_t *)cap_rb.GetConstMappedRange(0, (size_t)cap_row * g_th);
+            g_cap.resize((size_t)g_tw * g_th * 4);
+            for (int y = 0; y < g_th; y++) memcpy(&g_cap[(size_t)y * g_tw * 4], p + (size_t)y * cap_row, (size_t)g_tw * 4);
+            g_cap_w = g_tw; g_cap_h = g_th; g_cap_serial++;
+            cap_rb.Unmap();
+        } else log_msg("capture: map failed\n");
+    }
+    for (AsyncCap *c : acaps) {  // after the submit: the mapping, without waiting
+        c->buf.MapAsync(wgpu::MapMode::Read, 0, (uint64_t)c->row * c->h, wgpu::CallbackMode::AllowProcessEvents,
+                        [c](wgpu::MapAsyncStatus st, wgpu::StringView) {
+                            if (st != wgpu::MapAsyncStatus::Success) { c->state = 2; return; }
+                            const uint8_t *p = (const uint8_t *)c->buf.GetConstMappedRange(0, (size_t)c->row * c->h);
+                            c->px.resize((size_t)c->w * c->h * 4);
+                            for (int y = 0; y < c->h; y++) memcpy(&c->px[(size_t)y * c->w * 4], p + (size_t)y * c->row, (size_t)c->w * 4);
+                            c->buf.Unmap();
+                            c->buf = nullptr;
+                            c->state = 1;
+                        });
+    }
+    if (g_kept.want >= 0 && !g_replaying) kept_take(std::min(g_game_draws, g_draws.size()));
+    kept_restore();
     G.device.Tick();
-    if (!g_replaying) {  // keep the game's part of this frame for gl1_replay_last_frame (swap: no copy)
+    if (!g_replaying && !g_hidden) {  // keep the game's part of this frame for gl1_replay_last_frame (swap: no copy)
         std::swap(g_fitbox_cur, g_fitbox_last);  // Large: the battle UI's extents of this frame, for taps
         size_t n = std::min(g_game_draws, g_draws.size());
         std::swap(g_verts, g_snap_verts);
@@ -2495,6 +2723,7 @@ void gl1_gpu_end_frame(void) {
         g_snap_h = g_rh;
     }
     g_replaying = false;
+    g_hidden = false;
     g_drop = false;
     g_fitbox = 0;
     g_fitbox_cur.clear();

@@ -177,10 +177,27 @@ static font_t *custom_font(void) {
     }
     return g_custom.ok ? &g_custom : NULL;
 }
+/* W 12-20 (B SETTINGS-B.md section 3, settings step 6): the font changes live. The latch is reset here; the engine then empties the game's
+ * glyph cache (MtxFont::InitGlyphData, font_reset_want) between frames, and the next text is drawn in the new font. force = the font file
+ * changed (a new import) with the setting unchanged */
+int font_reset_want;
+int font_gen;   /* W 12-20: +1 whenever the custom font changes (the settings menu's text caches key on it) */
+int font_menu;  /* owner 12-20: the settings menu draws now (set by settings_ui_draw): its text in the custom font too, when Font = Custom */
+void font_custom_set(int on, int force) {
+    on = on != 0;
+    if (on == font_custom_on && !force) return;
+    font_custom_on = on;  /* (at start, before the game's first text, the reset finds no font yet and does nothing) */
+    free(g_custom.data);
+    memset(&g_custom, 0, sizeof g_custom);
+    g_custom_tried = 0; g_custom_grid = 0; g_custom_cap = 0;
+    font_reset_want = 1;
+    font_gen++;
+    rt_log("[font] custom font %s: the game's glyphs are redrawn\n", on ? "on" : "off");
+}
 /* the custom font's pixels per em for the game's text size: its 'H' as tall as Noto Sans's (0.714 em), on its pixel grid */
-static float custom_ppem(float size) {
+static float custom_ppem(float size, int up) {  /* up: the settings menu rounds up (never smaller than its layout's size) */
     float ppem = 0.714f * size / (g_custom_cap > 0.2f ? g_custom_cap : 0.7f);
-    if (g_custom_grid) { long m = lroundf(ppem / (float)g_custom_grid); ppem = (float)(m < 1 ? 1 : m) * (float)g_custom_grid; }
+    if (g_custom_grid) { long m = up ? (long)ceilf(ppem / (float)g_custom_grid - .05f) : lroundf(ppem / (float)g_custom_grid); ppem = (float)(m < 1 ? 1 : m) * (float)g_custom_grid; }
     return ppem;
 }
 int font_probe(const char *path, char *family, size_t n, int *nchars) {
@@ -206,6 +223,25 @@ int font_probe(const char *path, char *family, size_t n, int *nchars) {
     return 0;
 }
 
+/* Fable 12-20 (menu fps): the advance alone, as draw_core's out[0] (the same font choice and rounding), without rasterising */
+int font_advance(const char *utf8, int len, float size) {
+    font_init();
+    uint32_t cp = utf8_decode(utf8, len);
+    font_t *f = NULL;
+    int glyph = 0;
+    font_t *cf = font_menu ? custom_font() : NULL;
+    if (cf && cp != ' ' && (glyph = stbtt_FindGlyphIndex(&cf->info, (int)cp))) f = cf;
+    else if (g_latin.ok && (glyph = stbtt_FindGlyphIndex(&g_latin.info, (int)cp))) f = &g_latin;
+    else if ((f = cjk_font(cp, &glyph)) != NULL) {}
+    else if (g_latin.ok) { f = &g_latin; glyph = 0; }
+    if (!f) return 0;
+    const int own = f == &g_custom;
+    float scale = stbtt_ScaleForMappingEmToPixels(&f->info, own ? custom_ppem(size, 1) : size);
+    int adv, lsb;
+    stbtt_GetGlyphHMetrics(&f->info, glyph, &adv, &lsb);
+    return own ? (int)lroundf(adv * scale) : (int)(adv * scale);
+}
+
 static int draw_core(const char *utf8, int len, float size, int cell, int32_t *out, int out_n, int game) {
     font_init();
     int h = font_height(size);
@@ -217,14 +253,14 @@ static int draw_core(const char *utf8, int len, float size, int cell, int32_t *o
     uint32_t cp = utf8_decode(utf8, len);
     font_t *f = NULL;
     int glyph = 0;
-    font_t *cf = game ? custom_font() : NULL;
+    font_t *cf = game || font_menu ? custom_font() : NULL;  /* the game's text, and the settings menu's (font_menu) */
     if (cf && cp != ' ' && (glyph = stbtt_FindGlyphIndex(&cf->info, (int)cp))) f = cf;  /* the player's font first (game text only) */
     else if (g_latin.ok && (glyph = stbtt_FindGlyphIndex(&g_latin.info, (int)cp))) f = &g_latin;
     else if ((f = cjk_font(cp, &glyph)) != NULL) {}
     else if (g_latin.ok) { f = &g_latin; glyph = 0; }  /* .notdef box, as Android shows tofu */
     if (!f) return h;
     const int own = f == &g_custom;
-    float scale = stbtt_ScaleForMappingEmToPixels(&f->info, own ? custom_ppem(size) : size);  /* Paint textSize = em size in px */
+    float scale = stbtt_ScaleForMappingEmToPixels(&f->info, own ? custom_ppem(size, !game) : size);  /* Paint textSize = em size in px */
     int adv, lsb;
     stbtt_GetGlyphHMetrics(&f->info, glyph, &adv, &lsb);
     out[0] = own ? (int)lroundf(adv * scale) : (int)(adv * scale);  /* (int)measureText; the custom font: whole pixels */
@@ -232,12 +268,34 @@ static int draw_core(const char *utf8, int len, float size, int cell, int32_t *o
     float base = 0.927734f * size;
     int base_i = (int)floorf(base);
     float shift_y = own ? 0.0f : base - (float)base_i;  /* the custom font on the pixel grid */
-    int x0, y0, x1, y1;
-    stbtt_GetGlyphBitmapBoxSubpixel(&f->info, glyph, scale, scale, 0, shift_y, &x0, &y0, &x1, &y1);
-    int gw = x1 - x0, gh = y1 - y0;
-    if (gw <= 0 || gh <= 0) return h;
-    unsigned char *bm = calloc((size_t)gw * gh, 1);
-    stbtt_MakeGlyphBitmapSubpixel(&f->info, bm, gw, gh, gw, scale, scale, 0, shift_y, glyph);
+    int x0, y0, x1, y1, gw, gh;
+    unsigned char *bm = NULL;
+    /* Fable 12-20 (menu fps): the settings menu's glyphs (game = 0, the host's main thread) are rasterised once and kept: the same font, glyph
+     * and size give the same bitmap. The game's own text (game = 1) goes on as before */
+    enum { GC_N = 2048 };
+    static struct { const font_t *f; int glyph, sizeq, gen, x0, y0, gw, gh; unsigned char *bm; } gc[GC_N];
+    unsigned gh_ = 0;
+    if (!game) {
+        gh_ = ((unsigned)glyph * 2654435761u ^ (unsigned)(size * 64) * 40503u ^ (unsigned)(uintptr_t)f) % GC_N;
+        for (unsigned i = 0, j = gh_; i < 8; i++, j = (j + 1) % GC_N)
+            if (gc[j].bm && gc[j].f == f && gc[j].glyph == glyph && gc[j].sizeq == (int)(size * 64) && gc[j].gen == font_gen) { gh_ = j; bm = gc[j].bm; break; }
+    }
+    if (bm) { x0 = gc[gh_].x0; y0 = gc[gh_].y0; gw = gc[gh_].gw; gh = gc[gh_].gh; }
+    else {
+        stbtt_GetGlyphBitmapBoxSubpixel(&f->info, glyph, scale, scale, 0, shift_y, &x0, &y0, &x1, &y1);
+        gw = x1 - x0; gh = y1 - y0;
+        if (gw <= 0 || gh <= 0) return h;
+        bm = calloc((size_t)gw * gh, 1);
+        if (!bm) return h;
+        stbtt_MakeGlyphBitmapSubpixel(&f->info, bm, gw, gh, gw, scale, scale, 0, shift_y, glyph);
+        if (!game) {  /* kept: a free slot of the 8 probed, else the first one (replaced) */
+            unsigned j = gh_, k = gh_;
+            for (unsigned i = 0; i < 8; i++, k = (k + 1) % GC_N) if (!gc[k].bm) { j = k; break; }
+            free(gc[j].bm);
+            gc[j].f = f; gc[j].glyph = glyph; gc[j].sizeq = (int)(size * 64); gc[j].gen = font_gen;
+            gc[j].x0 = x0; gc[j].y0 = y0; gc[j].gw = gw; gc[j].gh = gh; gc[j].bm = bm;
+        }
+    }
     for (int y = 0; y < gh; y++) {
         int ty = base_i + y0 + y;
         if (ty < 0 || ty >= h) continue;
@@ -248,7 +306,7 @@ static int draw_core(const char *utf8, int len, float size, int cell, int32_t *o
             if (a) out[2 + ty * h + tx] = (int32_t)(a << 24);  /* black text, the guest reads alpha only */
         }
     }
-    free(bm);
+    if (game) free(bm);  /* (the menu's are kept, above) */
     return h;
 }
 

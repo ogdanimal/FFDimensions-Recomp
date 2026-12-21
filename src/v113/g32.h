@@ -151,6 +151,8 @@ gaddr jni32_env(void);
 gaddr jni32_activity(void);
 
 void g32_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void g32_hangdog_start(void);    /* FFD_HANGDOG: stall dumps (cpu.cpp) */
+void g32_hangdog_frame(int n);   /* each finished frame */
 void g32_fatal(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
 
 #ifdef __cplusplus
