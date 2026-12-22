@@ -169,6 +169,13 @@ static int g_bcmd_add;  /* SetBtlPlayerCommand builds the command window (case 0
 static int g_bsinit;
 static int anch_scene(void) { if (g_bsinit) return 4; uint64_t gc = game_class(); return gc ? rd32(gc + 0x175f8) : -1; }
 static void anchor_forget(uint64_t it) { for (int i = 0; i < g_anch_n; i++) if (g_anch[i].it == it) g_anch[i].it = 0; }  /* Fable R.3 */
+/* issue #21 (W 12-21, ASan): an anchored item freed inside its scene (battle lists rebuilt each turn) stayed in the table; the next resync
+ * read the freed memory and, when its first bytes still matched, wrote x / y into it. The battle pictures' hidden redraws resync often.
+ * The guest's free (imports_libc.c imp_free) drops every anchored item inside the freed block here */
+int rt_enhance_anchors(void) { return g_anch_n; }
+void rt_enhance_freed(uint64_t p, size_t n) {  /* an item can be a member of a larger object (a list's rows): the whole block */
+    for (int i = 0; i < g_anch_n; i++) if (g_anch[i].it >= p && g_anch[i].it < p + n) g_anch[i].it = 0;
+}
 static void anchor_item(uint64_t it, int kind, int ydy, float bx, float by, float bw, float bh, float lx, float lw) {
     int k = -1;
     for (int i = 0; i < g_anch_n; i++) if (g_anch[i].it == it) k = i;

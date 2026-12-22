@@ -29,6 +29,9 @@ static void hk_scene_draw(g32 *c, gaddr pc, void *user) {
         gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
         pixpack_scene(gc ? (int)gld32(gc + 0x190c0) : -1, (int)gld32(f + 0xbf00));
     }
+    /* issue #21 (W 12-21): as 1.2.0 (src/runtime/interp.c): in battle mode (the field's mode word, 1.1.3 +0xb74 (1.2.0 +0xc18), high half
+     * 4: FieldClass::SceneDraw 0xa10b0 tests the same word) the layer records are freed: no field blending there */
+    if ((gld32(f + 0xb74) >> 16) == 4) return;
     gaddr lay = gld32(f + FIELD_LAYERS);
     interp_core_scene_draw(f, (uint8_t *)G2H(f + FIELD_CHARA), lay ? (uint8_t *)G2H(lay) : NULL);
     interp_more_field((uint8_t *)G2H(f), f, FIELD_CHARA, 0xd6b4, 0xd6c8, 0xa5c);  /* height / y offset, world-map tilt / zoom (B98) */

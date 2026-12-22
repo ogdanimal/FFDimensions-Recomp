@@ -12,9 +12,15 @@
 #define fseek _fseeki64  /* LLP64: long is 32 bits; guest offsets are 64-bit */
 #define ftell _ftelli64
 #include <windows.h>
+#include <malloc.h>   /* _msize */
 #else
 #include <pthread.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <malloc/malloc.h>  /* malloc_size */
+#else
+#include <malloc.h>   /* malloc_usable_size (glibc, bionic) */
+#endif
 #endif
 
 /* ------------------------------------------------------------------ variadic arguments */
@@ -271,7 +277,20 @@ void imp_android_set_abort_message(ctx_t *c) { rt_log("[abort message] %s\n", S(
 void imp_malloc(ctx_t *c) { RET(malloc(A(0))); }
 void imp_calloc(ctx_t *c) { RET(calloc(A(0), A(1))); }
 void imp_realloc(ctx_t *c) { RET(realloc(P(0), A(1))); }
-void imp_free(ctx_t *c) { padui_freed(A(0)); free(P(0)); }  /* padui_freed: a recorded widget freed in the tick (padui.c) */
+static size_t block_size(void *p) {  /* the usable size of a live heap block (asked just before it is freed) */
+#if defined(_WIN32)
+    return _msize(p);
+#elif defined(__APPLE__)
+    return malloc_size(p);
+#else
+    return malloc_usable_size(p);
+#endif
+}
+void imp_free(ctx_t *c) {
+    padui_freed(A(0));
+    if (A(0) && rt_enhance_anchors()) rt_enhance_freed(A(0), block_size(P(0)));  /* issue #21: items inside a freed object too */
+    free(P(0));
+}  /* padui_freed: a recorded widget freed in the tick (padui.c) */
 void imp_posix_memalign(ctx_t *c) {
     void *p = NULL;
 #ifdef _WIN32

@@ -61,6 +61,8 @@ int keys_answer(int frame, int *dir, int *sub, float *mag);  /* CalcDir / CalcSu
 enum { PB_UP, PB_DOWN, PB_LEFT, PB_RIGHT, PB_A, PB_B, PB_X, PB_L, PB_R, PB_START, PB_Y, PB_COUNT, PB_STICK2 = PB_COUNT /* prompt bar only: the right stick glyph */ };
 void padui_button(int src, int b, int down);  /* src = KEYS_KEYBOARD / KEYS_GAMEPAD / KEYS_SCRIPT */
 void padui_freed(uint64_t p);                 /* the guest freed p: padui drops a widget it recorded at p (imports_libc / shims_libc free) */
+int rt_enhance_anchors(void);                 /* enhance.c holds anchored items (imports_libc free: then the block's size is asked) */
+void rt_enhance_freed(uint64_t p, size_t n);  /* the guest freed [p, p + n): enhance.c drops anchored items inside it (imports_libc free) */
 void padui_stick2(float x, float y);          /* right stick (step 6h): world-map viewer pan */
 void padui_stick2_key(int dir, int down);     /* keyboard I J K L = right stick up / left / down / right (dir = PB_UP..PB_RIGHT) */
 void padui_stick(float x, float y);           /* left stick: walking (keys_stick) and a d-pad for menus */

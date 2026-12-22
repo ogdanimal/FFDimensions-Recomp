@@ -50,6 +50,11 @@ void rt_interp(ctx_t *c, uint64_t off) {
         break;
     case 0x3b0328: {  /* FieldClass::SceneDraw(field, gfx) */
         uint64_t f = c->x[0];
+        /* issue #21 (W 12-21, a second reporter; found with ASan): in an encounter the field's mode word (+0xc18, high half) is 4 (battle)
+         * while SceneDraw still runs and GameClass+0x175f8 still says field; the field's layer records (*(f + 0xdba8)) are freed there.
+         * Reading them, and writing blended values back, corrupted whatever took that memory (with the battle pictures' captures: a crash
+         * at the first turn). No field blending in battle mode */
+        if (((uint32_t)rd32(f + 0xc18) >> 16) == 4) break;
         interp_core_scene_draw((uintptr_t)f, (uint8_t *)(uintptr_t)(f + FIELD_CHARA), (uint8_t *)(uintptr_t)rd64(f + FIELD_LAYERS));
         interp_more_field((uint8_t *)(uintptr_t)f, (uintptr_t)f, FIELD_CHARA, 0xfa00, 0xfa14, 0xaf0);
         break;
