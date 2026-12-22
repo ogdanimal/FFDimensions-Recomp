@@ -455,6 +455,7 @@ static void pix_poll(void) {
 /* owner 12-16: the same pages as at the first run (bluepage.h), over the game's picture; while one is up it takes the menu's input */
 enum { PG_NONE, PG_CHOOSE, PG_RUN, PG_DONE, PG_FAILED };
 static int g_pg, g_pg_focus, g_pg_keys;  /* g_pg_keys: the last input in the menu was the keyboard or the mouse (as firstrun.c) */
+static int g_upd_auto;  /* the menu was opened for the 0.7.6 update page (update_076_poll); Later closes it */
 static bp_page_t g_pgp;
 static float g_pg_x = -1, g_pg_y = -1;
 static void pix_import_start(void);
@@ -495,8 +496,9 @@ static void pg_press(int pb) {
     if (g_cu_mode) {  /* the pixel assets import's pages: choose / failed = choose (again) / back; done = back to the game */
         if (g_pg == PG_DONE) { g_pg = PG_NONE; g_cu_mode = 0; settings_ui_close(); return; }
         if (g_pgp.nbtn == 1 && g_pg == PG_FAILED) { g_pg = PG_NONE; g_cu_mode = 0; return; }  /* only "Back" (the game files first) */
-        if (pb == PB_A && g_pg_focus == 0) { g_pg = PG_NONE; cu_start(); return; }
+        if (pb == PB_A && g_pg_focus == 0) { g_pg = PG_NONE; g_upd_auto = 0; cu_start(); return; }
         g_pg = PG_NONE; g_cu_mode = 0;
+        if (g_upd_auto) { g_upd_auto = 0; settings_ui_close(); }  /* "Later" on the 0.7.6 update page: the menu opened for it closes too */
         return;
     }
     if (g_pg == PG_DONE) { g_pg = PG_NONE; settings_ui_close(); return; }  /* "Back to the game" */
@@ -553,7 +555,72 @@ static void pg_draw(int w, int h) {
     gl1_overlay_rgba(box.px, box.w, box.h, (int)g_pg_x, (int)g_pg_y);
 }
 #endif
+/* v0.7.6 (M's upgrade pass, 12-21): an i-mode conversion from before 0.7.6 (no converter.txt) keeps the old pixel art (the women's Warrior,
+ * Monk and Thief bodies among it; test builds of 0.7.6 before converter.txt: their own tileset colours), and its source is not kept in the data folder (the import reads the player's folder or .zip), so it cannot be
+ * made again at start: once, a few seconds in, the menu opens on the import's choose page with a note; "Later" leaves it (the Characters row's
+ * help still says it). Marker pixel2010/update-076.txt: shown */
+static void update_076_text(bp_page_t *p, const char *btn) {  /* the page's words, the same on every platform */
+    memset(p, 0, sizeof *p);
+    p->title = "Pixel art update";
+    bp_line(p, BP_BODY, "This version fixes the pixel art: the women's", NULL);
+    bp_line(p, BP_BODY, "Warrior, Monk and Thief sprites and more.", NULL);
+    bp_line(p, BP_BODY, "Add your pixel assets again to get the fixes.", NULL);
+    bp_line(p, BP_NOTE, "Your settings and saves stay as they are.", NULL);
+    p->btn[0] = btn; p->btn[1] = p->esc = "Later"; p->nbtn = 2;
+}
+#ifdef __ANDROID__
+/* Android (M 12-21: the desktop pages are not built here): its own copy of the page; Choose = the "Import pixel assets" row's import
+ * (custom_android_start: the system picker, the copy, pa_import), the menu stays open on that row for its progress line; Later / Back closes */
+static int g_upd, g_upd_focus;
+static bp_page_t g_updp;
+static float g_upd_x = -1, g_upd_y = -1;
+static void upd_draw(int w, int h) {
+    static ov_canvas box, keys;
+    float k = (float)w / 1920 < (float)h / 1080 ? (float)w / 1920 : (float)h / 1080;
+    const int X0 = 330, Y0 = 232, W = 1260, H = 610;  /* as pg_draw's choose page */
+    ov_begin(&box, (int)((float)W * k), (int)((float)H * k), 0);
+    bp_view(&box, k, (float)-X0 * k, (float)-Y0 * k);
+    bp_draw(&g_updp, 0, g_upd_focus);
+    g_upd_x = ((float)w - 1920 * k) / 2 + (float)X0 * k; g_upd_y = ((float)h - 1080 * k) / 2 + (float)Y0 * k;
+    ov_begin(&keys, w, (int)(54 * k + .5f), 0);
+    bp_page_keys(&keys, k, ctrlui_pad_style(), &g_updp);
+    gl1_overlay_rgba(keys.px, keys.w, keys.h, 0, h - keys.h);
+    gl1_overlay_rgba(box.px, box.w, box.h, (int)g_upd_x, (int)g_upd_y);
+}
+static void upd_press(int pb) {
+    if (pb == PB_UP || pb == PB_LEFT || pb == PB_DOWN || pb == PB_RIGHT) { g_upd_focus = !g_upd_focus; return; }
+    if (pb != PB_A && pb != PB_B && pb != PB_START) return;
+    g_upd = 0;
+    if (pb == PB_A && g_upd_focus == 0) { g_sel = R_PIXIMP; custom_android_start(); rt_log("settings: update page: import\n"); return; }
+    rt_log("settings: update page: later\n");
+    settings_ui_close();
+}
+#endif
+static void update_076_poll(void) {
+    static int frames, done;
+    if (done || ++frames < 240) return;
+    done = 1;
+    if (!g_settings.pixel_mode || !pix2010_ready() || !datadir_ready(FFD_V120)) return;
+    char fj[1400], mk[1400];
+    snprintf(fj, sizeof fj, "%s/converter.txt", pix2010_dir());  /* (0.7.6: also the map tilesets' colours, the same on every platform) */
+    snprintf(mk, sizeof mk, "%s/update-076.txt", pix2010_dir());
+    if (SDL_GetPathInfo(fj, NULL) || SDL_GetPathInfo(mk, NULL)) return;
+    SDL_IOStream *f = SDL_IOFromFile(mk, "wb");
+    if (f) { SDL_IOprintf(f, "the 0.7.6 pixel art update page was shown\n"); SDL_CloseIO(f); }
+    settings_ui_open();
+#ifdef __ANDROID__
+    update_076_text(&g_updp, "Choose a folder or .zip");
+    g_upd = 1; g_upd_focus = 0; g_upd_x = g_upd_y = -1;
+#else
+    pg_open();
+    if (g_pg != PG_CHOOSE) return;
+    g_upd_auto = 1;
+    update_076_text(&g_pgp, g_pgp.btn[0]);
+#endif
+    rt_log("settings: page \"Pixel art update\" (the conversion is from before 0.7.6)\n");
+}
 void settings_ui_poll(void) {  /* every frame: on Android the import can end while the menu is closed */
+    update_076_poll();
 #ifdef __ANDROID__
     pix_poll();
     custom_android_poll();
@@ -999,6 +1066,8 @@ static void ui_button(int pb, int down, uint64_t ms, int keyboard) {
     if (g_held[pb]) return;
 #ifndef __ANDROID__
     if (g_pg) { pg_press(pb); return; }
+#else
+    if (g_upd) { upd_press(pb); return; }
 #endif
     if (dir) { g_held[pb] = 1; g_next_repeat[pb] = ms + 400; }
     press(pb);
@@ -1067,6 +1136,13 @@ void settings_ui_pointer(float x, float y, int click) {
     g_last_x = x;
     g_last_y = y;
     if (!click && !moved) return;
+#ifdef __ANDROID__
+    if (g_upd) {
+        int b = g_upd_x < 0 ? -1 : bp_at(x - g_upd_x, y - g_upd_y);
+        if (b >= 0) { g_upd_focus = b; if (click) upd_press(PB_A); }
+        return;
+    }
+#endif
 #ifndef __ANDROID__
     g_pg_keys = 1;
     if (g_pg) {
@@ -1526,11 +1602,24 @@ static int portraits_missing(void) {
     if (custom_ready()) { snprintf(p, sizeof p, "%s/art/portraits.txt", custom_dir()); have |= SDL_GetPathInfo(p, &pi); }
     return miss = (pix2010_ready() || custom_ready()) && !have;
 }
+/* issue #19: an i-mode import from before 0.7.6 drew Sarah's and Alba's Warrior, Monk and Thief on the men's sheets (pix2010 writes
+ * female-jobs.txt beside the fixed ones); same rhythm as portraits_missing */
+static int female_jobs_missing(void) {
+    static int miss = -1, age;
+    if (miss >= 0 && age++ < 60) return miss;
+    age = 0;
+    char p[1400];
+    SDL_PathInfo pi;
+    snprintf(p, sizeof p, "%s/female-jobs.txt", pix2010_dir());
+    return miss = pix2010_ready() && !SDL_GetPathInfo(p, &pi);
+}
 static const char *row_value_help(int r) {
     const settings_t *S = &g_settings;
     if (row_off(r)) return NULL;  /* greyed: row_help says why */
     if (r == R_PXSRC0 + PXC_FIELDCHR - 1 && S->pix_src[PXC_FIELDCHR] != PXS_ORIG && portraits_missing())
         return "Pixel art: on the field, in battle, in the menus and on the save list. For the menu and save-list faces, import the pixel art again.";
+    if (r == R_PXSRC0 + PXC_FIELDCHR - 1 && S->pix_src[PXC_FIELDCHR] != PXS_ORIG && female_jobs_missing())
+        return "Pixel art: on the field, in battle, in the menus and on the save list. Import the pixel art again to fix the women's Warrior, Monk and Thief sprites.";
     if (r == R_PXSRC0 + PXC_FIELDCHR - 1)
         return S->pix_src[PXC_FIELDCHR] == PXS_ORIG ? V2_HD_ART ": the characters in the game's own art, everywhere."
                                                     : "Pixel art: the characters on the field, in battle, in the menus and on the save list.";
@@ -1792,6 +1881,8 @@ static void settings_ui_draw_in(int win_w, int win_h) {
     g_pix_w = win_w; g_pix_h = win_h;
 #ifndef __ANDROID__
     if (g_pg) { pg_draw(win_w, win_h); return; }
+#else
+    if (g_upd) { upd_draw(win_w, win_h); return; }
 #endif
     if (v2_on() && !g_rm) { v2_draw(win_w, win_h); return; }
     /* keep the panel (its footer hint line) inside the window's safe area (cutouts, bottom inset on handhelds) */

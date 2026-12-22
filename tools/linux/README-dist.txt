@@ -20,7 +20,8 @@ What you need (either version, or both)
   (Google Play keeps the data file in
   Android/obb/com.square_enix.android_googleplay.ffl_gp/).
   Put all the files in one folder (the 1.1.3 data file may be in a
-  subfolder). Files of both versions can share it.
+  subfolder). Files of both versions can share it, or each version can
+  have its own folder inside the one you choose.
   A 64-bit x86 Linux with glibc 2.34 or newer (Ubuntu 22.04, Debian 12,
   Fedora 35, or later), X11 or Wayland, and a Vulkan driver (Mesa or your
   GPU vendor's; "vulkaninfo --summary" shows one).
@@ -48,7 +49,7 @@ Where things live
     saves/         your save (and its backups), shared by both versions
     settings.ini   the settings below
   Save backups: every start keeps a copy of the save in saves/backups/
-  (the last 10, named by date and time). To go back to one: F1, Game,
+  (the last 10, named by date and time). To go back to one: F1, Saves & Data,
   "Restore a save backup", pick it with Left / Right and press A twice;
   it becomes the save at the next start (the save it replaces is kept as
   saves/files/save.bin.before-import). By hand: copy a backup to
@@ -58,13 +59,18 @@ Where things live
   FFD_DATA_DIR=/some/folder ./ffd uses another folder instead.
 
 Settings
-  The settings have six tabs: Game (version, language, data folder, import,
-  remove, restore a save backup), Gameplay (EXP, Gil and AP rates, encounter rate, battle speed, invincible), Display (window mode, window size, VSync, widescreen, picture
-  size), Picture (pixel filter, supersampling, post-process, art upscaler,
-  motion smoothing), Controls (controller look, button icons, fast-forward
-  speed, stick dead zone, remap buttons) and Sound (master volume, pausing in the background). Q / E, a
-  gamepad's LB / RB or a click on a tab switch tabs; Back to the game and Quit
-  are on every tab. The Data folder row moves all saves, settings and game
+  The settings have nine categories, listed on the left: Game (version,
+  language), Saves & Data (save backups, import or export a save, import or
+  remove game files, data folder), Display (window, frame rate, VSync,
+  widescreen, picture size, field zoom), Graphics (filters, supersampling,
+  art upscaler, motion smoothing), Pixel Mode (the Final Fantasy Legends
+  pixel art, menu style, font), Interface (controller look, button icons,
+  menu colour, battle and dialog windows), Gameplay (difficulty, level cap,
+  encounter rate, battle speed, EXP / Gil / AP rates, Invincible, cheats),
+  Controls (remap buttons, stick dead zone, fast-forward) and Sound (volume,
+  music after battles, pausing in the background). Q / E, a gamepad's
+  LB / RB or a click on a category switch categories; Back and Quit the game
+  are under the list. The Data folder row moves all saves, settings and game
   files to a folder you pick (copied, checked, then removed from the old place).
   F1 (or a gamepad's Back / View / Select button) opens the settings over the
   paused game: language, window or fullscreen (borderless or exclusive), window
@@ -97,7 +103,7 @@ Picture and play options (F1; saved in settings.ini)
                     monsters with the pixel art of Final Fantasy Legends, the
                     i-mode original, from your own downloads. Import them
                     first: "Add Final Fantasy Legends Pixel Assets (i-mode)"
-                    after the first import, or F1, Game. Choose the folder
+                    after the first import, or F1, Pixel Mode. Choose the folder
                     with the chapter folders (each with its .sp file). Needs
                     version 1.2.0's files; works in both versions. Maps your
                     downloads do not cover keep the usual art.
@@ -128,13 +134,13 @@ Picture and play options (F1; saved in settings.ini)
                     Normal (default, the original) / Hard (1.5x HP, 1.5x
                     damage); from the next battle, not in battles where
                     losing continues the story.
-  Refill HP / MP    cheats (Gameplay tab, press twice): full HP and MP for
+  Refill HP / MP    cheats (F1, Gameplay, Cheats): full HP and MP for
   Add 10,000 Gil    the party (KO'd members are not revived) / +10,000 Gil
                     up to 9,999,999. Only on the field, not in a battle,
                     event or menu.
   Run               hold Shift or the gamepad's left trigger to walk twice as
                     fast on the field and the world map (not on the chocobo
-                    or the airship); "Always run" (Gameplay tab) runs without
+                    or the airship); "Always run" (Gameplay) runs without
                     holding anything.
   Remap buttons     F1 > Controls > Remap buttons...: pick an action, the
                     column (gamepad, key 1, key 2) and press A, then the new
@@ -142,7 +148,7 @@ Picture and play options (F1; saved in settings.ini)
                     button already in use swaps with it. "Reset to defaults"
                     restores them. F1 and the gamepad's Back button always
                     open the menu; two gamepads can both play. "Stick dead
-                    zone" (10 to 50 %, default 25 %) is on the same tab.
+                    zone" (10 to 50 %, default 25 %) is on the same page.
   Fast-forward      hold Tab or the gamepad's right trigger; speed 2x, 3x
                     or 4x (sound muted meanwhile).
 

@@ -624,6 +624,11 @@ int main(int argc, char **argv) {
         printf("btlbg: %d\n", n);
         return n > 0 ? 0 : 1;
     }
+    if (argc >= 2 && !strcmp(argv[1], "--custom-groups")) {  /* tests: custom/groups.txt again (custom_assets.c custom_groups), no window */
+        if (datadir_open() != 0) return 1;
+        custom_groups(1);
+        return 0;
+    }
     if (argc >= 3 && !strcmp(argv[1], "--custom-import")) {  /* `ffd --custom-import FOLDER|ZIP`: the F1 "Import custom assets" with no window */
         custom_report_t r;
         int rc = custom_import(argv[2], &r);

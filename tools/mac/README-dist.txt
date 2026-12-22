@@ -20,14 +20,21 @@ What you need (either version, or both)
   (Google Play keeps the data file in
   Android/obb/com.square_enix.android_googleplay.ffl_gp/).
   Put all the files in one folder. The 1.1.3 data file may be anywhere inside
-  that folder (a subfolder is fine). Files of both versions can share it.
+  that folder (a subfolder is fine). Files of both versions can share it,
+  or each version can have its own folder inside the one you choose.
 
 First run
   1. Drag FFDimensions.app to Applications (or run it from here).
   2. The app is ad-hoc signed and not notarized, so macOS blocks the first
-     launch: right-click (or Control-click) the app, choose Open, then Open
-     again. If that is not offered, use System Settings > Privacy & Security >
-     "Open Anyway".
+     launch ("Apple could not verify ..."; click Done). Then either:
+     - macOS 15 and later: open System Settings > Privacy & Security, scroll
+       down to Security and click "Open Anyway" next to FFDimensions, then
+       "Open Anyway" again and enter an administrator password; or
+     - in Terminal: xattr -dr com.apple.quarantine /Applications/FFDimensions.app
+       (use the app's own path if it is not in Applications), then open it
+       as usual.
+     On macOS 14 and earlier you can instead right-click (or Control-click)
+     the app, choose Open, then Open again.
   3. A dialog asks for the folder with your files. Every complete version in
      it is checked (SHA-256) and unpacked once (a few seconds). A wrong or
      incomplete set is refused, and the window lists what is missing.
@@ -52,7 +59,7 @@ Where things live
   into saves/ (if both had one, the newer is used and the other is kept
   next to it as save.bin.from-1.1.3 or save.bin.from-1.2.0).
   Save backups: every start keeps a copy of the save in saves/backups/
-  (the last 10, named by date and time). To go back to one: F1, Game,
+  (the last 10, named by date and time). To go back to one: F1, Saves & Data,
   "Restore a save backup", pick it with Left / Right and press A twice;
   it becomes the save at the next start (the save it replaces is kept as
   saves/files/save.bin.before-import). By hand: copy a backup to
@@ -61,15 +68,18 @@ Where things live
   save). The next launch asks for your files again.
 
 Settings
-  The settings have six tabs: Game (version, language, data folder, import,
-  remove, restore a save backup), Gameplay (EXP, Gil and AP rates, 0.5x to 4x, 1x = the original;
-  battle rewards only, from the next battle; encounter rate 1x / 0.5x / 0.25x /
-  Off, random battles only; battle speed 1x to 4x; Invincible; Difficulty; Always run; Refill HP / MP and Add Gil cheats), Display (window mode, window size, VSync, widescreen, picture
-  size), Picture (pixel filter, supersampling, post-process, art upscaler,
-  motion smoothing), Controls (controller look, button icons, fast-forward
-  speed, stick dead zone, remap buttons) and Sound (master volume, pausing in the background). Q / E, a
-  gamepad's LB / RB or a click on a tab switch tabs; Back to the game and Quit
-  are on every tab. The Data folder row moves all saves, settings and game
+  The settings have nine categories, listed on the left: Game (version,
+  language), Saves & Data (save backups, import or export a save, import or
+  remove game files, data folder), Display (window, frame rate, VSync,
+  widescreen, picture size, field zoom), Graphics (filters, supersampling,
+  art upscaler, motion smoothing), Pixel Mode (the Final Fantasy Legends
+  pixel art, menu style, font), Interface (controller look, button icons,
+  menu colour, battle and dialog windows), Gameplay (difficulty, level cap,
+  encounter rate, battle speed, EXP / Gil / AP rates, Invincible, cheats),
+  Controls (remap buttons, stick dead zone, fast-forward) and Sound (volume,
+  music after battles, pausing in the background). Q / E, a gamepad's
+  LB / RB or a click on a category switch categories; Back and Quit the game
+  are under the list. The Data folder row moves all saves, settings and game
   files to a folder you pick (copied, checked, then removed from the old place).
   F1 (or a gamepad's Back / View button) opens the settings over the paused
   game: language, window or fullscreen, window size, VSync, master volume,
@@ -105,7 +115,7 @@ Picture and play options (F1; saved in settings.ini)
                     monsters with the pixel art of Final Fantasy Legends, the
                     i-mode original, from your own downloads. Import them
                     first: "Add Final Fantasy Legends Pixel Assets (i-mode)"
-                    after the first import, or F1, Game. Choose the folder
+                    after the first import, or F1, Pixel Mode. Choose the folder
                     with the chapter folders (each with its .sp file). Needs
                     version 1.2.0's files; works in both versions. Maps your
                     downloads do not cover keep the usual art.
@@ -136,13 +146,13 @@ Picture and play options (F1; saved in settings.ini)
                     Normal (default, the original) / Hard (1.5x HP, 1.5x
                     damage); from the next battle, not in battles where
                     losing continues the story.
-  Refill HP / MP    cheats (Gameplay tab, press twice): full HP and MP for
+  Refill HP / MP    cheats (F1, Gameplay, Cheats): full HP and MP for
   Add 10,000 Gil    the party (KO'd members are not revived) / +10,000 Gil
                     up to 9,999,999. Only on the field, not in a battle,
                     event or menu.
   Run               hold Shift or the gamepad's left trigger to walk twice as
                     fast on the field and the world map (not on the chocobo
-                    or the airship); "Always run" (Gameplay tab) runs without
+                    or the airship); "Always run" (Gameplay) runs without
                     holding anything.
   Remap buttons     F1 > Controls > Remap buttons...: pick an action, the
                     column (gamepad, key 1, key 2) and press A, then the new
@@ -150,7 +160,7 @@ Picture and play options (F1; saved in settings.ini)
                     button already in use swaps with it. "Reset to defaults"
                     restores them. F1 and the gamepad's Back button always
                     open the menu; two gamepads can both play. "Stick dead
-                    zone" (10 to 50 %, default 25 %) is on the same tab.
+                    zone" (10 to 50 %, default 25 %) is on the same page.
   Fast-forward      hold Tab or the gamepad's right trigger; speed 2x, 3x
                     or 4x (sound muted meanwhile).
 

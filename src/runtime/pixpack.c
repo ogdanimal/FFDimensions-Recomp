@@ -14,6 +14,7 @@
 void rt_log(const char *fmt, ...);  /* each engine defines it */
 
 static char g_dir[1100];
+static int g_grp_checked;  /* custom/groups.txt read again (pixpack_take): after the setting or a refresh, when it changed */
 static char g_cdir[1100];  /* owner 12-18: the player's custom art (<data dir>/custom/art, FFD_CUSTOM_DIR), looked up before g_dir */
 static void load_manifest(void);
 static char g_tag[64];
@@ -61,6 +62,7 @@ void pixpack_source(int cat, int src) {
 }
 int pixpack_cat_of(const char *n) {  /* B section 6 */
     if (!strncmp(n, "mc", 2)) return PXC_TILES;
+    if (!strncmp(n, "feimg", 5)) return PXC_TILES;  /* owner 12-21 (v31, B): the field layers (shadows, world-map sky and clouds, voids) with the map */
     if (!strncmp(n, "fldchr", 6)) { size_t l = strlen(n); return l > 2 && !strcmp(n + l - 2, "_1") && strchr(n + 6, '_') != strrchr(n, '_') ? PXC_PORTRAIT : PXC_FIELDCHR; }
     if (!strncmp(n, "mon", 3)) return PXC_MON;
     if (!strncmp(n, "btlbg", 5)) return PXC_BTLBG;
@@ -155,6 +157,7 @@ int pixpack_variant(int scenario, int map, int slot, int chipset, int palette) {
 }
 void pixpack_custom(int on) { g_custom_on = on != 0; }
 void pixpack_setting(int on) {
+    g_grp_checked = 0;
     const char *d = getenv("FFD_PIXEL_DIR"), *cd = getenv("FFD_CUSTOM_DIR");
     if (on && ((d && *d && !g_dir[0]) || (g_custom_on && cd && *cd && !g_cdir[0]))) g_refresh_want = 1;  /* turned on: the images already loaded */
     if (on && g_custom_on && cd && *cd) snprintf(g_cdir, sizeof g_cdir, "%s", cd); else g_cdir[0] = 0;
@@ -208,6 +211,7 @@ void pixpack_reimported(void) {
 }
 int pixpack_refresh_wanted(void) { return g_refresh_want || g_style_refresh || g_refresh_all; }
 void pixpack_refresh(int (*has_alt)(uint32_t), void (*put_alt)(uint32_t, int, int, const uint8_t *, int, int), void (*drop_alt)(uint32_t)) {
+    g_grp_checked = 0;
     if (g_style_refresh) {  /* the menu style (B section 5): latch again (bands), rebuild the UI sheet's replacement or drop it */
         g_style_refresh = 0;
         g_style = -1;
@@ -358,6 +362,37 @@ int pixpack_use_battle(int kind, int is_auto) {
     return r;
 }
 
+/* owner 12-21 (Pixel lookup order): the host's custom/groups.txt (custom_assets.c custom_groups: each picture of the player's art against the
+ * i-mode conversion: x superseded, m the conversion's pixels, c colours only, s shape changed, b fills a blank). Read again when it changes */
+typedef struct { char name[40]; char g; } grp_t;
+static grp_t *g_grp; static int g_ngrp; static long long g_grp_stamp = -2; static char g_grp_for[1100];
+static int grp_cmp(const void *a, const void *b) { return strcmp(((const grp_t *)a)->name, ((const grp_t *)b)->name); }
+static void grp_load(void) {
+    char p[1200]; snprintf(p, sizeof p, "%s/../groups.txt", g_cdir);
+    FILE *f = fopen(p, "rb");
+    long long st = -1;
+    if (f && fseek(f, 0, SEEK_END) == 0) st = ftell(f);
+    if (f) { long long h = 0; int c; fseek(f, 0, SEEK_SET); while ((c = fgetc(f)) != EOF) h = h * 131 + c; st = st * 1000003 + h; fseek(f, 0, SEEK_SET); }
+    if (st == g_grp_stamp && !strcmp(g_grp_for, g_cdir)) { if (f) fclose(f); return; }
+    g_grp_stamp = st; snprintf(g_grp_for, sizeof g_grp_for, "%s", g_cdir);
+    free(g_grp); g_grp = NULL; g_ngrp = 0;
+    if (!f) return;
+    int cap = 0; char nm[64], gc;
+    while (fscanf(f, "%63s %c", nm, &gc) == 2) {
+        if (strlen(nm) >= sizeof g_grp->name) continue;
+        if (g_ngrp == cap) { grp_t *n = realloc(g_grp, (size_t)(cap = cap ? cap * 2 : 1024) * sizeof *n); if (!n) break; g_grp = n; }
+        snprintf(g_grp[g_ngrp].name, sizeof g_grp->name, "%s", nm); g_grp[g_ngrp++].g = gc;
+    }
+    fclose(f);
+    qsort(g_grp, (size_t)g_ngrp, sizeof *g_grp, grp_cmp);
+    if (g_log > 0) rt_log("pixpack: %d groups for the player's art\n", g_ngrp);
+}
+static char grp_of(const char *name) {  /* 0 = not listed (no groups file: an import before 0.7.6 not yet grouped: theirs first, as then) */
+    grp_t k; snprintf(k.name, sizeof k.name, "%s", name);
+    grp_t *r = g_ngrp ? bsearch(&k, g_grp, (size_t)g_ngrp, sizeof *g_grp, grp_cmp) : NULL;
+    return r ? r->g : 0;
+}
+
 /* the image for the tagged upload (w x h = the texture the game uploads), malloc'd RGBA; NULL = the game's own pixels. Clears the tag */
 uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
     if (!g_tag[0] || (!g_dir[0] && !g_cdir[0])) return NULL;
@@ -376,14 +411,24 @@ uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
      * art (no file): the owner's order (12-20: their changed versions win). 1.2.0 is a per-draw choice (pixpack_use), so
      * the file is the same either way */
     int yours = 1, imode = 1;
+    /* owner 12-21: Colours i-mode = their shape fixes, then the conversion, then their art for blanks; Colours HD Redrawn = their shape fixes
+     * and colour edits, then the conversion recoloured, then their art for blanks. Superseded and conversion-equal pictures: the conversion */
+    char grp = 0;
+    if (g_cdir[0]) {
+        if (!g_grp_checked) { grp_load(); g_grp_checked = 1; }
+        grp = grp_of(name);
+        if (grp == 'x' || grp == 'm' || (grp == 'c' && !g_c120)) yours = 0;
+    }
     if (!strcmp(name, "sysimg0_0")) style_latch();
     if (yours && !strcmp(name, "sysimg0_0") && g_style > 0 && pixpack_style_path(path, sizeof path, "sysimg0_0.png")) { f = fopen(path, "rb"); custom = f != NULL; }
     if (yours && !f && variant_path(path, sizeof path, name)) { f = fopen(path, "rb"); custom = f != NULL; if (g_log && f) rt_log("pixpack: %s variant for map %d-%d\n", name, g_vsc, g_vmap); }
     int recol = 0;
-    if (yours && !f && g_cdir[0] && g_c120) { snprintf(path, sizeof path, "%s/../c120/%s.png", g_cdir, name); f = fopen(path, "rb"); custom = recol = f != NULL; }  /* owner 12-20: their art, recoloured */
+    if (yours && !f && g_cdir[0] && g_c120 && grp != 'c' && grp != 's') { snprintf(path, sizeof path, "%s/../c120/%s.png", g_cdir, name); f = fopen(path, "rb"); custom = recol = f != NULL; }  /* owner 12-20: their art, recoloured */
     if (yours && !f && g_cdir[0]) { snprintf(path, sizeof path, "%s/%s.png", g_cdir, name); f = fopen(path, "rb"); custom = f != NULL; }
     if (imode && !f && g_dir[0] && g_c120) { snprintf(path, sizeof path, "%s/c120/%s.png", g_dir, name); f = fopen(path, "rb"); if (g_log > 0 && f) rt_log("pixpack: %s in 1.2.0 colours\n", name); }
     if (imode && !f && g_dir[0]) { snprintf(path, sizeof path, "%s/%s.png", g_dir, name); f = fopen(path, "rb"); }
+    if (g_log > 0) rt_log("pixpack: %s: %s (group %c, colours %s)\n", name, !f ? "none" : custom ? (recol ? "player art recoloured" : "player art") : "i-mode",
+                          grp ? grp : '-', g_c120 ? "HD" : "i-mode");
     if (!f) return NULL;
     uint8_t *file = NULL;
     long len = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;

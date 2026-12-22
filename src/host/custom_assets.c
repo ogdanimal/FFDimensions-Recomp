@@ -47,7 +47,88 @@ int custom_font_file(char *out, size_t n) {
     snprintf(out, n, "%s", f);
     return 1;
 }
+/* owner 12-21 (Pixel lookup order): each picture of the player's art against the i-mode conversion of the same name, written to
+ * custom/groups.txt ("<name> <group>") for pixpack.c:
+ *   x  superseded: the old conversion of a picture the converter now draws right (k_old_conv): never shown
+ *   m  the conversion's own pixels (byte copy or re-save): not needed, the conversion shows
+ *   c  colours only (same shape): the player's colours, shown with Colours = HD Redrawn
+ *   s  shape changed (a fix or redraw): shown with both Colours settings
+ *   b  no conversion of that name (fills a blank): shown with both
+ * Remade when missing or older than the art or the conversion (a later import of either). */
+static int old_conversion(const char *name, const char *hex);  /* (below, with its list) */
+static long long mtime_of(const char *p) { SDL_PathInfo i; return SDL_GetPathInfo(p, &i) ? (long long)i.modify_time : -1; }
+static uint8_t *png_rgba(const char *p, int *w, int *h, uint8_t **raw, size_t *rn) {
+    size_t n = 0; uint8_t *d = SDL_LoadFile(p, &n), *px = NULL; int c;
+    if (d) px = stbi_load_from_memory(d, (int)n, w, h, &c, 4);
+    if (raw) { *raw = d; *rn = n; } else SDL_free(d);
+    return px;
+}
+typedef struct { const char *art, *pix; SDL_IOStream *out; int n[5]; } grp_ctx_t;
+static SDL_EnumerationResult SDLCALL grp_cb(void *ud, const char *dir, const char *fn) {
+    grp_ctx_t *g = ud;
+    size_t L = strlen(fn);
+    if (L < 5 || L > 60 || strcmp(fn + L - 4, ".png")) return SDL_ENUM_CONTINUE;
+    char name[64], pa[1400], pp[1400];
+    snprintf(name, sizeof name, "%.*s", (int)(L - 4), fn);
+    snprintf(pa, sizeof pa, "%s/%s", g->art, fn);
+    snprintf(pp, sizeof pp, "%s/%s", g->pix, fn);
+    char grp = 'b';
+    size_t an = 0, pn = 0;
+    uint8_t *ad = NULL, *pd = NULL;
+    int aw = 0, ah = 0, pw = 0, ph = 0;
+    uint8_t *apx = png_rgba(pa, &aw, &ah, &ad, &an);
+    if (ad) { sha256_t sh; char hex[65]; sha256_init(&sh); sha256_update(&sh, ad, an); sha256_hex(&sh, hex); if (old_conversion(name, hex)) grp = 'x'; }
+    int sid, sk, sn = 0;  /* a menu strip (fldchr<id>_<k>_1, made from the sheet by the import) of a superseded sheet: superseded too */
+    if (grp == 'b' && sscanf(name, "fldchr%d_%d_1%n", &sid, &sk, &sn) == 2 && name[sn] == 0) {
+        char sp[1400], sname[40]; size_t sl = 0;
+        snprintf(sname, sizeof sname, "fldchr%d_%d", sid, sk);
+        snprintf(sp, sizeof sp, "%s/%s.png", g->art, sname);
+        uint8_t *sd = SDL_LoadFile(sp, &sl);
+        if (sd) { sha256_t sh; char hex[65]; sha256_init(&sh); sha256_update(&sh, sd, sl); sha256_hex(&sh, hex); if (old_conversion(sname, hex)) grp = 'x'; SDL_free(sd); }
+    }
+    if (grp == 'b' && g->pix[0] && is_file(pp)) {
+        uint8_t *ppx = png_rgba(pp, &pw, &ph, &pd, &pn);
+        if (an == pn && ad && pd && !memcmp(ad, pd, an)) grp = 'm';
+        else if (!apx || !ppx || aw != pw || ah != ph) grp = 's';  /* (a picture of another size: theirs) */
+        else {
+            size_t np = (size_t)aw * ah;
+            int same = 1, mask = 1;
+            for (size_t i = 0; i < np && mask; i++) {
+                const uint8_t *x = apx + i * 4, *y = ppx + i * 4;
+                if ((x[3] != 0) != (y[3] != 0)) mask = 0;
+                else if (x[3] && memcmp(x, y, 4)) same = 0;
+            }
+            grp = !mask ? 's' : same ? 'm' : 'c';
+        }
+        if (ppx) stbi_image_free(ppx);
+    }
+    if (apx) stbi_image_free(apx);
+    SDL_free(ad); SDL_free(pd);
+    (void)dir;
+    SDL_IOprintf(g->out, "%s %c\n", name, grp);
+    g->n[grp == 'x' ? 0 : grp == 'm' ? 1 : grp == 'c' ? 2 : grp == 's' ? 3 : 4]++;
+    if (grp == 'x') rt_log("custom: %s is the old i-mode conversion (fixed in 0.7.6): superseded, the conversion shows\n", name);
+    return SDL_ENUM_CONTINUE;
+}
+void custom_groups(int force) {
+    char art[1300], gp[1300], tmp[1310], pm[1300];
+    snprintf(art, sizeof art, "%s/art", custom_dir());
+    snprintf(gp, sizeof gp, "%s/groups.txt", custom_dir());
+    if (!is_dir(art)) return;
+    const char *pix = pix2010_dir();
+    snprintf(pm, sizeof pm, "%s/manifest.txt", pix ? pix : "");
+    long long tg = mtime_of(gp), ta = mtime_of(art), tp = pix ? mtime_of(pm) : -1;
+    if (!force && tg >= 0 && tg >= ta && tg >= tp) return;
+    snprintf(tmp, sizeof tmp, "%s.new", gp);
+    grp_ctx_t g = {art, pix && is_dir(pix) ? pix : "", SDL_IOFromFile(tmp, "wb"), {0}};
+    if (!g.out) return;
+    SDL_EnumerateDirectory(art, grp_cb, &g);
+    if (!SDL_CloseIO(g.out) || !SDL_RenamePath(tmp, gp)) { SDL_RemovePath(tmp); return; }
+    rt_log("custom: groups (vs the i-mode conversion): %d superseded, %d same as the conversion, %d colours, %d shape, %d fill blanks\n",
+           g.n[0], g.n[1], g.n[2], g.n[3], g.n[4]);
+}
 void custom_env(void) {
+    custom_groups(0);
     char p[1300];
     snprintf(p, sizeof p, "%s/art", custom_dir());
     if (is_dir(p)) setenv("FFD_CUSTOM_DIR", p, 0);
@@ -283,6 +364,77 @@ static int take_picture(void *obb, const char *path, const char *name, const cha
     if (k >= 0) { r->n[kind]++; r->total++; }
     return k >= 0 ? kind : -1;
 }
+/* v0.7.6 (issue #19 + the owner's matrix, W 12-21): pictures exactly as the i-mode converter up to 0.7.5 made them, where today's converter
+ * draws them differently (women's Warrior / Monk / Thief bodies, Ranger colours, a stray 2010 frame in cells 1.2.0 leaves empty). A set that
+ * ships one of these byte for byte (a pack built from the old conversion) is "superseded" (custom_groups, below): the fixed conversion shows.
+ * Name AND SHA-256 must match, so a player's own edit of the same picture always counts as theirs. */
+static const struct { const char *name, *sha; } k_old_conv[] = {
+    {"fldchr115_0", "14d236683e8c7fd10d18fd06e7a63e360ab9308b6e965ba06d26d1cf03461025"},
+    {"fldchr116_0", "3aa3f2620c367b8100a1560e634251d7d70af20feddecea24626ca96eea2beb8"},
+    {"fldchr118_0", "718826310a855277ddd8004dfc13b961c8f85adcc67d290e523486f5b585726e"},
+    {"fldchr120_0", "cc9f981d62a7a8a635ec81869798efd520530142830fb4bdc50a3490fad11665"},
+    {"fldchr12_0", "d6632efc9c0f0da20fdb78b1e3db14e5a29645bc6e97d0bd123ce02bbe79c722"},
+    {"fldchr12_1", "e9bb11cb85a1c52eb6a25cae09019da2f602627aa915684a1a46f2d73c8b8092"},
+    {"fldchr12_2", "e9bb11cb85a1c52eb6a25cae09019da2f602627aa915684a1a46f2d73c8b8092"},
+    {"fldchr13_0", "d973d54074745f9f21b1d9f475e5a8be6d81dee1f1254e9d9f4749d939788ec0"},
+    {"fldchr14_0", "7484af856c6defdf666738566f710f496f96e050c2d90940bc2d274a04b7d4f0"},
+    {"fldchr153_0", "e97bbeb7326b09e1b64bf80c035f1433715b8cec10e03b7e96d235a87c47d03c"},
+    {"fldchr15_0", "679f90d0416874e3e39b7bbd51aa3fd2095e74208067508f279d4f6cbf3f2e20"},
+    {"fldchr16_0", "e2a7a5f1dbdb322d1e442c700f0421a39399163fcde6104795ff9d54a5cee9bd"},
+    {"fldchr17_0", "9625ff46781e8ff89ded2e917a388c59df2bf12fbeddd036a0ee5c602d65eedc"},
+    {"fldchr18_0", "a62a89bd7b9010ded514f219f811a82c0bdc8069d45f9e5a417cd783c839c124"},
+    {"fldchr19_0", "ca0eb2970ffb600e622259cc85bef6088acb86ec35e704aa838e0109ecfd35d9"},
+    {"fldchr1_0", "b580a5fa14c0bc6f3a5a5736a998442f57a62148150b6c0b20135295ce274aab"},
+    {"fldchr20_0", "446532364b69eddc166054798cebf7d66cc42ed549eb27eada38c67bdc1e70ec"},
+    {"fldchr21_0", "63a0def4d1022df61e9f49084d617abf1f22b1f0c00ab4a0bb08aeb782d4250e"},
+    {"fldchr22_0", "1118320318b733a381757df0a9d79a01a5ab291d139329f131b94328f631baba"},
+    {"fldchr23_0", "e0521390823b0d815e252da340986e48a3062cda34369e1d5c332694dffb8eb6"},
+    {"fldchr24_0", "b465a1bca8b34dd1302f2f5f2219a87166b604f62a981ea94d39af551e0ed07f"},
+    {"fldchr25_0", "364a7ba6790079e96c1b0e8f4954c4cdc847ae9dd2a5c41836a8ea7f7664b5db"},
+    {"fldchr25_1", "df3fabdf180486d62c5f2095977ff768fc87317a4c87a68a1fd8e957c48d6a6a"},
+    {"fldchr28_0", "1f0eaefdf6ec1084f7c97326b5c1e84cc302c647cf00cd7c46123e9602515f19"},
+    {"fldchr29_0", "4e19484ca2e423774f978350df15e0ee539071a55f757aa7e88e175c7ce9cfdc"},
+    {"fldchr30_3", "30d5ca6eafaa60d1408c0b2432defab4b627ce742e8ba6e3abcb933e6dc7cc18"},
+    {"fldchr30_5", "5e259f6ca2805d4e3349ae554bf7f72cf633eebb75c1a7aa78318f603d6d539a"},
+    {"fldchr30_6", "d5bc7cc16ce9aa19ba7e7b92ed7882609f1876ca084419a74354ee89538afbe0"},
+    {"fldchr32_3", "33bb9e8bb8a914112b3613618748e2e9dd354ad51098c698c0f005773b003931"},
+    {"fldchr32_5", "dc81ddde7ac567fbf557a8fa2fcc147b32bb21bc5cfcbab5bea39b0c45593731"},
+    {"fldchr32_6", "a02d87e3042f3d5ccc8583b9a5c194f0a83689b47881734bfc160666a83b7534"},
+    {"fldchr34_3", "073188ac9d6d6e9b7713843c3fb2d9a4d3a010469c70147681f812596e46089e"},
+    {"fldchr34_5", "64274e03c65f7106ba845df596a9696a0a2395573cea4fc8884df4554eadc3fc"},
+    {"fldchr34_6", "e9a23ba51a562f8644169902a0b832f534eb2269c4f96ae9eae910d6e352abac"},
+    {"fldchr3_0", "3abdac8bd6da32ae9f5e10f220c5949a35ac5c0ade34ebdfe66119586ef7893b"},
+    {"fldchr41_5", "2fb90a10b493d3eaa3358fc16f161c4a1efd13c0b7d86cb61a4bdae285653d78"},
+    {"fldchr41_6", "2fb90a10b493d3eaa3358fc16f161c4a1efd13c0b7d86cb61a4bdae285653d78"},
+    {"fldchr54_0", "e8a53a4dbd812759308b133b2c1ad2b7c9431639d3ee3d1897e3355fff6b175f"},
+    {"fldchr54_1", "2299d63eeef00d56098a5443fdee5cdacbb6d8a75c1db3ab093399ccdf8a1db3"},
+    {"fldchr54_2", "4492606e6752286ef5e788193eb9ae5657ed75f56d5692926f77b4e88f02645b"},
+    {"fldchr54_3", "137c8536e73863f4b36259a81473d1be0b899374aee1d1020dedfd0e97f49bb5"},
+    {"fldchr57_0", "78f71289328540d1a211529efb191a715d605b5d22275bce3d5a34f845562ce0"},
+    {"fldchr57_1", "e575dac5b9d1f8bb7460f5b97b85788bd85cdd9078daec58dc30e517825299f4"},
+    {"fldchr57_2", "1f9d2f5537afcd0af2145f3e2102011a51e56f5aacab6d3c3232348f5e730b74"},
+    {"fldchr57_3", "8c9b3b1565619677d290c915a82465aec73af2851a70c31c23bf95de74e7b824"},
+    {"fldchr57_4", "4c1177989be7f868bb2d4a7ef274315eec8f35737afce6430412c30f788936c9"},
+    {"fldchr57_5", "a5b50639dda6b88de9daf5430c49167805ac67fe8d4b95ced481888df470a507"},
+    {"fldchr58_0", "81f923cecbc150bbb0fbc3eda8a0c5068f3e0ceaa135d48d58f1563e666f001e"},
+    {"fldchr66_0", "67d3b4e141fffb4030b9e4bf9db6a35486ae8016b5aeabd2e89f292519775699"},
+    {"fldchr68_0", "8bc318644966ee61e9c70d12f79326896d1ec88226c623294863c74f8315da37"},
+    {"fldchr75_0", "81012102d330f3ff1fc4d37b716028680f17958c81ba7ec7099e729f67ac886a"},
+    {"fldchr75_1", "cef0795fb721d2090c0e833c7026a3d4fc9dbf72fb243264c516d487de0ec9fe"},
+    {"fldchr75_2", "3e781cb9ddc5e45bd7a7c7d3dc24d795ebf3f77862a999baaeb4d2a4a3fff360"},
+    {"fldchr75_3", "3dbc658287fb914de9bea044b73a6cff91372297d312479c6aa60529677c7e95"},
+    {"fldchr78_0", "34e19bbaaa66c9d731a774301a05427ed36fc70cdc25b0fd70aa6c94e2d8027d"},
+    {"fldchr79_0", "73a7c43783857d156e97a3561f3dbdd73e0b590126df3f027032ea97ccf50a2a"},
+    {"fldchr95_0", "82d1e7b2075d65cfe8a3e63624c659425814714202fa2e70989fdd0e949645f9"},
+    {"fldchr95_1", "e5bcd0ba965662ee6766ea30ca8fb8e3b3c59d1cd1cc73b8e41b2ed8f6c85107"},
+    {"fldchr95_2", "5c71eb758c254fce6e47608c7c2ec70be988fa3042b3e724e08e338c600343a9"},
+    {"fldchr95_3", "940b822fd0eb6a5b51384c67f602431732476d1652d79ffb12bcf7e89e6ce923"},
+    {"fldchr95_4", "4835d7e83382eb4c3668212ccf44865d3948c6eae02d8c9861e3d90c62c08e39"},
+};
+static int old_conversion(const char *name, const char *hex) {
+    for (size_t i = 0; i < sizeof k_old_conv / sizeof k_old_conv[0]; i++) if (!strcmp(k_old_conv[i].name, name) && !strcmp(k_old_conv[i].sha, hex)) return 1;
+    return 0;
+}
 /* as: the output name below out/art ("../variants/..." for a variant), NULL = name; returns 0 when written (the caller counts it) */
 static int take_picture_as(void *obb, const char *path, const char *name, const char *as, const char *sha, const char *out, custom_report_t *r, nset_t *done) {
     const int kind = 2;
@@ -294,12 +446,14 @@ static int take_picture_as(void *obb, const char *path, const char *name, const 
     int iw, ih, nn;
     if (!d) { add_name(r->missing, sizeof r->missing, &r->nmissing, name); return -1; }  /* owner 12-19: listed, but not in the folder (a partial set) */
     if ( !stbi_info_from_memory(d, (int)len, &iw, &ih, &nn)) { SDL_free(d); add_name(r->damaged, sizeof r->damaged, &r->ndamaged, name); return -1; }
-    if (sha && strlen(sha) == 64) {
+    {
         sha256_t s; char hex[65];
         sha256_init(&s); sha256_update(&s, d, len); sha256_hex(&s, hex);
-        int same = 1;
-        for (int i = 0; i < 64; i++) same &= tolower((unsigned char)sha[i]) == hex[i];
-        if (!same) { SDL_free(d); add_name(r->damaged, sizeof r->damaged, &r->ndamaged, name); return -1; }
+        if (sha && strlen(sha) == 64) {
+            int same = 1;
+            for (int i = 0; i < 64; i++) same &= tolower((unsigned char)sha[i]) == hex[i];
+            if (!same) { SDL_free(d); add_name(r->damaged, sizeof r->damaged, &r->ndamaged, name); return -1; }
+        }
     }
     char dst[1400];
     snprintf(dst, sizeof dst, "%s/art/%s.png", out, as ? as : name);
@@ -536,6 +690,7 @@ int custom_import(const char *pick, custom_report_t *r) {
     }
     rm_tree(custom_dir());
     if (!SDL_RenamePath(tmp, custom_dir())) { rm_tree(tmp); return fail(r, "The pictures could not be saved in the data folder."); }
+    custom_groups(1);  /* owner 12-21: each picture against the i-mode conversion, in the log (the i-mode part of one import runs first) */
     SDL_SetAtomicInt(&g_pct, 100);
     rt_log("custom: imported %d pictures, font \"%s\"; skipped kept %d held %d unknown %d size %d damaged %d missing %d\n", r->total, r->font, r->nkept, r->nheld,
            r->nunknown, r->nsize, r->ndamaged, r->nmissing);

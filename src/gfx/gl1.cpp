@@ -2764,6 +2764,17 @@ void gl1_gpu_shutdown(void) {
                                              [&](wgpu::QueueWorkDoneStatus, wgpu::StringView) { done = true; });
         G.instance.WaitAny(f, 5000000000ull);
     }
+    /* v0.7.5 hotfix (W 12-21: Windows 1.1.3 exited with 0x80000003 after the settings menu and a battle): GPU objects held outside G
+     * went to the static destructors at exit, after the device; Dawn checks that (a breakpoint on Windows). They go here, while the
+     * device lives: the kept battle frames (savedpics' Preview) and the async capture copies. A copy still waiting for its map stays
+     * allocated (leaked): its callback holds its pointer */
+    g_kept.f[0] = KeptFrame{};
+    g_kept.f[1] = KeptFrame{};
+    g_kept.saved.clear(); g_kept.absent.clear(); g_kept.swapped = false; g_kept.want = -1;
+    if (G.instance) G.instance.ProcessEvents();
+    for (auto &c : g_acaps) if (c->state == 0) (void)c.release();
+    g_acaps.clear();
+    g_acap_wants.clear();
     G = Gpu{};
 }
 

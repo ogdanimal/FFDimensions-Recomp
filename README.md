@@ -72,7 +72,7 @@ Settings: **F1** · gamepad **Back / View** · Android **Back** or a two-finger 
 - **Switch any time:** settings > Picture > **Pixel mode** On / Off; your import stays
 - **Uses your own Final Fantasy Legends downloads,** which are not included: import them once in settings > Game, from a folder or a .zip
 - **This file is the COMPLETE FFLegends assets for pixel mode. Most of it is only compatible with v0.7.0 and up.**
-https://www.mediafire.com/file/qnm8r7mjm2bhwy7/FFLegends_assets-Complete_%2528Only_v0.7.0_and_up%2529.zip/file
+https://www.mediafire.com/file/zxrod7fszzhepvu/FFLegends_assets-Complete_Fixed_2026_12_21.zip/file
 
 #### Picture
 - **Widescreen** at any window shape, without border art *(default)*

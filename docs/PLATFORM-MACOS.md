@@ -74,8 +74,10 @@ Env vars: `FFD_DATA_DIR=<dir>` (data folder, for tests), `FFD_IMPORT_DIR=<dir>` 
 that folder; on an error it shows the message and quits). With `open`, pass them as `open --env FFD_DATA_DIR=...`.
 **Reset:** quit the game and delete the data folder (this also deletes the saves).
 
-Limits: ad-hoc signed and not notarized, so on another Mac Gatekeeper blocks the first launch: right-click the app,
-choose Open, confirm.
+Limits: ad-hoc signed and not notarized, so on another Mac Gatekeeper blocks the first launch ("Apple could not verify").
+macOS 15 and later: System Settings > Privacy & Security > "Open Anyway" (then "Open Anyway" again and an administrator
+password), or `xattr -dr com.apple.quarantine FFDimensions.app`. Right-click > Open only works on macOS 14 and earlier: on
+macOS 15+ (checked on 26.3, 12-21) that dialog has no Open button.
 
 **Oldest macOS: 13.0.** `CMakeLists.txt` sets `CMAKE_OSX_DEPLOYMENT_TARGET` 13.0 before `project()`, so every compile and
 link gets `-mmacosx-version-min=13.0`, and `tools/fetch-deps.sh` builds SDL3 with `CMAKE_OSX_DEPLOYMENT_TARGET=13.0`. It records the target in
@@ -91,7 +93,7 @@ macOS 26.3 so far; nobody has tried an older Mac.
 (`ditto -c -k --norsrc --noextattr --keepParent`: no `._*` AppleDouble entries; the signature still verifies after
 `ditto -x` and after a plain `unzip`, checked 12-07) and a `.dmg` (`hdiutil create -srcfolder ... -format UDZO`,
 no UI needed). Both hold one folder with `FFDimensions.app` and a `README.txt` (what it is, the five APK splits of 1.2.0 to
-bring, first-run import, Gatekeeper right-click > Open, where the data lives, how to reset). About 25 MB zip, 26 MB dmg;
+bring, first-run import, the Gatekeeper steps (Open Anyway / xattr; right-click > Open up to macOS 14), where the data lives, how to reset). About 25 MB zip, 26 MB dmg;
 contents are the binary, the Noto fonts, the icon and Info.plist: no `.so`, `.obb`, `.apk`, `raw` or `save.bin` (checked
 with `unzip -l`). Dry run from the unzipped package (12-07): `codesign --verify --deep` valid; `spctl --assess` rejects it
 (ad-hoc, not notarized, as expected); with `FFD_DATA_DIR` + `FFD_IMPORT_DIR` the first launch imported in a few seconds, the

@@ -29,6 +29,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "detmath.h"  /* owner 12-21: the same colour results on every platform: the C library's versions differ in the last bit */
+#define cbrt det_cbrt
+#define pow det_pow
+#define exp det_exp
+#define atan2 det_atan2
+#define sin det_sin
+#define cos det_cos
 
 #define SP_SIZE 800000
 #define SP_DIR 16804
@@ -1310,9 +1317,13 @@ static void convert_chips(chap_t *ch, int nch, void *obb, SDL_IOStream *mf, int 
     sheets_free();
 }
 
-static uint8_t g_chr_done[MAX_ID][16];  /* fldchr<id>_<k> written from 2010 art */
-static uint8_t g_mon_done[MAX_ID][16];  /* mon<id>_<k> written */
+/* the palettes k of a character / monster sheet looked at: 1.2.0 has fldchr2_k / fldchr4_k (Jobless, one palette per character) up to k 21
+ * (W 12-21, the #19 matrix: k 16-21 had no pixel version, those characters fell back to the HD art when Jobless) */
+#define NKC 32
+static uint8_t g_chr_done[MAX_ID][NKC];  /* fldchr<id>_<k> written from 2010 art */
+static uint8_t g_mon_done[MAX_ID][NKC];  /* mon<id>_<k> written */
 static int g_notes;  /* the stand-in pack's overlay (the harp's notes) was drawn */
+static int g_female;  /* issue #19: the female job sheets written (Warrior / Monk / Thief palettes 3, 5, 6 from the 2010 sheets 31, 33, 35) */
 /* ---- characters ---- */
 static int frame_cell(int w, int h, int cols120, int k) {  /* B105 5.2: the 2010 frame -> 1.2.0 cell, by sheet shape; -1 = not mapped */
     int cols = w / 16, r = k / cols, c = k % cols;
@@ -1431,6 +1442,11 @@ static int blit_plane(int mon, int tid, const img_t *im, plane_t *pl) {  /* k_bl
     }
     return n;
 }
+static int cell_art(const icp_t *t0, int m, int cols120) {  /* the 1.2.0 sheet has any pixel in its 50x50 cell m */
+    int x0 = (m % cols120) * 50, y0 = (m / cols120) * 50;
+    for (int y = 0; y < 50 && y0 + y < t0->ch; y++) for (int x = 0; x < 50 && x0 + x < t0->tw; x++) if (t0->rgba[((size_t)(y0 + y) * t0->tw + x0 + x) * 4 + 3]) return 1;
+    return 0;
+}
 static int chara_plane(int id, int tid, const img_t *im, const icp_t *t0, plane_t *pl, int *keep120, SDL_IOStream *mf) {
     int w = im->w, h = im->h, cols120 = t0->cw / 50, nf = (w / 16) * (h / 24), straight = 0, oneoff = 0;
     for (size_t i = 0; i < sizeof k_straight2x / sizeof k_straight2x[0]; i++) straight |= k_straight2x[i] == tid;
@@ -1459,7 +1475,12 @@ static int chara_plane(int id, int tid, const img_t *im, const icp_t *t0, plane_
     for (int f = 0; f < nf; f++) {
         int m = frame_cell(w, h, cols120, f);
         if (m < 0 || m >= ncell || m >= 96 || (m / cols120) * 50 + 50 > t0->ch) continue;
-        plane_put2x(pl, im, (f % (w / 16)) * 16, (f / (w / 16)) * 24, 16, 24, (m % cols120) * 50 + 9, (m / cols120) * 50 + 1);
+        /* W 12-21 (the #19 matrix): a blank 2010 frame does not take its cell (Frey's cell 14 stayed empty: the stand-in below never ran),
+         * and a cell 1.2.0 leaves empty stays empty (the Jobless sheets got a stray 2010 arm piece in cell 8, a cell 1.2.0 never fills) */
+        int sx = (f % (w / 16)) * 16, sy = (f / (w / 16)) * 24, ink = 0;
+        for (int y = 0; y < 24 && !ink; y++) for (int x = 0; x < 16; x++) if (im->px[(size_t)(sy + y) * w + sx + x]) { ink = 1; break; }
+        if (!ink || (t0->rgba && !cell_art(t0, m, cols120))) continue;
+        plane_put2x(pl, im, sx, sy, 16, 24, (m % cols120) * 50 + 9, (m / cols120) * 50 + 1);
         used[m] = 1;
     }
     if (w == 80 && h == 144 && id == 23 && ncell > 14 && !used[14]) {  /* B106: a pose 1.2.0 added (side-on standing): frame 10 stands in */
@@ -1554,20 +1575,37 @@ static uint8_t *s_rgba(void *obb, const char *name, const char *suffix, int *tw,
 }
 
 /* the planes of the characters: every 1.2.0 <base>_k written from the plane; pixels the plane does not cover keep 1.2.0's (rects marked
- * 1.2.0-only on the one-off sheets) when `keep120` */
+ * 1.2.0-only on the one-off sheets) when `keep120`. kmask: the k written (bit k; ~0u = all) */
 static int emit_plane(void *obb, SDL_IOStream *mf, const char *base, const plane_t *pl, const asset_t *a, const char *label, const char *extra,
-                      int keep120, uint8_t done[16]) {
+                      int keep120, uint8_t done[NKC], uint32_t kmask) {
     int n = 0;
-    for (int k = 0; k < 16; k++) {
+    /* W 12-21 (the #19 matrix): a 2010 swap palette repeated within one character sheet (Ranger 41: Nacht's, Alba's and Diana's are one
+     * palette in every chapter) while 1.2.0 colours those k differently: the later k take the derived palette, so each character keeps
+     * their own colours. 2010 palettes already given out here, with a hash of the 1.2.0 sheet they went to */
+    static uint8_t seen_pal[NKC][256][3];
+    uint64_t seen_h[NKC];
+    int nseen = 0;
+    for (int k = 0; k < NKC; k++) {
+        if (!(kmask >> k & 1)) continue;
         char name[48], dat[56];
         snprintf(name, sizeof name, "%s_%d", base, k); snprintf(dat, sizeof dat, "%s.dat", name);
         icp_t tk;
-        if (icp_read(obb, dat, &tk, keep120) || tk.tw != pl->tw || tk.th != pl->th) continue;
+        if (icp_read(obb, dat, &tk, keep120 || !strncmp(base, "fldchr", 6)) || tk.tw != pl->tw || tk.th != pl->th) continue;  /* (characters: the
+                                * 1.2.0 colours for the repeated-palette check below) */
         uint8_t pal[256][3];
         const char *src;
         if (asset_pal(a, k, pal) == 0) src = "2010";
         else if (!strncmp(base, "fldchr", 6) ? derive_hsv(obb, base, k, a, pl->idx, pl->tw, pl->th, pal) == 0 : derive_nn(obb, base, k, a, pal) == 0) src = "derived";
         else { free(tk.rgba); continue; }
+        if (!strcmp(src, "2010") && !strncmp(base, "fldchr", 6) && tk.rgba) {
+            uint64_t h = 1469598103934665603ull;
+            for (size_t i = 0; i < (size_t)tk.tw * tk.th * 4; i++) h = (h ^ tk.rgba[i]) * 1099511628211ull;
+            int dup = 0;
+            for (int j = 0; j < nseen && !dup; j++) dup = seen_h[j] != h && !memcmp(seen_pal[j], pal, sizeof pal);
+            uint8_t dp[256][3];
+            if (dup && derive_hsv(obb, base, k, a, pl->idx, pl->tw, pl->th, dp) == 0) { memcpy(pal, dp, sizeof pal); src = "derived"; }
+            else if (nseen < NKC) { memcpy(seen_pal[nseen], pal, sizeof pal); seen_h[nseen++] = h; }
+        }
         if (!strcmp(src, "derived")) {  /* ORCH 12-16 priority: Jorsal1's file before our derived palette, which stays when theirs cannot be placed */
             uint8_t *jr = j_rgba(obb, base, k);
             if (jr) {
@@ -1629,7 +1667,30 @@ static void convert_chara(chap_t *ch, int nch, void *obb, SDL_IOStream *mf, int 
         }
         if (ok) {
             char base[24]; snprintf(base, sizeof base, "fldchr%d", id);
-            *nout += emit_plane(obb, mf, base, &pl, a, ch[from].label, NULL, keep120, g_chr_done[id]);
+            /* issue #19 (B, ISSUE19-B.md): gender is the palette. 1.2.0 / 1.1.3 draw Warrior 30, Monk 32 and Thief 34 with a female body in
+             * palettes 3 (Sarah), 5 (Alba) and 6; the 2010 data has that body as its own sheets 31, 33, 35 (same 112x48 layout, same swap
+             * palettes, every chapter). Those k come from the female sheet (the best chapter for id + 1, placed with id's frame table) */
+            uint32_t fmask = 0;
+            plane_t pf = {t0.tw, t0.th, t0.cw, t0.ch, NULL, NULL};
+            asset_t *af = NULL;
+            int ffrom = -1, fkeep = 0;
+            if (id == 30 || id == 32 || id == 34) {
+                af = malloc(sizeof *af);
+                ffrom = af ? pick_entry(ch, nch, 0, id + 1, obb, af) : -1;
+                if (ffrom >= 0 && af->im.w == a->im.w && af->im.h == a->im.h && (pf.idx = calloc((size_t)t0.tw * t0.th, 1)) &&
+                    chara_plane(id, id, &af->im, &t0, &pf, &fkeep, NULL))
+                    fmask = 1u << 3 | 1u << 5 | 1u << 6;
+                else manifest(mf, "note fldchr%d: no 2010 sheet %d of the same size, palettes 3 5 6 keep the male sheet (#19)\n", id, id + 1);
+            }
+            *nout += emit_plane(obb, mf, base, &pl, a, ch[from].label, NULL, keep120, g_chr_done[id], ~0u & ~fmask);
+            if (fmask) {
+                char lab[200]; snprintf(lab, sizeof lab, "%s sheet %d", ch[ffrom].label, id + 1);
+                int nf = emit_plane(obb, mf, base, &pf, af, lab, NULL, fkeep, g_chr_done[id], fmask);
+                *nout += nf;
+                g_female += nf;
+            }
+            free(pf.idx); free(pf.keep);
+            if (af) { if (ffrom >= 0) asset_free(af); free(af); }
             if (id == 138) {  /* B 12-16: 1.2.0's 211 is the gold version of the 138 bow sheet (same 64x64 layout; our own 2010 211, a blue bow
                                * 1.2.0 never shows, stays unused): our 2010 138 with its two bow frames h-flipped inside their rects (211 faces
                                * the other way; the arrow does not), recoloured by B's fixed map onto 211's gold ramp; other colours in
@@ -1707,7 +1768,7 @@ static void convert_chara(chap_t *ch, int nch, void *obb, SDL_IOStream *mf, int 
                     plane_t pl = {t0.tw, t0.th, t0.cw, t0.ch, calloc((size_t)t0.tw * t0.th, 1), NULL};
                     if (pl.idx && 2 * a->im.w == t0.tw && 2 * a->im.h == t0.th) {  /* the content size (22x52) is smaller, the art is at its place */
                         for (int y = 0; y < t0.th; y++) for (int x = 0; x < t0.tw; x++) pl.idx[(size_t)y * t0.tw + x] = a->im.px[(size_t)(y / 2) * a->im.w + x / 2];
-                        *nout += emit_plane(obb, mf, "fldchr185", &pl, a, c->label, NULL, 0, g_chr_done[185]);
+                        *nout += emit_plane(obb, mf, "fldchr185", &pl, a, c->label, NULL, 0, g_chr_done[185], ~0u);
                     }
                     free(pl.idx); free(t0.rgba);
                 }
@@ -1741,7 +1802,7 @@ static void convert_jorsal(void *obb, SDL_IOStream *mf, int *nchr, int *nmon) {
     if (!g_jdir[0]) return;
     for (int mon = 0; mon < 2; mon++)
         for (int id = 0; id < (mon ? MAX_ID : 256); id++)
-            for (int k = 0; k < 16; k++) {
+            for (int k = 0; k < NKC; k++) {
                 if (mon ? g_mon_done[id][k] : g_chr_done[id][k]) continue;
                 char base[24], name[40]; snprintf(base, sizeof base, "%s%d", mon ? "mon" : "fldchr", id); snprintf(name, sizeof name, "%s_%d", base, k);
                 uint8_t *o = j_rgba(obb, base, k);
@@ -1763,7 +1824,7 @@ static void convert_auto(void *obb, SDL_IOStream *mf, int *nmc, int *nchr) {
             *nmc += auto_sheet(obb, mf, name, 32);
         }
     for (int id = 0; id < 256 && id < MAX_ID; id++)
-        for (int k = 0; k < 16; k++) {
+        for (int k = 0; k < NKC; k++) {
             /* owner 12-16: never a half-size character; a character with no 2010 / Jorsal1 sheet keeps its 1.2.0 sprite (recorded) */
             if (g_chr_done[id][k]) continue;
             char dat[32]; snprintf(dat, sizeof dat, "fldchr%d_%d.dat", id, k);
@@ -1797,7 +1858,7 @@ static void convert_mon(chap_t *ch, int nch, void *obb, SDL_IOStream *mf, int *n
             const int bl = pl.idx ? blit_plane(1, id, &a->im, &pl) : 0;  /* the fairy (80): 2010 pieces -> 1.2.0's three frames */
             if (bl) {
                 char base[24]; snprintf(base, sizeof base, "mon%d", id);
-                if (bl > 0) *nout += emit_plane(obb, mf, base, &pl, a, ch[from].label, " pieces", 0, g_mon_done[id]);
+                if (bl > 0) *nout += emit_plane(obb, mf, base, &pl, a, ch[from].label, " pieces", 0, g_mon_done[id], ~0u);
                 else { manifest(mf, "skip mon%d another 2010 layout\n", id); (*nskip)++; }
                 free(pl.idx);
             } else if (pl.idx) {
@@ -1816,7 +1877,7 @@ static void convert_mon(chap_t *ch, int nch, void *obb, SDL_IOStream *mf, int *n
                 snprintf(base, sizeof base, "mon%d", id);
                 snprintf(extra, sizeof extra, " picture %dx%d canvas %dx%d %s", exact ? 2 * a->im.w : 2 * pw, exact ? 2 * a->im.h : 2 * ph, t.cw, t.ch,
                          repack ? "repacked" : exact ? "exact" : over ? "override" : 2 * pw > t.cw || 2 * ph > t.ch ? "clipped" : "placed");
-                *nout += emit_plane(obb, mf, base, &pl, a, ch[from].label, extra, 0, g_mon_done[id]);
+                *nout += emit_plane(obb, mf, base, &pl, a, ch[from].label, extra, 0, g_mon_done[id], ~0u);
                 free(pl.idx);
             }
         }
@@ -1827,7 +1888,7 @@ static void convert_mon(chap_t *ch, int nch, void *obb, SDL_IOStream *mf, int *n
 
 static void convert_auto_mon(void *obb, SDL_IOStream *mf, int *nauto) {
     for (int id = 0; id < MAX_ID; id++)  /* every 1.2.0 mon file still without a picture: its half-size "edge" version (owner: liked for monsters) */
-        for (int k = 0; k < 16; k++) {
+        for (int k = 0; k < NKC; k++) {
             if (g_mon_done[id][k]) continue;
             char name[40], dat[48];
             snprintf(name, sizeof name, "mon%d_%d", id, k); snprintf(dat, sizeof dat, "%s.dat", name);
@@ -2365,7 +2426,7 @@ static void import_reset(void) {  /* a second import in one session (another fol
     memset(g_chipmask, 0, sizeof g_chipmask); memset(g_chipdone, 0, sizeof g_chipdone); memset(g_chiphas, 0, sizeof g_chiphas);
     memset(g_chr_done, 0, sizeof g_chr_done); memset(g_mon_done, 0, sizeof g_mon_done);
     for (int i = 0; i < 2; i++) { SDL_free(g_jlist[i]); g_jlist[i] = NULL; }
-    g_jlisted = 0; g_notes = 0; g_nlawn = 0;
+    g_jlisted = 0; g_notes = 0; g_nlawn = 0; g_female = 0;
 }
 /* issue #18 (owner 12-20; B SETTINGS-B.md "Menu portraits", V on the data): the main menu, the job pages and the save list draw the
  * strips fldchr<id>_<k>_1 (LoadCharaImage), which no pixel set has. 727 of the 728 strip frames are exact copies of a part of the 1.2.0
@@ -2395,7 +2456,7 @@ static int port_find(const icp_t *sh, const icp_t *st, int x0, int y0, int w, in
 int pix2010_portraits(void *obb, const char *dir, SDL_IOStream *mf) {
     int made = 0;
     for (int id = 0; id < MAX_ID; id++)
-        for (int k = 0; k < 16; k++) {
+        for (int k = 0; k < NKC; k++) {
             char sname[48], tname[48], p[1400];
             snprintf(sname, sizeof sname, "fldchr%d_%d", id, k);
             snprintf(tname, sizeof tname, "fldchr%d_%d_1", id, k);
@@ -2553,13 +2614,25 @@ static int import_inner(const char *folder, char *msg, size_t n) {
     convert_chips(ch, nch, obb, mf, &nmc, &nfill);
     free(g_uses); g_uses = NULL;
     convert_chara(ch, nch, obb, mf, &nchr, &skc);
+    if (g_female) {  /* issue #19: the marker the settings menu reads (an import from before 0.7.6 has none: its help says to import again) */
+        char fp[1400];
+        snprintf(fp, sizeof fp, "%s/female-jobs.txt", g_out);
+        SDL_IOStream *io = SDL_IOFromFile(fp, "wb");
+        if (io) { char t[32]; int k = snprintf(t, sizeof t, "%d\n", g_female); SDL_WriteIO(io, t, (size_t)k); SDL_CloseIO(io); }
+    }
+    {   /* the converter's version (settings_ui.c update_076_poll): 2 = 0.7.6, the same colours on every platform (detmath.h) */
+        char fp[1400];
+        snprintf(fp, sizeof fp, "%s/converter.txt", g_out);
+        SDL_IOStream *io = SDL_IOFromFile(fp, "wb");
+        if (io) { SDL_WriteIO(io, "2\n", 2); SDL_CloseIO(io); }
+    }
     convert_mon(ch, nch, obb, mf, &nmon, &skm);
     int njc = 0, njm = 0, namc = 0, nachr = 0;
     convert_jorsal(obb, mf, &njc, &njm);
     int nsi = 0;
     for (int mon = 0; g_sdir[0] && mon < 2; mon++)  /* our stand-ins for what is still open (B110: the sheets nobody has) */
         for (int id = 0; id < (mon ? MAX_ID : 256); id++)
-            for (int k = 0; k < 16; k++) {
+            for (int k = 0; k < NKC; k++) {
                 if (mon ? g_mon_done[id][k] : g_chr_done[id][k]) continue;
                 char name[40]; int sw, sh; snprintf(name, sizeof name, "%s%d_%d", mon ? "mon" : "fldchr", id, k);
                 uint8_t *sr = s_rgba(obb, name, "", &sw, &sh);

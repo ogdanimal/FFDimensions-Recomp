@@ -348,23 +348,35 @@ static void v113_note(int seen, char *err, size_t en) {  /* replaces err: what w
 #ifndef _WIN32
 #include <dirent.h>  /* Windows: the subset in win32.h */
 #endif
-/* Are there 1.1.3 files in this folder? Hashes the files over 1 MB in it and in its direct subfolders (the OBB usually sits in its package
- * folder), skipping the 1.2.0 split names, plus the extracted lib by name. paths[i] = where IMPORT_V113[i] was found. */
-static int v113_scan_dir(const char *dir, int depth, char paths[][2100]) {
+/* the three required 1.2.0 splits are all in dir (by name; import120 checks them by SHA-256) */
+static int has120(const char *dir) {
+    for (int i = 0; i < N_ARR(IMPORT_SPLITS); i++) {
+        char path[2100];
+        struct stat st;
+        if (!split_req(i)) continue;
+        snprintf(path, sizeof path, "%s/%s", dir, IMPORT_SPLITS[i].name);
+        if (stat(path, &st) != 0) return 0;
+    }
+    return 1;
+}
+/* Are there 1.1.3 files in this folder? Hashes the files over 1 MB in it and in its subfolders down to maxd levels (the OBB usually sits in
+ * its package folder), skipping the 1.2.0 split names, plus the extracted lib by name. paths[i] = where IMPORT_V113[i] was found.
+ * maxd 2 (hotfix 12-21, owner): a picked folder may hold one folder per version, and 1.1.3's OBB sits in a package folder inside it. */
+static int v113_scan_dir(const char *dir, int depth, int maxd, char paths[][2100]) {
     DIR *d = opendir(dir);
     if (!d) return 0;
     struct dirent *e;
-    int seen = 0;
+    int seen = 0, skip_splits = depth == 0 || has120(dir);  /* a 1.2.0 folder below: its splits are not hashed here (import120 does) */
     char path[2100], got[65];
     while ((e = readdir(d))) {
         struct stat st;
         if (e->d_name[0] == '.') continue;
         snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
         if (stat(path, &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) { if (depth == 0) seen |= v113_scan_dir(path, 1, paths); continue; }
+        if (S_ISDIR(st.st_mode)) { if (depth < maxd) seen |= v113_scan_dir(path, depth + 1, maxd, paths); continue; }
         if (!S_ISREG(st.st_mode) || st.st_size < (1 << 20)) continue;
         int split = 0;
-        for (int i = 0; i < N_ARR(IMPORT_SPLITS); i++) if (depth == 0 && !strcmp(e->d_name, IMPORT_SPLITS[i].name)) split = 1;
+        for (int i = 0; i < N_ARR(IMPORT_SPLITS); i++) if (skip_splits && !strcmp(e->d_name, IMPORT_SPLITS[i].name)) split = 1;
         if (split || sha_file(path, got) != 0) continue;
         int bit = v113_bit(got);
         for (int i = 0; i < N_ARR(IMPORT_V113); i++) if (bit == 1 << i && paths) snprintf(paths[i], 2100, "%s", path);
@@ -375,7 +387,7 @@ static int v113_scan_dir(const char *dir, int depth, char paths[][2100]) {
 }
 static int v113_scan(const char *dir, char paths[][2100]) {
     char path[2100], got[65];
-    int seen = v113_scan_dir(dir, 0, paths);
+    int seen = v113_scan_dir(dir, 0, 2, paths);
     snprintf(path, sizeof path, "%s/lib/armeabi/libjniproxy.so", dir);
     if (sha_file(path, got) == 0) seen |= v113_bit(got);
     return seen;
@@ -611,6 +623,34 @@ done:
     return rc;
 }
 
+/* hotfix 12-21 (owner): a picked folder may hold one folder per version. Its direct subfolders with the three 1.2.0 split names, sorted
+ * by name, into out (at most max); returns how many. import_from tries them in turn (W review: a damaged set must not hide a good one). */
+#define MAX120 8
+static int sub120(const char *dir, char out[][2100], int max) {
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    struct dirent *e;
+    char path[2100];
+    int n = 0;
+    while ((e = readdir(d))) {
+        struct stat st;
+        if (e->d_name[0] == '.') continue;
+        snprintf(path, sizeof path, "%s/%s", dir, e->d_name);
+        if (stat(path, &st) != 0 || !S_ISDIR(st.st_mode) || !has120(path)) continue;
+        int k;
+        if (n < max) k = n++;
+        else if (strcmp(path, out[max - 1]) < 0) k = max - 1;  /* full: keep the max smallest names */
+        else continue;
+        snprintf(out[k], 2100, "%s", path);
+        for (; k > 0 && strcmp(out[k], out[k - 1]) < 0; k--) {  /* insertion sort */
+            char t[2100];
+            memcpy(t, out[k], sizeof t); memcpy(out[k], out[k - 1], sizeof t); memcpy(out[k - 1], t, sizeof t);
+        }
+    }
+    closedir(d);
+    return n;
+}
+
 static int g_imported;  /* last import_from: bit v = version v imported */
 static int g_skip;      /* bit v = do not import version v (import_more: the version that is playing) */
 
@@ -619,14 +659,11 @@ static int import_from(const char *dir, char *err, size_t en) {
     char p113[N_ARR(IMPORT_V113)][2100];
     memset(p113, 0, sizeof p113);
     g_imported = 0;
-    int have120 = 1;
-    for (int i = 0; i < N_ARR(IMPORT_SPLITS); i++) {
-        char path[2100];
-        struct stat st;
-        if (!split_req(i)) continue;
-        snprintf(path, sizeof path, "%s/%s", dir, IMPORT_SPLITS[i].name);
-        if (stat(path, &st) != 0) have120 = 0;
-    }
+    char dir120[MAX120][2100];
+    int n120 = 1;
+    snprintf(dir120[0], sizeof dir120[0], "%s", dir);
+    if (!has120(dir)) n120 = sub120(dir, dir120, MAX120);  /* hotfix 12-21: or in its direct subfolders */
+    int have120 = n120 > 0;
     g_phase = "looking for version 1.1.3";
     int seen = v113_scan(dir, p113), full113 = (seen & 3) == 3;
     g_seen113 = seen;
@@ -644,7 +681,8 @@ static int import_from(const char *dir, char *err, size_t en) {
         return import120(dir, err, en);  /* names the missing 1.2.0 files */
     }
     if (have120) {
-        int r = import120(dir, err, en);
+        int r = 1;
+        for (int k = 0; k < n120 && r == 1; k++) r = import120(dir120[k], err, en);  /* the next candidate when one fails its checks */
         if (r) return r;
         g_imported |= 1 << FFD_V120;
     }
@@ -1125,7 +1163,7 @@ int import_rl(const char *game_dir, const char *v113_dir) {
         }
         int given = dirs[i] && *dirs[i];
         ffd_ver_t v = i ? FFD_V113 : FFD_V120;
-        if (cur[i] && (!given || i == 1 || cur[1] || !v113_scan_dir(dirs[i], 0, NULL))) {
+        if (cur[i] && (!given || i == 1 || cur[1] || !v113_scan_dir(dirs[i], 0, 1, NULL))) {
             fprintf(stderr, "rl-import: %s: version %s is already imported\n", ids[i], datadir_version_name(v));
             continue;
         }

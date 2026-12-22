@@ -7,6 +7,7 @@
 const char *custom_dir(void);      /* <data dir>/custom */
 int custom_ready(void);            /* something was imported (custom/import.txt) */
 int custom_font_file(char *out, size_t n);  /* the imported font's path; 0 = none */
+void custom_groups(int force);      /* custom/groups.txt: each picture of the player's art against the i-mode conversion (pixpack.c) */
 void custom_env(void);             /* at start, before the engine loads: FFD_CUSTOM_DIR / FFD_FONT_FILE when they exist */
 
 /* pick: a .zip, a folder, or any file inside the folder (its folder is used). Runs on a thread (about a minute for a full set).
