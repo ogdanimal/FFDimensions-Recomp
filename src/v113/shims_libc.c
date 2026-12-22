@@ -15,6 +15,9 @@ void padui_freed(uint64_t p);  /* padui.c */
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#ifdef _WIN32
+void win32_log_drain(int ms);  /* src/runtime/win32.c: the log file's drain */
+#endif
 
 #define FN(n) static void s_##n(g32 *c)
 #define A0 R(0)
@@ -361,7 +364,13 @@ FN(usleep) {
 FN(abort) { (void)c; g32_fatal("guest abort()"); }
 /* guest exit(): flush and _exit, as rt_error_exit; exit() would run the host's static destructors under the running game (the upscaler's
  * std::thread among them) (Fable review 3.8) */
-FN(exit) { g32_log("guest exit(%d)\n", (int)A0); fflush(NULL); _exit((int)A0); }
+FN(exit) {
+    g32_log("guest exit(%d)\n", (int)A0); fflush(NULL);
+#ifdef _WIN32
+    win32_log_drain(1000);  /* the log file gets this line before the process ends (Fable A4) */
+#endif
+    _exit((int)A0);
+}
 FN(raise) { g32_fatal("guest raise(%d)", (int)A0); }
 FN(__stack_chk_fail) { g32_fatal("guest stack protector failure (lr %#x)", R(14)); }
 FN(__cxa_pure_virtual) { g32_fatal("pure virtual call (lr %#x)", R(14)); }

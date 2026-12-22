@@ -623,6 +623,7 @@ int main(int argc, char **argv) {
         {   /* TEST (owner 12-21, the log file): FFD_TEST_CRASH_FRAME=N crashes at frame N, for the crash report in logs\last-run.txt */
             static int crash_at = -2;
             if (crash_at == -2) { const char *e = test_getenv("FFD_TEST_CRASH_FRAME"); crash_at = e && *e ? atoi(e) : -1; }
+            if (frame == crash_at) { const char *k = test_getenv("FFD_TEST_CRASH_KIND"); if (k && !strcmp(k, "fatal")) g32_fatal("test: FATAL at frame %d (FFD_TEST_CRASH_KIND)", frame); }
             if (frame == crash_at) { g32_log("test: crashing at frame %d (FFD_TEST_CRASH_FRAME)\n", frame); { volatile int *volatile z = (volatile int *)(uintptr_t)8; *z = 1; } }
         }
     }

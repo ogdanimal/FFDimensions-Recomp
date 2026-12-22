@@ -82,4 +82,6 @@ DIR *opendir(const char *path);
 struct dirent *readdir(DIR *d);
 int closedir(DIR *d);
 
+/* the log file (src/host/winlog.c): wait until everything printed is in logs\last-run.txt; call before abort() / _exit() (Fable A4) */
+void win32_log_drain(int ms);
 #endif

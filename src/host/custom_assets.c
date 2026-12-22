@@ -145,12 +145,13 @@ static SDL_EnumerationResult SDLCALL rm_cb(void *u, const char *dir, const char 
     int *depth = u;
     char p[1400];
     snprintf(p, sizeof p, "%s%s%s", dir, dir[0] && dir[strlen(dir) - 1] == '/' ? "" : "/", name);
-    if (is_dir(p)) { if (*depth < 16) { (*depth)++; SDL_EnumerateDirectory(p, rm_cb, depth); (*depth)--; } }
-    SDL_RemovePath(p);
+    if (!datadir_is_link(p) && is_dir(p)) { if (*depth < 16) { (*depth)++; SDL_EnumerateDirectory(p, rm_cb, depth); (*depth)--; } }
+    SDL_RemovePath(p);  /* a link: the link itself (Fable B2) */
     return SDL_ENUM_CONTINUE;
 }
 static int rm_tree(const char *p) {
     if (!own_path(p)) return -1;
+    if (datadir_is_link(p)) return SDL_RemovePath(p) ? 0 : -1;  /* the link, not what it points to (Fable B2) */
     if (!is_dir(p)) { if (is_file(p)) SDL_RemovePath(p); return 0; }
     int depth = 0;
     SDL_EnumerateDirectory(p, rm_cb, &depth);

@@ -56,6 +56,9 @@ void rt_error_exit(const char *title, const char *fmt, ...) {
     va_end(ap);
     fprintf(stderr, "ERROR: %s: %s\n", title, msg);
     fflush(stderr);
+#ifdef _WIN32
+    win32_log_drain(1000);  /* the log file gets this line before the process ends (Fable A4) */
+#endif
     if (rt_error_hook && !rt_no_dialogs()) rt_error_hook(title, msg);
     _exit(1);  /* not exit(): this can run inside a guest call, and static destructors (GPU, audio) would crash */
 }
@@ -93,9 +96,38 @@ static int sync_file(FILE *f) {
 #endif
 }
 
+#ifdef _WIN32
+static HANDLE g_tlock;  /* TEST FFD_TEST_SAVE_LOCK_MS (below) */
+static DWORD WINAPI test_unlock(void *ms) { Sleep((DWORD)(uintptr_t)ms); CloseHandle(g_tlock); return 0; }
+#endif
 static int replace(const char *tmp, const char *path) {
 #ifdef _WIN32
-    return MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) ? 0 : -1;
+    {   /* TEST (test builds): FFD_TEST_SAVE_LOCK_MS=N holds the target open as antivirus would (no FILE_SHARE_DELETE) for N ms */
+        const char *tl = test_getenv("FFD_TEST_SAVE_LOCK_MS");
+        if (tl && *tl && (g_tlock = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL)) != INVALID_HANDLE_VALUE) {
+            HANDLE th = CreateThread(NULL, 0, test_unlock, (void *)(uintptr_t)atoi(tl), 0, NULL);
+            if (th) CloseHandle(th);
+            rt_log("[save] test: %s held open for %s ms\n", path, tl);
+        }
+    }
+    /* Fable D1 (owner 12-21, v0.7.6): another program (antivirus, a sync client, a save editor) may hold save.bin for a moment without
+     * FILE_SHARE_DELETE; one failed rename used to drop the save silently. Retry about 500 ms on sharing / access errors; log why */
+    for (int i = 0; i < 10; i++) {
+        if (MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            if (i) rt_log("[save] %s replaced after %d retries (the file was in use)\n", path, i);
+            return 0;
+        }
+        DWORD e = GetLastError();
+        if (e != ERROR_SHARING_VIOLATION && e != ERROR_ACCESS_DENIED && e != ERROR_LOCK_VIOLATION) {
+            rt_log("[save] replacing %s failed: Windows error %lu\n", path, (unsigned long)e);
+            errno = e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL ? ENOSPC : EIO;
+            return -1;
+        }
+        Sleep(50);
+    }
+    rt_log("[save] replacing %s failed: the file stayed in use for 500 ms (Windows error %lu)\n", path, (unsigned long)GetLastError());
+    errno = EACCES;
+    return -1;
 #else
     if (rename(tmp, path) != 0) return -1;
     char dir[1024];  /* make the rename itself durable */

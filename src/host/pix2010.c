@@ -2395,13 +2395,14 @@ int pix2010_ready(void) {
 /* the pack folder holds only our files and our sub-folders (c120/): delete them, then the folder. B review 12-20 (critical): the glob does
  * not go into a sub-folder, so c120 stayed, the folder could not be removed and the swap below lost the pack; one level of sub-folders now */
 static void rm_dir_level(const char *d, int depth) {
+    if (datadir_is_link(d)) { SDL_RemovePath(d); return; }  /* the link, not what it points to (Fable B2) */
     int count = 0;
     char **list = SDL_GlobDirectory(d, "*", 0, &count);
     for (int i = 0; list && i < count; i++) {
         char p[1400];
         SDL_PathInfo pi;
         snprintf(p, sizeof p, "%s/%s", d, list[i]);
-        if (depth > 0 && SDL_GetPathInfo(p, &pi) && pi.type == SDL_PATHTYPE_DIRECTORY) rm_dir_level(p, depth - 1);
+        if (depth > 0 && !datadir_is_link(p) && SDL_GetPathInfo(p, &pi) && pi.type == SDL_PATHTYPE_DIRECTORY) rm_dir_level(p, depth - 1);
         else SDL_RemovePath(p);
     }
     SDL_free(list);

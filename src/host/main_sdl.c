@@ -828,6 +828,7 @@ int main(int argc, char **argv) {
         {   /* TEST (owner 12-21, the log file): FFD_TEST_CRASH_FRAME=N crashes at frame N, for the crash report in logs\last-run.txt */
             static int crash_at = -2;
             if (crash_at == -2) { const char *e = test_getenv("FFD_TEST_CRASH_FRAME"); crash_at = e && *e ? atoi(e) : -1; }
+            if (f == crash_at) { const char *k = test_getenv("FFD_TEST_CRASH_KIND"); if (k && !strcmp(k, "fatal")) rt_fatal("test: FATAL at frame %d (FFD_TEST_CRASH_KIND)", f); }
             if (f == crash_at) { rt_log("test: crashing at frame %d (FFD_TEST_CRASH_FRAME)\n", f); { volatile int *volatile z = (volatile int *)(uintptr_t)8; *z = 1; } }
         }
         SDL_Event ev;

@@ -942,12 +942,7 @@ static void change(int d) {
         break;
     case R_LOGDIR: if (d > 0) {
             memset(g_held, 0, sizeof g_held);
-            char p[1400], url[1500];
-            if (winlog_folder(p, sizeof p, datadir_root())) {
-                snprintf(url, sizeof url, "file:///%s", p);
-                for (char *q = url; *q; q++) if (*q == '\\') *q = '/';
-                if (!SDL_OpenURL(url)) rt_log("settings: Show log folder: %s\n", SDL_GetError());
-            }
+            if (!winlog_open_folder(datadir_root())) rt_log("settings: Show log folder: could not open it\n");
         } break;
     case R_SHORTCUT: if (d > 0) { memset(g_held, 0, sizeof g_held); g_shortcut_state = gameicon_shortcut(g_host.running_version) ? 1 : 2; } break;
     case R_DATADIR:
@@ -1567,7 +1562,7 @@ static const char *row_help(int r) {
         pix_poll(); return g_pix_line[0] ? g_pix_line : "Choose the folder with your Final Fantasy Legends (i-mode) downloads (the chapter folders with their .sp files). "
                                                          "Its art is converted into the data folder for Pixel mode; nothing leaves your device.";
     case R_SAVEEXP: return g_save_msg[0] ? g_save_msg : "Write a copy of your save (save.bin) to a place you choose, e.g. before uninstalling or to move it to another device.";
-    case R_LOGDIR: return "Opens the folder with this run's log (last-run.txt) and the one before (previous-run.txt): send last-run.txt when you report a problem.";
+    case R_LOGDIR: return "Opens the folder with this run's log (last-run.txt), the one before (previous-run.txt) and the last crashed run (last-crash.txt): send them when you report a problem.";
     case R_SHORTCUT: return g_shortcut_state == 1 ? "Confirm in the system dialog: the shortcut starts this app with the game's own icon."
                           : g_shortcut_state == 2 ? "This launcher does not offer pinned shortcuts."
                           : "Adds a home-screen shortcut with the game's own icon (from your imported files). The app's icon stays as it is.";

@@ -277,10 +277,15 @@ static void crash_where(const char *tag, DWORD64 pc) {
 }
 static LONG WINAPI crash_handler(PEXCEPTION_POINTERS ep) {
     DWORD code = ep->ExceptionRecord->ExceptionCode;
-    if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW &&
-        code != EXCEPTION_INT_DIVIDE_BY_ZERO && code != EXCEPTION_PRIV_INSTRUCTION && code != EXCEPTION_DATATYPE_MISALIGNMENT &&
-        code != 0xC0000409 /* STATUS_STACK_BUFFER_OVERRUN (fail-fast) */)
-        return EXCEPTION_CONTINUE_SEARCH;
+    {   /* with the log file every unhandled exception is reported (Fable A7: C++ exceptions from Dawn / dynarmic, heap corruption, ...);
+         * without it the seven crash codes as before (FFD_WIN_CRASHLOG) */
+        char on[4] = "";
+        int logf = GetEnvironmentVariableA("FFD_LOG_ACTIVE", on, sizeof on) && on[0] == '1';
+        if (!logf && code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW &&
+            code != EXCEPTION_INT_DIVIDE_BY_ZERO && code != EXCEPTION_PRIV_INSTRUCTION && code != EXCEPTION_DATATYPE_MISALIGNMENT &&
+            code != 0xC0000409 /* STATUS_STACK_BUFFER_OVERRUN (fail-fast) */)
+            return EXCEPTION_CONTINUE_SEARCH;
+    }
     static volatile LONG once;
     if (InterlockedExchange(&once, 1)) return EXCEPTION_CONTINUE_SEARCH;
     {   /* owner 12-21 (#21): which build and which game crashed, at the top of the report (winlog.c / launcher.c set them) */
@@ -311,11 +316,15 @@ static LONG WINAPI crash_handler(PEXCEPTION_POINTERS ep) {
         crash_where("  from", c.Rip);
     }
     fflush(stderr);
-    {   /* the log file (winlog.c): its reader thread writes the report before the process ends */
-        char on[4] = "";
-        if (GetEnvironmentVariableA("FFD_LOG_ACTIVE", on, sizeof on) && on[0] == '1') Sleep(600);
-    }
+    win32_log_drain(2000);  /* the log file (winlog.c): the report is in the file before the process ends */
     return EXCEPTION_CONTINUE_SEARCH;
+}
+/* the log file's drain (winlog.c winlog_drain in ffd.exe, its address in FFD_LOG_DRAIN): from either module, before a fatal exit */
+void win32_log_drain(int ms) {
+    char a[40] = "";
+    if (!GetEnvironmentVariableA("FFD_LOG_DRAIN", a, sizeof a) || !a[0]) return;
+    int (*drain)(int) = (int (*)(int))(uintptr_t)strtoull(a, NULL, 16);
+    if (drain) drain(ms);
 }
 void win32_crash_install(void) { SetUnhandledExceptionFilter(crash_handler); }  /* winlog.c: always with the log file */
 __attribute__((constructor)) static void crash_install(void) {

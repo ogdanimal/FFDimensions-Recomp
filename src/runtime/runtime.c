@@ -64,6 +64,9 @@ void rt_fatal(const char *fmt, ...) {
                 (unsigned long long)c->sp, (unsigned long long)g_img);
     }
     fflush(stderr);
+#ifdef _WIN32
+    win32_log_drain(1000);  /* the log file gets this line before the process ends (Fable A4) */
+#endif
     abort();
 }
 

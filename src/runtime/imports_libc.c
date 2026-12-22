@@ -320,7 +320,13 @@ void imp_qsort(ctx_t *c) {
 void imp___errno(ctx_t *c) { RET(&errno); }
 void imp___stack_chk_fail(ctx_t *c) { (void)c; rt_fatal("guest stack protector tripped"); }
 void imp_abort(ctx_t *c) { (void)c; rt_fatal("guest abort()"); }
-void imp_exit(ctx_t *c) { rt_log("guest exit(%d)\n", (int)A(0)); fflush(NULL); _exit((int)A(0)); }  /* as rt_error_exit: no host static destructors under the game (review 3.8) */
+void imp_exit(ctx_t *c) {
+    rt_log("guest exit(%d)\n", (int)A(0)); fflush(NULL);
+#ifdef _WIN32
+    win32_log_drain(1000);  /* the log file gets this line before the process ends (Fable A4) */
+#endif
+    _exit((int)A(0));
+}  /* as rt_error_exit: no host static destructors under the game (review 3.8) */
 void imp___cxa_atexit(ctx_t *c) { RET(0); }
 void imp___cxa_finalize(ctx_t *c) { (void)c; }
 void imp___system_property_get(ctx_t *c) { ST8(A(1), 0); RET(0); }

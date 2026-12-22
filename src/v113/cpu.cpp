@@ -3,6 +3,9 @@
 // Jit::Run (so a shim may call back into the guest), then Run resumes at the `bx lr`. Stub 0 is the return stub that
 // ends a g32_call. Memory: fastmem at g_base (the JIT inlines base + address); the callbacks below only run when a
 // fastmem access faults (the null guard), so they report the access.
+#ifdef _WIN32
+extern "C" void win32_log_drain(int ms);  /* src/runtime/win32.c: the log file's drain (Fable A4) */
+#endif
 #ifdef __ANDROID__
 #include <android/log.h>
 #endif
@@ -573,6 +576,9 @@ void g32_fatal(const char *fmt, ...) {
     fprintf(stderr, "\n");
     va_end(ap);
     fflush(stderr);
+#ifdef _WIN32
+    win32_log_drain(1000);  /* the log file gets the FATAL line before the process ends (Fable A4) */
+#endif
     abort();
 }
 

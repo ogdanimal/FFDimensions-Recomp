@@ -139,6 +139,17 @@ static void cfg_del(int i) { memmove(g_cfg[i], g_cfg[i + 1], (size_t)(g_ncfg - i
 int datadir_imported(ffd_ver_t v) { cfg_read(); return cfg_find(VIMPORT[v]) >= 0; }
 
 static void join(char *out, size_t n, const char *a, const char *b);
+/* a symlink, or on Windows any reparse point (junction, directory symlink): the removers of our own folders delete the link, never what
+ * it points to (Fable B2, owner 12-21: an artist's custom\art linked to their working folder lost those files on Remove / re-import) */
+int datadir_is_link(const char *p) {
+#ifdef _WIN32
+    DWORD a = GetFileAttributesA(p);  /* (UTF-8 code page: tools/win/ffd.exe.manifest) */
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+#else
+    struct stat st;
+    return lstat(p, &st) == 0 && S_ISLNK(st.st_mode);
+#endif
+}
 int datadir_ready(ffd_ver_t v) {
     ffd_paths_t p;
     datadir_paths(v, &p);

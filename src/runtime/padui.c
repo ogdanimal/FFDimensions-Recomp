@@ -1032,7 +1032,8 @@ static void set_focus(int i) {
 #define CFG_WORD_IN 4.0f   /* owner 46: "Fast" (type-8, right-aligned) ends this far inside its box */
 #define CFG_HAND_MIN 34.0f /* the hand (27.7 before its label, ink ~22) + 6 clear of the text before it */
 #define CFG_GAP 56.0f  /* label end -> next label start: ~20 clear (2-3 characters) + the hand at label - 36 */
-static struct { uint64_t it; float x, w, ax, aw; } g_cfgv[48];
+#define NCFGV 128
+static struct { uint64_t it; float x, w, ax, aw; } g_cfgv[NCFGV];
 static int g_ncfgv;
 static int cfgv_find(uint64_t it) { for (int i = 0; i < g_ncfgv; i++) if (g_cfgv[i].it == it) return i; return -1; }
 static int g_hand_drawn;  /* a game hand was drawn (or is drawn by the game) this frame: the thin outline stays away */
@@ -2405,11 +2406,17 @@ void padui_config_row(void *ctx, uint64_t item) {
         row[n++] = it;
     }
     if (n < 2) return;
+    {   /* Fable E1 (owner 12-21, v0.7.6): the table wrapped in the middle of a row (each page build gives the items new addresses), and the
+         * row's other items were then looked up as -1 (a read and a write before the array). Room for the whole row, or a fresh table */
+        int unknown = 0;
+        for (int i = 0; i < n; i++) unknown += cfgv_find(row[i]) < 0;
+        if (g_ncfgv + unknown > NCFGV) { g_ncfgv = 0; rt_log("[padui] Config rows: the label table is full, starting it fresh\n"); }
+    }
     for (int i = 0; i < n; i++) {  /* first sight, or the page was rebuilt (rect neither pristine nor ours): record the pristine rect */
         int k = cfgv_find(row[i]);
         float x = cui_rdf(row[i] + cui_off(CUI_ITEM_28)), w = cui_rdf(row[i] + cui_off(CUI_ITEM_30));
         if (k >= 0 && ((x == g_cfgv[k].x && w == g_cfgv[k].w) || (x == g_cfgv[k].ax && w == g_cfgv[k].aw))) continue;
-        if (k < 0) { if (g_ncfgv >= 48) g_ncfgv = 0; k = g_ncfgv++; }
+        if (k < 0) { if (g_ncfgv >= NCFGV) return; k = g_ncfgv++; }
         g_cfgv[k].it = row[i]; g_cfgv[k].x = x; g_cfgv[k].w = w; g_cfgv[k].ax = g_cfgv[k].aw = -1.f;
     }
     if (!on) {
@@ -2419,6 +2426,7 @@ void padui_config_row(void *ctx, uint64_t item) {
     float tw[8], total = 0.f, lo = 1e9f, hi = -1e9f;
     for (int i = 0; i < n; i++) {
         int k = cfgv_find(row[i]);
+        if (k < 0) return;  /* (not recorded: keep the game's rects) */
         lo = fminf(lo, g_cfgv[k].x); hi = fmaxf(hi, g_cfgv[k].x + g_cfgv[k].w);
         int w = cui_str_width(ctx, cui_rd_ptr(row[i] + cui_off(CUI_ITEM_78)));
         if (w <= 0) return;  /* unknown width: keep the game's rects */
@@ -2452,7 +2460,7 @@ void padui_config_row(void *ctx, uint64_t item) {
                 t += gap;
                 float rx = roundf(t - CFG_PAD), w = tw[i] + 2.f * CFG_PAD;
                 cui_wrf(row[i] + cui_off(CUI_ITEM_28), rx); cui_wrf(row[i] + cui_off(CUI_ITEM_30), w);
-                g_cfgv[k].ax = rx; g_cfgv[k].aw = w;
+                if (k >= 0) { g_cfgv[k].ax = rx; g_cfgv[k].aw = w; }
                 t += tw[i];
             }
             return;
@@ -2465,7 +2473,7 @@ void padui_config_row(void *ctx, uint64_t item) {
         int k = cfgv_find(row[i]);
         float w = tw[i] + 2.f * CFG_PAD;
         cui_wrf(row[i] + cui_off(CUI_ITEM_28), x); cui_wrf(row[i] + cui_off(CUI_ITEM_30), w);
-        g_cfgv[k].ax = x; g_cfgv[k].aw = w;
+        if (k >= 0) { g_cfgv[k].ax = x; g_cfgv[k].aw = w; }
         x += w + CFG_GAP - 2.f * CFG_PAD;
     }
 }
