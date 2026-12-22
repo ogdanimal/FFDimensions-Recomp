@@ -44,6 +44,7 @@ int rt_msg_shown(void);  /* enhance.c */
 #include "import.h"
 #include "pix2010.h"
 #include "custom_assets.h"
+#include "hostfatal.h"
 #include "winlog.h"
 #include "pixassets.h"
 #include "datadir.h"
@@ -84,51 +85,12 @@ static const char *shot_path(const char *prefix, int frame) {
 #include <string.h>
 #include "testhooks.h"  /* test_getenv: compiled out of release builds (Fable 6.3) */
 
-/* the window's bottom inset in drawing pixels (the SDL safe area only), for the hint line and the menu page placement (wsaxis.h). v0.1.5:
- * no Android minimum any more; the RP5's 54 px black strip it worked around was our own window (BACKLOG #13, FfdActivity), now gone */
-extern int g_ws_hint_inset;  /* runtime/ctrlui.c */
-static int hint_bottom_inset(int win_h) {
-    int bot = 0, n = 0;
-    SDL_Window **ws = SDL_GetWindows(&n);
-    if (ws && n > 0) {
-        SDL_Rect sa;
-        int ww = 0, wh = 0;
-        SDL_GetWindowSize(ws[0], &ww, &wh);
-        if (wh > 0 && SDL_GetWindowSafeArea(ws[0], &sa) && sa.h > 0) bot = (int)((float)(wh - sa.y - sa.h) * (float)win_h / (float)wh);
-    }
-    SDL_free(ws);
-    return bot < 0 ? 0 : bot;
-}
-/* B FULLWIDTH-FIT (W 12-20): the larger side inset (a notch / rounded corner) in drawing pixels: Full width stops short of it (wsaxis.h
- * ws_win_dx). TEST: FFD_TEST_SAFE_INSET=l,t,r,b (window pixels), as the settings menu's */
-extern int g_ws_side_inset;  /* runtime/ctrlui.c */
-static int side_inset(int win_w) {
-    int l = 0, r = 0, n = 0;
-    const char *e = test_getenv("FFD_TEST_SAFE_INSET");
-    if (e && *e) { int t, b; if (sscanf(e, "%d,%d,%d,%d", &l, &t, &r, &b) < 3) l = r = 0; return l > r ? l : r; }
-    SDL_Window **ws = SDL_GetWindows(&n);
-    if (ws && n > 0) {
-        SDL_Rect sa;
-        int ww = 0, wh = 0;
-        SDL_GetWindowSize(ws[0], &ww, &wh);
-        if (ww > 0 && SDL_GetWindowSafeArea(ws[0], &sa) && sa.w > 0) { l = (int)((float)sa.x * (float)win_w / (float)ww); r = (int)((float)(ww - sa.x - sa.w) * (float)win_w / (float)ww); }
-    }
-    SDL_free(ws);
-    return l > r ? (l > 0 ? l : 0) : (r > 0 ? r : 0);
-}
-
 /* Mouse -> touch: the shared queue (touchq.c) holds each up until 60 ms after its down (the game's 30 Hz tick) */
 #define queue_touch touchq_push
 
 static SDL_Window *g_win;
-
-/* rt_error_exit (save folder problems, the game's "Error Code N"): a message box over the window, as Android's dialog */
-static void error_box(const char *title, const char *msg) {
-    if (rt_no_dialogs()) return;  /* FFD_NO_DIALOGS: scripted runs, stderr only (src/runtime/saves.h) */
-    rt_log("error box shown\n");
-    if (!SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, msg, g_win)) rt_log("error box: %s\n", SDL_GetError());
-    else rt_log("error box closed\n");
-}
+static int test_deep(volatile int n) { volatile char pad[4096]; pad[n & 4095] = (char)n; return test_deep(n + 1) + pad[(n * 7) & 4095]; }  /* TEST: a stack overflow (FFD_TEST_CRASH_KIND=stack) */
+static int SDLCALL test_fatal_thread(void *u) { (void)u; rt_fatal("test: FATAL on a thread (FFD_TEST_CRASH_KIND)"); }
 
 /* ---- keyboard and gamepad -> padui.c (PB_* buttons; directions also walk, keys.c) */
 #define button_of_scancode winopts_button_of_scancode  /* winopts.c, shared with the 1.1.3 window host */
@@ -379,6 +341,10 @@ static int host_key(const char *name, int down) {
     }
     int ms;  /* TEST minimize-MS: the window minimised as SDL reports it, restored MS ms later from a timer (the frames stop counting while
               * minimised, so a frame-numbered restore would never come) */
+    if (!strcmp(name, "quit")) {  /* TEST quit: the window's close button (SDL_EVENT_QUIT) at this frame: memory checks of the shutdown at any moment */
+        if (down > 0) { SDL_Event e; SDL_zero(e); e.type = SDL_EVENT_QUIT; SDL_PushEvent(&e); }
+        return 1;
+    }
     if (sscanf(name, "minimize-%d", &ms) == 1) {
         if (down > 0) { SDL_Event e; SDL_zero(e); e.type = SDL_EVENT_WINDOW_MINIMIZED; e.window.windowID = SDL_GetWindowID(g_win); SDL_PushEvent(&e); SDL_AddTimer((Uint32)ms, restore_timer, (void *)(uintptr_t)SDL_GetWindowID(g_win)); }
         return 1;
@@ -589,6 +555,7 @@ static int v113_spike(void) {
 static int ffd_run(int argc, char **argv) {  /* see main() at the end */
     char **from_file = load_args_file(&argc);
     if (from_file) argv = from_file;
+    winlog_start();  /* the log file (poslog.c); after args.txt: its ENV FFD_NO_LOGFILE counts */
 #ifdef FFD_COVERAGE
     if (test_getenv("FFD_V113_SPIKE")) return v113_spike();  /* debug-only spike (docs/LAUNCHER.md section 6): off unless args.txt sets it */
 #endif
@@ -710,8 +677,8 @@ int main(int argc, char **argv) {
     SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON, "1");  /* window/taskbar icon = ffd.exe's icon resource 1 (tools/win/ffd.rc.in) */
     SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON_SMALL, "1");
 #endif
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
-    rt_error_hook = error_box;
+    host_errors_init();  /* the boxes for the player: save errors, FATALs, a failed start */
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) return host_start_failed(HOST_NO_DISPLAY, SDL_GetError());
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) rt_log("gamepad: SDL_INIT_GAMEPAD failed (%s)\n", SDL_GetError());
     else if (getenv("FFD_VIRTUAL_PAD")) vpad_attach();
     winopts_set_scripted(frames > 0 || getenv("FFD_VIRTUAL_PAD") || getenv("FFD_HIDDEN_WINDOW"));  /* test runs ignore real pads */
@@ -746,6 +713,7 @@ int main(int argc, char **argv) {
         else if (npos == 0) snprintf(sp, sizeof sp, "%s", datadir_settings_path());
         else snprintf(sp, sizeof sp, "%s/settings.ini", game_data_dir());
         remap_set_key_names(rm_sc_name, rm_sc_from);  /* SDL key names for the remap lines (remap.c) */
+        if (npos == 0) pix2010_recover();
         if (npos == 0) pix2010_topup();  /* the i-mode battle backgrounds for a pack imported before them (owner 12-18) */
         if (npos == 0 && pix2010_ready()) setenv("FFD_PIXEL_DIR", pix2010_dir(), 0);  /* W41 Pixel mode: the imported pack (pixpack.c) */
         if (npos == 0) custom_env();  /* owner 12-18: the custom art / font folders (custom_assets.h) */
@@ -792,8 +760,9 @@ int main(int argc, char **argv) {
 #endif
                                        | (getenv("FFD_HIDDEN_WINDOW") || fit_first ? SDL_WINDOW_HIDDEN : 0)  /* test runs: no window on screen */
                                        );
-    if (!win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
+    if (!win) return host_start_failed(HOST_NO_DISPLAY, SDL_GetError());
     g_win = win;
+    host_errors_window(win);
     gameicon_apply(win, FFD_V120);  /* the game's own icon from the player's files, if imported (gameicon.h, owner 12-15) */
     winopts_init(win);
     SDL_StopTextInput(win);  /* only while the name entry box is open */
@@ -808,13 +777,13 @@ int main(int argc, char **argv) {
     SDL_GetWindowSizeInPixels(win, &pw, &ph);
 
     winopts_apply_vsync();
-    if (gpu_surface_init(win, pause_game, resume_game) != 0) return 1;  /* gpu_surface.c: the window's surface + Android lifecycle */
+    if (gpu_surface_init(win, pause_game, resume_game) != 0) return host_start_failed(HOST_NO_GPU, "");  /* gpu_surface.c: the window's surface + Android lifecycle */
     SDL_GetWindowSizeInPixels(win, &pw, &ph);
 
     if (!mute) open_audio(volume);
     { prelude_host_t ph_ = {pos[1], &g_audio, cur_volume, game_bgm, game_chiptune, game_sound_update}; prelude_init(&ph_, mute); }  /* the settings menu's music */
     rt_cov_init();
-    if (game_load(pos[0], pos[1], pos[2]) != 0) return 1;
+    if (game_load(pos[0], pos[1], pos[2]) != 0) return host_start_failed(HOST_BAD_FILES, "");
     jni_edit_open = edit_open;
     game_size(pw, ph);
     uint64_t r = game_init();
@@ -828,7 +797,8 @@ int main(int argc, char **argv) {
         {   /* TEST (owner 12-21, the log file): FFD_TEST_CRASH_FRAME=N crashes at frame N, for the crash report in logs\last-run.txt */
             static int crash_at = -2;
             if (crash_at == -2) { const char *e = test_getenv("FFD_TEST_CRASH_FRAME"); crash_at = e && *e ? atoi(e) : -1; }
-            if (f == crash_at) { const char *k = test_getenv("FFD_TEST_CRASH_KIND"); if (k && !strcmp(k, "fatal")) rt_fatal("test: FATAL at frame %d (FFD_TEST_CRASH_KIND)", f); }
+            host_fatal_poll();
+            if (f == crash_at) { const char *k = test_getenv("FFD_TEST_CRASH_KIND"); if (k && !strcmp(k, "fatal-thread")) { SDL_CreateThread(test_fatal_thread, "fatal", NULL); crash_at = -1; } else if (k && !strcmp(k, "stack")) test_deep(1); else if (k && !strcmp(k, "fatal")) rt_fatal("test: FATAL at frame %d (FFD_TEST_CRASH_KIND)", f); }
             if (f == crash_at) { rt_log("test: crashing at frame %d (FFD_TEST_CRASH_FRAME)\n", f); { volatile int *volatile z = (volatile int *)(uintptr_t)8; *z = 1; } }
         }
         SDL_Event ev;
@@ -1075,8 +1045,7 @@ int main(int argc, char **argv) {
         if (!textbox_active() && SDL_TextInputActive(win)) SDL_StopTextInput(win);  /* closed by the gamepad keyboard */
         flush_touches();
         game_script_before(f);
-        g_ws_hint_inset = hint_bottom_inset(ph);  /* owner 12-14: the hint line / menu page stay above the bottom inset (wsaxis.h) */
-        g_ws_side_inset = side_inset(pw);  /* (Full width stops short of a notch) */
+        winopts_safe_insets(pw, ph);  /* the hint line / menu page above the bottom inset, Full width short of a notch */
         uint64_t t0 = SDL_GetTicksNS();
         game_render();
         g_rendered = 1;

@@ -37,27 +37,73 @@ static int g_cjk_order[4], g_cjk_tried[4];
 static char g_font_dir[1024];
 static int g_font_init;
 
-static unsigned char *slurp(const char *path) {
+static unsigned char *slurp(const char *path, size_t *len) {
 #ifdef __ANDROID__
-    return SDL_LoadFile(path, NULL);  /* fonts are APK assets (assets/fonts): SDL reads them through the AssetManager */
+    return SDL_LoadFile(path, len);  /* fonts are APK assets (assets/fonts): SDL reads them through the AssetManager */
 #endif
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
     long n = ftell(f);
     fseek(f, 0, SEEK_SET);
-    unsigned char *b = malloc((size_t)n);
+    unsigned char *b = n > 0 ? malloc((size_t)n) : NULL;
     if (b && fread(b, 1, (size_t)n, f) != (size_t)n) { free(b); b = NULL; }
     fclose(f);
+    *len = b ? (size_t)n : 0;
     return b;
+}
+/* stb_truetype trusts the file: a player's font that is empty, cut off or damaged was read past its end (Fable E2). Checked first: the table
+ * directory and every table inside the file, the tables stb reads, the character maps inside cmap, the glyphs inside glyf */
+static uint32_t f16(const unsigned char *p) { return (uint32_t)p[0] << 8 | p[1]; }
+static uint32_t f32be(const unsigned char *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+static int font_sane(const unsigned char *d, size_t n) {
+    size_t at = 0;
+    if (!d || n < 12) return 0;
+    if (!memcmp(d, "ttcf", 4)) { if (n < 16 || (at = f32be(d + 12)) > n - 12) return 0; }  /* a collection: its first font */
+    uint32_t nt = f16(d + at + 4);
+    if (at + 12 + (size_t)nt * 16 > n) return 0;
+    static const char *const want[] = {"cmap", "head", "hhea", "hmtx", "maxp", "loca", "glyf", "CFF "};
+    size_t off[8] = {0}, len[8] = {0};
+    for (uint32_t i = 0; i < nt; i++) {
+        const unsigned char *e = d + at + 12 + (size_t)i * 16;
+        size_t o = f32be(e + 8), l = f32be(e + 12);
+        if (o > n || l > n - o) return 0;
+        for (int k = 0; k < 8; k++) if (!memcmp(e, want[k], 4)) { off[k] = o; len[k] = l; }
+    }
+    if (len[0] < 4 || len[1] < 54 || len[2] < 36 || len[4] < 6 || !((len[5] && len[6]) || len[7])) return 0;
+    uint32_t ng = f16(d + off[4] + 4), nh = f16(d + off[2] + 34), nc = f16(d + off[0] + 2);
+    if (!nh || nh > ng || (size_t)nh * 4 + (size_t)(ng - nh) * 2 > len[3] || 4 + (size_t)nc * 8 > len[0]) return 0;
+    for (uint32_t i = 0; i < nc; i++) {
+        size_t o = f32be(d + off[0] + 4 + (size_t)i * 8 + 4);
+        if (o + 8 > len[0]) return 0;
+        const unsigned char *s = d + off[0] + o;
+        uint32_t fm = f16(s);
+        size_t l = fm == 4 ? 16 + (size_t)f16(s + 6) * 4 : fm == 14 ? f32be(s + 2) : fm >= 8 ? f32be(s + 4) : 0;  /* (4: its own 16-bit length can be wrong in good fonts) */
+        if (l > len[0] - o) return 0;
+    }
+    if (len[5] && len[6]) {
+        int wide = f16(d + off[1] + 50) != 0;
+        if (((size_t)ng + 1) * (wide ? 4 : 2) > len[5]) return 0;
+        size_t last = 0;
+        for (uint32_t i = 0; i <= ng; i++) {
+            size_t g = wide ? f32be(d + off[5] + (size_t)i * 4) : (size_t)f16(d + off[5] + (size_t)i * 2) * 2;
+            if (g < last || g > len[6]) return 0;
+            last = g;
+        }
+    }
+    return 1;
+}
+static int font_open(font_t *f, const char *path) {
+    size_t n = 0;
+    f->data = slurp(path, &n);
+    f->ok = font_sane(f->data, n) && stbtt_InitFont(&f->info, f->data, stbtt_GetFontOffsetForIndex(f->data, 0));
+    return f->ok;
 }
 
 static void load(font_t *f, const char *dir, const char *name) {
     char p[1200];
     snprintf(p, sizeof p, "%s/%s", dir, name);
-    f->data = slurp(p);
-    f->ok = f->data && stbtt_InitFont(&f->info, f->data, stbtt_GetFontOffsetForIndex(f->data, 0));
-    if (!f->ok) rt_log("[font] cannot load %s: text will be blank\n", p);
+    if (!font_open(f, p)) rt_log("[font] cannot load %s: text will be blank\n", p);
 }
 
 /* Fonts folder: $FFD_FONTS, else deps/fonts next to the executable (build/ffd -> build/deps/fonts). */
@@ -169,9 +215,7 @@ static font_t *custom_font(void) {
         font_custom_started = font_custom_on;
         const char *p = font_custom_on ? getenv("FFD_FONT_FILE") : NULL;
         if (p && *p) {
-            g_custom.data = slurp(p);
-            g_custom.ok = g_custom.data && stbtt_InitFont(&g_custom.info, g_custom.data, stbtt_GetFontOffsetForIndex(g_custom.data, 0));
-            if (g_custom.ok) custom_measure(&g_custom, &g_custom_grid, &g_custom_cap);
+            if (font_open(&g_custom, p)) custom_measure(&g_custom, &g_custom_grid, &g_custom_cap);
             rt_log("[font] custom font %s: %s (pixel grid %d per em)\n", p, g_custom.ok ? "loaded" : "cannot load, the game's font stays", g_custom_grid);
         }
     }
@@ -204,9 +248,7 @@ int font_probe(const char *path, char *family, size_t n, int *nchars) {
     font_t f = {0};
     if (family && n) family[0] = 0;
     if (nchars) *nchars = 0;
-    f.data = slurp(path);
-    f.ok = f.data && stbtt_InitFont(&f.info, f.data, stbtt_GetFontOffsetForIndex(f.data, 0));
-    if (!f.ok) { free(f.data); return -1; }
+    if (!font_open(&f, path)) { free(f.data); return -1; }
     int len = 0;
     const char *nm = stbtt_GetFontNameString(&f.info, &len, STBTT_PLATFORM_ID_MICROSOFT, STBTT_MS_EID_UNICODE_BMP, STBTT_MS_LANG_ENGLISH, 4);
     if (!nm) nm = stbtt_GetFontNameString(&f.info, &len, STBTT_PLATFORM_ID_MICROSOFT, STBTT_MS_EID_UNICODE_BMP, STBTT_MS_LANG_ENGLISH, 1);

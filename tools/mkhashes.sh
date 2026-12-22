@@ -11,5 +11,6 @@ emit() { echo "static const struct { const char *name, *sha; } $1[] = {"; awk '{
   emit IMPORT_EXTRACTED config/ffd-1.2.0-extracted.sha256
   emit IMPORT_V113 config/ffd-1.1.3.sha256              # recognised only (docs/LAUNCHER.md section 2): this build plays 1.2.0
   emit IMPORT_V113_EXTRACTED config/ffd-1.1.3-extracted.sha256
+  echo "static const long long IMPORT_V113_SIZES[] = {$(awk '{printf "%s%s", (NR > 1 ? ", " : ""), $1}' config/ffd-1.1.3.sizes)};  /* the APK, the OBB, the extracted library: only files of these sizes are hashed */"
 } > "$OUT/import_hashes.h.tmp"
 mv "$OUT/import_hashes.h.tmp" "$OUT/import_hashes.h"

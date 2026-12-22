@@ -3,7 +3,9 @@
 #include "g32.h"
 #include "../runtime/ff.h"
 #include "../runtime/testhooks.h"
-void padui_freed(uint64_t p);  /* padui.c */
+void rt_guest_freed(uint64_t p, size_t n, const void *host);  /* src/runtime/freed.c */
+void rt_freed_alloc(void);
+static gaddr guest_alloc(gaddr p) { rt_freed_alloc(); return p; }  /* (before the guest gets the address) */
 
 #include <ctype.h>
 #include <errno.h>
@@ -52,12 +54,20 @@ gaddr g32_import_data(const char *name) {
 }
 
 /* ------------------------------------------------------------------ memory */
-FN(malloc) { __atomic_fetch_add(&g32_alloc_bytes, A0, __ATOMIC_RELAXED); g32_ret(c, g_malloc(A0)); }
-FN(calloc) { __atomic_fetch_add(&g32_alloc_bytes, (uint64_t)A0 * A1, __ATOMIC_RELAXED); g32_ret(c, g_calloc(A0, A1)); }
-FN(realloc) { g32_ret(c, g_realloc(A0, A1)); }
-FN(free) { padui_freed(A0); g_free(A0); }  /* padui_freed: a recorded widget freed in the tick (padui.c) */
-FN(_Znwj) { __atomic_fetch_add(&g32_alloc_bytes, A0, __ATOMIC_RELAXED); g32_ret(c, g_malloc(A0)); }
-FN(_ZdlPv) { padui_freed(A0); g_free(A0); }
+FN(malloc) { __atomic_fetch_add(&g32_alloc_bytes, A0, __ATOMIC_RELAXED); g32_ret(c, guest_alloc(g_malloc(A0))); }
+FN(calloc) { __atomic_fetch_add(&g32_alloc_bytes, (uint64_t)A0 * A1, __ATOMIC_RELAXED); g32_ret(c, guest_alloc(g_calloc(A0, A1))); }
+/* freed.c: no host table keeps an address inside a freed (or moved) block; as 1.2.0 (imports_libc.c) */
+static void guest_free(gaddr p) { if (p) rt_guest_freed(p, g_block_size(p), G2H(p)); g_free(p); }
+FN(realloc) {
+    gaddr old = A0, q;
+    uint32_t n = old ? g_block_size(old) : 0;
+    if (old && (A1 > n || !A1)) rt_guest_freed(old, n, G2H(old));  /* g_realloc moves (or frees) exactly then; told before it is freed */
+    q = g_realloc(old, A1);
+    g32_ret(c, guest_alloc(q));
+}
+FN(free) { guest_free(A0); }
+FN(_Znwj) { __atomic_fetch_add(&g32_alloc_bytes, A0, __ATOMIC_RELAXED); g32_ret(c, guest_alloc(g_malloc(A0))); }
+FN(_ZdlPv) { guest_free(A0); }
 FN(memcpy) { memcpy(G2H(A0), G2H(A1), A2); g32_ret(c, A0); }
 FN(memmove_) { memmove(G2H(A0), G2H(A1), A2); g32_ret(c, A0); }
 FN(memset) { memset(G2H(A0), (int)A1, A2); g32_ret(c, A0); }
@@ -88,16 +98,16 @@ int g32_format(char *out, size_t n, const char *fmt, g32va *v) {
         if (*p == '%') { if (o + 1 < n) out[o++] = '%'; p++; continue; }
         int k = 0;
         spec[k++] = '%';
-        while (strchr("-+ #0", *p)) spec[k++] = *p++;
+        while (*p && k < 24 && strchr("-+ #0", *p)) spec[k++] = *p++;  /* (strchr finds the end of the string too: a format ending in % ran on; Fable F2) */
         if (*p == '*') { k += snprintf(spec + k, sizeof spec - k, "%d", (int)g32va_u32(v)); p++; }
-        else while (*p >= '0' && *p <= '9') spec[k++] = *p++;
+        else while (*p >= '0' && *p <= '9') { if (k < 34) spec[k++] = *p; p++; }
         if (*p == '.') {
             spec[k++] = *p++;
             if (*p == '*') { k += snprintf(spec + k, sizeof spec - k, "%d", (int)g32va_u32(v)); p++; }
-            else while (*p >= '0' && *p <= '9') spec[k++] = *p++;
+            else while (*p >= '0' && *p <= '9') { if (k < 46) spec[k++] = *p; p++; }
         }
         int ll = 0;
-        while (strchr("hlLqjzt", *p)) { if (*p == 'l' && p[1] == 'l') { ll = 1; p++; } else if (*p == 'L' || *p == 'q' || *p == 'j') ll = 1; p++; }
+        while (*p && strchr("hlLqjzt", *p)) { if (*p == 'l' && p[1] == 'l') { ll = 1; p++; } else if (*p == 'L' || *p == 'q' || *p == 'j') ll = 1; p++; }
         char conv = *p ? *p++ : 0;
         int w = 0;
         switch (conv) {

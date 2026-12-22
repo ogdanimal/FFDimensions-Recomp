@@ -10,3 +10,8 @@
 int gpu_surface_init(SDL_Window *win, void (*on_background)(void), void (*on_foreground)(void));
 int gpu_surface_background(void);  /* Android: 1 between the two lifecycle events (the game loop pauses), else 0 */
 void gpu_surface_shutdown(void);   /* macOS: destroys the Metal view (after gl1 is done with it) */
+#ifdef __ANDROID__
+/* The native window is about to go (UI thread): waits for the frame that uses it, at most ms; 1 = done. set_gone: the 1.1.3 module's own */
+int gpu_surface_window_gone(int ms);
+void gpu_surface_set_gone(int (*fn)(int ms));
+#endif

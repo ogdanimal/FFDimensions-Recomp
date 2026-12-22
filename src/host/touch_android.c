@@ -17,6 +17,7 @@
 #include "touch_android.h"
 #include "settings.h"
 #include "settings_ui.h"
+#include "gpu_surface.h"
 #include "remap.h"  /* REMAP_TOUCH_PAD_ID */
 #include "../runtime/runtime.h"
 #include <SDL3/SDL.h>
@@ -113,11 +114,18 @@ JNIEXPORT void JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeSetS
 JNIEXPORT void JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeSetActive(JNIEnv *env, jclass cls, jboolean active) {
     (void)env; (void)cls;
     if (!active) clear_state();
+    SDL_SetBooleanProperty(SDL_GetGlobalProperties(), "ffd.touch_pad", active);  /* both engines read it (settings_ui_poll) */
 }
 
 JNIEXPORT void JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeClearState(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
     clear_state();
+}
+
+/* FfdActivity's surface: the native window goes when this returns (gpu_surface.h) */
+JNIEXPORT void JNICALL Java_com_ffdimensions_recomp_FfdActivity_nativeWindowGone(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    gpu_surface_window_gone(500);
 }
 
 /* the settings handle: a Back press, which opens (or closes) F1 in both engines (remap.c: Back / Select is always the menu) */

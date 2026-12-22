@@ -45,6 +45,7 @@ int pixpack_thick_clip(int frame, int *x, int *y, int *w, int *h);  /* a row cel
 int pixpack_style_path(char *out, size_t n, const char *file);  /* the started style's file in custom/styles; 0 = none */
 void pixpack_scene(int scenario, int map);  /* FieldClass::SceneDraw: this frame's field map */
 void pixpack_frame_end(void);               /* gl1, each frame */
+uint32_t pixpack_haze(uint32_t argb);       /* the world map's haze colour for the sky on screen (0xAARRGGBB; the same = as the game) */
 int pixpack_use(int kind, int is_auto);     /* gl1 record(): draw the pack version */
 int pixpack_use_battle(int kind, int is_auto);  /* as in a battle (gl1_replay_kept) */
 int pixpack_override(int *w, int *h);       /* after the texture load: its content size override (once) */

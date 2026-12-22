@@ -36,6 +36,7 @@ void ctrlui_battle_relayout(void);  /* src/runtime/ctrlui_hooks.c: rebuild the d
 #include "../runtime/mapedge.h"
 #include "../runtime/edgeload.h"
 #include "../runtime/entrance.h"
+#include "../runtime/interp_more.h"  /* interp_more_efc */
 #include "../runtime/interp_core.h"  /* interp_core_real32: B68 judges the real (not motion-smoothed) positions */
 static int32_t ent_r32(gaddr a) { return interp_core_real32(G2H(a)); }
 
@@ -198,7 +199,20 @@ static int scr_draw(g32 *c, gaddr body, int nargs, int *in) {  /* MtxObjCtrl::Dr
     return G32_HOOK_RETURN;
 }
 static int hk_objdraw(g32 *c, gaddr pc, void *u) { static int in; (void)pc; (void)u; return scr_draw(c, IMG32(0x767a9), 2, &in); }
-static int hk_efcdraw(g32 *c, gaddr pc, void *u) { static int in; (void)pc; (void)u; return scr_draw(c, IMG32(0x6f20f), 3, &in); }
+static int hk_efcdraw(g32 *c, gaddr pc, void *u) {
+    static int in, in_sm;
+    (void)pc; (void)u;
+    gaddr o = c->r[0], d = !in_sm && !in && g_interp_smooth ? gld32(o + 0x38) : 0;
+    if (d) {  /* motion smoothing of effects and damage numbers (1.2.0 enhance.c 0x36cd44) */
+        gaddr la = gld32(o + 0xac);
+        im_efc_t e = {o, la, d, (uint8_t *)G2H(o + 0x14), (uint8_t *)G2H(o + 0x28), la ? (uint8_t *)G2H(la) : NULL, (int)gld32(o + 0x40)};
+        int k = interp_more_efc(&e);
+        call_body(c, IMG32(0x6f20f), 3, &in_sm);
+        if (k) interp_more_efc_end();
+        return G32_HOOK_RETURN;
+    }
+    return g_on ? scr_draw(c, IMG32(0x6f20f), 3, &in) : G32_HOOK_CONTINUE;  /* (off: g_scr_* may be left from before) */
+}
 
 static int g_mapedge_pass;
 static int g_nowrap_pass;  /* the slot game's map in the wide pass: its x wrap off (mapedge_nowrap_map; 1.2.0 enhance.c) */
@@ -232,8 +246,8 @@ static int hk_chippos(g32 *c, gaddr pc, void *u) {
     gaddr f = c->r[0];
     int layer = (int)c->r[1], col = (int)c->r[2], row = (int)c->r[3];
     if (layer < 0 || layer >= (int)gld32(f + 0xbf28)) return G32_HOOK_CONTINUE;
-    if (g_nowrap_pass) {  /* the slot game: past an edge, the edge's last two columns / rows (mapedge_repeat; 1.2.0 enhance.c) */
-        mapedge_repeat((int)gld32(f + 0xbf08), 0, &col, &row);  /* columns only: rows as the game */
+    if (g_nowrap_pass) {  /* the slot game: past an edge or above / below the machine, its plain cells (mapedge_repeat; 1.2.0 enhance.c) */
+        mapedge_repeat((int)gld32(f + 0xbf08), layer, &col, &row);
         c->r[2] = (uint32_t)col; c->r[3] = (uint32_t)row;
         return G32_HOOK_CONTINUE;
     }
@@ -349,8 +363,19 @@ static int hk_drawchara(g32 *c, gaddr pc, void *u) {
 }
 
 static int hk_mapfield(g32 *c, gaddr pc, void *u) {
-    static int in;
+    static int in, in_haze;
     (void)pc; (void)u;
+    if (!in && !in_haze) {  /* B154: the world map's haze (+0xd684, read by Set3DFog 0xaa150) in the colour of the i-mode Dusk sky (1.2.0 enhance.c) */
+        gaddr fld = c->r[0];
+        uint32_t was = gld32(fld + 0xd684), now = pixpack_haze(was);
+        if (now != was) {
+            gst32(fld + 0xd684, now);
+            call_body(c, IMG32(0xa9ffd), 3, &in_haze);
+            gst32(fld + 0xd684, was);
+            return G32_HOOK_RETURN;
+        }
+    }
+    if (!g_on) return G32_HOOK_CONTINUE;
     if (!in) {  /* B68 walk-ins (runtime/entrance.h): one tick per field frame; the camera = the first layer without an auto-scroll rate */
         gaddr lsa = gld32(c->r[0] + 0xbea0), la = 0; int nl = (int)gld32(c->r[0] + 0xbf28);
         for (int i = 0; lsa && i < nl && i < 8 && !la; i++) if (!gld32(lsa + 0x30u * (gaddr)i + 0x10) && !gld32(lsa + 0x30u * (gaddr)i + 0x14)) la = lsa + 0x30u * (gaddr)i;
@@ -644,6 +669,12 @@ static int ws_bdy(void) {
     return dy + (g_bpush && anch_scene() == 4 ? g_bpush : 0);
 }
 static void anchor_forget(gaddr it) { for (int i = 0; i < g_anch_n; i++) if (g_anch[i].it == it) g_anch[i].it = 0; }
+/* as 1.2.0 (issue #21): the guest's free (freed.c) drops what is anchored inside the block; a new object there is not that entry */
+int rt_enhance_freed(uint64_t p, size_t n) {
+    int d = 0;
+    for (int i = 0; i < g_anch_n; i++) if (g_anch[i].it >= p && g_anch[i].it < p + n) { g_anch[i].it = 0; d++; }
+    return d;
+}
 static void anchor_note(gaddr it, int kind, int ydy) {
     int k = -1;
     for (int i = 0; i < g_anch_n; i++) if (g_anch[i].it == it) k = i;
@@ -1257,7 +1288,9 @@ static int hk_dmm(g32 *c, gaddr pc, void *u) {  /* MenuClass::DrawMainMenu(this,
     (void)pc; (void)u;
     if (g_in_dmm || !cmdlay_wanted(ws_dx())) return G32_HOOK_CONTINUE;
     layout_scope(1);
+    c->r[2] = (uint32_t)cmdlay_keep_begin((int)c->r[2]);  /* issue #20 */
     c->r[0] = call_body(c, IMG32(0xe1bcd), 3, &g_in_dmm);
+    cmdlay_keep_end();
     layout_scope(0);
     return G32_HOOK_RETURN;
 }
@@ -1954,12 +1987,12 @@ void enhance113_install(void) {
         static const uint32_t a[] = {0x8f18a, 0x8f1e0, 0x8f204, 0x8f208, 0x81696, 0x8174a};
         for (unsigned i = 0; i < sizeof a / sizeof a[0]; i++) ws_hook(IMG32(a[i]), hk_bmsg, "StartBottomMessage / BottomMsgDraw(wide text)");
     }
-    ws_hook(IMG32(0xa9ffd), hk_mapfield, "FieldClass::DrawMapField(ws)");
+    g32_hook_call(IMG32(0xa9ffd), hk_mapfield, NULL, "FieldClass::DrawMapField(ws, haze)");  /* (not gated: Pixel mode's haze with widescreen off) */
     ws_hook(IMG32(0xa9bed), hk_chippos, "FieldClass::GetUpdateChipIDOfPosition(map edges)");
     ws_hook(IMG32(0xaaf85), hk_drawchara, "FieldClass::DrawChara(map edges)");
     ws_hook(IMG32(0x76f25), hk_prim_init, "MtxPrimitive::Init(ws)");
     ws_hook(IMG32(0x767a9), hk_objdraw, "MtxObjCtrl::Draw(field zoom)");
-    ws_hook(IMG32(0x6f20f), hk_efcdraw, "MtxEfcCtrl::Draw(field zoom)");
+    g32_hook_call(IMG32(0x6f20f), hk_efcdraw, NULL, "MtxEfcCtrl::Draw(field zoom, motion smoothing)");  /* (not gated: smoothing with widescreen off) */
     ws_hook(IMG32(0x7387d), hk_fill5, "MtxGraphics3D::FillRect5(ws)");
     ws_hook(IMG32(0x73945), hk_fill8, "MtxGraphics3D::FillRect8(ws)");
     ws_hook(IMG32(0xa08c5), hk_fieldinit, "FieldClass::FieldSceneInit(ws)");
@@ -2038,6 +2071,7 @@ void enhance113_install(void) {
 }
 
 int rt_ws_capped(void) { return ws_full_dx() > ws_dx(); }
+int rt_ws_full_dx(void) { return ws_full_dx(); }  /* uncapped (padui.c full_mx) */
 int rt_ws_dx(void) { return ws_dx(); }  /* the controller-UI hooks (ctrlui_hooks.c cui_ws_dx) */
 int rt_ws_dy(void) { return ws_dy(); }  /* order B */
 int rt_ws_bdy(void) { return ws_bdy(); }  /* order B + the Pixel-mode push (battle) */

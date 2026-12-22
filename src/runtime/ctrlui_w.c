@@ -83,7 +83,7 @@ static void shop_relayout(uint64_t m) {
     /* buy 0x153 (6 rows), sell 0x157 (6 x 2), Help's column list 0x179 (8 rows; its page text has pitch 24, left alone) */
     int rec = (int)cui_rd32(m + O(CUI_MENU_BEC)), cols = rec == 0x153 || rec == 0x179 ? 1 : rec == 0x157 ? 2 : 0, rows0 = rec == 0x179 ? 8 : 6;
     if (!cols || cui_rd32(m + O(CUI_MENU_BF4)) != SHOP_ROW0) { g_shop_built = -1; g_shop_menu = 0; return; }  /* another list: not the shop's */
-    g_shop_built = ctrlui_active(); g_shop_menu = 0;
+    g_shop_built = ctrlui_active() ? -1 : 0; g_shop_menu = 0;  /* -1 until it is laid out: the draw hooks read g_shop_menu when it is 1 (Fable E5) */
     if (!g_shop_built) return;
     int top = (int)cui_rd32(m + O(CUI_MENU_BF0)), h = (int)cui_rd32(m + O(CUI_MENU_BF8)), p = SHOP_ROW, cx[2] = {0, 0}, cw = 0, have = 0;
     /* Help (ORCH 12-14): 14 of 15 topics with a one-row scroll looked like an accident; when every topic fits at >= 20 units (the Item
@@ -92,11 +92,12 @@ static void shop_relayout(uint64_t m) {
     if (rec == 0x179 && count > h / SHOP_ROW && count > 0 && h / count >= SHOP_ROW_MIN) p = h / count;
     int n = h / p;
     uint64_t t = m + O(CUI_MENU_8A4);
-    for (int i = 0; i < 32; i++) {  /* the game's row widgets: the column x / width, then cleared */
+    for (int i = 0; i < 32; i++) {  /* the game's row widgets: the column x / width */
         uint64_t w = t + 0x18 * (uint64_t)i; int id = (int)cui_rd32(w);
-        if (id >= 20000 && id < 20000 + rows0 * cols) { if (id - 20000 < cols) { cx[id - 20000] = (int)cui_rd32(w + 4); cw = (int)cui_rd32(w + 12); have++; } cui_wr32(w, 0); }
+        if (id >= 20000 && id < 20000 + rows0 * cols) { if (id - 20000 < cols) { cx[id - 20000] = (int)cui_rd32(w + 4); cw = (int)cui_rd32(w + 12); have++; } }
     }
-    if (have != cols || n < 1) return;
+    if (have != cols || n < 1) return;  /* not laid out as expected: the game's rows stay */
+    for (int i = 0; i < 32; i++) { uint64_t w = t + 0x18 * (uint64_t)i; int id = (int)cui_rd32(w); if (id >= 20000 && id < 20000 + rows0 * cols) cui_wr32(w, 0); }
     for (int r = 0, k = 0; r < n * cols; r++) {
         for (; k < 32 && cui_rd32(t + 0x18 * (uint64_t)k); k++) {}
         if (k == 32) break;
@@ -105,7 +106,7 @@ static void shop_relayout(uint64_t m) {
     }
     cui_wr32(m + O(CUI_MENU_BF4), p);
     cui_wr32(m + O(CUI_MENU_BF8), n * p);
-    g_shop_n = n; g_shop_menu = m; g_shop_p = p;
+    g_shop_n = n; g_shop_menu = m; g_shop_p = p; g_shop_built = 1;
 }
 static int shop_y(int y) { return y - g_shop_k * (SHOP_ROW0 - g_shop_p) - (SHOP_ROW0 - g_shop_p) / 2; }  /* a row draw's y at the new pitch, the same offset from the row centre */
 

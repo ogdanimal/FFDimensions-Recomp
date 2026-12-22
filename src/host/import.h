@@ -11,6 +11,9 @@
 /* Builds with the 1.1.3 engine (FFD_WITH_V113) import every complete version in the folder (D2a) and return 3 when the user is to play 1.1.3
  * (it was the only version imported, or chosen in the one-time question after the second version arrived, D1b): main then hands over to
  * launcher_app(). */
+/* datadir_ready also looks at the files from now on (Fable D2 / F5): the engine library is the pinned one, the archive is whole. A truncated or
+ * swapped file ran hundreds of hooks on the wrong code; now that version counts as not imported and the import page comes up */
+void import_check_install(void);
 int import_prepare(char *lib, char *obb, char *raw, size_t n);
 #ifdef __ANDROID__  /* its first run has no pixel-asset page (the Java dialogs); F1 > Game turns the mode on itself */
 static inline int import_pixel_added(void) { return 0; }

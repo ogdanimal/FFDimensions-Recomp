@@ -169,16 +169,29 @@ static int walk_frames(void) {
  * once per new cell with the game's own CheckMovePass 0x3b6a14 (dx = dy = 0: can this cell be stood on; the flags +0x48 forced to the
  * normal wall set 0xc40 for the test, then restored). A cell the map blocks (1) under the player's control, with the step over (on the
  * cell centre): SetCharaPosition 0x3b6f38 back to the last cell a controlled step left them on that passed. Never during a script
- * (CheckSyncEventActive 0x3d051c), a control lock / UI suspend (+0xe468 / +0xe46c), the 3D view (+0xaf0 == 1: the world maps) or a ride
+ * (field_sync_event, rewards.h), a control lock / UI suspend (+0xe468 / +0xe46c), the 3D view (+0xaf0 == 1: the world maps) or a ride
  * (var0[4] +0xe7bc != 0); a placement (map entry, script) is not a "last cell". Chara ints: [2] layer, [3] / [4] cell, [5] height * 32,
  * [0x12] flags, [0x15] / [0x16] pixel position, [0x17] facing. */
+int field_sync_event(uint64_t f) {  /* rewards.h */
+    if (((uint32_t)rd32(f + 0xc18) >> 16) == 4) return -1;  /* battle */
+    uint64_t ev = rd64(f + 0xf418), depth = rd64(f + 0xf420);
+    int n = rd32(f + 0xf3d8) + rd32(f + 0xf3f8);  /* the map's events + the common ones */
+    if (!ev || !depth) return -1;
+    for (int i = 0; i < n; i++) {
+        if (rd32(depth + (uint64_t)i * 4) <= 0) continue;
+        uint64_t e = rd64(ev + (uint64_t)i * 8), info = e ? rd64(e) : 0;
+        if (!info) return -1;
+        if (rd32(info + 16) == 0 && rd32(info) == 1) return 1;
+    }
+    return 0;
+}
 static void step_guard(ctx_t *c, uint64_t f, uint64_t ch) {
     int mode = stepguard_mode();
     if (!mode || !f || !ch || ch != rd64(f + 0x9a68)) return;
     stepguard_cell cur = {rd32(f + 0xdc10), rd32(ch + 8), rd32(ch + 0xc), rd32(ch + 0x10), rd32(ch + 0x14) >> 5, rd32(ch + 0x5c)};
     int ride = rd32(f + 0xe7bc) != 0;  /* B95 5: script var0[4] = the vehicle (1..5; ship, airship, chocobo ...), 0 on foot (common event 12) */
     int skip = rd32(f + 0xaf0) == 1 || rd32(f + 0xe468) > 0 || rd32(f + 0xe46c) > 0 || ride;
-    if (!skip) { uint64_t a = f; skip = (int)guest_call(c, IMG(0x3d051c), 1, &a) != 0; }
+    if (!skip) skip = field_sync_event(f) != 0;
     if (!stepguard_need_test(skip, &cur)) return;
     int32_t flags = rd32(ch + 0x48);
     wr32(ch + 0x48, flags | 0xc40);

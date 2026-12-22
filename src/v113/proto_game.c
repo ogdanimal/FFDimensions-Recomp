@@ -3,6 +3,7 @@
 #include <android/log.h>
 #endif
 #include "../runtime/battle_speed.h"
+#include "../runtime/testhooks.h"
 #include "proto_game.h"
 #include "../runtime/ff.h"
 #include "../gfx/gl1.h"
@@ -55,6 +56,13 @@ int proto_boot(const char *lib, const char *obb, const char *raw, int w, int h) 
     g32_fixed = getenv("FFD113_FIXED_CLOCK") != NULL;
     g_fixed_clock = g32_fixed;  /* gl1: the upscaler's worker results are collected deterministically */
     if (g_mem_init() != 0) return 1;
+    if (test_getenv("FFD_TEST_PLANT_GUEST_UAF")) {  /* memory checks (docs/MEMORY-CHECKS.md): with the poisoned guest heap this read must be reported */
+        volatile gaddr q = g_malloc(48);
+        memset(G2H(q), 7, 48);
+        g_free(q);
+        volatile uint8_t v = *(volatile uint8_t *)G2H(q + 5);
+        (void)v;
+    }
     /* the OBB path splits into the storage dir (getStoragePath) and the pack name (getPackFileName) */
     char obb_dir[1024], files[1100];
     snprintf(obb_dir, sizeof obb_dir, "%s", obb);
@@ -172,6 +180,8 @@ void proto_render(void) {
  * native (proto_suspend) may show its pause state. 0 = no Paint seen yet */
 extern gaddr g113_paint_scene, g113_paint_gfx;
 #include "../runtime/font.h"
+#include "../runtime/rewards.h"  /* field113_sync_event */
+extern int g_hook_frame;
 static gaddr s_font_init, s_font_sync;  /* MtxFont::InitGlyphData / Sync(bool), by symbol (B: 0x70430 Thumb) */
 static gaddr font_reset(void) {  /* B 12-20: MtxFont::InitGlyphData on App+4's font empties the glyph cache */
     if (!font_reset_want) return 0;
@@ -192,8 +202,7 @@ static int lang_quiet(gaddr gc) {
     gaddr f = gc + 0x32c08u;
     if (gld32(gc + 0x166dc) != 3 || gld8(gc + 0x3204c) || gld8(gc + 0x48938) || gld8(gc + 0x48544) || gld8(gc + 0x48a58)) return 0;
     if ((int)gld32(f + 0xc350) > 0 || (int)gld32(f + 0xc354) > 0 || gld32(f + 0x308) != 0) return 0;  /* +0x308 = the message state (+0x340 is the list) */
-    uint32_t a[1] = {f};
-    return (int)g32_call(g_c, IMG32(0xb5fa9), 1, a) == 0;  /* FieldClass::CheckSyncEventActive */
+    return field113_sync_event(f) == 0;  /* rewards.h: also "no" while a battle starts or has just ended (the field's event lists are gone) */
 }
 int proto_bgm(void) { gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0; return gc ? (int)gld32(gc + 0xa0 + 0x54) : -1; }  /* B: SoundCtrlClass = GameClass+0xa0 */
 int proto_chiptune(void) { gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0; return gc && gld32(gc + 0x191cc) == 1; }
@@ -212,7 +221,23 @@ int proto_battle_state(void) {  /* B 12-20: 2 waiting for a command, 1 no messag
 }
 int proto_field_quiet(void) { gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0; return gc && lang_quiet(gc); }  /* savedpics */
 void langpack_set(int on);  /* src/runtime/langpack.c */
+static void quiet_test(void) {  /* tests, FFD_TEST_QUIET: as 1.2.0 (src/host/game.c) */
+    static const char *t; static int init, last = -9; static long n, none, bad, had;
+    if (!init) { init = 1; t = test_getenv("FFD_TEST_QUIET"); }
+    gaddr app = t ? gld32(IMG32(0x28c808)) : 0, gc = app ? gld32(app) : 0, f = gc + 0x32c08u;
+    if (!gc || gld32(gc + 0x166dc) != 3 || !gld32(f + 0xd2cc)) return;
+    int r = field113_sync_event(f), old = *t == 'o';
+    if (r != last) g32_log("quiet test: frame %d mode %#x: %d\n", g_hook_frame, gld32(f + 0xb74), r);
+    last = r; n++; none += r < 0; had += r >= 0;
+    if (r >= 0 || (old && had)) { uint32_t a = f; bad += ((int)g32_call(g_c, IMG32(0xb5fa9), 1, &a) != 0) != (r == 1); }
+    if (n % 500 == 0 || bad) g32_log("quiet test: %ld field frames, %ld without lists, %ld wrong\n", n, none, bad);
+}
 static void lang_apply(void) {
+    quiet_test();
+    const char *at = test_getenv("FFD_TEST_LANG_AT");  /* tests: as 1.2.0 (src/host/game.c) */
+    int tf, tc, tn = 1;
+    if (at && sscanf(at, "%d:%d:%d", &tf, &tc, &tn) >= 2 && g_hook_frame >= tf && g_hook_frame < tf + tn && (g_hook_frame - tf) % 8 == 0)
+        proto_lang_request(((g_hook_frame - tf) / 8) % 2 ? 1 : tc);
     if (g_lang_want < 0) return;
     gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
     if (!gc || !lang_quiet(gc)) return;

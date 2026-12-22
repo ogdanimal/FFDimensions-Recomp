@@ -62,7 +62,7 @@ static inline int ws_hint_h(int dh) {
     return h < 22 ? 22 : h;
 }
 static inline int ws_hint_need(int dh) {
-    int inset = g_ws_hint_inset;  /* (the 1.1.3 engine library's own copy stays 0: the host never sets it) */
+    int inset = g_ws_hint_inset;  /* (each engine library has its own copy; both hosts set theirs) */
     return inset + ws_hint_h(dh) + dh / 100 + 2;
 }
 /* the room a menu page keeps free at the window bottom: none when the hint line fits in the page's own empty 48 units (centred: 24 below),

@@ -18,6 +18,7 @@
 #include <webgpu/webgpu_cpp.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdarg>
 #include <cstdint>
@@ -32,6 +33,7 @@
 #include <unordered_map>
 #include <vector>
 #include <memory>
+#include <thread>
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "../third_party/stb/stb_image_write.h"
@@ -1464,8 +1466,38 @@ void make_targets() {
     }
 }
 
+#ifdef __ANDROID__
+// gl1.h gl1_gpu_window_gone (M 12-22). In use: g_win_busy is set first, then the number is checked; gone: the number changes first, then it
+// waits for g_win_busy (both seq_cst): one of the two always sees the other
+static std::atomic<int> g_win_serial{0}, g_win_busy{0};
+static int g_win_ours;  // the window G.surface was made for (render thread)
+struct WindowUse {
+    bool ok;
+    WindowUse() { g_win_busy++; ok = g_win_serial.load() == g_win_ours; if (!ok) g_win_busy--; }
+    ~WindowUse() { end(); }
+    void end() { if (ok) { ok = false; g_win_busy--; } }
+    WindowUse(const WindowUse &) = delete;
+};
+}  // namespace
+extern "C" int gl1_gpu_window_gone(int ms) {
+    g_win_serial++;
+    for (auto t0 = std::chrono::steady_clock::now(); g_win_busy.load() != 0;) {
+        if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(ms)) return 0;
+        std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+    return 1;
+}
+extern "C" int gl1_gpu_window_serial(void) { return g_win_serial.load(); }
+extern "C" void gl1_gpu_window_use(int serial) { g_win_ours = serial; }
+namespace {
+#else
+struct WindowUse { bool ok = true; void end() {} };  // other systems: the window lives as long as the surface
+#endif
+
 void configure_surface() {
     if (!G.surface) return;
+    WindowUse use;
+    if (!use.ok) { G.surface_ok = false; return; }  // (Android) the window is gone already: the next foreground makes a new surface
     wgpu::SurfaceConfiguration sc{};
     sc.device = G.device;
     sc.format = G.surface_fmt;
@@ -1532,13 +1564,34 @@ static bool g_hidden;  // gl1_hidden_next: this frame is not presented (savedpic
 extern "C" void gl1_hidden_next(void) { g_hidden = true; }
 // W 12-20 (ORCH: no hitch in battles): an asynchronous copy of the game picture. The frame copies G.out into a buffer of its own and asks
 // for the mapping without waiting; gl1_capture_async_get finds it done a frame or more later (instance.ProcessEvents runs the callback)
-struct AsyncCap { int ticket = 0, w = 0, h = 0; uint32_t row = 0; wgpu::Buffer buf; int state = 0; std::vector<uint8_t> px; };  // 0 waiting 1 done 2 failed
+struct AsyncCap { int ticket = 0, w = 0, h = 0; uint32_t row = 0; wgpu::Buffer buf; int state = 0; bool gone = false; std::vector<uint8_t> px; };  // state 0 waiting 1 done 2 failed; gone: released while waiting
 static std::vector<std::unique_ptr<AsyncCap>> g_acaps;
 static std::vector<int> g_acap_wants;  // Fable 12-20: one ticket per request (two in a frame shared one: a job never completed)
 static int g_acap_next = 1;
+// The mapping's callback frees nothing: Dawn still holds the buffer's lock when it calls it, and dropping the last reference there let Dawn
+// unlock freed memory (M 12-22, a freed-memory trap on opening the settings). The buffers go here, outside of any callback
+static int acap_test(void) {  // TEST FFD_TEST_ACAP: 1 every mapping fails (cancelled), 2 a copy per frame that nobody collects or releases, 4 log at the end, 8 quit with the last ones waiting
+    static int t = -1;
+    if (t < 0) { const char *e = test_getenv("FFD_TEST_ACAP"); t = e ? atoi(e) : 0; }
+    return t;
+}
+static int g_acap_n[3];  // (test log: copies done, failed, cancelled at the end)
+static void acaps_sweep(void) {
+    for (size_t i = 0; i < g_acaps.size();) {
+        AsyncCap &c = *g_acaps[i];
+        if (c.state != 0 && c.buf) { g_acap_n[c.state - 1]++; if (c.state == 1) c.buf.Unmap(); c.buf = nullptr; }
+        if (c.state != 0 && c.gone) g_acaps.erase(g_acaps.begin() + (long)i);
+        else i++;
+    }
+}
+static void acaps_poll(void) {  // not from a callback
+    if (g_acaps.empty()) return;
+    if (G.instance) G.instance.ProcessEvents();
+    acaps_sweep();
+}
 extern "C" int gl1_capture_async(void) { g_acap_wants.push_back(g_acap_next); return g_acap_next++; }
 extern "C" const uint8_t *gl1_capture_async_get(int ticket, int *w, int *h, int *failed) {
-    if (G.instance) G.instance.ProcessEvents();
+    acaps_poll();
     for (auto &c : g_acaps) if (c->ticket == ticket) {
         if (failed) *failed = c->state == 2;
         if (c->state != 1) return nullptr;
@@ -1550,7 +1603,9 @@ extern "C" const uint8_t *gl1_capture_async_get(int ticket, int *w, int *h, int 
     return nullptr;
 }
 extern "C" void gl1_capture_async_release(int ticket) {
-    for (size_t i = 0; i < g_acaps.size(); i++) if (g_acaps[i]->ticket == ticket && g_acaps[i]->state != 0) { g_acaps.erase(g_acaps.begin() + (long)i); return; }
+    g_acap_wants.erase(std::remove(g_acap_wants.begin(), g_acap_wants.end(), ticket), g_acap_wants.end());  // released before its frame: no copy
+    for (auto &c : g_acaps) if (c->ticket == ticket) c->gone = true;  // one still waiting: its callback holds the pointer, it goes when that has run
+    acaps_sweep();
 }
 extern "C" const uint8_t *gl1_capture(int *w, int *h, int *serial) {
     if (g_cap_ticket) {
@@ -2071,6 +2126,13 @@ void gl1_set_vsync(int on) {
     if (G.surface && G.surface_ok) configure_surface();
 }
 
+static std::atomic<int> g_gpu_lost;
+int gl1_gpu_lost(void) {
+    static int at = -2, n;  // TEST FFD_TEST_GPU_LOST=N: the device is lost at the N-th ask
+    if (at == -2) { const char *e = test_getenv("FFD_TEST_GPU_LOST"); at = e ? atoi(e) : -1; }
+    if (at > 0 && ++n == at && G.device) G.device.ForceLoss(wgpu::DeviceLostReason::Unknown, "FFD_TEST_GPU_LOST");
+    return g_gpu_lost.load();
+}
 int gl1_gpu_init(const void *surface_desc, int width, int height) {
     g_tw = std::max(width, 1);
     g_th = std::max(height, 1);
@@ -2124,7 +2186,9 @@ int gl1_gpu_init(const void *surface_desc, int width, int height) {
     });
     dd.SetDeviceLostCallback(wgpu::CallbackMode::AllowSpontaneous,
         [](const wgpu::Device &, wgpu::DeviceLostReason r, wgpu::StringView m) {
-            if (r != wgpu::DeviceLostReason::Destroyed) log_msg("device lost: %.*s\n", (int)m.length, m.data);
+            if (r == wgpu::DeviceLostReason::Destroyed || r == wgpu::DeviceLostReason::CallbackCancelled) return;
+            log_msg("device lost: %.*s\n", (int)m.length, m.data);
+            g_gpu_lost.store(1);  // (any thread) the host's loop asks gl1_gpu_lost
         });
     auto f2 = G.adapter.RequestDevice(&dd, wgpu::CallbackMode::WaitAnyOnly,
         [](wgpu::RequestDeviceStatus st, wgpu::Device d, wgpu::StringView msg) {
@@ -2553,6 +2617,7 @@ void gl1_gpu_end_frame(void) {
         wgpu::Extent3D ext{(uint32_t)g_tw, (uint32_t)g_th, 1};
         enc.CopyTextureToBuffer(&src, &dst, &ext);
     }
+    if (acap_test() & 2) gl1_capture_async();
     std::vector<AsyncCap *> acaps;  // gl1_capture_async: one copy per ticket asked for this frame
     for (int want : g_acap_wants) {
         auto c = std::make_unique<AsyncCap>();
@@ -2618,7 +2683,9 @@ void gl1_gpu_end_frame(void) {
     // present: blit the offscreen frame to the window
     wgpu::SurfaceTexture st{};
     bool present = false;
-    if (G.surface && G.surface_ok && !g_hidden) {
+    WindowUse use;  // held until after the present
+    if (!G.surface || !G.surface_ok || g_hidden) use.end();
+    if (use.ok) {
         G.surface.GetCurrentTexture(&st);
         if (st.status == wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal ||
             st.status == wgpu::SurfaceGetCurrentTextureStatus::SuccessSuboptimal) {
@@ -2658,7 +2725,15 @@ void gl1_gpu_end_frame(void) {
         }
     }
     if (present && g_before_present) g_before_present();  // v0.5.0 frame rate: winopts holds the present to an even time after the limiter's wake
+#ifdef __ANDROID__
+    {   // TEST FFD_TEST_PRESENT_MS=N: a slow frame between taking the window's picture and presenting it (the race of gl1_gpu_window_gone)
+        static const char *e = test_getenv("FFD_TEST_PRESENT_MS");
+        if (present && e) std::this_thread::sleep_for(std::chrono::milliseconds(atoi(e)));
+        if (present && g_win_serial.load() != g_win_ours) present = false;  // slower than gl1_gpu_window_gone waits: not to a dead window
+    }
+#endif
     if (present) G.surface.Present();
+    use.end();
     if (!G.surface) {  // offscreen: don't let hundreds of frames queue up (a screenshot map waits for all of them)
         static int n;
         if (++n % 4 == 0) {
@@ -2668,11 +2743,11 @@ void gl1_gpu_end_frame(void) {
     }
 
     if (g_shot_path) {
-        bool done = false;
+        auto done = std::make_shared<bool>(false);  // (shared with the callback: after a timed-out wait it can still run, when the instance goes)
         auto f = rb.MapAsync(wgpu::MapMode::Read, 0, (uint64_t)rb_row * g_th, wgpu::CallbackMode::WaitAnyOnly,
-                             [&](wgpu::MapAsyncStatus s, wgpu::StringView) { done = s == wgpu::MapAsyncStatus::Success; });
+                             [done](wgpu::MapAsyncStatus s, wgpu::StringView) { *done = s == wgpu::MapAsyncStatus::Success; });
         G.instance.WaitAny(f, 60000000000ull);
-        if (done) {
+        if (*done) {
             const uint8_t *p = (const uint8_t *)rb.GetConstMappedRange(0, (size_t)rb_row * g_th);
             std::vector<uint8_t> img((size_t)g_tw * g_th * 3);
             for (int y = 0; y < g_th; y++)
@@ -2685,11 +2760,11 @@ void gl1_gpu_end_frame(void) {
     }
     if (g_cap_want) {
         g_cap_want = false;
-        bool done = false;
+        auto done = std::make_shared<bool>(false);
         auto f = cap_rb.MapAsync(wgpu::MapMode::Read, 0, (uint64_t)cap_row * g_th, wgpu::CallbackMode::WaitAnyOnly,
-                                 [&](wgpu::MapAsyncStatus s, wgpu::StringView) { done = s == wgpu::MapAsyncStatus::Success; });
+                                 [done](wgpu::MapAsyncStatus s, wgpu::StringView) { *done = s == wgpu::MapAsyncStatus::Success; });
         G.instance.WaitAny(f, 60000000000ull);
-        if (done) {
+        if (*done) {
             const uint8_t *p = (const uint8_t *)cap_rb.GetConstMappedRange(0, (size_t)cap_row * g_th);
             g_cap.resize((size_t)g_tw * g_th * 4);
             for (int y = 0; y < g_th; y++) memcpy(&g_cap[(size_t)y * g_tw * 4], p + (size_t)y * cap_row, (size_t)g_tw * 4);
@@ -2704,14 +2779,14 @@ void gl1_gpu_end_frame(void) {
                             const uint8_t *p = (const uint8_t *)c->buf.GetConstMappedRange(0, (size_t)c->row * c->h);
                             c->px.resize((size_t)c->w * c->h * 4);
                             for (int y = 0; y < c->h; y++) memcpy(&c->px[(size_t)y * c->w * 4], p + (size_t)y * c->row, (size_t)c->w * 4);
-                            c->buf.Unmap();
-                            c->buf = nullptr;
-                            c->state = 1;
+                            c->state = 1;  // (unmapped and dropped in acaps_sweep)
                         });
+        if (acap_test() & 1) c->buf.Unmap();
     }
     if (g_kept.want >= 0 && !g_replaying) kept_take(std::min(g_game_draws, g_draws.size()));
     kept_restore();
     G.device.Tick();
+    if (!(acap_test() & 8)) acaps_poll();  // a copy nobody asks about any more: its buffer goes too
     if (!g_replaying && !g_hidden) {  // keep the game's part of this frame for gl1_replay_last_frame (swap: no copy)
         std::swap(g_fitbox_cur, g_fitbox_last);  // Large: the battle UI's extents of this frame, for taps
         size_t n = std::min(g_game_draws, g_draws.size());
@@ -2759,19 +2834,25 @@ void gl1_gpu_shutdown(void) {
     G.vbuf = nullptr; G.ubuf = nullptr;
     G.target_view = nullptr; G.depth_view = nullptr; G.target = nullptr; G.depth = nullptr;
     if (G.queue) {  // let queued work finish before the device goes
-        bool done = false;
-        auto f = G.queue.OnSubmittedWorkDone(wgpu::CallbackMode::WaitAnyOnly,
-                                             [&](wgpu::QueueWorkDoneStatus, wgpu::StringView) { done = true; });
+        auto f = G.queue.OnSubmittedWorkDone(wgpu::CallbackMode::WaitAnyOnly, [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {});
         G.instance.WaitAny(f, 5000000000ull);
     }
     /* v0.7.5 hotfix (W 12-21: Windows 1.1.3 exited with 0x80000003 after the settings menu and a battle): GPU objects held outside G
      * went to the static destructors at exit, after the device; Dawn checks that (a breakpoint on Windows). They go here, while the
-     * device lives: the kept battle frames (savedpics' Preview) and the async capture copies. A copy still waiting for its map stays
-     * allocated (leaked): its callback holds its pointer */
+     * device lives: the kept battle frames (savedpics' Preview) and the async capture copies. A copy still waiting for its map:
+     * Unmap cancels it and its callback runs with a failure; if it has not run even then, the copy stays allocated (leaked), as the
+     * callback holds its pointer */
     g_kept.f[0] = KeptFrame{};
     g_kept.f[1] = KeptFrame{};
     g_kept.saved.clear(); g_kept.absent.clear(); g_kept.swapped = false; g_kept.want = -1;
-    if (G.instance) G.instance.ProcessEvents();
+    if (!(acap_test() & 8)) acaps_poll();
+    for (auto &c : g_acaps) if (c->state == 0 && c->buf) { c->buf.Unmap(); g_acap_n[2]++; }
+    acaps_poll();
+    if (acap_test() & 4) {
+        size_t held = 0, wait = 0;
+        for (auto &c : g_acaps) { held += c->buf != nullptr; wait += c->state == 0; }
+        log_msg("async copies: %d done, %d failed, %d still waiting at the end; %zu kept, %zu buffers held, %zu leaked\n", g_acap_n[0], g_acap_n[1], g_acap_n[2], g_acaps.size(), held, wait);
+    }
     for (auto &c : g_acaps) if (c->state == 0) (void)c.release();
     g_acaps.clear();
     g_acap_wants.clear();

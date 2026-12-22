@@ -62,8 +62,19 @@ Where things live
   Reset: quit the game and delete that folder (copy saves\ first to keep your
   save). The next run asks for your files again.
 
+Reporting a problem
+  F1, Saves & Data, "Show log folder" opens the folder with the logs:
+    last-run.txt      this run (or the last one)
+    previous-run.txt  the run before it
+    last-crash.txt    the last run that crashed, if any
+  Send the one that shows the problem, and say what you were doing. After
+  a crash, start the game once and send last-crash.txt. If the game does
+  not start at all, the folder is %APPDATA%\FFDimensions\logs (paste this
+  into the Explorer address bar). The logs hold no save data; your home
+  folder is written as %USERPROFILE%.
+
 Settings
-  The settings have nine categories, listed on the left: Game (version,
+  The settings have nine categories, in a list at the side: Game (version,
   language), Saves & Data (save backups, import or export a save, import or
   remove game files, data folder), Display (window, frame rate, VSync,
   widescreen, picture size, field zoom), Graphics (filters, supersampling,

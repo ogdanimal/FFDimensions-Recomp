@@ -409,7 +409,7 @@ CTRLUI_PRE = {
     0x3f4db0, 0x3f5018, 0x387c00, 0x387c7c, 0x387cb8,  # v0.1.5 (owner 12-14): band list header label noted + the hand moved next to it; help windows at the band width; no MP line for items
     0x3e9d60,  # #11 P3: DrawBorderWindow's mode test: mode 0 (frame only), no highlight slab under the hand
     0x387f48, 0x387ffc, 0x388648, 0x38778c, 0x3877dc, 0x387898, 0x387bbc, 0x38869c, 0x3886a0, 0x388700, 0x388724,  # fix 5 step 1: the battle bottom band (party / enemy windows, ctrlui_hooks.c)
-    0x394034, 0x3940c4, 0x3971e8, 0x3f4980, 0x37f984, 0x38555c, 0x3f50b8, 0x3f5118, 0x388368, 0x3884e4, 0x388520, 0x3885bc, 0x388614,  # fix 5 step 3: enemy window in target select, arrows, gauge pad; step 2: dock the command / target list into band slot 3 (ctrlui_hooks.c dock_list), list frame no bleed, touch rects
+    0x394034, 0x3940c4, 0x3971e8, 0x3f4980, 0x37f984, 0x38555c, 0x3f50b8, 0x3f5118, 0x388368, 0x3884e4, 0x388520, 0x3885bc, 0x388614, 0x388048, 0x38804c, 0x387b30, 0x387b34,  # (the last four: the party rows' status icons) fix 5 step 3: enemy window in target select, arrows, gauge pad; step 2: dock the command / target list into band slot 3 (ctrlui_hooks.c dock_list), list frame no bleed, touch rects
     # step 4b: frameless list rows (Item, Ability, Magic, Equip, Help) + the Item mode pill frames / hand moved off screen
     0x40c51c, 0x40bb5c, 0x40d208, 0x40d7f0, 0x40dda0, 0x40e6ac, 0x405c4c, 0x405cb0, 0x3ae07c, 0x4103e0, 0x4105a8, 0x40c268, 0x40c2f8, 0x40c390, 0x40c1b4, 0x40c1cc,
     0x3ac854, 0x3ae9f0, 0x417278,  # step 4b: the row hand of the config page (JobsMenuButton / row container / widget DrawCursor), hidden there

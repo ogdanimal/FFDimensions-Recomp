@@ -593,6 +593,34 @@ static int gauge_pad(void) {
     return pw < 320 ? 3 : 0;
 }
 
+/* the status icons of the party rows (DrawPlayerMagicStatusIcon: seven fixed places, 14 apart, from x 478, in target select 278): the touch look
+ * has them right of its gauge; here that is the MP max (owner / ORCH 12-22: no number covered). Drawn at 0.6 from the gauge's left edge, where all
+ * seven fit, at the top of the row; the row's gauge goes 5 down below them while the member has any (as of the last drawn frame; an icon that
+ * blinks before it ends counts). In target select there is no gauge, the place is the same */
+#define ST_SCALE 0.6f
+static uint8_t g_st_has[8];  /* per party row */
+static int g_st_row, g_st_pushed;
+static uint64_t g_st_gfx;
+static int st_any(uint64_t m) {  /* the BTLACT has an icon to show */
+#ifdef FFD_V113
+    enum { ATK = 0x13c, DEF = 0x140, MAG = 0x148, SPD = 0x134, FL = 0xb4, EL = 0x214 };
+#else
+    enum { ATK = 0x140, DEF = 0x144, MAG = 0x14c, SPD = 0x138, FL = 0xb8, EL = 0x220 };
+#endif
+    return cui_rd32(m + ATK) != 0x20 || cui_rd32(m + DEF) != 0x20 || cui_rd32(m + MAG) != 0x20 || cui_rd32(m + SPD) != 0x10 ||
+           (cui_rd32(m + FL) & 0xa2) || (int32_t)cui_rd32(m + EL) > 0;
+}
+static void st_icons(cui_hook_t c, int name_x, int x0) {  /* at the call: args gfx 1, BTLACT 2, x 3 = x0, y 4 */
+    int o[PR_N];
+    pr_layout(o);
+    if (x0 == 478 && g_st_row > 0 && g_st_row <= 8) g_st_has[g_st_row - 1] = (uint8_t)st_any(cui_hook_arg(c, 2));  /* (the row's gauge was drawn before) */
+    g_st_gfx = cui_hook_arg(c, 1); g_st_pushed = 1;
+    cui_gfx_matrix(c, g_st_gfx, 0, 0);
+    cui_gfx_translate(c, g_st_gfx, (float)(name_x + o[PR_GAUGE] - gauge_pad()) - ST_SCALE * (float)x0, (1 - ST_SCALE) * (float)(int32_t)cui_hook_arg(c, 4));
+    cui_gfx_scale(c, g_st_gfx, ST_SCALE, ST_SCALE);
+}
+static int st_gauge_dy(void) { return g_st_row > 0 && g_st_row <= 8 && g_st_has[g_st_row - 1] ? 5 : 0; }
+
 /* a tap (window pixels) on the battlefield as last drawn: the game hit-tests fighters at their unshifted place, so a tap above the band moves down
  * by the shift the last frame was drawn with (not the current mode: in auto the tap itself flips to the touch look before the game reads it) */
 float rt_battle_tap_y(float y) {
@@ -608,11 +636,11 @@ float rt_battle_tap_y(float y) {
 
 /* issue #6: scroll the target pick's member list (the JobsMenuItemListControl in widget w; +0x54 = its y scroll, 0 at the top, negative
  * further down, as padui.c itemlist_show) so the row of the pad's cursor is in view; once per cursor move, so a touch drag still scrolls */
+static uint64_t g_tgt_show_w;
 static uint64_t tgt_show(uint64_t w, int cur) {  /* returns the cursor's row */
-    static uint64_t last_w;
     static int last_cur = -1;
-    int moved = w != last_w || cur != last_cur;
-    last_w = w;
+    int moved = w != g_tgt_show_w || cur != last_cur;
+    g_tgt_show_w = w;
     last_cur = cur;
     for (uint64_t node = cui_rd_ptr(w + O(CUI_WIDGET_20)); node; node = cui_rd_ptr(node)) {
         uint64_t it = cui_rd_ptr(node + O(CUI_NODE_ITEM)), vt = it ? cui_rd_ptr(it) : 0;
@@ -741,6 +769,7 @@ int rt_ctrlui(cui_hook_t c, uint64_t off) {
     if (off == 0x3921f8) return item ? bcmd_hook(c, off, item) : 0;  /* issue #16 (every look: the widget's mode decides) */
     if (off == 0x397850) return target_hand(c, off, f);
     if (off == 0x419458 && ctrlui_pad_hidden()) return item == cui_rd_ptr(f + O(CUI_FIELD_FBE0));  /* ctrlui_hide_pad (ctrlui.c) */
+    if (off == 0x3ac178 && f && item && ctrlui_host_pad_on() && (item == cui_rd_ptr(f + O(CUI_FIELD_FBE8)) || item == cui_rd_ptr(f + O(CUI_FIELD_FBF0)))) return 1;  /* ctrlui_host_pad */
     if (!ctrlui_active()) {
         /* owner 12-14 (v0.1.5, BACKLOG #15): touch look + a pad in use. The member pick (Job / Ability / Magic / Equipment / Status): the
          * pad moved the game's member (+0x38) but the hands stayed on the touch selection. The row hand follows the pad (0x3ae7fc below) and
@@ -1083,6 +1112,18 @@ static void party_note(uint64_t who) {
     for (int i = 0; i < g_party_n; i++) if (g_party_who[i] == who) return;
     if (g_party_n < 6) g_party_who[g_party_n++] = who;
 }
+/* Fable E4 (12-22): the lists and widgets this file keeps by address, dropped when the guest frees them (freed.c). Kept, a new object at the
+ * same address got the old one's state: bl_to_band's saved rect of another list, the docked look, a hand offset */
+int ctrlui_freed(uint64_t p, size_t n) {
+    int d = 0;
+#define DROP(v) do { if ((v) >= p && (v) < p + n) { (v) = 0; d++; } } while (0)
+    DROP(g_dock_list); DROP(g_eq_list); DROP(g_wm_list); DROP(g_cc_list); DROP(g_tgt_list); DROP(g_tgt_show_w); DROP(g_sv_menu);
+    DROP(g_tp.w); DROP(g_tp.list); DROP(g_tp.all);  /* (any of them 0: the next pick starts fresh) */
+    for (int i = 0; i < 8; i++) DROP(g_bl[i].l);
+    for (int i = 0; i < g_party_n; i++) if (g_party_who[i] >= p && g_party_who[i] < p + n) { g_party_n = 0; d++; }
+#undef DROP
+    return d;
+}
 static int party_k(void);
 /* owner 12-14 / B c64e3c5: the auto look flipped mid-battle: move the party by the difference while nobody moves (every object's moving byte
  * 0); home int, the object's home, current, move start and target x (floats) all get d, so a member standing forward stays forward */
@@ -1397,7 +1438,8 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
                              addr == 0x3f8538 || addr == 0x3f8584 || addr == 0x3f8824 || addr == 0x3880c4 || addr == 0x387f48 || addr == 0x387ffc || addr == 0x38869c ||
                              addr == 0x388700 || addr == 0x388724 || addr == 0x38778c || addr == 0x3877dc || addr == 0x387898 || addr == 0x394034 || addr == 0x3940c4 || addr == 0x3971e8 ||
                              addr == 0x3f4980 || addr == 0x37f984 || addr == 0x38555c || addr == 0x3f50b8 || addr == 0x3f5118 ||
-                             addr == 0x388368 || addr == 0x3884e4 || addr == 0x388520 || addr == 0x3885bc || addr == 0x388614))
+                             addr == 0x388368 || addr == 0x3884e4 || addr == 0x388520 || addr == 0x3885bc || addr == 0x388614 ||
+                             addr == 0x388048 || addr == 0x387b30))
         return;  /* step 6d hooks: controller presentation only */
     switch (addr) {
     case 0x3f4f8c:  /* JobsMenuListControl::Draw after the rows: the docked list's frame is done, bleed rule back on */
@@ -1454,6 +1496,12 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
 #define MM_HAND 26
 #endif
         if (rt_cmd_layout()) cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) - MM_HAND));  /* #16 hand rule: was 22 */
+        /* issue #20: the still hand of the pick / Row fully opaque (the body's own alpha there: 0xc0) */
+#ifdef FFD_V113
+        if (rt_cmd_layout()) cui_hook_set_arg(c, 4, 0xff);
+#else
+        if (rt_cmd_layout()) cui_wr32(c->x[29] - 0xc, 0xff);
+#endif
         return;
     /* step 6c (LAYOUT / STATE, not gated by ctrlui_active: g_sv_on is the latch chosen at the first AddWidget): the compact save list, 6 rows of SAVE_P. AddWidget(w0 menu, w1 id, w2 x, w3 y, w4 w, w5 h, w6 type): row k was at y0 + 88k */
     case 0x3ecd50: g_sv_on = ctrlui_active(); if (g_sv_on) cui_hook_set_arg(c, 5, SAVE_P); break;
@@ -1572,6 +1620,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         break; }
     case 0x387f48: {  /* entry: x1 = gfx */
         int el, ew, pl, pw; band_rects(&el, &ew, &pl, &pw);
+        g_st_row = 0;
         g_band_gfx = cui_hook_arg(c, 1); g_band_pushed = 1; g_band_nobleed = 1;
         cui_gfx_matrix(c, g_band_gfx, 0, 0);
         cui_gfx_translate(c, g_band_gfx, (float)party_shift(), (float)-BAND_UP);  /* #11 P5: contents right of the command window (was pl - 168) */
@@ -1653,8 +1702,18 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
             cui_hook_set_arg(c, 2, (uint32_t)(addr == 0x3f50b8 ? 12 + (int32_t)(cui_hook_arg(c, 2) & 1) : n * pitch - 4 + (int32_t)(cui_hook_arg(c, 2) & 1) - 8));
         }
         break;
-    case 0x388368: cui_hook_set_argf(c, 0, cui_hook_argf(c, 0) - (float)gauge_pad() + (float)GAUGE_DX); break;  /* the gauge frame (x 422) */
-    case 0x3884e4: case 0x388520: case 0x3885bc: case 0x388614: cui_hook_set_arg(c, 1, cui_hook_arg(c, 1) - (uint32_t)gauge_pad() + (uint32_t)GAUGE_DX); break;  /* the gauge fills */
+    case 0x388368:  /* the gauge frame (x 422), once per row */
+        g_st_row++;
+        cui_hook_set_argf(c, 0, cui_hook_argf(c, 0) - (float)gauge_pad() + (float)GAUGE_DX);
+        if (st_gauge_dy()) cui_hook_set_argf(c, 1, cui_hook_argf(c, 1) + (float)st_gauge_dy());
+        break;
+    case 0x3884e4: case 0x388520: case 0x3885bc: case 0x388614:  /* the gauge fills */
+        cui_hook_set_arg(c, 1, cui_hook_arg(c, 1) - (uint32_t)gauge_pad() + (uint32_t)GAUGE_DX);
+        if (st_gauge_dy()) cui_hook_set_arg(c, 2, cui_hook_arg(c, 2) + (uint32_t)st_gauge_dy());
+        break;
+    case 0x388048: st_icons(c, 180, 478); break;  /* `bl DrawPlayerMagicStatusIcon` of a party row; target select's */
+    case 0x387b30: st_icons(c, 12, 278); break;
+    case 0x38804c: case 0x387b34: if (g_st_pushed) { g_st_pushed = 0; cui_gfx_matrix(c, g_st_gfx, 2, 0); } break;  /* after it */
     /* the party row columns (normal window: member x20, name 180; target mode: member x27, name 12) */
     case 0x38827c: pr_col(c, 0, 180, 0); break;
     case 0x3882b4: pr_col(c, 1, 180, 0); break;

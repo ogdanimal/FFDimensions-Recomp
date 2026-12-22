@@ -169,6 +169,11 @@ void pa_page(bp_page_t *p, int which, const char *btn, const pa_report_t *r, int
         if (c->nmissing && k < BP_LINES - 3) { names(l[k], sizeof l[k], "Listed but not in the folder", c->nmissing, c->missing); bp_line(p, BP_NOTE, l[k++], NULL); }
     }
     bp_line(p, BP_PAIR, "Pixel mode: ", "On");
-    bp_line(p, BP_NOTE, ingame ? "You will see them from the next map on." : "You can change this in the settings (F1).", NULL);
+    bp_line(p, BP_NOTE, ingame ? "You will see them from the next map on." :
+#ifdef __ANDROID__
+            "You can change this in the settings.", NULL);
+#else
+            "You can change this in the settings (F1).", NULL);
+#endif
     p->btn[0] = btn; p->nbtn = 1;
 }

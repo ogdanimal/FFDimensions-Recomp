@@ -170,14 +170,16 @@ void padui_tick(void) {
  * then walked a freed widget's item list: on Windows the freed block was reused (a wild pointer), on Linux it usually still held the
  * old values (no crash, stale targets). The guest's free / operator delete (imports_libc.c imp_free, shims_libc.c) report the pointer
  * here and a recorded widget it matches is dropped (0, skipped by every reader). */
-void padui_freed(uint64_t p) {
-    if (!p) return;
+static int padui_freed_more(uint64_t p, size_t n);  /* (below, with its tables) */
+int padui_freed(uint64_t p, size_t n) {
+    int d = 0;
     for (int k = 0; k < 2; k++)
         for (int i = 0; i < g_nobs[k]; i++)
-            if (g_obs[k][i].widget == p) {
-                g_obs[k][i].widget = 0;
-                if (g_log) rt_log("padui: recorded widget %#llx freed (tick %s), frame %d\n", (unsigned long long)p, k == g_cur ? "now" : "before", g_hook_frame);
+            if (g_obs[k][i].widget >= p && g_obs[k][i].widget < p + n) {  /* a widget can be a member of the freed object (Fable E3) */
+                if (g_log) rt_log("padui: recorded widget %#llx freed (tick %s), frame %d\n", (unsigned long long)g_obs[k][i].widget, k == g_cur ? "now" : "before", g_hook_frame);
+                g_obs[k][i].widget = 0; d++;
             }
+    return d + padui_freed_more(p, n);
 }
 void rt_observe(cui_hook_t c, uint64_t off) {
     (void)off;  /* only MenuWidget::Update for now */
@@ -322,11 +324,18 @@ static char g_fb_names[256];
 
 /* Pixel-perfect: the canvas left and right of the 640x384 box, in units (0 with Fit: its targets stay as they were) */
 static float pixel_mx(void) { return ws_pixel_k(cui_surface_w(), cui_surface_h()) ? (float)cui_ws_dx() : 0.0f; }
+/* the same with Fit (12-22: from a picture of about 2.28 : 1 on, no battle command was a target in the controller look, nor a Yes / No; v0.7.5
+ * and v0.7.6): battle and dialog windows with Width = Full reach the picture's real edges, also past 16:9. The menus keep their own box */
+static float full_mx(void) {
+    if (!ctrlui_active()) return 0.0f;
+    uint64_t g = game_ptr();
+    return (g && cui_rd32(g + cui_off(CUI_GAME_175F8)) == 4) || rt_msg_shown() ? (float)cui_ws_full_dx() : 0.0f;
+}
 static void add_target(target_t t) {
     /* clip to the 640x384 screen (the battle's slide-out panel sits partly off screen). Pixel-perfect shows more around it (1080p: 160 left and
      * right, 78 above and below), and the battle windows, the Yes / No list, ... sit out there: the whole canvas (Reddit 12-17, v0.6.0: at
-     * 1080p no battle command and no Yes / No was a target, so neither the D-pad nor A did anything) */
-    float mx = pixel_mx(), my = (float)cui_ws_dy();  /* my also with Fit: a 4:3 / 16:10 window has the battle windows dy lower too */
+     * 1080p no battle command and no Yes / No was a target, so neither the D-pad nor A did anything). */
+    float mx = fmaxf(pixel_mx(), full_mx()), my = (float)cui_ws_dy();  /* my also with Fit: a 4:3 / 16:10 window has the battle windows dy lower too */
     float x1 = fminf(t.x + t.w, 640.0f + mx), y1 = fminf(t.y + t.h, 384.0f + my);
     t.x = fmaxf(t.x, -mx);
     t.y = fmaxf(t.y, -my);
@@ -1036,6 +1045,19 @@ static void set_focus(int i) {
 static struct { uint64_t it; float x, w, ax, aw; } g_cfgv[NCFGV];
 static int g_ncfgv;
 static int cfgv_find(uint64_t it) { for (int i = 0; i < g_ncfgv; i++) if (g_cfgv[i].it == it) return i; return -1; }
+static uint64_t g_rowtry;  /* cui_focus_write: one try per focused member */
+static int padui_freed_more(uint64_t p, size_t n) {
+    int d = 0;
+    for (int i = 0; i < g_ncfgv; i++) if (g_cfgv[i].it >= p && g_cfgv[i].it < p + n) { g_cfgv[i--] = g_cfgv[--g_ncfgv]; d++; }
+    if (g_form_list >= p && g_form_list < p + n) { g_form_list = 0; d++; }
+    /* the pad targets of this tick are read again by the draw (ASan 12-22: B closed a page, padui_hand_draw read its freed item) */
+#define IN(v) ((v) >= p && (v) < p + n)
+    for (int i = 0; i < g_nt; i++) if (IN(g_t[i].item) || IN(g_t[i].owner)) { g_t[i] = (target_t){.kind = -1}; d++; }  /* no kind: every reader passes it */
+    if (IN(g_shadow.item) || IN(g_shadow.owner)) { g_shadow = (target_t){.kind = -1}; d++; }
+#undef IN
+    if (g_rowtry >= p && g_rowtry < p + n) { g_rowtry = 0; d++; }
+    return d;
+}
 static int g_hand_drawn;  /* a game hand was drawn (or is drawn by the game) this frame: the thin outline stays away */
 
 static int title_menu_up(uint64_t *widget) {
@@ -1384,11 +1406,11 @@ static void tap_focus(void) {
  * follows), so the next A uses the item on it. */
 static void select_sync(void) {
     int fi = focus_index();
-    static uint64_t tried;  /* one try per focused member (an empty party slot never becomes the selection) */
+    /* g_rowtry: one try per focused member (an empty party slot never becomes the selection) */
     if (fi < 0 || g_t[fi].mode != 3 || !g_t[fi].vis || !g_show || g_tap_up_tick >= 0) return;
-    if (cui_rd32(g_t[fi].owner + cui_off(CUI_OWNER_EC)) == g_t[fi].id) { tried = 0; return; }
-    if (tried == g_t[fi].item) return;
-    tried = g_t[fi].item;
+    if (cui_rd32(g_t[fi].owner + cui_off(CUI_OWNER_EC)) == g_t[fi].id) { g_rowtry = 0; return; }
+    if (g_rowtry == g_t[fi].item) return;
+    g_rowtry = g_t[fi].item;
     rt_log("padui: select member %d (tap)\n", g_t[fi].id);
     tap_focus();
 }
@@ -2061,6 +2083,7 @@ static char g_last_log[128];  /* padui_frame's input line: a held direction auto
 static void item_discard_step(int *p);
 void ctrlui_off_shift(int on);
 void padui_frame(void) {
+    rt_freed_frame();  /* freed.c */
     {   /* ctrlui.c: kept until the window size changes, so it does not go on and off between screens */
         static int w, h, on;
         if (w != cui_surface_w() || h != cui_surface_h()) { w = cui_surface_w(); h = cui_surface_h(); on = 0; }

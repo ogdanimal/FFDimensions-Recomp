@@ -1,4 +1,7 @@
 #include "game.h"
+#ifdef __linux__
+#include <pthread.h>  /* plant_race */
+#endif
 #include "../runtime/wsaxis.h"
 #include "../gfx/gl1.h"
 
@@ -11,6 +14,7 @@
 #include "../gfx/gl1.h"
 #include "../runtime/fixedrand.h"
 #include "overlay.h"
+#include "../runtime/testhooks.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -98,8 +102,25 @@ void game_size(int w, int h) {
 }
 
 static void rand_fixed_setup(void);
+#ifdef __linux__
+static volatile int g_plant;
+static void *plant_race(void *u) { (void)u; for (int i = 0; i < 100000; i++) g_plant = g_plant + 1; return NULL; }
+#endif
 uint64_t game_init(void) {
     rand_fixed_setup();
+    if (test_getenv("FFD_TEST_PLANT_UAF")) {  /* memory checks (docs/MEMORY-CHECKS.md): an ASan build must report this read */
+        volatile char *volatile q = malloc(48);  /* (the pointer volatile too: clang -O2 drops a malloc / free pair whose address it can follow, and the read with it) */
+        memset((char *)q, 7, 48);
+        free((void *)q);
+        volatile char v = q[5];
+        (void)v;
+    }
+#ifdef __linux__  /* (memcheck.sh is Linux only) */
+    if (test_getenv("FFD_TEST_PLANT_RACE")) {  /* the same for ThreadSanitizer: two threads write one int without a lock */
+        pthread_t t;
+        if (!pthread_create(&t, NULL, plant_race, NULL)) { plant_race(NULL); pthread_join(t, NULL); }
+    }
+#endif
     uint64_t a[2] = {g_env, g_act};
     return guest_call(g_ctx, g_sym_init, 2, a);
 }
@@ -177,8 +198,7 @@ static int lang_quiet(uint64_t gc) {  /* B's table: rewards.c field_idle + no me
     uint64_t f = gc + 0x350d0;
     if (rd32g(gc + 0x175f8) != 3 || rd8g(gc + 0x34460) || rd8g(gc + 0x4def0) || rd8g(gc + 0x4d968) || rd8g(gc + 0x4e0c8)) return 0;
     if (rd32g(f + 0xe468) > 0 || rd32g(f + 0xe46c) > 0 || rd32g(f + 0x340) != 0) return 0;
-    uint64_t a = f;
-    return (int)guest_call(g_ctx, IMG(0x3d051c), 1, &a) == 0;  /* FieldClass::CheckSyncEventActive */
+    return field_sync_event(f) == 0;  /* rewards.h: also "no" while a battle starts or has just ended (the field's event lists are gone) */
 }
 static uint64_t game_gc(void) { uint64_t app = rd64g(IMG(0x465268)); return app ? rd64g(app) : 0; }
 int game_bgm(void) { uint64_t gc = game_gc(); return gc ? rd32g(gc + 0xb0 + 0x54) : -1; }  /* B: SoundCtrlClass (GameClass+0xb0) +0x54 = the BGM id */
@@ -193,7 +213,25 @@ int game_battle_state(void) {  /* B 12-20 (SETTINGS-B.md "Battle messages and a 
 }
 int game_field_quiet(void) { uint64_t app = rd64g(IMG(0x465268)), gc = app ? rd64g(app) : 0; return gc && lang_quiet(gc); }  /* savedpics */
 void rt_enhance_recompute(void);
+static void quiet_test(void) {  /* tests, FFD_TEST_QUIET: 1 = on every field frame field_sync_event against the game's own function (asked only while the
+                                 * lists are there); "old" = the game's function always once a map was there, as before 12-22 (crashes on the first field frame after a battle) */
+    static const char *t; static int init, last = -9; static long n, none, bad, had;
+    if (!init) { init = 1; t = test_getenv("FFD_TEST_QUIET"); }
+    uint64_t gc = t ? game_gc() : 0, f = gc + 0x350d0;
+    if (!gc || rd32g(gc + 0x175f8) != 3 || !rd32g(f + 0xf3f8)) return;  /* (no common events yet: the first load) */
+    int r = field_sync_event(f), old = *t == 'o';
+    if (r != last) fprintf(stderr, "quiet test: frame %d mode %#x: %d\n", g_hook_frame, rd32g(f + 0xc18), r);
+    last = r; n++; none += r < 0; had += r >= 0;
+    if (r >= 0 || (old && had)) { uint64_t a = f; bad += ((int)guest_call(g_ctx, IMG(0x3d051c), 1, &a) != 0) != (r == 1); }
+    if (n % 500 == 0 || bad) fprintf(stderr, "quiet test: %ld field frames, %ld without lists, %ld wrong\n", n, none, bad);
+}
 static void lang_apply(void) {
+    quiet_test();
+    const char *at = test_getenv("FFD_TEST_LANG_AT");  /* tests: "FRAME:CODE:COUNT": from FRAME on, every 8th frame for COUNT frames, ask for CODE and then
+                                                          * for English in turn (as the settings row does): a reload wherever the game is "quiet" */
+    int tf, tc, tn = 1;
+    if (at && sscanf(at, "%d:%d:%d", &tf, &tc, &tn) >= 2 && g_hook_frame >= tf && g_hook_frame < tf + tn && (g_hook_frame - tf) % 8 == 0)
+        game_lang_request(((g_hook_frame - tf) / 8) % 2 ? 1 : tc);
     if (g_lang_want < 0) return;
     uint64_t app = rd64g(IMG(0x465268)), gc = app ? rd64g(app) : 0;
     if (!gc || !lang_quiet(gc)) return;

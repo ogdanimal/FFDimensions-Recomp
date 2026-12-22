@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include "win32.h"
 #include "runtime.h"
+#include "saves.h"  /* rt_fatal_end */
 
 #include "elf_compat.h"
 #include <stdarg.h>
@@ -63,11 +64,11 @@ void rt_fatal(const char *fmt, ...) {
                 (unsigned long long)c->x[3], (unsigned long long)(c->x[30] - g_img),
                 (unsigned long long)c->sp, (unsigned long long)g_img);
     }
-    fflush(stderr);
-#ifdef _WIN32
-    win32_log_drain(1000);  /* the log file gets this line before the process ends (Fable A4) */
-#endif
-    abort();
+    va_start(ap, fmt);
+    char detail[700];
+    vsnprintf(detail, sizeof detail, fmt, ap);
+    va_end(ap);
+    rt_fatal_end(detail);  /* saves.c: the log drained, the player told */
 }
 
 /* ------------------------------------------------------------------ host thunks */

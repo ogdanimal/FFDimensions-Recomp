@@ -2,9 +2,10 @@
  * A pick is read as a handoff (Inventory.csv: its texture rows; Keep-originals.csv, selection Hold and Review/ keep the game's art) or as
  * plain PNGs named like the game's textures; plus one .ttf / .otf. Every picture is checked against the 1.2.0 texture it replaces (its
  * size from main.obb): the texture's size, half of it (written at 2x nearest) or the picture's own size (pixpack pads it). The result
- * goes to <data dir>/custom.new and replaces <data dir>/custom whole only when the import worked. */
+ * goes to <data dir>/custom.new and replaces <data dir>/custom whole only when the import worked (artstore.h). */
 #include "../runtime/win32.h"  /* Windows: setenv (nothing elsewhere) */
 #include "custom_assets.h"
+#include "artstore.h"  /* checked writes, the swap */
 #include "datadir.h"
 #include "pix2010.h"     /* pix2010_portraits */
 #include "../runtime/edgeload.h"  /* ffobb_* */
@@ -54,7 +55,9 @@ int custom_font_file(char *out, size_t n) {
  *   c  colours only (same shape): the player's colours, shown with Colours = HD Redrawn
  *   s  shape changed (a fix or redraw): shown with both Colours settings
  *   b  no conversion of that name (fills a blank): shown with both
- * Remade when missing or older than the art or the conversion (a later import of either). */
+ * A character sheet is also compared with the conversion as converters 1 and 2 (up to 0.7.6) cropped it (crop_as_v2): the same pixels = x, the
+ * same shape = c. Without a conversion of that name nothing is superseded (their old copy is better than none).
+ * Remade when missing, made by other rules (GROUPS_RULE), or older than the art or the conversion (a later import of either). */
 static int old_conversion(const char *name, const char *hex);  /* (below, with its list) */
 static long long mtime_of(const char *p) { SDL_PathInfo i; return SDL_GetPathInfo(p, &i) ? (long long)i.modify_time : -1; }
 static uint8_t *png_rgba(const char *p, int *w, int *h, uint8_t **raw, size_t *rn) {
@@ -63,7 +66,102 @@ static uint8_t *png_rgba(const char *p, int *w, int *h, uint8_t **raw, size_t *r
     if (raw) { *raw = d; *rn = n; } else SDL_free(d);
     return px;
 }
+/* a pure recolour: every colour of a is always the same colour of b, and back */
+static int recolour_only(const uint8_t *a, const uint8_t *b, size_t np) {
+    size_t cap = 1024;
+    while (cap < np * 2) cap *= 2;
+    uint64_t *t = calloc(cap * 2, sizeof *t);  /* a -> b, then b -> a; a used slot has bit 63 */
+    int ok = t != NULL;
+    uint32_t lx = 0, ly = 0;  /* the last pair (runs of one colour) */
+    for (size_t i = 0; ok && i < np; i++) {
+        uint32_t c[2];
+        memcpy(&c[0], a + i * 4, 4); memcpy(&c[1], b + i * 4, 4);
+        c[0] &= 0xffffffu; c[1] &= 0xffffffu;  /* (every platform is little-endian) */
+        if (i && c[0] == lx && c[1] == ly) continue;
+        lx = c[0]; ly = c[1];
+        for (int d = 0; d < 2 && ok; d++) {
+            uint64_t *h = t + (d ? cap : 0), v = 1ull << 63 | (uint64_t)c[d] << 31 | (c[!d] & 0x7fffffffu);
+            size_t k = (c[d] * 2654435761u) & (cap - 1);
+            while (h[k] && (h[k] >> 31) != (v >> 31)) k = (k + 1) & (cap - 1);
+            if (!h[k]) h[k] = v; else ok = h[k] == v;
+        }
+    }
+    free(t);
+    return ok;
+}
+/* 0 = another shape, 1 = the same shape (opaque pixels), 2 = the same pixels. A picture whose rows are all opaque or all clear (a sky; a
+ * battle background, clear below row 440) has no outline to compare: there only a pure recolour is "the same shape" (12-22: 25 redrawn backgrounds of a pack counted as colour edits and never
+ * showed with Colours = i-mode) */
+static int same_art(const uint8_t *a, const uint8_t *b, int w, int h) {
+    int same = 2, outline = 0;
+    for (size_t i = 0, np = (size_t)w * h; i < np; i++) {
+        const uint8_t *x = a + i * 4, *y = b + i * 4;
+        if ((x[3] != 0) != (y[3] != 0)) return 0;
+        if (x[3] && memcmp(x, y, 4)) same = 1;
+        outline |= i % (size_t)w && (x[3] != 0) != (x[-1] != 0);  /* (the pixel left of it) */
+    }
+    return same == 1 && !outline && !recolour_only(a, b, (size_t)w * h) ? 0 : same;
+}
+/* B149 (12-22): converters 1 and 2 cut three 50 x 50 cells of the 5-column character sheets: the KO pose (cell 25: its first 16 of 24 px,
+ * drawn 8 units further right) and the wave (cell 9: no hand left of the body; hand: that piece of it stood in cell 8). `now` cropped the
+ * same way: what a set built from the old conversion holds. free() it; NULL = not such a sheet */
+static uint8_t *crop_as_v2(const uint8_t *now, int w, int h, int hand) {
+    if (w != 256 || h < 100) return NULL;
+    uint8_t *o = malloc((size_t)w * h * 4);
+    if (!o) return NULL;
+    memcpy(o, now, (size_t)w * h * 4);
+    for (int y = 0; y < 50; y++) {
+        uint8_t *c8 = o + ((size_t)(50 + y) * w + 150) * 4, *c9 = c8 + 50 * 4;
+        const uint8_t *n9 = now + ((size_t)(50 + y) * w + 200) * 4;
+        if (hand) memcpy(c8 + 33 * 4, n9 + 1 * 4, 8 * 4);
+        memset(c9, 0, 9 * 4);
+        if (h < 300) continue;
+        uint8_t *c25 = o + ((size_t)(250 + y) * w) * 4;
+        const uint8_t *n25 = now + ((size_t)(250 + y) * w) * 4;
+        memset(c25, 0, 50 * 4);
+        memcpy(c25 + 9 * 4, n25 + 1 * 4, 32 * 4);
+    }
+    return o;
+}
+static char grp_of_art(const uint8_t *a, const uint8_t *now, int w, int h, int sheet) {  /* x, m, c or s (same size) */
+    int k = same_art(a, now, w, h);
+    if (k) return k == 2 ? 'm' : 'c';
+    char g = 's';
+    for (int hand = 0; sheet && hand < 2 && g != 'x'; hand++) {
+        uint8_t *o = crop_as_v2(now, w, h, hand);
+        k = o ? same_art(a, o, w, h) : 0;
+        if (k) g = k == 2 ? 'x' : 'c';
+        free(o);
+    }
+    return g;
+}
+/* a menu strip made by the import from a sheet of group sg: when the strip differs from the conversion's in one frame only (the cut KO pose),
+ * it goes with its sheet */
+static int one_frame_differs(const uint8_t *a, const uint8_t *b, int w, int h) {
+    int x0 = w, x1 = -1;
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        size_t i = ((size_t)y * w + x) * 4;
+        if ((a[i + 3] != 0) != (b[i + 3] != 0)) { if (x < x0) x0 = x; if (x > x1) x1 = x; }
+    }
+    return x1 >= x0 && x1 - x0 < 50;
+}
 typedef struct { const char *art, *pix; SDL_IOStream *out; int n[5]; } grp_ctx_t;
+static char grp_sheet(const char *art, const char *pix, const char *name) {  /* the group of a character sheet, for its strips; 0 = none */
+    char pa[1400], pp[1400], g = 0;
+    snprintf(pa, sizeof pa, "%s/%s.png", art, name);
+    snprintf(pp, sizeof pp, "%s/%s.png", pix, name);
+    uint8_t *ad = NULL; size_t an = 0; int aw = 0, ah = 0, pw = 0, ph = 0;
+    uint8_t *a = png_rgba(pa, &aw, &ah, &ad, &an), *p = a ? png_rgba(pp, &pw, &ph, NULL, NULL) : NULL;
+    if (p) {
+        sha256_t sh; char hex[65];
+        sha256_init(&sh); sha256_update(&sh, ad, an); sha256_hex(&sh, hex);
+        g = old_conversion(name, hex) ? 'x' : aw == pw && ah == ph ? grp_of_art(a, p, aw, ah, 1) : 's';
+    }
+    if (a) stbi_image_free(a);
+    if (p) stbi_image_free(p);
+    SDL_free(ad);
+    return g;
+}
 static SDL_EnumerationResult SDLCALL grp_cb(void *ud, const char *dir, const char *fn) {
     grp_ctx_t *g = ud;
     size_t L = strlen(fn);
@@ -77,38 +175,42 @@ static SDL_EnumerationResult SDLCALL grp_cb(void *ud, const char *dir, const cha
     uint8_t *ad = NULL, *pd = NULL;
     int aw = 0, ah = 0, pw = 0, ph = 0;
     uint8_t *apx = png_rgba(pa, &aw, &ah, &ad, &an);
-    if (ad) { sha256_t sh; char hex[65]; sha256_init(&sh); sha256_update(&sh, ad, an); sha256_hex(&sh, hex); if (old_conversion(name, hex)) grp = 'x'; }
-    int sid, sk, sn = 0;  /* a menu strip (fldchr<id>_<k>_1, made from the sheet by the import) of a superseded sheet: superseded too */
-    if (grp == 'b' && sscanf(name, "fldchr%d_%d_1%n", &sid, &sk, &sn) == 2 && name[sn] == 0) {
-        char sp[1400], sname[40]; size_t sl = 0;
-        snprintf(sname, sizeof sname, "fldchr%d_%d", sid, sk);
-        snprintf(sp, sizeof sp, "%s/%s.png", g->art, sname);
-        uint8_t *sd = SDL_LoadFile(sp, &sl);
-        if (sd) { sha256_t sh; char hex[65]; sha256_init(&sh); sha256_update(&sh, sd, sl); sha256_hex(&sh, hex); if (old_conversion(sname, hex)) grp = 'x'; SDL_free(sd); }
-    }
-    if (grp == 'b' && g->pix[0] && is_file(pp)) {
+    /* 12-22 (B156): the two UI sheets are whole pages with the 1.2.0 windows and buttons in them: the player's own always shows, as before the
+     * import made them (and a menu style's sheet replaces only a sheet that is theirs, pixpack_take) */
+    if (g->pix[0] && is_file(pp) && strncmp(name, "sysimg", 6)) {
         uint8_t *ppx = png_rgba(pp, &pw, &ph, &pd, &pn);
-        if (an == pn && ad && pd && !memcmp(ad, pd, an)) grp = 'm';
+        int sid, sk, sn = 0, st = 0;  /* a menu strip (fldchr<id>_<k>_1, made from the sheet by the import) */
+        const int strip = sscanf(name, "fldchr%d_%d_1%n", &sid, &sk, &sn) == 2 && sn && name[sn] == 0;
+        const int sheet = !strip && sscanf(name, "fldchr%d_%d%n", &sid, &sk, &st) == 2 && name[st] == 0;
+        if (ad) { sha256_t sh; char hex[65]; sha256_init(&sh); sha256_update(&sh, ad, an); sha256_hex(&sh, hex); if (old_conversion(name, hex)) grp = 'x'; }
+        if (grp == 'x') {}
+        else if (an == pn && ad && pd && !memcmp(ad, pd, an)) grp = 'm';
         else if (!apx || !ppx || aw != pw || ah != ph) grp = 's';  /* (a picture of another size: theirs) */
-        else {
-            size_t np = (size_t)aw * ah;
-            int same = 1, mask = 1;
-            for (size_t i = 0; i < np && mask; i++) {
-                const uint8_t *x = apx + i * 4, *y = ppx + i * 4;
-                if ((x[3] != 0) != (y[3] != 0)) mask = 0;
-                else if (x[3] && memcmp(x, y, 4)) same = 0;
-            }
-            grp = !mask ? 's' : same ? 'm' : 'c';
+        else grp = grp_of_art(apx, ppx, aw, ah, sheet);
+        if (strip && grp != 'm' && grp != 'x') {
+            char sname[40];
+            snprintf(sname, sizeof sname, "fldchr%d_%d", sid, sk);
+            char sg = grp_sheet(g->art, g->pix, sname);
+            if (sg == 'x') grp = 'x';  /* of a superseded sheet: superseded too */
+            else if (grp == 's' && (sg == 'c' || sg == 'm') && apx && ppx && aw == pw && ah == ph && one_frame_differs(apx, ppx, aw, ah)) grp = sg;
         }
         if (ppx) stbi_image_free(ppx);
     }
     if (apx) stbi_image_free(apx);
     SDL_free(ad); SDL_free(pd);
     (void)dir;
-    SDL_IOprintf(g->out, "%s %c\n", name, grp);
+    char line[80];
+    as_write(g->out, line, (size_t)snprintf(line, sizeof line, "%s %c\n", name, grp));
     g->n[grp == 'x' ? 0 : grp == 'm' ? 1 : grp == 'c' ? 2 : grp == 's' ? 3 : 4]++;
-    if (grp == 'x') rt_log("custom: %s is the old i-mode conversion (fixed in 0.7.6): superseded, the conversion shows\n", name);
+    if (grp == 'x') rt_log("custom: %s is an old i-mode conversion: superseded, the conversion shows\n", name);
     return SDL_ENUM_CONTINUE;
+}
+#define GROUPS_RULE "groups-rule 2\n"  /* the file's first line; another one (the rules changed): made again. (pixpack.c reads it as a name it never asks for) */
+static int groups_rule_ok(const char *gp) {
+    char l[sizeof GROUPS_RULE] = "";
+    SDL_IOStream *io = SDL_IOFromFile(gp, "rb");
+    if (io) { SDL_ReadIO(io, l, sizeof l - 1); SDL_CloseIO(io); }
+    return !strcmp(l, GROUPS_RULE);
 }
 void custom_groups(int force) {
     char art[1300], gp[1300], tmp[1310], pm[1300];
@@ -118,16 +220,20 @@ void custom_groups(int force) {
     const char *pix = pix2010_dir();
     snprintf(pm, sizeof pm, "%s/manifest.txt", pix ? pix : "");
     long long tg = mtime_of(gp), ta = mtime_of(art), tp = pix ? mtime_of(pm) : -1;
-    if (!force && tg >= 0 && tg >= ta && tg >= tp) return;
+    if (!force && tg >= 0 && tg >= ta && tg >= tp && groups_rule_ok(gp)) return;
     snprintf(tmp, sizeof tmp, "%s.new", gp);
-    grp_ctx_t g = {art, pix && is_dir(pix) ? pix : "", SDL_IOFromFile(tmp, "wb"), {0}};
+    as_begin();
+    grp_ctx_t g = {art, pix && is_dir(pix) ? pix : "", as_open(tmp), {0}};
     if (!g.out) return;
+    as_write(g.out, GROUPS_RULE, sizeof GROUPS_RULE - 1);
     SDL_EnumerateDirectory(art, grp_cb, &g);
-    if (!SDL_CloseIO(g.out) || !SDL_RenamePath(tmp, gp)) { SDL_RemovePath(tmp); return; }
+    if (as_close(g.out) || as_failed() || !SDL_RenamePath(tmp, gp)) { SDL_RemovePath(tmp); return; }
     rt_log("custom: groups (vs the i-mode conversion): %d superseded, %d same as the conversion, %d colours, %d shape, %d fill blanks\n",
            g.n[0], g.n[1], g.n[2], g.n[3], g.n[4]);
 }
 void custom_env(void) {
+    as_recover(custom_dir(), custom_rm_tree);  /* an import that was cut off between its two renames */
+    as_tidy(custom_dir(), custom_rm_tree);
     custom_groups(0);
     char p[1300];
     snprintf(p, sizeof p, "%s/art", custom_dir());
@@ -162,12 +268,6 @@ void custom_art_changed(void) { g_art_gen++; }
 int custom_art_gen(void) { return g_art_gen; }
 int custom_remove(void) { return rm_tree(custom_dir()) == 0 && !is_dir(custom_dir()) ? 0 : -1; }
 
-static int save_file(const char *p, const void *d, size_t n) {
-    SDL_IOStream *io = SDL_IOFromFile(p, "wb");
-    if (!io) return -1;
-    int ok = SDL_WriteIO(io, d, n) == n;
-    return SDL_CloseIO(io) && ok ? 0 : -1;
-}
 static void mkparents(const char *p) {
     char d[1400];
     snprintf(d, sizeof d, "%s", p);
@@ -224,8 +324,9 @@ static int unzip_all(const char *zip, const char *dest, char *err, size_t en) {
         ok = ok && crc32_of(ub, us) == crc;
         char out[1400];
         snprintf(out, sizeof out, "%s/%s", dest, name);
-        if (ok) { mkparents(out); ok = save_file(out, ub, us) == 0; }
+        if (ok) { mkparents(out); ok = as_save(out, ub, us) == 0; }
         free(cb); free(ub);
+        if (as_failed()) { snprintf(err, en, "%s", AS_NO_WRITE); goto out; }
         if (!ok) { snprintf(err, en, "A file in the .zip could not be unpacked (damaged or unsupported): %.200s", name); goto out; }
         SDL_SetAtomicInt(&g_pct, (int)(20 * (i + 1) / n));
     }
@@ -356,8 +457,6 @@ static void nset_add(nset_t *s, const char *n) {
 }
 static void nset_free(nset_t *s) { for (int i = 0; i < s->n; i++) free(s->name[i]); free(s->name); memset(s, 0, sizeof *s); }
 
-static void png_cb(void *ctx, void *data, int size) { SDL_WriteIO((SDL_IOStream *)ctx, data, (size_t)size); }
-
 /* one picture: checked and written to out/art/<name>.png; returns the kind used, or -1 (counted in the report) */
 static int take_picture_as(void *obb, const char *path, const char *name, const char *as, const char *sha, const char *out, custom_report_t *r, nset_t *done);
 static int take_picture(void *obb, const char *path, const char *name, const char *sha, int kind, const char *out, custom_report_t *r, nset_t *done) {
@@ -439,6 +538,7 @@ static int old_conversion(const char *name, const char *hex) {
 /* as: the output name below out/art ("../variants/..." for a variant), NULL = name; returns 0 when written (the caller counts it) */
 static int take_picture_as(void *obb, const char *path, const char *name, const char *as, const char *sha, const char *out, custom_report_t *r, nset_t *done) {
     const int kind = 2;
+    if (as_failed()) return -1;  /* the disk is full: the import ends without a swap */
     if (nset_has(done, name)) return -1;  /* the first of two files with one name */
     int tw, th;
     if (!good_name(name) || tex_size(obb, name, &tw, &th)) { add_name(r->unknown, sizeof r->unknown, &r->nunknown, name); return -1; }
@@ -459,26 +559,26 @@ static int take_picture_as(void *obb, const char *path, const char *name, const 
     char dst[1400];
     snprintf(dst, sizeof dst, "%s/art/%s.png", out, as ? as : name);
     int ok = -1;
-    if ((iw == tw && ih == th) || (iw <= tw && ih <= th && iw * 2 > tw && ih * 2 > th)) ok = save_file(dst, d, len);  /* as is / padded by pixpack */
+    if ((iw == tw && ih == th) || (iw <= tw && ih <= th && iw * 2 > tw && ih * 2 > th)) ok = as_save(dst, d, len);  /* as is / padded by pixpack */
     else if ((iw * 2 == tw && ih * 2 == th) || (iw * 2 <= tw && ih * 2 <= th && iw * 4 > tw && ih * 4 > th)) {
         /* half size (the i-mode style), of the texture or of the picture inside it: 2x nearest (pixpack pads the second) */
         const int bw = iw * 2, bh = ih * 2;
         uint8_t *px = stbi_load_from_memory(d, (int)len, &iw, &ih, &nn, 4), *big = px ? malloc((size_t)bw * bh * 4) : NULL;
         for (int y = 0; big && y < bh; y++)
             for (int x = 0; x < bw; x++) memcpy(big + ((size_t)y * bw + x) * 4, px + ((size_t)(y / 2) * iw + x / 2) * 4, 4);
-        SDL_IOStream *io = big ? SDL_IOFromFile(dst, "wb") : NULL;
-        if (io) { int w = stbi_write_png_to_func(png_cb, io, bw, bh, 4, big, bw * 4); ok = SDL_CloseIO(io) && w ? 0 : -1; }
+        if (big) ok = as_png(dst, bw, bh, big) < 0 ? -1 : 0;
         free(big);
         if (px) stbi_image_free(px);
     } else { SDL_free(d); add_name(r->size, sizeof r->size, &r->nsize, name); return -1; }
     SDL_free(d);
+    if (as_failed()) return -1;
     if (ok) { add_name(r->damaged, sizeof r->damaged, &r->ndamaged, name); return -1; }
     nset_add(done, name);
     (void)kind;
     return 0;
 }
 
-int custom_unzip(const char *zip, const char *dest, char *err, size_t en) { return unzip_all(zip, dest, err, en); }  /* pixassets.c */
+int custom_unzip(const char *zip, const char *dest, char *err, size_t en) { as_begin(); return unzip_all(zip, dest, err, en); }  /* pixassets.c */
 void custom_rm_tree(const char *p) { rm_tree(p); }
 static int fail(custom_report_t *r, const char *msg) { snprintf(r->error, sizeof r->error, "%s", msg); rt_log("custom: %s\n", msg); return -1; }
 
@@ -493,6 +593,7 @@ int custom_import(const char *pick, custom_report_t *r) {
     snprintf(unz, sizeof unz, "%s/custom.unzip", root);
     snprintf(tmp, sizeof tmp, "%s/custom.new", root);
     rm_tree(unz); rm_tree(tmp);
+    as_begin();
     if (ends_ci(pick, ".zip") && is_file(pick)) {
         if (unzip_all(pick, unz, err, sizeof err)) { rm_tree(unz); return fail(r, err); }
         snprintf(src, sizeof src, "%s", unz);
@@ -613,8 +714,7 @@ int custom_import(const char *pick, custom_report_t *r) {
                 if (sp && fp && iw == 256 && ih == 256 && fw == 32 && fh == 32) {
                     for (int y = 0; y < 32; y++) memcpy(sp + ((size_t)(224 + y) * 256 + 224) * 4, fp + (size_t)y * 32 * 4, 32 * 4);
                     snprintf(q, sizeof q, "%s/styles/thick-src.png", tmp);
-                    SDL_IOStream *io = SDL_IOFromFile(q, "wb");
-                    if (io) { int w = stbi_write_png_to_func(png_cb, io, 256, 256, 4, sp, 256 * 4); pasted = SDL_CloseIO(io) && w; }
+                    pasted = as_png(q, 256, 256, sp) >= 0;
                 }
                 if (sp) stbi_image_free(sp);
                 if (fp) stbi_image_free(fp);
@@ -632,7 +732,7 @@ int custom_import(const char *pick, custom_report_t *r) {
                 snprintf(q, sizeof q, "%s/Menu-styles/%s/%s", base, sty[k][1], extra[e]);
                 void *d = SDL_LoadFile(q, &len);
                 snprintf(q, sizeof q, "%s/%s", sd, extra[e]);
-                if (!d || save_file(q, d, len) != 0) ok = 0;
+                if (!d || as_save(q, d, len) != 0) ok = 0;
                 SDL_free(d);
             }
             if (ok) r->nstyles++;
@@ -672,25 +772,25 @@ int custom_import(const char *pick, custom_report_t *r) {
         snprintf(fd, sizeof fd, "%s/fonts", tmp);
         SDL_CreateDirectory(fd);
         snprintf(dst, sizeof dst, "%s/%s", fd, b ? b + 1 : fl.p[i]);
-        if (d && save_file(dst, d, len) == 0) { snprintf(r->font, sizeof r->font, "%s", fam[0] ? fam : (b ? b + 1 : fl.p[i])); r->font_chars = nc; }
+        if (d && as_save(dst, d, len) == 0) { snprintf(r->font, sizeof r->font, "%s", fam[0] ? fam : (b ? b + 1 : fl.p[i])); r->font_chars = nc; }
         SDL_free(d);
     }
     list_free(&fl);
     nset_free(&done); nset_free(&keep);
     rm_tree(unz);
-    if (!r->total && !r->font[0]) { rm_tree(tmp); return fail(r, "No pictures or fonts this game uses were found there."); }
+    if (!r->total && !r->font[0] && !as_failed()) { rm_tree(tmp); return fail(r, "No pictures or fonts this game uses were found there."); }
     /* the record: what was used and skipped (the summary shows the first names) */
+    char rec[8192];
+    int o = snprintf(rec, sizeof rec, "source %.1300s\npictures %d\nmap variants %d\nmenu styles %d\n", pick, r->total, r->nvariants, r->nstyles);
+    for (int k = 0; k < CUSTOM_KINDS; k++) o += snprintf(rec + o, sizeof rec - (size_t)o, "  %s %d\n", k_kind[k], r->n[k]);
+    o += snprintf(rec + o, sizeof rec - (size_t)o, "font %s (%d characters)\nkept %d: %s\nheld %d: %s\nunknown %d: %s\nsize %d: %s\ndamaged %d: %s\nmissing %d: %s\n",
+                  r->font[0] ? r->font : "none", r->font_chars, r->nkept, r->kept, r->nheld, r->held, r->nunknown, r->unknown, r->nsize, r->size, r->ndamaged, r->damaged,
+                  r->nmissing, r->missing);
     snprintf(p, sizeof p, "%s/import.txt", tmp);
-    FILE *f = fopen(p, "wb");
-    if (f) {
-        fprintf(f, "source %s\npictures %d\nmap variants %d\nmenu styles %d\n", pick, r->total, r->nvariants, r->nstyles);
-        for (int k = 0; k < CUSTOM_KINDS; k++) fprintf(f, "  %s %d\n", k_kind[k], r->n[k]);
-        fprintf(f, "font %s (%d characters)\nkept %d: %s\nheld %d: %s\nunknown %d: %s\nsize %d: %s\ndamaged %d: %s\nmissing %d: %s\n", r->font[0] ? r->font : "none",
-                r->font_chars, r->nkept, r->kept, r->nheld, r->held, r->nunknown, r->unknown, r->nsize, r->size, r->ndamaged, r->damaged, r->nmissing, r->missing);
-        fclose(f);
-    }
-    rm_tree(custom_dir());
-    if (!SDL_RenamePath(tmp, custom_dir())) { rm_tree(tmp); return fail(r, "The pictures could not be saved in the data folder."); }
+    as_save(p, rec, (size_t)o);
+    /* Fable B1 / B10: a write that failed anywhere above, or a swap that did not work, leaves the old set as it was */
+    if (as_failed()) { rm_tree(tmp); return fail(r, AS_NO_WRITE); }
+    if (as_swap(custom_dir(), custom_rm_tree)) { rm_tree(tmp); return fail(r, AS_NO_SWAP); }
     custom_groups(1);  /* owner 12-21: each picture against the i-mode conversion, in the log (the i-mode part of one import runs first) */
     SDL_SetAtomicInt(&g_pct, 100);
     rt_log("custom: imported %d pictures, font \"%s\"; skipped kept %d held %d unknown %d size %d damaged %d missing %d\n", r->total, r->font, r->nkept, r->nheld,

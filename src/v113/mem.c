@@ -22,6 +22,21 @@ static gaddr g_heap_top = G_HEAP_BASE, g_data_top = G_DATA_BASE, g_stack_next = 
 #define NCLASS 13           /* 16 .. 64 KiB */
 #define HDR 16u              /* header kept 16 bytes so payloads stay 16-aligned */
 static gaddr g_free_small[NCLASS];
+#ifdef FFD_GUEST_ASAN
+/* Memory checks only (docs/MEMORY-CHECKS.md; CMake FFD_SANITIZE=address): a freed block's payload is poisoned for ASan, so the host code
+ * (our shims, hooks and tables, not the JIT-ed guest, which ASan cannot see) that reads or writes it is reported, and the block waits in a
+ * quarantine before the allocator may hand it out again. This file itself is built without ASan: it keeps its own headers in the block. */
+/* (this file is built without -fsanitize=address, so the header's macros would be empty: call the runtime directly) */
+void __asan_poison_memory_region(void const volatile *addr, size_t size);
+void __asan_unpoison_memory_region(void const volatile *addr, size_t size);
+#define ASAN_POISON_MEMORY_REGION(a, n) __asan_poison_memory_region((a), (n))
+#define ASAN_UNPOISON_MEMORY_REGION(a, n) __asan_unpoison_memory_region((a), (n))
+#define QCAP 16384u
+#define QBYTES (192u << 20)
+static struct { gaddr blk; uint32_t size; } g_q[QCAP];
+static unsigned g_qhead, g_qn;
+static uint64_t g_qbytes;
+#endif
 typedef struct { gaddr at; uint32_t size; } big_t;
 static big_t *g_free_big;
 static int g_nbig, g_capbig;
@@ -113,6 +128,9 @@ gaddr g_malloc(uint32_t n) {
     }
     gst32(blk, size);
     gst32(blk + 4, 1);
+#ifdef FFD_GUEST_ASAN
+    ASAN_UNPOISON_MEMORY_REGION(G2H(blk + HDR), size);
+#endif
     pthread_mutex_unlock(&g_heap_lock);
     return blk + HDR;
 }
@@ -125,13 +143,7 @@ gaddr g_calloc(uint32_t n, uint32_t sz) {
     return p;
 }
 
-void g_free(gaddr p) {
-    if (!p) return;
-    gaddr blk = p - HDR;
-    pthread_mutex_lock(&g_heap_lock);
-    uint32_t size = gld32(blk);
-    if (gld32(blk + 4) != 1) g32_fatal("guest free(%#x): not an allocated block", p);
-    gst32(blk + 4, 0);
+static void release_blk(gaddr blk, uint32_t size) {
     if (size <= (16u << (NCLASS - 1))) {
         int k = class_of(size);
         gst32(blk + 8, g_free_small[k]);  /* Fable 3.3: in the header's spare word, not the payload's first word (a vtable the game may still read) */
@@ -145,6 +157,28 @@ void g_free(gaddr p) {
         if (g_nbig == g_capbig) { g_capbig = g_capbig ? 2 * g_capbig : 64; g_free_big = realloc(g_free_big, (size_t)g_capbig * sizeof *g_free_big); }
         g_free_big[g_nbig++] = (big_t){blk, size};
     }
+}
+
+uint32_t g_block_size(gaddr p) { return gld32(p - HDR); }
+void g_free(gaddr p) {
+    if (!p) return;
+    gaddr blk = p - HDR;
+    pthread_mutex_lock(&g_heap_lock);
+    uint32_t size = gld32(blk);
+    if (gld32(blk + 4) != 1) g32_fatal("guest free(%#x): not an allocated block", p);
+    gst32(blk + 4, 0);
+#ifdef FFD_GUEST_ASAN
+    ASAN_POISON_MEMORY_REGION(G2H(p), size);
+    g_q[(g_qhead + g_qn++) % QCAP] = (typeof(g_q[0])){blk, size};
+    g_qbytes += size;
+    while (g_qn > QCAP - 1 || g_qbytes > QBYTES) {
+        blk = g_q[g_qhead].blk; size = g_q[g_qhead].size;
+        g_qhead = (g_qhead + 1) % QCAP; g_qn--; g_qbytes -= size;
+        release_blk(blk, size);
+    }
+#else
+    release_blk(blk, size);
+#endif
     pthread_mutex_unlock(&g_heap_lock);
 }
 

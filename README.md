@@ -140,7 +140,10 @@ See [BUILDING.md](BUILDING.md). A build needs your own game files.
 - your platform
 - the game version (1.2.0 or 1.1.3)
 - what happened
-- the log (the package README says where it is)
+- the log:
+  - Windows and macOS: Settings > Saves & Data > **Show log folder**. Send `last-crash.txt` if it's there, and `last-run.txt`
+  - Android: Settings > Saves & Data > **Save log file**
+  - Linux: start the game from a terminal with `./ffd 2>&1 | tee ffd-log.txt` and send `ffd-log.txt`
 
 ## Licence
 

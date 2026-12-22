@@ -100,11 +100,11 @@ static void offer_shortcut_once(int ver) {
     snprintf(mark, sizeof mark, "%s/.shortcut-offered", datadir_root());
     FILE *f = fopen(mark, "rb");
     if (f) { fclose(f); return; }
-    if ((f = fopen(mark, "wb"))) fclose(f);  /* asked once, whatever the answer (F1 > Game > Home-screen shortcut adds it later) */
+    if ((f = fopen(mark, "wb"))) fclose(f);  /* asked once, whatever the answer (Settings > Saves & Data > Home-screen shortcut adds it later) */
     const SDL_MessageBoxButtonData b[2] = {{SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Add shortcut"}, {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Not now"}};
     const SDL_MessageBoxData md = {SDL_MESSAGEBOX_INFORMATION, NULL, "Final Fantasy Dimensions (recomp)",
                                    "Add a home-screen shortcut with the game's own icon (from your imported files)?\n\n"
-                                   "You can also add it later: F1 > Game > Home-screen shortcut.", 2, b, NULL};
+                                   "You can also add it later: Settings > Saves & Data > Home-screen shortcut.", 2, b, NULL};
     int hit = 0;
     if (SDL_ShowMessageBox(&md, &hit) && hit == 1) gameicon_shortcut(ver);
 }

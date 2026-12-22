@@ -299,8 +299,10 @@ static LONG WINAPI crash_handler(PEXCEPTION_POINTERS ep) {
         fprintf(stderr, " %s 0x%llx", ep->ExceptionRecord->ExceptionInformation[0] == 8 ? "exec" : ep->ExceptionRecord->ExceptionInformation[0] ? "write" : "read",
                 (unsigned long long)ep->ExceptionRecord->ExceptionInformation[1]);
     fprintf(stderr, "\n");
-    CONTEXT c = *ep->ContextRecord;
+    static CONTEXT c;  /* (static: a stack overflow leaves little room) */
+    c = *ep->ContextRecord;
     crash_where("at", c.Rip);
+    __try {  /* a broken stack must not end the report before it is in the file (Fable A7) */
     for (int i = 0; i < 24; i++) {
         DWORD64 img = 0;
         PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(c.Rip, &img, NULL);
@@ -315,6 +317,7 @@ static LONG WINAPI crash_handler(PEXCEPTION_POINTERS ep) {
         if (!c.Rip) break;
         crash_where("  from", c.Rip);
     }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { fprintf(stderr, "[crash]   (the stack cannot be read further)\n"); }
     fflush(stderr);
     win32_log_drain(2000);  /* the log file (winlog.c): the report is in the file before the process ends */
     return EXCEPTION_CONTINUE_SEARCH;
@@ -326,7 +329,11 @@ void win32_log_drain(int ms) {
     int (*drain)(int) = (int (*)(int))(uintptr_t)strtoull(a, NULL, 16);
     if (drain) drain(ms);
 }
-void win32_crash_install(void) { SetUnhandledExceptionFilter(crash_handler); }  /* winlog.c: always with the log file */
+void win32_crash_install(void) {
+    ULONG room = 64 << 10;  /* kept free for the handler after a stack overflow (this thread: the game's) */
+    SetThreadStackGuarantee(&room);
+    SetUnhandledExceptionFilter(crash_handler);
+}  /* winlog.c: always with the log file */
 __attribute__((constructor)) static void crash_install(void) {
     char on[4] = "";
     if (GetEnvironmentVariableA("FFD_LOG_ACTIVE", on, sizeof on) && on[0] == '1') { SetUnhandledExceptionFilter(crash_handler); return; }  /* ffd113.dll, loaded after winlog_start */

@@ -58,8 +58,15 @@ Where things live
   your save). The next run asks for the APK folder again.
   FFD_DATA_DIR=/some/folder ./ffd uses another folder instead.
 
+Reporting a problem
+  The game writes its messages to the terminal. Start it from one in this
+  folder, repeat what went wrong, and send the file it makes:
+    ./ffd 2>&1 | tee ffd-log.txt
+  Say what you were doing. The messages hold no save data, but folder names
+  in them can show your user name.
+
 Settings
-  The settings have nine categories, listed on the left: Game (version,
+  The settings have nine categories, in a list at the side: Game (version,
   language), Saves & Data (save backups, import or export a save, import or
   remove game files, data folder), Display (window, frame rate, VSync,
   widescreen, picture size, field zoom), Graphics (filters, supersampling,

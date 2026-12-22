@@ -90,7 +90,7 @@ void rt_interp(ctx_t *c, uint64_t off) {
     case 0x3f69bc: {  /* MainScene::Paint: its scene and gfx, for a draw-only frame while the settings menu is open (game_redraw) */
         g_paint_scene = c->x[0];
         g_paint_gfx = c->x[1];
-        if (!g_interp_log || !g_field || !g_player) break;
+        if (!g_interp_log || !g_field || !g_player || ((uint32_t)rd32(g_field + 0xc18) >> 16) == 4) break;  /* (battle mode: the layer records are freed, see SceneDraw) */
         uint64_t p = g_player, lay = rd64(g_field + FIELD_LAYERS);
         char l[256] = "";
         if (lay)

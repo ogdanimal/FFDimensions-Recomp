@@ -25,6 +25,7 @@ extern "C" void win32_log_drain(int ms);  /* src/runtime/win32.c: the log file's
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #ifdef _WIN32
 #include <io.h>  // _commit
@@ -78,8 +79,26 @@ struct Hook {
     void *ouser = nullptr;
     std::atomic<uint64_t> hits{0};
 };
-std::vector<Hook *> g_hooks;
-std::unordered_map<uint32_t, uint32_t> g_hook_at;  // pc -> index
+// Hooks can be added while the guest runs (the controller look switched on in the menu, a pad used for the first time: cui113_poll) and the
+// guest's sound thread translates and runs code of its own then (Fable F1): the table never moves, the map is read under a lock. An
+// entry is complete before its index can be found.
+struct HookTable {
+    static constexpr uint32_t kMax = 4096;
+    Hook *v[kMax] = {};
+    std::atomic<uint32_t> n{0};
+    Hook *operator[](uint32_t i) const { return v[i]; }
+    uint32_t size() const { return n.load(std::memory_order_acquire); }
+    void push_back(Hook *h) { uint32_t i = n.load(std::memory_order_relaxed); if (i >= kMax) g32_fatal("too many hooks"); v[i] = h; n.store(i + 1, std::memory_order_release); }
+    Hook *const *begin() const { return v; }
+    Hook *const *end() const { return v + size(); }
+} g_hooks;
+std::shared_mutex g_hook_lock;
+std::unordered_map<uint32_t, uint32_t> g_hook_at;  // pc -> index (g_hook_lock)
+uint32_t hook_find(uint32_t pc) {  // UINT32_MAX = none
+    std::shared_lock<std::shared_mutex> l(g_hook_lock);
+    auto it = g_hook_at.find(pc);
+    return it == g_hook_at.end() ? UINT32_MAX : it->second;
+}
 const bool g_hooks_off = test_getenv("FFD113_NO_HOOKS") != nullptr;
 
 // JIT warm-up (hitch fix, docs/V113-PROTO.md "JIT warm-up"): FFD113_JITREC=file records every block the JIT translates (its location
@@ -153,15 +172,15 @@ public:
     bool PreCodeReadHook(bool, std::uint32_t pc, Dynarmic::A32::IREmitter &ir) override {
         __atomic_fetch_add(&g32_xlat_insns, 1, __ATOMIC_RELAXED);
         if ((g_jit_rec || g_user_on) && !ir.current_location.SingleStepping() && Dynarmic::A32::LocationDescriptor{ir.block.Location()}.PC() == pc) jit_rec(ir.block.Location().Value());
-        if (g_hook_at.empty() || ir.current_location.SingleStepping()) return true;
-        auto it = g_hook_at.find(pc);
-        if (it == g_hook_at.end()) return true;
+        if (!g_hooks.size() || ir.current_location.SingleStepping()) return true;
+        const uint32_t hi = hook_find(pc);
+        if (hi == UINT32_MAX) return true;
         if (Dynarmic::A32::LocationDescriptor{ir.block.Location()}.PC() != pc) {  // mid-block: end here, link to pc
             ir.SetTerm(Dynarmic::IR::Term::LinkBlockFast{ir.current_location});
             return false;
         }
-        ir.CallSupervisor(ir.Imm32(kHookBit | it->second));
-        if (!g_hooks[it->second]->cfn) return true;  // observe: the original instructions follow in this block
+        ir.CallSupervisor(ir.Imm32(kHookBit | hi));
+        if (!g_hooks[hi]->cfn) return true;  // observe: the original instructions follow in this block
         // call hook: the block is only the hook. PC = pc in the JIT state, the callback halts, g32_call's loop runs the hook
         // and then returns to LR or single-steps the original first instruction (Step blocks are not hooked) and runs on.
         ir.BranchWritePC(ir.Imm32(pc));
@@ -419,6 +438,7 @@ const char *g32_stub_name(gaddr a) {
 static void hook_add(gaddr addr, g32_hook_fn fn, g32_hook_call_fn cfn, void *user, const char *name) {
     if (g_hooks_off) return;
     uint32_t pc = addr & ~1u;
+    std::unique_lock<std::shared_mutex> l(g_hook_lock);
     auto at = g_hook_at.find(pc);
     if (at != g_hook_at.end()) {
         Hook *o = g_hooks[at->second];
@@ -436,8 +456,8 @@ static void hook_add(gaddr addr, g32_hook_fn fn, g32_hook_call_fn cfn, void *use
     h->cfn = cfn;
     h->user = user;
     h->name = name;
-    g_hook_at[pc] = (uint32_t)g_hooks.size();
     g_hooks.push_back(h);
+    g_hook_at[pc] = g_hooks.size() - 1;
 }
 
 void g32_hook_observe(gaddr addr, g32_hook_fn fn, void *user, const char *name) { hook_add(addr, fn, nullptr, user, name); }
@@ -448,8 +468,8 @@ void g32_hook_report(void) {
 }
 
 const char *g32_hook_name(gaddr pc) {
-    auto it = g_hook_at.find(pc & ~1u);
-    return it == g_hook_at.end() ? "?" : g_hooks[it->second]->name;
+    const uint32_t i = hook_find(pc & ~1u);
+    return i == UINT32_MAX ? "?" : g_hooks[i]->name;
 }
 
 void g32_invalidate(gaddr a, uint32_t n) {
@@ -575,11 +595,11 @@ void g32_fatal(const char *fmt, ...) {
     vfprintf(stderr, fmt, ap);
     fprintf(stderr, "\n");
     va_end(ap);
-    fflush(stderr);
-#ifdef _WIN32
-    win32_log_drain(1000);  /* the log file gets the FATAL line before the process ends (Fable A4) */
-#endif
-    abort();
+    va_start(ap, fmt);
+    char detail[700];
+    vsnprintf(detail, sizeof detail, fmt, ap);
+    va_end(ap);
+    rt_fatal_end(detail);  /* saves.c: the log drained, the player told */
 }
 
 }  // extern "C"

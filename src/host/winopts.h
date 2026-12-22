@@ -28,6 +28,7 @@ int winopts_pad_trigger(unsigned which, int t, int value);  /* per-pad trigger a
 int winopts_pad_release(unsigned which);
 /* Scripted test runs (--frames N, FFD_VIRTUAL_PAD, FFD_HIDDEN_WINDOW) open only virtual pads: the owner plays other games with a real controller
  * on the test machine, and a test run must not react to it (ORCH 12-13). A normal start opens every pad, as before. */
+void winopts_safe_insets(int win_w, int win_h);  /* every frame before the render: g_ws_hint_inset, g_ws_side_inset (drawing pixels) */
 void winopts_set_scripted(int on);
 int winopts_pad_allowed(SDL_JoystickID id);  /* 0 = leave this pad closed (a real pad in a scripted run; logged once per pad) */  /* a removed pad: its slot freed; returns the triggers (1 left, 2 right) it released */
 int winopts_quit_chord(uint64_t ms, int repeat);  /* Shift+Esc: 1 = the second press within 2 s (quit) */

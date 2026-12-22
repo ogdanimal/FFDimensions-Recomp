@@ -55,7 +55,7 @@ app dist: all
 build/gen/funcs.h: tools/recomp/ffdrecomp.py orig/lib/arm64-v8a/libjniproxy.so analysis/functions.tsv analysis/jumptables.txt
 	$(CMAKE) -DPY=$(CURDIR)/.venv/bin/python -DSRC=$(CURDIR) -DOUT=$(CURDIR)/build/gen -P tools/run-generator.cmake
 
-build/gen/import_hashes.h: config/ffd-1.2.0.sha256 config/ffd-1.2.0-extracted.sha256 tools/mkhashes.sh
+build/gen/import_hashes.h: config/ffd-1.2.0.sha256 config/ffd-1.2.0-extracted.sha256 config/ffd-1.1.3.sizes tools/mkhashes.sh
 	tools/mkhashes.sh
 
 # coverage build (docs/COVERAGE.md): generated C in build/gen-cov, objects in build/obj-cov, build/ffd-headless-cov + build/ffd-cov

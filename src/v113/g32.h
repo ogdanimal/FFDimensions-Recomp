@@ -39,6 +39,7 @@ int g_mem_init(void);
 gaddr g_malloc(uint32_t n);
 gaddr g_calloc(uint32_t n, uint32_t sz);
 gaddr g_realloc(gaddr p, uint32_t n);
+uint32_t g_block_size(gaddr p);  /* the usable size of a live block */
 void g_free(gaddr p);
 gaddr g_data_alloc(uint32_t n, uint32_t align);  /* permanent host-owned guest data */
 gaddr g_strdup(const char *s);
@@ -62,7 +63,7 @@ const char *g32_stub_name(gaddr a);
 void g32_invalidate(gaddr a, uint32_t n);
 /* Guest code hooks (docs/V113-PROTO.md "Plan: hook port"). An observe hook runs before the guest instruction at `addr`
  * (bit 0 ignored) with c->r[0..14] = the guest registers there; it must not change registers or call into the guest.
- * Add hooks before the first guest call (the table is not locked). FFD113_NO_HOOKS=1 ignores the table. */
+ * Hooks may be added while the guest runs (between calls on this thread, with g32_invalidate; other threads keep blocks translated before). FFD113_NO_HOOKS=1 ignores the table. */
 typedef void (*g32_hook_fn)(g32 *c, gaddr pc, void *user);
 void g32_hook_observe(gaddr addr, g32_hook_fn fn, void *user, const char *name);
 /* A call hook halts the JIT at `addr` and runs fn outside Jit::Run, so fn may change c->r and call into the guest (g32_call; calling

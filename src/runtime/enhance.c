@@ -26,6 +26,7 @@
 #include "mapedge.h"
 #include "edgeload.h"
 #include "entrance.h"
+#include "interp_more.h"  /* interp_more_efc */
 #include "interp_core.h"  /* interp_core_real32: B68 judges the real (not motion-smoothed) positions */
 static int32_t ent_r32(uint64_t a) { return interp_core_real32((const void *)(uintptr_t)a); }
 
@@ -120,7 +121,7 @@ int rt_msg_shown(void) { return g_hook_frame - g_msg_frame <= 1; }
 static void enh_recompute(void) {
     /* Fable N1 (12-13): a wide field message laid out before Widescreen went Off keeps its hooks until the next message (its long lines
      * do not fit the game's 128-byte draw buffer, 0x3c5680) */
-    g_enh_on = g_ws_aspect != 0 || gl1_pixel_on() || gl1_field_zoom() > 1.0f || g_turnmark || langpack_active() || g_fm_dx >= 0 || pixpack_on();
+    g_enh_on = g_ws_aspect != 0 || gl1_pixel_on() || gl1_field_zoom() > 1.0f || g_turnmark || langpack_active() || g_fm_dx >= 0 || pixpack_on() || g_interp_smooth;
 }
 void rt_enhance_recompute(void) { enh_recompute(); }  /* a language pack turned on / off live (game.c) */
 void rt_widescreen_set(float aspect) {
@@ -171,10 +172,11 @@ static int anch_scene(void) { if (g_bsinit) return 4; uint64_t gc = game_class()
 static void anchor_forget(uint64_t it) { for (int i = 0; i < g_anch_n; i++) if (g_anch[i].it == it) g_anch[i].it = 0; }  /* Fable R.3 */
 /* issue #21 (W 12-21, ASan): an anchored item freed inside its scene (battle lists rebuilt each turn) stayed in the table; the next resync
  * read the freed memory and, when its first bytes still matched, wrote x / y into it. The battle pictures' hidden redraws resync often.
- * The guest's free (imports_libc.c imp_free) drops every anchored item inside the freed block here */
-int rt_enhance_anchors(void) { return g_anch_n; }
-void rt_enhance_freed(uint64_t p, size_t n) {  /* an item can be a member of a larger object (a list's rows): the whole block */
-    for (int i = 0; i < g_anch_n; i++) if (g_anch[i].it >= p && g_anch[i].it < p + n) g_anch[i].it = 0;
+ * The guest's free (freed.c) drops every anchored item inside the freed block here */
+int rt_enhance_freed(uint64_t p, size_t n) {  /* an item can be a member of a larger object (a list's rows): the whole block */
+    int d = 0;
+    for (int i = 0; i < g_anch_n; i++) if (g_anch[i].it >= p && g_anch[i].it < p + n) { g_anch[i].it = 0; d++; }
+    return d;
 }
 static void anchor_item(uint64_t it, int kind, int ydy, float bx, float by, float bw, float bh, float lx, float lw) {
     int k = -1;
@@ -287,6 +289,7 @@ void rt_enhance_frame_begin(void) {
 }
 
 int rt_ws_width(void) { return g_ws_frame ? g_ws_frame : 640; }
+int rt_ws_full_dx(void) { return ws_dx(); }  /* uncapped (padui.c full_mx) */
 int rt_ws_dx(void) { return ws_ui_dx(); }  /* the UI margin each side of the 640 box (0 = 4:3; capped at 16:9), for the controller-UI hooks */
 static int ws_dy(void) { return ws_margin(g_ws_fy, 384.0f); }
 int rt_ws_dy(void) { return ws_dy(); }
@@ -1294,8 +1297,8 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         uint64_t f = c->x[0];
         int layer = (int)(uint32_t)c->x[1], col = (int)(uint32_t)c->x[2], row = (int)(uint32_t)c->x[3];
         if (layer < 0 || layer >= (int)rd32(f + 0xdc38)) return 0;
-        if (g_nowrap_pass) {  /* the slot game: past an edge, the edge's last two columns / rows (mapedge_repeat) */
-            mapedge_repeat((int)rd32(f + 0xdc18), 0, &col, &row);  /* columns only: rows as the game (its y wrap untouched) */
+        if (g_nowrap_pass) {  /* the slot game: past an edge or above / below the machine, its plain cells (mapedge_repeat) */
+            mapedge_repeat((int)rd32(f + 0xdc18), layer, &col, &row);
             c->x[2] = (uint64_t)(uint32_t)col; c->x[3] = (uint64_t)(uint32_t)row;
             return 0;
         }
@@ -1447,6 +1450,18 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         return 0;
     }
     case 0x3beb1c: {  /* FieldClass::DrawMapField(field, gfx, zoom): the field pass, at W */
+        /* B154: the world map's haze (+0xf9d0, read by Set3DFog, called only from here) in the colour of the i-mode Dusk sky; the game's back after */
+        static int in_haze;
+        if (!in_haze && !in_mapfield) {
+            uint64_t field = c->x[0];
+            uint32_t was = rd32(field + 0xf9d0), now = pixpack_haze(was);
+            if (now != was) {
+                wr32(field + 0xf9d0, now);
+                call_body(c, off, &in_haze);
+                wr32(field + 0xf9d0, was);
+                return 1;
+            }
+        }
         /* field zoom-out (docs/FIELD-ZOOM.md, setting field_zoom): the view size is z x the canvas, the viewport stays the canvas, so the
          * pass covers z times more map; the HUD and the windows are drawn outside this pass and keep their size. The card game (scenario
          * GameClass+0x19fe0 = 7, map FieldClass+0xdc10 = 350) stays at 1x: its touch test (SetTriggerKeyPush) assumes unit scale. */
@@ -1512,6 +1527,16 @@ int rt_enhance(ctx_t *c, uint64_t off) {
     case 0x36cd44: {  /* MtxEfcCtrl::Draw(efc, gfx, matrix): a screen-coordinate effect while the field is zoomed or wide (scr_effects_note) */
         static int in_objdraw, in_efcdraw;
         int *in = off == 0x376a58 ? &in_objdraw : &in_efcdraw;
+        /* motion smoothing of effects and damage numbers (B153 part 1, interp_more.h): the outer ctrl only; a nested effect follows its layer */
+        static int in_efcsm;
+        if (off == 0x36cd44 && !in_efcsm && !in_efcdraw && g_interp_smooth && rd64(c->x[0] + 0x48)) {
+            uint64_t o = c->x[0], la = rd64(o + 0x108);
+            im_efc_t e = {(uintptr_t)o, (uintptr_t)la, rd64(o + 0x48), (uint8_t *)(uintptr_t)(o + 0x20), (uint8_t *)(uintptr_t)(o + 0x34), (uint8_t *)(uintptr_t)la, (int)rd32(o + 0x54)};
+            int k = interp_more_efc(&e);
+            call_body(c, off, &in_efcsm);  /* (always inside: a nested ctrl computes its layers in the draw, it is never blended) */
+            if (k) interp_more_efc_end();
+            return 1;
+        }
         if (*in || !g_scr_n) return 0;
         uint64_t obj = c->x[0], gfx = c->x[1];
         int hit = 0;
@@ -1876,7 +1901,9 @@ int rt_enhance(ctx_t *c, uint64_t off) {
     case 0x409e80:  /* MenuClass::DrawMainMenu: layout ids 0x24..0x31 are moved only inside it and InitMenuItemCtrl (not DrawSaveSlotInfo) */
         if (in_dmm) return 0;
         layout_scope(1);
+        c->x[2] = (uint32_t)cmdlay_keep_begin((int)c->x[2]);  /* issue #20 */
         call_body(c, off, &in_dmm);
+        cmdlay_keep_end();
         layout_scope(0);
         return 1;
     case 0x3ef3f0:  /* DrawMemberInfo */

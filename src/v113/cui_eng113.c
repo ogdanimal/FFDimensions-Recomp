@@ -295,7 +295,8 @@ static const pre_site_t k_pre[] = {
     {0x40a310, 0xe1de8, NOM, NOM},
     {0x3f50b8, 0xd0794, {{20, FRM(0x54)}, {-1, 0}, {-1, 0}}, {{0, AREG(3)}, {-1, 0}, {-1, 0}}},
     {0x3f5118, 0xd07f4, {{20, FRM(0x54)}, {-1, 0}, {-1, 0}}, {{0, AREG(3)}, {1, 4}, {-1, 0}}},  /* + B69: float y = [sp] */
-    {0x388368, 0x8234a, NOM, {{0, AREG(3)}, {-1, 0}, {-1, 0}}},
+    {0x388368, 0x8234a, NOM, {{0, AREG(3)}, {1, 4}, {-1, 0}}},  /* + the status icons: float y = [sp] */
+    {0x388048, 0x825dc, NOM, NOM}, {0x38804c, 0x825e0, NOM, NOM}, {0x387b30, 0x81b56, NOM, NOM}, {0x387b34, 0x81b5a, NOM, NOM},  /* DrawPlayerMagicStatusIcon's calls */
     {0x3884e4, 0x824c6, NOM, NOM}, {0x388520, 0x824f8, NOM, NOM}, {0x3885bc, 0x82578, NOM, NOM}, {0x388614, 0x825c8, NOM, NOM},
     {0x3971e8, 0x8e944, {{21, 5}, {-1, 0}, {-1, 0}}, NOM},
     /* MtxTouchPanel::SetTouchRect entry (this r0, x r1, y r2, w r3, h [sp,#0]; soft-float): the case's float args 0..3. The pc is enhance113's hk_touchrect
@@ -409,7 +410,7 @@ void cui113_install(void) {
 /* every host frame (main thread, not inside a guest call): follow the live setting */
 int ctrlui_off_pad_on(void);
 static void cui113_poll(void) {
-    int want = g_settings.controller_ui != CTRLUI_OFF || ctrlui_off_pad_on() || ctrlui_pad_hidden();  /* #15: off + a pad in use (ctrlui.c); a two-finger cancel's hidden pad */
+    int want = g_settings.controller_ui != CTRLUI_OFF || ctrlui_off_pad_on() || ctrlui_pad_hidden() || ctrlui_host_pad_on();  /* #15: off + a pad in use (ctrlui.c); a two-finger cancel's hidden pad */
     if (want == g_on) return;
     if (want) install_hooks();
     else padui_release_all();

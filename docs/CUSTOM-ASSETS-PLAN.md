@@ -20,7 +20,10 @@ W, 12-18 design note; updated 12-19 to what shipped (owner decisions via ORCH). 
 - After success: Pixel mode on (i-mode part), Custom assets on (art part), Font: Custom (a font was found).
 - "Custom assets < On / Off >", "Remove custom assets" (press twice), "Font < Game / Custom >", "Menu style" stay as their own rows.
 - First start (desktop): the "Your game is ready" page offers the same import (button "Add Final Fantasy Legends Pixel Assets
-  (i-mode)"), same pick, progress and summary, then "Start game". Android has no first-start step yet (owner: later, BACKLOG).
+  (i-mode)"), same pick, progress and summary, then "Start game".
+- First start (Android, 12-22): the same page over the title right after the game's files were imported, once per data folder
+  (`.pixel-offered`), not when pixel art is there already. Then Folder / Zip, the picker, a progress page and the summary page
+  (`settings_ui.c`, the Android pages; the "Pixel art update" page uses them too). Test: `ENV FFD_FIRST_IMPORT=1` in args.txt.
 - Nothing found: "No pixel assets were found there: ..." and nothing changes. Cancel at the picker: back, nothing changes.
 
 ## What the import accepts (art)

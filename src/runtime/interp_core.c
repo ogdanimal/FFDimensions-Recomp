@@ -123,6 +123,7 @@ float interp_core_alpha(void) {
 
 void interp_core_loadmap(void) {
     h_have = 0;
+    interp_more_scene_reset();
     if (g_interp_log) rt_log("interp: r%d LoadMap (history reset)\n", g_render);
 }
 
@@ -163,7 +164,16 @@ int interp_core_scene_draw(uintptr_t field, uint8_t *chara0, uint8_t *layers) {
 
 void interp_core_render_end(void) {
     interp_more_render_end();  /* M's sources (interp_more.c): their real values back too */
-    while (r_n > 0) { r_n--; wr32(r_addr[r_n], r_val[r_n]); }
+    while (r_n > 0) { r_n--; if (r_addr[r_n]) wr32(r_addr[r_n], r_val[r_n]); }
+}
+/* B153 (12-22): a block freed between the blend and the write-back above gets no write (the #21 kind of fault; not seen in play: the game
+ * frees its objects in the logic step, before the draw), and a new object at its address does not inherit the history */
+int interp_core_freed(uint64_t p, const void *host, size_t n) {
+    const uint8_t *h = host;
+    int d = interp_more_freed(p, h, n);
+    for (int i = 0; i < r_n; i++) if (r_addr[i] >= h && r_addr[i] < h + n) { r_addr[i] = NULL; d++; }
+    if (h_field >= p && h_field < p + n) { h_field = 0; h_have = 0; }
+    return d;
 }
 
 int interp_core_render_count(void) { return g_render; }

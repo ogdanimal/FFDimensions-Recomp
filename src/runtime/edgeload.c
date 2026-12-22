@@ -87,6 +87,14 @@ void *ffobb_open(const char *path) {
     free(o);
     return NULL;
 }
+/* the archive opens and is not cut off: its last pack ends inside the file (a changed archive that is whole passes) */
+int ffobb_whole(const char *path) {
+    obb_t o;
+    if (obb_open(&o, path) != 0) return 0;
+    int ok = fseek(o.f, 0, SEEK_END) == 0 && ftell(o.f) >= (long)o.packs[o.npacks];
+    obb_close(&o);
+    return ok;
+}
 uint8_t *ffobb_read(void *h, const char *name, size_t *len) { return h ? obb_read(h, name, len) : NULL; }
 void ffobb_close(void *h) { if (h) { obb_close(h); free(h); } }
 

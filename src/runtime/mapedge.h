@@ -65,12 +65,16 @@ static inline int mapedge_axis(int v, int n, int p) {
  * "x1" in the left margin. In the wide map pass only, its layers do not wrap (the x-wrap flags are cleared and put back after) and every
  * column past the left / right edge repeats the map's last two columns (period 2), as the outdoor edges */
 static inline int mapedge_nowrap_map(int map) { return map == 9901; }
-static inline void mapedge_repeat(int w, int h, int *col, int *row) {
+static inline void mapedge_repeat(int w, int layer, int *col, int *row) {
+    /* the rows: the machine is drawn in layer 1, rows 9 .. 22 of 28, the rest of the map is empty: black bands above and below in a view
+     * taller than the original (Pixel-perfect at 1080p: 124 / 91 px). Above it the plain wall goes on (row 9), below it the gold of row 21
+     * (row 22 fades to black; the original view ends above it) */
+    if (*row < 9) *row = layer == 1 ? 9 : 0;
+    else if (*row > 21) *row = layer == 1 ? 21 : 0;
     /* owner 12-19: the left edge's first columns hold a lever slot; both margins take the right edge's plain gold pair, the left one in
      * the game's own wrap order (..., w - 2, w - 1 | 0) */
     if (w >= MAPEDGE_PERIOD && *col < 0) *col = w - MAPEDGE_PERIOD + ((*col % MAPEDGE_PERIOD) + MAPEDGE_PERIOD) % MAPEDGE_PERIOD;
     else if (w > 0) *col = mapedge_axis(*col, w, MAPEDGE_PERIOD);
-    if (h > 0) *row = mapedge_axis(*row, h, MAPEDGE_PERIOD);
 }
 /* finding 27 (owner, airship deck 1-1100: propellers floating in the sky, none on the starboard side): an actor on a layer that wraps
  * (the deck's sky) is placed by FieldClass::DrawChara at ((x - layer scroll + period) mod period) - view offset, where the layer scroll is

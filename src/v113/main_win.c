@@ -16,6 +16,7 @@ int rt_msg_shown(void);  /* enhance113.c */
 #include "../host/datadir.h"
 #include "../host/gameicon.h"
 #include "../host/gpu_surface.h"
+#include "../host/hostfatal.h"
 #include "proto_script.h"
 #include "../host/longpress.h"
 #include "../host/touchq.h"
@@ -78,11 +79,7 @@ static void SDLCALL audio_cb(void *ud, SDL_AudioStream *s, int additional, int t
     }
 }
 
-static void show_error(const char *title, const char *msg) {
-    if (rt_no_dialogs()) return;  /* FFD_NO_DIALOGS: stderr only (rt_error_exit printed it) */
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, msg, NULL);
-}
-
+static int SDLCALL test_fatal_thread(void *u) { (void)u; g32_fatal("test: FATAL on a thread (FFD_TEST_CRASH_KIND)"); }
 static void apply_volume(void) { if (g_audio) SDL_SetAudioStreamGain(g_audio, g_settings.volume / 100.0f); prelude_volume(); }
 static float cur_volume(void) { return g_settings.volume / 100.0f; }
 static int g_running = 1;
@@ -120,6 +117,9 @@ int padui_touch_battle(void);
 int ffd113_touch_info(int what) {
     return what == 0 ? g_settings.touch_controls : what == 1 ? g_settings.touch_size : what == 2 ? settings_ui_active() : what == 3 ? rt_ff_active() : what == 4 ? padui_touch_battle() : what == 5 ? g_settings.touch_dpad : -1;  /* 4: #14; 5: issue #7 d-pad */
 }
+#ifdef __ANDROID__
+int ffd113_window_gone(int ms) { return gpu_surface_window_gone(ms); }  /* launcher.c: Java's surfaceDestroyed while 1.1.3 draws */
+#endif
 static int remove_version(int v) { return v != FFD_V113 ? datadir_remove_game((ffd_ver_t)v) : -1; }  /* F1 Remove: never the playing version */
 
 /* test script (--key N:name:len): the 1.2.0 window host's script keys that apply here */
@@ -255,7 +255,8 @@ int main(int argc, char **argv) {
     settings_ui_init(&sh, boot_lang);
     winopts_set_scripted(max_frames > 0 || getenv("FFD_VIRTUAL_PAD") || getenv("FFD_HIDDEN_WINDOW"));  /* test runs ignore real pads (winopts.h) */
     if (getenv("FFD_HANGDOG")) g32_hangdog_start();  /* 12-21: stall dumps (plain getenv: M sets it in args.txt) */
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) { fprintf(stderr, "SDL_Init: %s\n", SDL_GetError()); return 1; }
+    host_errors_init();  /* the boxes for the player: save errors, FATALs, a failed start */
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) return host_start_failed(HOST_NO_DISPLAY, SDL_GetError());
     SDL_WindowFlags fl = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #ifdef __APPLE__
     fl |= SDL_WINDOW_METAL;
@@ -270,7 +271,8 @@ int main(int argc, char **argv) {
 #endif
     if (getenv("FFD_HIDDEN_WINDOW") || fit_first) fl |= SDL_WINDOW_HIDDEN;
     SDL_Window *win = SDL_CreateWindow(getenv("FFD_LAUNCHER") ? "Final Fantasy Dimensions 1.1.3 (recomp)" : "Final Fantasy Dimensions 1.1.3 (dynarmic prototype)", w, h, fl);
-    if (!win) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
+    if (!win) return host_start_failed(HOST_NO_DISPLAY, SDL_GetError());
+    host_errors_window(win);
     g_icon_win = win;
     gameicon_apply(win, FFD_V113);  /* the game's own icon from the player's files, if imported (src/host/gameicon.h, owner 12-15) */
     winopts_init(win);
@@ -281,12 +283,11 @@ int main(int argc, char **argv) {
         SDL_SyncWindow(win);
         winopts_fit_window("shown");  /* macOS reads no borders on a hidden window (M 12-13): fit again with the title bar counted */
     }
-    if (gpu_surface_init(win, lifecycle_background, NULL) != 0) return 1;  /* src/host/gpu_surface.c, shared with the 1.2.0 host */
+    if (gpu_surface_init(win, lifecycle_background, NULL) != 0) return host_start_failed(HOST_NO_GPU, "");  /* src/host/gpu_surface.c, shared with the 1.2.0 host */
     int pw, ph;
     SDL_GetWindowSizeInPixels(win, &pw, &ph);
     winopts_apply_vsync();  /* FFD_NO_VSYNC=1 wins */
-    rt_error_hook = show_error;  /* save errors (src/runtime/saves.c), like 1.2.0's Error dialog */
-    if (proto_boot(pos[0], pos[1], pos[2], pw, ph) != 0) return 1;
+    if (proto_boot(pos[0], pos[1], pos[2], pw, ph) != 0) return host_start_failed(HOST_BAD_FILES, "");
     touchq_set_reset(proto_touch_reset);  /* the two-finger hold / a resume end the game's press with no release (touchq.h) */
     if (!mute && SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, 48000};
@@ -310,6 +311,7 @@ int main(int argc, char **argv) {
     double slow_ms = getenv("FFD113_SLOW") ? atof(getenv("FFD113_SLOW")) : 0;
     int stub_ms = slow_ms > 0 && getenv("FFD113_STUBTIME");  /* cpu.cpp times every import while FFD113_STUBTIME is set */
     while (g_running) {
+        host_fatal_poll();
         for (int k = 0; k < g_nkeys; k++) {  /* script keys of this frame */
             if (g_keys[k].frame != frame) continue;
             const char *n = g_keys[k].name;
@@ -319,6 +321,7 @@ int main(int argc, char **argv) {
             else if (sscanf(n, "minimize-%d", &cx) == 1) {  /* TEST: minimised, restored cx ms later from a timer (frames stop while minimised) */
                 if (d) { SDL_Event e = {0}; e.type = SDL_EVENT_WINDOW_MINIMIZED; e.window.windowID = SDL_GetWindowID(win); SDL_PushEvent(&e); SDL_AddTimer((Uint32)cx, restore_timer113, (void *)(uintptr_t)SDL_GetWindowID(win)); }
             }
+            else if (!strcmp(n, "quit")) { if (d) { SDL_Event e = {0}; e.type = SDL_EVENT_QUIT; SDL_PushEvent(&e); } }  /* TEST: the window's close button (memory checks) */
             else if (!strcmp(n, "f12")) {  /* a real F12 key event through SDL's queue (tests the screenshot path) */
                 if (d) { SDL_Event e = {0}; e.type = SDL_EVENT_KEY_DOWN; e.key.key = SDLK_F12; e.key.down = true; SDL_PushEvent(&e); }
             }
@@ -576,6 +579,7 @@ int main(int argc, char **argv) {
         touchq_flush(SDL_GetTicks(), proto_touch);  /* pointer touches (src/host/touchq.c: an up 60 ms after its down at the earliest) */
         proto_script_input(frame, pw, ph);
         script113_frame(frame);
+        winopts_safe_insets(pw, ph);  /* as main_sdl.c */
         double fs = proto_now_ms();
         slow_snap_t s0;
         if (slow_ms > 0) slow_snap(&s0);
@@ -623,7 +627,7 @@ int main(int argc, char **argv) {
         {   /* TEST (owner 12-21, the log file): FFD_TEST_CRASH_FRAME=N crashes at frame N, for the crash report in logs\last-run.txt */
             static int crash_at = -2;
             if (crash_at == -2) { const char *e = test_getenv("FFD_TEST_CRASH_FRAME"); crash_at = e && *e ? atoi(e) : -1; }
-            if (frame == crash_at) { const char *k = test_getenv("FFD_TEST_CRASH_KIND"); if (k && !strcmp(k, "fatal")) g32_fatal("test: FATAL at frame %d (FFD_TEST_CRASH_KIND)", frame); }
+            if (frame == crash_at) { const char *k = test_getenv("FFD_TEST_CRASH_KIND"); if (k && !strcmp(k, "fatal-thread")) { SDL_CreateThread(test_fatal_thread, "fatal", NULL); crash_at = -1; } else if (k && !strcmp(k, "fatal")) g32_fatal("test: FATAL at frame %d (FFD_TEST_CRASH_KIND)", frame); }
             if (frame == crash_at) { g32_log("test: crashing at frame %d (FFD_TEST_CRASH_FRAME)\n", frame); { volatile int *volatile z = (volatile int *)(uintptr_t)8; *z = 1; } }
         }
     }
@@ -633,7 +637,8 @@ int main(int argc, char **argv) {
         winopts_note_size();
         if (ow != g_settings.width || oh != g_settings.height) settings_save();
     }
-    if (g_audio) SDL_PauseAudioStreamDevice(g_audio);
+    proto_suspend();  /* the game's sound thread rests while the process ends (Fable F3) */
+    if (g_audio) { SDL_DestroyAudioStream(g_audio); g_audio = NULL; }  /* (its callback has returned after this) */
     g32_jit_user_save();
     gl1_gpu_shutdown();
     gpu_surface_shutdown();

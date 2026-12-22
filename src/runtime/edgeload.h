@@ -14,5 +14,6 @@ int edge_cell(int scen, int map, int layer, int w, int h, int col, int row, int 
 /* the user's main.obb, read by name (pix2010.c): a malloc'd file, NULL if absent; the handle from ffobb_open */
 #include <stddef.h>
 void *ffobb_open(const char *path);
+int ffobb_whole(const char *path);  /* it opens and is not cut off */
 uint8_t *ffobb_read(void *h, const char *name, size_t *len);
 void ffobb_close(void *h);

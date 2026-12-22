@@ -54,6 +54,12 @@ apply; this file covers what is different in FFD.
   on a switch), polled with the size (`TOUCH_INFO_DPAD` / `nativeIsDpad`; 1.1.3: `ffd113_touch_info(5)`). Default Stick: nothing
   changes for existing players.
 
+- **Large sizes (12-22).** `TouchLayout.fitted()` moves and, only where that is not enough, shrinks the default places so that no two controls
+  overlap at any size and shape of screen; 100 % and every size that already fits stay as they are (16:9 at 150 %: the shoulder row about
+  138 %, the face buttons about 139 %). A layout the player edited is taken as it is.
+- **The field's own Menu and Save buttons (12-22).** They lie under FF / R in the touch look. They are not drawn while the pad is shown (its
+  START opens the same menu): `nativeSetActive` -> SDL global property `ffd.touch_pad` -> `ctrlui_host_pad` (both engines).
+
 - **Auto.** As in the original: hidden at start when a gamepad is attached (built-in pads count), shown at the first touch, hidden
   again when the pad is used; FFD adds a device listener, so a pad connected later hides it too. The touch that brings the pad back
   is the game's (Fable N15, 12-13): the player aimed at the picture, so that gesture goes to the game and the pad only shows.

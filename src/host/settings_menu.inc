@@ -1,6 +1,6 @@
 /* The new settings menu (owner 12-19, docs/SETTINGS-BUILD.md step 2), included at the end of settings_ui.c: it draws and steers the same
- * rows (row_visible / row_label / row_value / row_help / change) in three windows of the first-start look: the categories on the left,
- * the chosen category's groups on the right, one help window below, the key line at the bottom. The default since 12-20 (owner);
+ * rows (row_visible / row_label / row_value / row_help / change) in three windows of the first-start look: the categories on the right
+ * (owner 12-22: as the main menu's commands), the chosen category's groups on the left, one help window below, the key line at the bottom. The default since 12-20 (owner);
  * FFD_SETTINGS_V2=0 brings back the old tabbed menu in test builds only (v2_on). Page units: a 1920 x 1080 page scaled to the window (bp_view), as the first start. */
 
 #define V2_NG 4
@@ -35,7 +35,7 @@ static const v2_cat_t k_cats[] = {  /* SETTINGS-REDESIGN-DRAFT.md: 9 categories,
     {"Sound", "Volume and music.", {{"", {R_VOLUME, R_MUSRES, R_PAUSE, -1}}}},
 };
 #define NCATS (int)(sizeof k_cats / sizeof k_cats[0])
-static int g_v2_cat, g_v2_col, g_v2_left;  /* the category shown; focus 0 = the left window, 1 = the right; left cursor: a category, NCATS Back, NCATS + 1 Quit */
+static int g_v2_cat, g_v2_col, g_v2_left;  /* the category shown; focus 0 = the category window, 1 = the rows; g_v2_left = the category window's cursor: a category, NCATS Back, NCATS + 1 Quit */
 static int g_v2_cat_rect[NCATS][4];
 /* step 3 (draft "Menu colour: one row, opens the sliders + Reset in a pop-up"; "Cheats in a pop-up, so they can't be pressed by accident"):
  * a centred window over the menu with its own rows; B closes it, back on the row that opened it */
@@ -52,10 +52,10 @@ static float g_v2_k, g_v2_ox, g_v2_oy;
 static float g_v2_art_m = 1;  /* the window art's scale (1 = the menu's own; the window rows' drawn Preview draws it smaller) */
 
 /* the windows, page units: the owner-approved mockups (scratch-orch/settings-mock: preview-compact / display / interface, 1920 x 1080):
- * a title window and the category window on the left, the category's rows on the right, below them a Preview window (help left, the real
+ * a title window and the category window on the right (owner 12-22, before: on the left), the category's rows on the left, below them a Preview window (help left, the real
  * picture right) for rows with a preview, else a help window; a dark key bar along the bottom */
-enum { TX = 92, TY = 72, TW = 428, TH = 98, LX = 92, LY = 202, LW = 428, LH = 740, RX = 562, RY = 72, RW = 1268, RH_P = 486, RH_H = 773,
-       PX = 562, PY = 592, PW = 1268, PH = 403, HX = 562, HY = 877, HW = 1268, HH = 118, BOXX = 1280, BOXY = 627, BOXW = 515, BOXH = 291 };
+enum { TX = 1402, TY = 72, TW = 428, TH = 98, LX = 1402, LY = 202, LW = 428, LH = 740, RX = 92, RY = 72, RW = 1268, RH_P = 486, RH_H = 773,
+       PX = 92, PY = 592, PW = 1268, PH = 403, HX = 92, HY = 877, HW = 1268, HH = 118, BOXX = 810, BOXY = 627, BOXW = 515, BOXH = 291 };
 int padui_scene(void);
 static int v2_has_preview(int r);
 static int g_v2_big;  /* X held: the preview large, over the menu */
@@ -269,7 +269,7 @@ static void v2_cf_answer(int yes) {
     select_row(r);
     for (int i = 0; i < 2; i++) { if (r == R_RESTORE) bk_activate(); else change(1); }  /* the row's own two presses */
 }
-static void v2_activate(void) {  /* A on a row of the right window: as the old menu */
+static void v2_activate(void) {  /* A on a row: as the old menu */
     if (row_off(g_sel)) return;  /* greyed (row_off) */
     if (v2_confirm_row(g_sel)) v2_cf_open(g_sel);
     else if (g_sel == R_WINPOP) v2_pop_open(1);
@@ -280,6 +280,8 @@ static void v2_activate(void) {  /* A on a row of the right window: as the old m
     else change(1);
 }
 static void v2_press(int pb) {
+    /* the direction from the categories to the rows, as the player sees it: left here, right in the touch layout (its categories stay on the left) */
+    const int to_rows = v2t_on() ? PB_RIGHT : PB_LEFT;
     if (g_v2_cf) {
         switch (pb) {
         case PB_UP: case PB_DOWN: case PB_LEFT: case PB_RIGHT: g_v2_cf_yes = !g_v2_cf_yes; break;
@@ -305,12 +307,14 @@ static void v2_press(int pb) {
         return;
     }
     if (g_v2_col == 0) {
+        if (pb == to_rows && g_v2_left < NCATS) { g_v2_col = 1; v2_set_cat(g_v2_left); return; }
         switch (pb) {
         case PB_UP: v2_left_step(-1); break;
         case PB_DOWN: v2_left_step(1); break;
-        case PB_A: case PB_RIGHT:
+        case PB_A:
             if (g_v2_left < NCATS) { g_v2_col = 1; v2_set_cat(g_v2_left); }
-            else if (pb == PB_A) { if (g_v2_left == NCATS) change(1); else v2_cf_open(R_QUIT); }  /* Back closes, Quit asks */
+            else if (g_v2_left == NCATS) change(1);  /* Back closes, Quit asks */
+            else v2_cf_open(R_QUIT);
             break;
         case PB_L: case PB_R: v2_cat_step(pb == PB_L ? -1 : 1); break;
         case PB_B: case PB_START: settings_ui_close(); break;
@@ -321,8 +325,10 @@ static void v2_press(int pb) {
     switch (pb) {
     case PB_UP: v2_row_step(-1); break;
     case PB_DOWN: v2_row_step(1); break;
-    case PB_LEFT: if (value_row(g_sel)) change(-1); else { v2_disarm(); g_v2_col = 0; } break;  /* an action row: Left goes back to the categories */
-    case PB_RIGHT: if (value_row(g_sel)) change(1); break;
+    case PB_LEFT: case PB_RIGHT:
+        if (value_row(g_sel)) change(pb == PB_LEFT ? -1 : 1);
+        else if (pb != to_rows) { v2_disarm(); g_v2_col = 0; }  /* an action row: back to the categories */
+        break;
     case PB_A: v2_activate(); break;
     case PB_L: case PB_R: v2_cat_step(pb == PB_L ? -1 : 1); break;
     case PB_B: v2_disarm(); g_v2_col = 0; g_v2_left = g_v2_cat; break;
@@ -382,7 +388,7 @@ static void v2_pointer(float x, float y, int click) {
     }
     /* a tap outside the three windows closes the menu, as outside the old panel */
     float px = (x - g_v2_ox) / g_v2_k, py = (y - g_v2_oy) / g_v2_k;
-    if (click && (px < LX || px > RX + RW || py < TY || py > HY + HH)) settings_ui_close();
+    if (click && (px < RX || px > LX + LW || py < TY || py > HY + HH)) settings_ui_close();
 }
 
 /* short labels inside groups (draft: "Width" under "Battle windows"); a row in a state of its own (armed, moving) keeps its full label */
@@ -901,7 +907,7 @@ static void v2_draw(int w, int h) {
     for (int r = 0; r < R_COUNT; r++) { memset(g_row_rect[r], 0, sizeof g_row_rect[r]); memset(g_left_rect[r], 0, sizeof g_left_rect[r]); memset(g_right_rect[r], 0, sizeof g_right_rect[r]); }
     memset(g_v2_cat_rect, 0, sizeof g_v2_cat_rect);
 
-    /* left: the title window; the categories, a line, Back / Quit. The hand marks the category shown (the cursor while the left has focus) */
+    /* right: the title window; the categories, a line, Back / Quit. The hand marks the category shown (the cursor while they have the focus) */
     bp_text_box(TX, TY, TW, TH, "Settings", 53, V2_WHITE);
     float y = LY + 80;  /* M's recheck 2: rows 60 apart (were 62) and a little higher, so Quit's descenders clear the window's bottom frame */
     for (int c = 0; c < NCATS; c++) {
@@ -927,7 +933,7 @@ static void v2_draw(int w, int h) {
         rr[0] = (int)(g_v2_ox + (LX + 20) * k); rr[1] = (int)(g_v2_oy + (by - 43) * k); rr[2] = (int)((LW - 40) * k); rr[3] = (int)(60 * k);
     }
 
-    /* right: the category's name, a line, its groups and rows, scrolled so that the selected row shows (a down / up arrow when more) */
+    /* left: the category's name, a line, its groups and rows, scrolled so that the selected row shows (a down / up arrow when more) */
     bp_text_box(RX, RY + 8, RW, 84, k_cats[g_v2_cat].name, 46, V2_WHITE);
     bp_rect(RX + 48, RY + 92, RW - 96, 2, 0, V2_LINE, V2_LINE, 1);
     {

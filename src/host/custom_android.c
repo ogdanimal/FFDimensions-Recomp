@@ -25,6 +25,7 @@ static SDL_AtomicInt g_copied, g_total, g_importing;
 static char g_dir[1200], g_pick[1300], g_line[200], g_err[300];
 static custom_report_t g_rep;
 static pa_report_t g_pa;
+static int g_page, g_result;    /* started from a page (settings_ui.c): no system dialogs for the result, kept here for it */
 
 /* "a, b, c and 9 more" (custom/import.txt keeps them all): as settings_ui.c cu_names */
 static void names(char *out, size_t n, const char *what, int count, const char *list) {
@@ -90,7 +91,7 @@ static int SDLCALL cu_main(void *u) {
     int st = datadir_cu_start(g_dir);
     while (st >= 0 && (st = datadir_cu_state()) == 1) { SDL_SetAtomicInt(&g_total, datadir_cu_total()); SDL_SetAtomicInt(&g_copied, datadir_cu_count()); SDL_Delay(50); }
     if (st != 2 || datadir_cu_path(g_pick, sizeof g_pick) != 0 || !g_pick[0]) {
-        if (st != 3) datadir_cu_error(g_err, sizeof g_err);
+        if (st != 3) { datadir_cu_error(g_err, sizeof g_err); snprintf(g_pa.error, sizeof g_pa.error, "%s", g_err); }
         datadir_cu_clean(g_dir);
         SDL_SetAtomicInt(&g_state, st == 3 ? 4 : 3);
         return 1;
@@ -101,6 +102,8 @@ static int SDLCALL cu_main(void *u) {
     g_rep = g_pa.cu;
     datadir_cu_clean(g_dir);
     static char text[4096];
+    if (g_page) g_pa.pick[0] = 0;  /* (our own copy's path) */
+    else {
     bp_page_t pg;  /* the desktop page's words, as plain lines for the system dialog */
     pa_page(&pg, rc == 0 ? PAP_DONE : PAP_FAILED, "OK", &g_pa, 1);
     size_t o = 0;
@@ -110,6 +113,7 @@ static int SDLCALL cu_main(void *u) {
     (void)summary;
     jni_safe(text);
     datadir_tree_report(pg.title, text);
+    }
     if (rc != 0) snprintf(g_err, sizeof g_err, "%s", g_pa.error[0] ? g_pa.error : g_pa.cu.error[0] ? g_pa.cu.error : "The import failed (see the log).");
     rt_log("custom: import %s\n", rc == 0 ? "done" : g_rep.error);
     SDL_SetAtomicInt(&g_state, rc == 0 ? 2 : 3);
@@ -118,31 +122,58 @@ static int SDLCALL cu_main(void *u) {
 
 int custom_android_running(void) { return g_thread != NULL; }
 
-void custom_android_start(void) {
-    if (g_thread) return;
+void custom_android_tidy(void) {
+    char p[1300];
+    SDL_PathInfo pi;
+    if (g_thread || !datadir_root()[0]) return;
+    snprintf(p, sizeof p, "%s/cu-src", datadir_root());
+    if (SDL_GetPathInfo(p, &pi)) { datadir_cu_clean(p); rt_log("custom: the copy of an import that did not end removed\n"); }
+    snprintf(p, sizeof p, "%s/custom.pixel-unzip", datadir_root());
+    if (SDL_GetPathInfo(p, &pi)) { custom_rm_tree(p); rt_log("custom: the unpacked .zip of an import that did not end removed\n"); }
+}
+
+void custom_android_start(int page) {
+    if (g_thread) { g_page |= page; return; }
+    g_page = page; g_result = 3;  /* until it runs */
+    memset(&g_pa, 0, sizeof g_pa);
+    snprintf(g_pa.error, sizeof g_pa.error, "Could not start the import.");
     if (datadir_move_status(NULL, NULL, 0) == DM_RUNNING || datadir_move_status(NULL, NULL, 0) == DM_DONE) return;
     g_line[0] = g_err[0] = 0;
-    if (!datadir_ready(FFD_V120)) { snprintf(g_err, sizeof g_err, "Import the 1.2.0 game files first: pixel mode builds its images in their shapes."); return; }
+    if (!datadir_ready(FFD_V120)) { snprintf(g_err, sizeof g_err, "Import the 1.2.0 game files first: pixel mode builds its images in their shapes."); snprintf(g_pa.error, sizeof g_pa.error, "%s", g_err); return; }
     snprintf(g_dir, sizeof g_dir, "%s/cu-src", datadir_root());
     memset(&g_rep, 0, sizeof g_rep);
     SDL_SetAtomicInt(&g_copied, 0);
     SDL_SetAtomicInt(&g_total, 0);
     SDL_SetAtomicInt(&g_importing, 0);
     SDL_SetAtomicInt(&g_state, 1);
+    g_pa.error[0] = 0; g_result = 0;
     SDL_PropertiesID tp = SDL_CreateProperties();  /* 8 MB of stack: Android's default for a thread is 1 MB */
     SDL_SetPointerProperty(tp, SDL_PROP_THREAD_CREATE_ENTRY_FUNCTION_POINTER, (void *)cu_main);
     SDL_SetStringProperty(tp, SDL_PROP_THREAD_CREATE_NAME_STRING, "custom");
     SDL_SetNumberProperty(tp, SDL_PROP_THREAD_CREATE_STACKSIZE_NUMBER, 8 << 20);
     g_thread = SDL_CreateThreadWithProperties(tp);
     SDL_DestroyProperties(tp);
-    if (!g_thread) { SDL_SetAtomicInt(&g_state, 0); snprintf(g_err, sizeof g_err, "Could not start the import."); }
+    if (!g_thread) { SDL_SetAtomicInt(&g_state, 0); snprintf(g_err, sizeof g_err, "Could not start the import."); g_result = 3; snprintf(g_pa.error, sizeof g_pa.error, "%s", g_err); }
+}
+
+int custom_android_progress(int *pct) {
+    int c = SDL_GetAtomicInt(&g_copied), t = SDL_GetAtomicInt(&g_total);
+    if (SDL_GetAtomicInt(&g_importing)) { *pct = pa_progress(); return 2; }
+    *pct = t > 0 ? (int)(100LL * c / t) : 0;
+    return t > 0;
+}
+int custom_android_result(const pa_report_t **r) {
+    int st = g_result;
+    *r = &g_pa;
+    if (st) { g_result = 0; g_err[0] = 0; }  /* the page says it, not the row too */
+    return st;
 }
 
 const char *custom_android_line(void) {
     if (g_thread && SDL_GetAtomicInt(&g_state) == 1) {
         int c = SDL_GetAtomicInt(&g_copied), t = SDL_GetAtomicInt(&g_total);
         if (SDL_GetAtomicInt(&g_importing)) snprintf(g_line, sizeof g_line, "Adding the pixel assets... %d%%", pa_progress());
-        else if (t > 0) snprintf(g_line, sizeof g_line, "Copying the files... %d of %d", c, t);
+        else if (t > 0) snprintf(g_line, sizeof g_line, "Copying the files... %d%%", (int)(100LL * c / t));
         else snprintf(g_line, sizeof g_line, "Choose a folder or a .zip file...");
         return g_line;
     }
@@ -156,6 +187,7 @@ void custom_android_poll(void) {
     SDL_WaitThread(g_thread, NULL);
     g_thread = NULL;
     SDL_SetAtomicInt(&g_state, 0);
+    if (g_page) g_result = st;
     if (st != 2) return;
     g_err[0] = 0;
     unsetenv("FFD_FONT_FILE");  /* B review 12-20: a newly imported font replaces the old one's path (as pg_poll does) */

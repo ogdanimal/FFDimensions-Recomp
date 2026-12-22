@@ -2,6 +2,7 @@
  * The engines find the field object and its records (offsets differ: 64-bit vs 32-bit FieldClass) and call these at the same four
  * points of every render(); everything else (snapshot history, blend, snap rules, restore) lives here. Host pointers only. */
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 
 #define INTERP_NCHARA 64    /* chara records (docs/decomp/SAVES.md: 64 x 200 bytes; no pointers, so the same layout in 1.1.3) */
@@ -20,6 +21,7 @@ void interp_core_loadmap(void);              /* FieldClass::LoadMap: no history 
 /* FieldClass::SceneDraw entry: field = the field object's address (any unique id), chara0 = host pointer of chara record 0,
  * layers = host pointer of layer record 0 (NULL if none). Blends in place; returns how many values were changed. */
 int interp_core_scene_draw(uintptr_t field, uint8_t *chara0, uint8_t *layers);
+int interp_core_freed(uint64_t p, const void *host, size_t n);  /* freed.c: the guest frees p .. p + n (in this process: host): no late write there */
 void interp_core_render_end(void);           /* after render() returned: the real values back (call after every render()) */
 int interp_core_render_count(void);
 int32_t interp_core_real32(const void *p);  /* the game's value at p while a render's blended values are in memory (B68 reads) */

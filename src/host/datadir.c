@@ -150,23 +150,27 @@ int datadir_is_link(const char *p) {
     return lstat(p, &st) == 0 && S_ISLNK(st.st_mode);
 #endif
 }
-int datadir_ready(ffd_ver_t v) {
-    ffd_paths_t p;
-    datadir_paths(v, &p);
-    if (!is_file(p.lib) || !is_file(p.obb)) return 0;
+static int files_there(ffd_ver_t v, const ffd_paths_t *p) {
+    if (!is_file(p->lib) || !is_file(p->obb)) return 0;
 #ifdef __ANDROID__
     if (v == FFD_V120 && !datadir_imported(v)) {  /* files pushed with adb (docs/PLATFORM-ANDROID.md) come without config.txt: then res/raw must be
                                                    * complete (Fable 1.9: a half-finished push is not "ready"): its 8 files */
         static const char *const k_raw[] = {"cancel.ogg", "failed.ogg", "language.dat", "moogle.png", "ok.ogg", "person.anmb2", "r_chocobo.png", "select.ogg"};
         for (size_t i = 0; i < sizeof k_raw / sizeof k_raw[0]; i++) {
             char f[1400];
-            join(f, sizeof f, p.raw, k_raw[i]);
+            join(f, sizeof f, p->raw, k_raw[i]);
             if (!is_file(f)) return 0;
         }
         return 1;
     }
 #endif
     return datadir_imported(v);
+}
+int (*datadir_check)(ffd_ver_t v, const char *lib, const char *obb);
+int datadir_ready(ffd_ver_t v) {
+    ffd_paths_t p;
+    datadir_paths(v, &p);
+    return files_there(v, &p) && (!datadir_check || datadir_check(v, p.lib, p.obb));
 }
 
 int datadir_set_imported(ffd_ver_t v, int on) {

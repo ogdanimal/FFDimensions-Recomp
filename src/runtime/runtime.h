@@ -60,9 +60,15 @@ int keys_answer(int frame, int *dir, int *sub, float *mag);  /* CalcDir / CalcSu
  * touch-only screens. Directions also walk on the field (keys_dir above). Hosts map their keys/buttons to PB_*. */
 enum { PB_UP, PB_DOWN, PB_LEFT, PB_RIGHT, PB_A, PB_B, PB_X, PB_L, PB_R, PB_START, PB_Y, PB_COUNT, PB_STICK2 = PB_COUNT /* prompt bar only: the right stick glyph */ };
 void padui_button(int src, int b, int down);  /* src = KEYS_KEYBOARD / KEYS_GAMEPAD / KEYS_SCRIPT */
-void padui_freed(uint64_t p);                 /* the guest freed p: padui drops a widget it recorded at p (imports_libc / shims_libc free) */
-int rt_enhance_anchors(void);                 /* enhance.c holds anchored items (imports_libc free: then the block's size is asked) */
-void rt_enhance_freed(uint64_t p, size_t n);  /* the guest freed [p, p + n): enhance.c drops anchored items inside it (imports_libc free) */
+/* freed.c: the guest frees the block p .. p + n (imports_libc.c / shims_libc.c, just before it is freed; host = where it is in this process).
+ * The tables below drop what they keep inside it and return how many entries that were */
+void rt_guest_freed(uint64_t p, size_t n, const void *host);
+void rt_freed_alloc(void);                    /* after every allocation of the guest, before it gets the address */
+void rt_freed_frame(void);                    /* the game thread, once a frame: what other threads freed */
+int padui_freed(uint64_t p, size_t n);        /* padui.c: widgets recorded in the tick, the Config rows, the focus */
+int rt_enhance_freed(uint64_t p, size_t n);   /* enhance.c / enhance113.c: anchored items */
+int ctrlui_freed(uint64_t p, size_t n);       /* ctrlui_hooks.c: the lists it docks, moves or marks */
+int cmdlay_freed(uint64_t p, size_t n);       /* cmdlay.c: the main page's two lists */
 void padui_stick2(float x, float y);          /* right stick (step 6h): world-map viewer pan */
 void padui_stick2_key(int dir, int down);     /* keyboard I J K L = right stick up / left / down / right (dir = PB_UP..PB_RIGHT) */
 void padui_stick(float x, float y);           /* left stick: walking (keys_stick) and a d-pad for menus */
@@ -86,6 +92,8 @@ void ctrlui_window_color(int rgb15);                /* #11: the controller look'
 int ctrlui_active(void);                             /* 1 = controller presentation now */
 void ctrlui_hide_pad(int on);                       /* the field slide pad not drawn: from a two-finger cancel to the next press (touchq.c) */
 int ctrlui_pad_hidden(void);
+void ctrlui_host_pad(int on);                       /* Android's on-screen gamepad is shown: the field's Menu / Save buttons under it are not drawn */
+int ctrlui_host_pad_on(void);
 int ctrlui_live_active(void);                        /* the last input's look, without the screen hold (the F1 menu's layout only) */
 void ctrlui_hold(int on);                            /* padui: 0 follow the input, 1 keep the look (a pad press may still switch to controller), 2 keep it both ways */
 void ctrlui_battle_relayout(void);                   /* Fable 2.4: rebuild the docked battle lists after a resize (ctrlui_hooks.c) */
@@ -227,6 +235,8 @@ void rt_ff_render_end(void);
 void rt_widescreen_set(float aspect);  /* 0 off, -1 = the window's shape, else width / height */
 void rt_enhance_frame_begin(void);     /* before each render() */
 int rt_ws_dx(void);                    /* the margin on each side of the 640 box (0 = not wide) */
+int rt_ws_full_dx(void);               /* the same to the picture's real edge (rt_ws_dx: a menu's margin, at most 16:9) */
+int rt_msg_shown(void);                 /* a field message is on screen (enhance.c, enhance113.c) */
 int rt_ui_pushed(void);                /* enhance.c: how much lower BattleDraw's window block is being drawn right now (order B; 0 = not in it) */
 int rt_ws_dy(void);                    /* order B: the margin above / below the 384 box (0 = 5:3 and wider, or off) */
 int rt_ws_capped(void);                /* owner 12-11: 1 = wider than 16:9, the UI sits in a centred 16:9 box (rt_ws_dx is its margin) */

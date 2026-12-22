@@ -322,6 +322,8 @@ void cui_gfx_scale(cui_hook_t c, uint64_t gfx, float sx, float sy);
 void gl1_window_size(int *w, int *h);
 static inline void cui_window_size(int *w, int *h) { gl1_window_size(w, h); }
 int rt_ws_dx(void);
+int rt_ws_full_dx(void);
+int rt_msg_shown(void);
 int rt_ws_dy(void);
 int rt_ui_pushed(void);  /* enhance.c / enhance113.c: how much lower BattleDraw's window block is being drawn right now (order B; 0 = not in it) */
 int rt_ws_bdy(void);     /* enhance.c / enhance113.c: how much lower the battle windows sit (order B's dy - the touch panel's lift) */
@@ -330,6 +332,7 @@ int rt_bui_large(void);  /* enhance.c / enhance113.c: F1 "Battle window size: La
 float rt_bui_large_f(void);  /* ... and that box's scale against the fit box (its margin, wsaxis.h ws_large_f); 0 = not in effect */
 void padui_hand_draw(cui_hook_t c);   /* padui.c (runtime.h declares the 1.2.0 form only) */
 static inline int cui_ws_dx(void) { return rt_ws_dx(); }
+static inline int cui_ws_full_dx(void) { return rt_ws_full_dx(); }  /* to the picture's real edge (cui_ws_dx: a menu's margin, at most 16:9) */
 static inline int cui_ws_dy(void) { return rt_ws_bdy(); }  /* order B: the battle UI sits dy lower (flush with the bottom edge); + the Pixel-mode push */
 #else
 static const uint32_t cui_img120[CUI_IMG_COUNT] = {
@@ -454,6 +457,7 @@ static inline void cui_gfx_translate(cui_hook_t c, uint64_t gfx, float tx, float
 static inline void cui_gfx_scale(cui_hook_t c, uint64_t gfx, float sx, float sy) { rt_gfx_scale(c, gfx, sx, sy); }
 static inline void cui_window_size(int *w, int *h) { gl1_window_size(w, h); }
 static inline int cui_ws_dx(void) { return rt_ws_dx(); }
+static inline int cui_ws_full_dx(void) { return rt_ws_full_dx(); }  /* to the picture's real edge (cui_ws_dx: a menu's margin, at most 16:9) */
 int rt_ws_bdy(void);  /* enhance.c: how much lower the battle windows sit (order B's dy - the touch panel's lift) */
 int rt_bui_lower(void);  /* enhance.c: F1 "Battle window position: Lower", fixed at battle start */
 int rt_bui_large(void);  /* enhance.c: F1 "Battle window size: Large" in effect now (a battle, pixel scaling): the battle UI in the fit box */

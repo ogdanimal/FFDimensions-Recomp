@@ -38,6 +38,8 @@ const char *datadir_version_name(ffd_ver_t v); /* "1.2.0" / "1.1.3" */
 /* config.txt. imported = an import= line for v; ready = imported (Android 1.2.0: or adb-pushed files without one) and lib + obb present. */
 int datadir_imported(ffd_ver_t v);
 int datadir_ready(ffd_ver_t v);
+/* the content check behind "ready" (import.c import_check_files; not in the 1.1.3 library, which gets checked files): 0 = damaged */
+extern int (*datadir_check)(ffd_ver_t v, const char *lib, const char *obb);
 int datadir_is_link(const char *p);  /* a symlink / junction: removers delete the link, not its target */
 int datadir_set_imported(ffd_ver_t v, int on);  /* rewrites config.txt atomically; 0 ok */
 int datadir_import_gen(ffd_ver_t v);            /* import_gen= line: the importer generation of v's import (1 = none, an older build) */

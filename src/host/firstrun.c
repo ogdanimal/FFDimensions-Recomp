@@ -272,7 +272,12 @@ int fr_progress(const char *title, const char *phase, const char *note, int pct,
         if (c) { SDL_SaveBMP(c, two); SDL_DestroySurface(c); }
     }
     const char *qp = getenv("FFD_FR_QUIT_AT");  /* tests: Esc at this percentage */
-    if (qp && can_quit && pct >= atoi(qp)) { SDL_Event e; SDL_zero(e); e.type = SDL_EVENT_KEY_DOWN; e.key.scancode = SDL_SCANCODE_ESCAPE; e.key.down = true; SDL_PushEvent(&e); }
+    if (qp && can_quit && pct >= atoi(qp)) {
+        SDL_Event e; SDL_zero(e);
+        if (getenv("FFD_FR_QUIT_EVENT")) e.type = SDL_EVENT_QUIT;  /* tests: the window's close button instead (memory checks of the import) */
+        else { e.type = SDL_EVENT_KEY_DOWN; e.key.scancode = SDL_SCANCODE_ESCAPE; e.key.down = true; }
+        SDL_PushEvent(&e);
+    }
     g_last_pct = pct;
     last_phase = phase; last_title = title; last_style = key_style();
     return quit;

@@ -22,6 +22,11 @@ struct SDL_IOStream;
 int pix2010_portraits(void *obb, const char *dir, struct SDL_IOStream *mf);
 int pix2010_colours_art(void *obb, const char *art, const char *out);  /* owner 12-20: the player's art recoloured (custom/c120) */
 int pix2010_remove(void);            /* owner 12-20 (Remove pixel art): deletes <data dir>/pixel2010; 0 = gone */
+/* the converter's version, written to <pack>/converter.txt; raise it when the pictures change: the settings then ask once for a new import
+ * (settings_ui.c art_update_poll). 2 = 0.7.6 (the women's jobs, the same colours on every platform), 3 = KO and wave poses in full (B149) */
+#define PIX2010_CONVERTER 3
+int pix2010_converter(void);        /* the imported pack's; 0 = none, or from before 0.7.6 */
+void pix2010_recover(void);         /* at start, before pix2010_ready: an import that was cut off between its two renames (artstore.h) */
 int pix2010_ready(void);            /* <data dir>/pixel2010/manifest.txt exists */
 const char *pix2010_dir(void);      /* <data dir>/pixel2010 */
 

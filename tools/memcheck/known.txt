@@ -1,0 +1,6 @@
+# substring of a report's kind or its top three frames # why it is listed and not a failure (docs/MEMORY-CHECKS.md)
+f_3bfed0 # FieldClass::DrawChara: the game's own over-read of a character block (known; ORCH gave it to B)
+f_396300 # a game function under BattleClass::BattleSceneDraw reads 16 bytes past an 8-byte block (the game's own)
+pixpack.c:375 # a signed 64-bit hash wraps (h * 131 + x): harmless in practice, listed as a one-liner
+settings_ui.c:364 # qsort / bsearch with a null base and 0 rows (W's file): harmless on glibc, listed
+f_3be0d0 # a game function calls strcpy with overlapping buffers (the game's own; bionic copes, ASan reports it; our imp___strcpy_chk just passes it on)

@@ -43,6 +43,32 @@ public class FfdActivity extends SDLActivity {
      */
     private TouchOverlayController touchOverlay;
 
+    /**
+     * Android destroys the native window as soon as surfaceDestroyed returns, while the game's thread may be presenting a frame to it: that
+     * lost the whole graphics device, and the picture stayed black until the app was restarted (M 12-22, RP5: once in 58 trips to the
+     * background). The native side finishes that frame first (at most half a second) and stops using the window.
+     */
+    private static native void nativeWindowGone();
+
+    @Override
+    protected org.libsdl.app.SDLSurface createSDLSurface(android.content.Context context) {
+        return new FfdSurface(context);
+    }
+
+    private static final class FfdSurface extends org.libsdl.app.SDLSurface {
+        FfdSurface(android.content.Context context) { super(context); }
+
+        @Override
+        public void surfaceDestroyed(android.view.SurfaceHolder holder) {
+            try {
+                nativeWindowGone();
+            } catch (UnsatisfiedLinkError e) {
+                /* the native library is not loaded: nothing draws yet */
+            }
+            super.surfaceDestroyed(holder);
+        }
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -70,6 +96,22 @@ public class FfdActivity extends SDLActivity {
         super.onResume();
         if (touchOverlay != null) touchOverlay.onResume();
         hideSystemBars();
+        watchSystemBars();
+    }
+
+    /**
+     * M 12-22: at a cold start the first hide came before SDL's window was fullscreen and did nothing, and Android then kept the bars (the
+     * gesture handle over the picture until the first trip to the background). Hide again a few times in the first seconds, only while they
+     * are really shown (bars pulled in by a swipe do not count as shown here).
+     */
+    private void watchSystemBars() {
+        if (android.os.Build.VERSION.SDK_INT < 30) return;
+        final View v = getWindow().getDecorView();
+        for (int ms : new int[] {500, 1500, 3000, 6000, 10000})
+            v.postDelayed(() -> {
+                android.view.WindowInsets in = v.getRootWindowInsets();
+                if (hasWindowFocus() && in != null && in.isVisible(android.view.WindowInsets.Type.navigationBars())) hideSystemBars();
+            }, ms);
     }
 
     /**
@@ -254,10 +296,29 @@ public class FfdActivity extends SDLActivity {
         }
 
         dialog.setView(content);
+        final long shown = android.os.SystemClock.uptimeMillis();
         dialog.setOnKeyListener(new Dialog.OnKeyListener() {
+            private int padDown;
+
             @Override
             public boolean onKey(DialogInterface d, int keyCode, KeyEvent event) {
                 Button button = mapping.get(keyCode);
+                if (keyCode == KeyEvent.KEYCODE_BUTTON_A || keyCode == KeyEvent.KEYCODE_BUTTON_B) {
+                    /* a gamepad (M 12-22): A = the button the d-pad is on, else the default one; before, A did nothing until the d-pad had
+                     * been used. B = the cancel button. Only a press that began here, and not in the first moment: the player may be
+                     * pressing A in the game when the box comes up */
+                    if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                        if (event.getRepeatCount() == 0 && event.getEventTime() - shown > 700) padDown = keyCode;
+                        return true;
+                    }
+                    if (event.getAction() != KeyEvent.ACTION_UP || padDown != keyCode) return true;
+                    padDown = 0;
+                    View f = dialog.getCurrentFocus();
+                    button = keyCode == KeyEvent.KEYCODE_BUTTON_B ? mapping.get(KeyEvent.KEYCODE_ESCAPE)
+                            : f instanceof Button ? (Button) f : mapping.get(KeyEvent.KEYCODE_ENTER);
+                    if (button != null) button.performClick();
+                    return true;
+                }
                 if (button != null) {
                     if (event.getAction() == KeyEvent.ACTION_UP) {
                         button.performClick();
@@ -533,6 +594,7 @@ public class FfdActivity extends SDLActivity {
     private volatile int cuState;   /* 0 idle, 1 choosing or copying, 2 ready (cuPath), 3 cancelled, 4 failed (cuError) */
     private final java.util.concurrent.atomic.AtomicInteger cuCount = new java.util.concurrent.atomic.AtomicInteger();
     private volatile int cuTotal;
+    private volatile long cuZipSize;  /* while a .zip is copied: its size, if known */
     private volatile String cuError = "", cuPath = "";
     private volatile boolean cuStop;
     private java.io.File cuDir;
@@ -620,14 +682,16 @@ public class FfdActivity extends SDLActivity {
                 if (!cuDir.isDirectory() && !cuDir.mkdirs()) throw new java.io.IOException("cannot create " + cuDir);
                 if (req == CU_REQ_ZIP) {
                     String name = null;
-                    try (android.database.Cursor c = getContentResolver().query(uri, new String[] {android.provider.OpenableColumns.DISPLAY_NAME}, null, null, null)) {
-                        if (c != null && c.moveToFirst()) name = pixName(c.getString(0));
+                    cuZipSize = 0;
+                    try (android.database.Cursor c = getContentResolver().query(uri, new String[] {android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE}, null, null, null)) {
+                        if (c != null && c.moveToFirst()) { name = pixName(c.getString(0)); if (!c.isNull(1)) cuZipSize = c.getLong(1); }
                     }
                     if (name == null || !name.toLowerCase(java.util.Locale.ROOT).endsWith(".zip")) name = "custom.zip";
                     java.io.File to = new java.io.File(cuDir, name);
-                    cuTotal = 1;
+                    cuTotal = 100;  /* one file: the count is its percentage */
                     cuCopyFile(uri, to, CU_MAX_TOTAL);
-                    cuCount.set(1);
+                    cuCount.set(100);
+                    cuZipSize = 0;
                     cuPath = to.getPath();
                 } else {
                     String id = android.provider.DocumentsContract.getTreeDocumentId(uri);
@@ -711,7 +775,9 @@ public class FfdActivity extends SDLActivity {
                 size += n;
                 if (cuStop) throw new java.io.IOException("stopped");
                 if (size > max) throw new PixLimit(to.getName() + " is too large");
-                if (cuBytes.addAndGet(n) > CU_MAX_TOTAL) throw new PixLimit("it holds too much (more than 2 GB)");
+                long all = cuBytes.addAndGet(n);
+                if (all > CU_MAX_TOTAL) throw new PixLimit("it holds too much (more than 2 GB)");
+                if (cuZipSize > 0) cuCount.set((int)Math.min(99, all * 100 / cuZipSize));
                 o.write(buf, 0, n);
             }
         }
@@ -748,12 +814,12 @@ public class FfdActivity extends SDLActivity {
 
     /**
      * Export save (src/host/import.c export_save_file): SDL's save dialog starts the system "create document" screen without a file
-     * name. Suggest one, so the user only has to tap Save.
+     * name. Suggest one, so the user only has to tap Save. The other one: Save log file (src/host/poslog.c), a text file.
      */
     @Override
     public void startActivityForResult(Intent intent, int requestCode) {
         if (intent != null && Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction()) && !intent.hasExtra(Intent.EXTRA_TITLE))
-            intent.putExtra(Intent.EXTRA_TITLE, "ffd-save.bin");
+            intent.putExtra(Intent.EXTRA_TITLE, "text/plain".equals(intent.getType()) ? "ffd-log.txt" : "ffd-save.bin");
         super.startActivityForResult(intent, requestCode);
     }
 }

@@ -11,6 +11,7 @@
 #include "pix2010.h"
 #include "custom_assets.h"
 #ifdef __ANDROID__
+#include "gpu_surface.h"
 #include "touch_android.h"
 #endif
 #endif
@@ -39,7 +40,7 @@ static int (*p_proto_main)(int, char **);
 static void (*p_set_import)(void (*)(int));
 static void (*p_set_saveio)(int (*)(char *, size_t), int (*)(char *, size_t));  /* optional: an older module lacks it (rows hidden) */
 #ifdef __ANDROID__
-static int (*p_touch_info)(int);
+static int (*p_touch_info)(int), (*p_window_gone)(int);
 #endif
 #ifdef _WIN32
 static int engine_load(void) {
@@ -82,6 +83,7 @@ static int engine_load(void) {
     p_set_saveio = (void (*)(int (*)(char *, size_t), int (*)(char *, size_t)))dlsym(h, "ffd113_set_saveio");
 #ifdef __ANDROID__
     p_touch_info = (int (*)(int))dlsym(h, "ffd113_touch_info");  /* optional, like ffd113_set_saveio */
+    p_window_gone = (int (*)(int))dlsym(h, "ffd113_window_gone");
 #endif
     if (!p_main || !p_set_import) { rt_log("launcher: %s lacks its entries\n", path); p_main = NULL; return -1; }
     return 0;
@@ -126,6 +128,7 @@ ffd_ver_t launcher_choose(void) {
 int launcher_app(int argc, char **argv) {
 #ifdef FFD_WITH_V113
     if (datadir_open() != 0) return -1;
+    import_check_install();
     if (launcher_choose() != FFD_V113) return -1;
     ffd_paths_t p;
     datadir_paths(FFD_V113, &p);
@@ -139,6 +142,7 @@ int launcher_app(int argc, char **argv) {
     setenv("FFD113_DATA", p.saves, 1);  /* the one shared saves folder (12-10) */
     setenv("FFD113_JITDIR", p.dir, 1);  /* the JIT warm list stays in v113/ */
     setenv("FFD_LAUNCHER", "1", 1);  /* the window host then offers the F1 Game version row */
+    pix2010_recover();
     pix2010_topup();  /* the i-mode battle backgrounds for a pack imported before them (owner 12-18) */
     if (pix2010_ready()) setenv("FFD_PIXEL_DIR", pix2010_dir(), 0);  /* W41 Pixel mode: the imported pack (pixpack.c) */
     custom_env();  /* owner 12-18: the custom art / font folders, before engine_load (the DLL's CRT copies the environment) */
@@ -165,12 +169,14 @@ int launcher_app(int argc, char **argv) {
     for (int i = 1; i < argc; i++) av[n++] = argv[i];  /* --frames, --mute, --size, --shot ...: the window host reads what it knows */
     p_set_import(import_more);
 #ifdef __ANDROID__
+    gpu_surface_set_gone(p_window_gone);  /* gpu_surface.c: its frames, not this module's, use the window */
     touch_set_info(p_touch_info);  /* the on-screen gamepad (touch_android.c) asks 1.1.3's settings and F1 while it plays */
 #endif
     if (p_set_saveio) p_set_saveio(import_save_file, export_save_file);
     int rc = p_main(n, av);
 #ifdef __ANDROID__
     touch_set_info(NULL);
+    gpu_surface_set_gone(NULL);
 #endif
     free(av);
     return rc;

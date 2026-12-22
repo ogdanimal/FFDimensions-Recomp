@@ -274,9 +274,22 @@ void imp_android_set_abort_message(ctx_t *c) { rt_log("[abort message] %s\n", S(
 
 /* ------------------------------------------------------------------ memory and strings */
 
-void imp_malloc(ctx_t *c) { RET(malloc(A(0))); }
-void imp_calloc(ctx_t *c) { RET(calloc(A(0), A(1))); }
-void imp_realloc(ctx_t *c) { RET(realloc(P(0), A(1))); }
+#if defined(__linux__) && defined(__GNUC__)
+/* memory checks (tools/memcheck/guardmalloc.c, LD_PRELOAD): the preload guards our own and Dawn's / SDL's blocks, but the guest's blocks come from the
+ * C library's own malloc: the game's own over-reads (docs/MEMORY-CHECKS.md) would stop every run. Without the preload these are weak null. */
+extern void *gm_real_malloc(size_t) __attribute__((weak));
+extern void *gm_real_calloc(size_t, size_t) __attribute__((weak));
+extern void *gm_real_realloc(void *, size_t) __attribute__((weak));
+#define GUEST_MALLOC(n) (gm_real_malloc ? gm_real_malloc(n) : malloc(n))
+#define GUEST_CALLOC(a, b) (gm_real_calloc ? gm_real_calloc(a, b) : calloc(a, b))
+#define GUEST_REALLOC(p, n) (gm_real_realloc ? gm_real_realloc(p, n) : realloc(p, n))
+#else
+#define GUEST_MALLOC malloc
+#define GUEST_CALLOC calloc
+#define GUEST_REALLOC realloc
+#endif
+void imp_malloc(ctx_t *c) { void *p = GUEST_MALLOC(A(0)); rt_freed_alloc(); RET(p); }
+void imp_calloc(ctx_t *c) { void *p = GUEST_CALLOC(A(0), A(1)); rt_freed_alloc(); RET(p); }
 static size_t block_size(void *p) {  /* the usable size of a live heap block (asked just before it is freed) */
 #if defined(_WIN32)
     return _msize(p);
@@ -287,10 +300,17 @@ static size_t block_size(void *p) {  /* the usable size of a live heap block (as
 #endif
 }
 void imp_free(ctx_t *c) {
-    padui_freed(A(0));
-    if (A(0) && rt_enhance_anchors()) rt_enhance_freed(A(0), block_size(P(0)));  /* issue #21: items inside a freed object too */
+    if (A(0)) rt_guest_freed(A(0), block_size(P(0)), P(0));  /* freed.c: nothing of ours keeps an address inside it */
     free(P(0));
-}  /* padui_freed: a recorded widget freed in the tick (padui.c) */
+}
+void imp_realloc(ctx_t *c) {
+    uint64_t old = A(0);
+    size_t n = old ? block_size(P(0)) : 0;
+    void *q = GUEST_REALLOC(P(0), A(1));
+    if (old && (uint64_t)(uintptr_t)q != old && (q || !A(1))) rt_guest_freed(old, n, (void *)(uintptr_t)old);  /* moved (or size 0): the old block is gone */
+    rt_freed_alloc();
+    RET(q);
+}
 void imp_posix_memalign(ctx_t *c) {
     void *p = NULL;
 #ifdef _WIN32
@@ -301,6 +321,7 @@ void imp_posix_memalign(ctx_t *c) {
 #else
     int r = posix_memalign(&p, A(1), A(2));
 #endif
+    rt_freed_alloc();
     ST64(A(0), (uint64_t)(uintptr_t)p);
     RET(r);
 }

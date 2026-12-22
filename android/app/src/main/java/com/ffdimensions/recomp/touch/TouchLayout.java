@@ -220,7 +220,7 @@ public final class TouchLayout {
 
         float cx;
         float cy;
-        float[] d = placed ? null : defaultCentre(control, w, h, insetLeft, insetTop, insetRight, insetBottom);
+        float[] d = placed ? null : fitted(w, h, insetLeft, insetTop, insetRight, insetBottom).at.get(control);
         if (d != null) {
             cx = d[0];
             cy = d[1];
@@ -248,8 +248,8 @@ public final class TouchLayout {
         if (control.kind == TouchControl.Kind.SHOULDER) {
             // Wider than tall: a trigger is reached with the side of an index finger,
             // which is a long contact patch across the top edge, not a round one.
-            rx = r * 1.55f;
-            ry = r * 0.72f;
+            rx = r * SHOULDER_RX;
+            ry = r * SHOULDER_RY;
         }
 
         // Last line of defence: nothing may hang off the usable rect, whatever the
@@ -337,6 +337,164 @@ public final class TouchLayout {
         }
     }
 
+    /** Every control's default place on one surface: {cx, cy, radius}, and the diamond's spread there. */
+    private static final class Fitted {
+        final Map<TouchControl, float[]> at = new EnumMap<>(TouchControl.class);
+        float spread;
+    }
+
+    private static final float SHOULDER_RX = 1.55f;  /* half width and half height of a shoulder, times its radius */
+    private static final float SHOULDER_RY = 0.72f;
+    private static final float SPREAD_MIN = 1.6f;    /* the diamond's tightest spread (its buttons still clear each other; {@link #deserialize}'s limit) */
+
+    /**
+     * {@link #defaultCentre} for every control, moved apart where a large Touch size made them overlap (BACKLOG, M 12-20: at 150 % the top
+     * buttons ran into each other and Y into FF / R; it began at 130 %, on 20:9 phones at 115 %). Sizes whose controls are clear of each
+     * other keep their places and sizes. Otherwise, in this order:
+     * <ul>
+     * <li>16:9 and narrower: the top row (L, Run, menu | Start, FF, R) spreads from its corner toward the middle; when it would reach the
+     * centred banners it shrinks to fit;
+     * <li>wider: Run / FF move down below L / R, and the stick below Run;
+     * <li>the diamond moves down below R / FF; when its bottom would pass its limit (the dialogue box and the battle windows start there)
+     * its buttons move closer together, then shrink;
+     * <li>wider: the menu button / Start move down below the stick / the diamond.
+     * </ul>
+     */
+    private Fitted fitted(float w, float h, float insetLeft, float insetTop, float insetRight, float insetBottom) {
+        Fitted f = new Fitted();
+        f.spread = cSpread;
+        float availW = Math.max(1f, w - insetLeft - insetRight);
+        float availH = Math.max(1f, h - insetTop - insetBottom);
+        float unit = sizingUnit(availW, availH);
+        float g = clamp(globalScale, SCALE_MIN, SCALE_MAX);
+        for (TouchControl c : TouchControl.values()) {
+            float[] d = defaultCentre(c, w, h, insetLeft, insetTop, insetRight, insetBottom);
+            if (d == null) {
+                Placement p = placement(c);
+                d = new float[] {insetLeft + p.x * availW, insetTop + p.y * availH, baseRadius(c) * unit * g * p.scale};
+            }
+            float hw = halfW(c, d[2]);  /* on the screen first, as geometry keeps it (a cutout can push Start sideways) */
+            d[0] = clamp(d[0], insetLeft + hw, Math.max(insetLeft + hw, insetLeft + availW - hw));
+            f.at.put(c, d);
+        }
+        boolean wide = w - h * 16f / 9f > 0f;  /* side strips outside the 16:9 picture (defaultCentre) */
+        float gap = 0.013f * unit;             /* the least space kept between two controls */
+        float left = insetLeft, right = insetLeft + availW, top = insetTop;
+        if (!wide) {
+            fitRow(f, TouchControl.L, TouchControl.RUN, TouchControl.MENU, left, 1f, 0.385f * availW, gap, top);
+            fitRow(f, TouchControl.R, TouchControl.FF, TouchControl.START, right, -1f, 0.385f * availW, gap, top);
+        } else {
+            below(f, TouchControl.L, TouchControl.RUN, gap, top);
+            below(f, TouchControl.R, TouchControl.FF, gap, top);
+            below(f, TouchControl.RUN, TouchControl.STICK, gap, top);
+        }
+
+        /* the diamond, below every shoulder on its side */
+        float[] y = f.at.get(TouchControl.Y), a = f.at.get(TouchControl.A), b = f.at.get(TouchControl.B), x = f.at.get(TouchControl.X);
+        float dtop = top;
+        for (TouchControl c : new TouchControl[] {TouchControl.R, TouchControl.FF, TouchControl.START}) {
+            if (isVisible(c) && !(wide && c == TouchControl.START)) {  /* (wider: Start is below the diamond) */
+                float[] d = f.at.get(c);
+                dtop = Math.max(dtop, Math.max(d[1], top + halfH(c, d[2])) + halfH(c, d[2]) + gap);
+            }
+        }
+        float cy = (y[1] + a[1]) / 2f, cx = y[0], s = b[0] - cx;  /* the diamond's centre and spread, in pixels */
+        float r = Math.max(Math.max(y[2], a[2]), Math.max(b[2], x[2]));
+        if (cy - s - r < dtop) {
+            float limit = insetTop + (wide ? 0.66f : 0.64f) * availH;
+            float edge = cx + s + r;  /* its right edge stays where it is */
+            float half = Math.max((limit - dtop) / 2f, 0.5f * (s + r));
+            float k = 1f;
+            if (s + r > half) {
+                float tight = Math.min(s, SPREAD_MIN * y[2]);
+                k = Math.min(1f, half / (tight + r));
+                s = k < 1f ? tight * k : half - r;
+            }
+            float hw = s + r * k;
+            cy = dtop + hw;
+            cx = edge - hw;
+            for (TouchControl c : TouchControl.FACE) {
+                f.at.get(c)[2] *= k;
+            }
+            f.spread = clamp(s / Math.max(1f, y[2]), SPREAD_MIN, 3.5f);
+            y[0] = cx;     y[1] = cy - s;
+            a[0] = cx;     a[1] = cy + s;
+            b[0] = cx + s; b[1] = cy;
+            x[0] = cx - s; x[1] = cy;
+        }
+        if (wide) {
+            below(f, TouchControl.STICK, TouchControl.MENU, gap, top);
+            below(f, TouchControl.A, TouchControl.START, gap, top);
+            below(f, TouchControl.B, TouchControl.START, gap, top);
+        }
+        return f;
+    }
+
+    /** One half of the top row, from the screen's corner toward the middle ({@code dir} 1: from the left edge, -1: from the right). */
+    private void fitRow(Fitted f, TouchControl c0, TouchControl c1, TouchControl c2, float edge, float dir, float room, float gap, float top) {
+        TouchControl[] row = {c0, c1, c2};
+        float total = 0f;
+        int n = 0;
+        boolean clear = true;
+        float prev = 0f;  /* the row's extent so far, from the edge */
+        for (TouchControl c : row) {
+            if (!isVisible(c)) {
+                continue;
+            }
+            float[] d = f.at.get(c);
+            float hw = halfW(c, d[2]);
+            float at = Math.max((d[0] - edge) * dir, hw);  /* (geometry keeps it on the screen) */
+            clear &= n == 0 || at - hw >= prev + 0.5f * gap;
+            prev = at + hw;
+            total += 2f * hw;
+            n++;
+        }
+        if (clear || n == 0) {
+            return;
+        }
+        float k = Math.min(1f, (room - n * gap) / total);
+        prev = 0f;
+        for (TouchControl c : row) {
+            if (!isVisible(c)) {
+                continue;
+            }
+            float[] d = f.at.get(c);
+            d[2] *= k;
+            float hw = halfW(c, d[2]);
+            float at = Math.max((d[0] - edge) * dir, prev + gap + hw);
+            /* leave room for the rest of the row */
+            float rest = 0f;
+            for (int i = java.util.Arrays.asList(row).indexOf(c) + 1; i < row.length; i++) {
+                if (isVisible(row[i])) {
+                    rest += gap + 2f * halfW(row[i], f.at.get(row[i])[2] * k);
+                }
+            }
+            at = Math.max(prev + gap + hw, Math.min(at, room - rest - hw));
+            d[0] = edge + dir * at;
+            prev = at + hw;
+        }
+    }
+
+    /** Moves {@code c} down until it is clear of {@code above} (when their columns meet); its size stays. */
+    private void below(Fitted f, TouchControl above, TouchControl c, float gap, float top) {
+        if (!isVisible(above) || !isVisible(c)) {
+            return;
+        }
+        float[] u = f.at.get(above), d = f.at.get(c);
+        float uy = Math.max(u[1], top + halfH(above, u[2]));  /* (geometry keeps it on the screen) */
+        if (Math.abs(u[0] - d[0]) < halfW(above, u[2]) + halfW(c, d[2])) {
+            d[1] = Math.max(d[1], uy + halfH(above, u[2]) + gap + halfH(c, d[2]));
+        }
+    }
+
+    private static float halfW(TouchControl c, float r) {
+        return c.kind == TouchControl.Kind.SHOULDER ? r * SHOULDER_RX : r;
+    }
+
+    private static float halfH(TouchControl c, float r) {
+        return c.kind == TouchControl.Kind.SHOULDER ? r * SHOULDER_RY : r;
+    }
+
     /**
      * The first move in the layout editor: store every control where the default layout shows it on this surface (the default sizes
      * folded into the per-control scale), then mark the layout as placed, so moving one control leaves the others where they are.
@@ -349,14 +507,9 @@ public final class TouchLayout {
         float availH = Math.max(1f, h - insetTop - insetBottom);
         float unit = sizingUnit(availW, availH);
         float g = clamp(globalScale, SCALE_MIN, SCALE_MAX);
-        Map<TouchControl, float[]> at = new EnumMap<>(TouchControl.class);
-        for (TouchControl c : TouchControl.values()) {
-            float[] d = defaultCentre(c, w, h, insetLeft, insetTop, insetRight, insetBottom);
-            if (d != null) {
-                at.put(c, d);
-            }
-        }
-        for (Map.Entry<TouchControl, float[]> e : at.entrySet()) {
+        Fitted fit = fitted(w, h, insetLeft, insetTop, insetRight, insetBottom);
+        cSpread = fit.spread;
+        for (Map.Entry<TouchControl, float[]> e : fit.at.entrySet()) {
             Placement p = placement(e.getKey());
             float[] d = e.getValue();
             float base = baseRadius(e.getKey()) * unit * g;

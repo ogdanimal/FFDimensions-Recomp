@@ -54,6 +54,7 @@ static int g_bk_n, g_bk_sel, g_bk_armed, g_bk_staged;
 static int g_pix_w, g_pix_h;  /* owner finding 21: the window's drawable size (settings_ui_draw), for the pixel-perfect note on the size row */
 static int g_boot_lang, g_boot_ws, g_open, g_sel, g_quit_armed, g_remove_armed, g_remove_failed, g_version;  /* g_version: the Game version row's choice */
 static int g_held[PB_COUNT];
+static int g_log_state;  /* the log row's last result (winlog_open_folder; 3 = it failed), shown as its help on Android */
 static char g_save_msg[300];  /* v0.1.2 (#4): the last Import / Export save result (shown as the row's help) */
 static int g_save_ok;
 /* the "Remap buttons" page (rm_* below) */
@@ -131,9 +132,7 @@ static void v2_pointer_press(float x, float y, int down);
 static int row_visible(int r);
 static int dd_state(void);
 static void dd_refresh(void);
-#ifndef __ANDROID__
 static int pg_busy(void);
-#endif
 static void pinv_dirty(void);
 static int g_opened_once;
 int settings_ui_opened(void) { return g_opened_once; }
@@ -163,9 +162,7 @@ void settings_ui_open(void) {
 void settings_ui_close(void) {
     if (!g_open) return;
     if (dd_state() == DM_RUNNING) return;  /* the data folder is being moved: the menu stays until it is done */
-#ifndef __ANDROID__
     if (pg_busy()) return;                 /* so does the page of a running pixel import */
-#endif
     g_open = 0;
     /* moved: save into the new folder, unless the caller fixed the settings file (FFD_SETTINGS set by the launcher for 1.1.3 does not count,
      * Fable 1.3: it pointed at the old folder) */
@@ -456,7 +453,7 @@ static void pix_poll(void) {
 /* owner 12-16: the same pages as at the first run (bluepage.h), over the game's picture; while one is up it takes the menu's input */
 enum { PG_NONE, PG_CHOOSE, PG_RUN, PG_DONE, PG_FAILED };
 static int g_pg, g_pg_focus, g_pg_keys;  /* g_pg_keys: the last input in the menu was the keyboard or the mouse (as firstrun.c) */
-static int g_upd_auto;  /* the menu was opened for the 0.7.6 update page (update_076_poll); Later closes it */
+static int g_upd_auto;  /* the menu was opened for the pixel art update page (art_update_poll); Later closes it */
 static bp_page_t g_pgp;
 static float g_pg_x = -1, g_pg_y = -1;
 static void pix_import_start(void);
@@ -499,7 +496,7 @@ static void pg_press(int pb) {
         if (g_pgp.nbtn == 1 && g_pg == PG_FAILED) { g_pg = PG_NONE; g_cu_mode = 0; return; }  /* only "Back" (the game files first) */
         if (pb == PB_A && g_pg_focus == 0) { g_pg = PG_NONE; g_upd_auto = 0; cu_start(); return; }
         g_pg = PG_NONE; g_cu_mode = 0;
-        if (g_upd_auto) { g_upd_auto = 0; settings_ui_close(); }  /* "Later" on the 0.7.6 update page: the menu opened for it closes too */
+        if (g_upd_auto) { g_upd_auto = 0; settings_ui_close(); }  /* "Later" on the pixel art update page: the menu opened for it closes too */
         return;
     }
     if (g_pg == PG_DONE) { g_pg = PG_NONE; settings_ui_close(); return; }  /* "Back to the game" */
@@ -556,75 +553,123 @@ static void pg_draw(int w, int h) {
     gl1_overlay_rgba(box.px, box.w, box.h, (int)g_pg_x, (int)g_pg_y);
 }
 #endif
-/* v0.7.6 (M's upgrade pass, 12-21): an i-mode conversion from before 0.7.6 (no converter.txt) keeps the old pixel art (the women's Warrior,
- * Monk and Thief bodies among it; test builds of 0.7.6 before converter.txt: their own tileset colours), and its source is not kept in the data folder (the import reads the player's folder or .zip), so it cannot be
- * made again at start: once, a few seconds in, the menu opens on the import's choose page with a note; "Later" leaves it (the Characters row's
- * help still says it). Marker pixel2010/update-076.txt: shown */
-static void update_076_text(bp_page_t *p, const char *btn) {  /* the page's words, the same on every platform */
+/* v0.7.6 (M's upgrade pass, 12-21): an i-mode conversion made by an older converter (pix2010.h PIX2010_CONVERTER) keeps the old pixel art, and
+ * its source is not kept in the data folder (the import reads the player's folder or .zip), so it cannot be made again at start: once per
+ * converter version, a few seconds in, the menu opens on the import's choose page with a note; "Later" leaves it (the Characters row's help
+ * still says it). Marker pixel2010/update-<version>.txt: shown */
+static void art_update_text(bp_page_t *p, const char *btn) {  /* the page's words, the same on every platform */
     memset(p, 0, sizeof *p);
     p->title = "Pixel art update";
-    bp_line(p, BP_BODY, "This version fixes the pixel art: the women's", NULL);
-    bp_line(p, BP_BODY, "Warrior, Monk and Thief sprites and more.", NULL);
+    bp_line(p, BP_BODY, "This version fixes the pixel art: fallen", NULL);
+    bp_line(p, BP_BODY, "characters are drawn in full, and more.", NULL);
     bp_line(p, BP_BODY, "Add your pixel assets again to get the fixes.", NULL);
     bp_line(p, BP_NOTE, "Your settings and saves stay as they are.", NULL);
     p->btn[0] = btn; p->btn[1] = p->esc = "Later"; p->nbtn = 2;
 }
 #ifdef __ANDROID__
-/* Android (M 12-21: the desktop pages are not built here): its own copy of the page; Choose = the "Import pixel assets" row's import
- * (custom_android_start: the system picker, the copy, pa_import), the menu stays open on that row for its progress line; Later / Back closes */
-static int g_upd, g_upd_focus;
+/* Android (M 12-21: the desktop pages are not built here): its own copy of the pages; Choose = the "Import pixel assets" row's import
+ * (custom_android_start: the system picker, the copy, pa_import) with its progress and its result as pages here; Later / Back closes.
+ * M 12-22 (owner: the pixel art step of the desktop's first start): the same pages once after the game's files were imported (import.c
+ * sets FFD_FIRST_IMPORT in this process), over the title: "Your game is ready", Add ... / Start game */
+enum { UP_NONE, UP_OFFER, UP_RUN, UP_FAILED, UP_DONE };
+static int g_upd, g_upd_from, g_upd_focus, g_upd_first;  /* from: the page the import was started on */
+static int pg_busy(void) { return g_upd == UP_RUN; }
 static bp_page_t g_updp;
 static float g_upd_x = -1, g_upd_y = -1;
 static void upd_draw(int w, int h) {
     static ov_canvas box, keys;
     float k = (float)w / 1920 < (float)h / 1080 ? (float)w / 1920 : (float)h / 1080;
-    const int X0 = 330, Y0 = 232, W = 1260, H = 610;  /* as pg_draw's choose page */
+    const int X0 = 330, Y0 = 20, W = 1260, H = 1024;  /* as pg_draw */
     ov_begin(&box, (int)((float)W * k), (int)((float)H * k), 0);
     bp_view(&box, k, (float)-X0 * k, (float)-Y0 * k);
-    bp_draw(&g_updp, 0, g_upd_focus);
+    if (g_upd == UP_RUN) {
+        int pct = 0, ph = custom_android_progress(&pct);
+        bp_bar(bp_progress(PAP_TITLE, ph == 0 ? "Choose a folder or a .zip file" : ph == 1 ? "Copying your files" : PAP_PHASE, PAP_NOTE), pct);
+    } else bp_draw(&g_updp, 0, g_upd_focus);
     g_upd_x = ((float)w - 1920 * k) / 2 + (float)X0 * k; g_upd_y = ((float)h - 1080 * k) / 2 + (float)Y0 * k;
     ov_begin(&keys, w, (int)(54 * k + .5f), 0);
-    bp_page_keys(&keys, k, ctrlui_pad_style(), &g_updp);
+    if (g_upd == UP_RUN) bp_keys(&keys, k, 0, NULL, NULL, 0); else bp_page_keys(&keys, k, ctrlui_pad_style(), &g_updp);
     gl1_overlay_rgba(keys.px, keys.w, keys.h, 0, h - keys.h);
     gl1_overlay_rgba(box.px, box.w, box.h, (int)g_upd_x, (int)g_upd_y);
 }
+static void upd_page(int state, int focus) { g_upd = state; g_upd_focus = focus; g_upd_x = g_upd_y = -1; if (state != UP_RUN) rt_log("settings: page \"%s\"\n", g_updp.title); }
+static void upd_ready_page(void) {  /* as import.c first_run's last page */
+    memset(&g_updp, 0, sizeof g_updp);
+    g_updp.title = "Your game is ready";
+    bp_line(&g_updp, BP_BODY, datadir_ready(FFD_V113) ? "Versions 1.2.0 and 1.1.3 were imported." : "Version 1.2.0 was imported.", NULL);
+    bp_line(&g_updp, BP_NOTE, "The pixel assets are optional. You can also add them later: Settings, Pixel Mode.", NULL);
+    g_updp.btn[0] = "Add Final Fantasy Legends Pixel Assets (i-mode)"; g_updp.btn[1] = g_updp.esc = "Start game"; g_updp.nbtn = 2; g_updp.column = 1;
+}
 static void upd_press(int pb) {
-    if (pb == PB_UP || pb == PB_LEFT || pb == PB_DOWN || pb == PB_RIGHT) { g_upd_focus = !g_upd_focus; return; }
+    if (g_upd == UP_RUN) return;
+    if (pb == PB_UP || pb == PB_LEFT || pb == PB_DOWN || pb == PB_RIGHT) { if (g_updp.nbtn > 1) g_upd_focus = !g_upd_focus; return; }
     if (pb != PB_A && pb != PB_B && pb != PB_START) return;
-    g_upd = 0;
-    if (pb == PB_A && g_upd_focus == 0) { g_sel = R_PIXIMP; custom_android_start(); rt_log("settings: update page: import\n"); return; }
-    rt_log("settings: update page: later\n");
+    if (g_upd != UP_DONE && g_updp.nbtn > 1 && pb != PB_B && g_upd_focus == 0) { g_upd_from = g_upd; custom_android_start(1); upd_page(UP_RUN, 0); rt_log("settings: pixel art page: import\n"); return; }
+    if (g_upd == UP_FAILED && g_upd_first) { upd_ready_page(); upd_page(UP_OFFER, 1); return; }  /* "Back" */
+    rt_log("settings: pixel art page: closed\n");
+    g_upd = UP_NONE;
     settings_ui_close();
 }
+static void upd_poll(void) {  /* the import the page started has ended */
+    if (g_upd != UP_RUN) return;
+    const pa_report_t *r;
+    int st = custom_android_result(&r);
+    if (!st) return;
+    if (st == 4) { upd_page(g_upd_from, 0); return; }  /* nothing chosen: that page again (g_updp still holds it) */
+    pa_page(&g_updp, st == 2 ? PAP_DONE : PAP_FAILED, g_upd_first ? "Start game" : "Back to the game", r, !g_upd_first);
+    upd_page(st == 2 ? UP_DONE : UP_FAILED, 0);
+}
 #endif
-static void update_076_poll(void) {
+static void art_update_poll(void) {
     static int frames, done;
-    if (done || ++frames < 240) return;
+    if (done) return;
+#ifdef __ANDROID__
+    if (++frames == 60) custom_android_tidy();
+    if (frames == 60 && getenv("FFD_FIRST_IMPORT")) {
+        done = 1;
+        unsetenv("FFD_FIRST_IMPORT");
+        char mk[1300];  /* asked once per data folder: a later import of the game's files does not ask again */
+        snprintf(mk, sizeof mk, "%s/.pixel-offered", datadir_root());
+        if (!datadir_ready(FFD_V120) || pix2010_ready() || custom_ready() || SDL_GetPathInfo(mk, NULL)) return;  /* (its shapes are those of 1.2.0's files / there already) */
+        SDL_IOStream *mf = SDL_IOFromFile(mk, "wb");
+        if (mf) SDL_CloseIO(mf);
+        settings_ui_open();
+        g_upd_first = 1;
+        upd_ready_page();
+        upd_page(UP_OFFER, 1);
+        return;
+    }
+    if (frames < 240) return;
+#else
+    if (++frames < 240) return;
+#endif
     done = 1;
     if (!g_settings.pixel_mode || !pix2010_ready() || !datadir_ready(FFD_V120)) return;
-    char fj[1400], mk[1400];
-    snprintf(fj, sizeof fj, "%s/converter.txt", pix2010_dir());  /* (0.7.6: also the map tilesets' colours, the same on every platform) */
-    snprintf(mk, sizeof mk, "%s/update-076.txt", pix2010_dir());
-    if (SDL_GetPathInfo(fj, NULL) || SDL_GetPathInfo(mk, NULL)) return;
+    char mk[1400];
+    int have = pix2010_converter();
+    snprintf(mk, sizeof mk, "%s/update-%d.txt", pix2010_dir(), PIX2010_CONVERTER);
+    if (have >= PIX2010_CONVERTER || SDL_GetPathInfo(mk, NULL)) return;
     SDL_IOStream *f = SDL_IOFromFile(mk, "wb");
-    if (f) { SDL_IOprintf(f, "the 0.7.6 pixel art update page was shown\n"); SDL_CloseIO(f); }
+    if (f) { SDL_IOprintf(f, "the pixel art update page was shown (converter %d)\n", PIX2010_CONVERTER); SDL_CloseIO(f); }
     settings_ui_open();
 #ifdef __ANDROID__
-    update_076_text(&g_updp, "Choose a folder or .zip");
-    g_upd = 1; g_upd_focus = 0; g_upd_x = g_upd_y = -1;
+    art_update_text(&g_updp, "Choose a folder or .zip");
+    upd_page(UP_OFFER, 0);
 #else
     pg_open();
     if (g_pg != PG_CHOOSE) return;
     g_upd_auto = 1;
-    update_076_text(&g_pgp, g_pgp.btn[0]);
+    art_update_text(&g_pgp, g_pgp.btn[0]);
 #endif
-    rt_log("settings: page \"Pixel art update\" (the conversion is from before 0.7.6)\n");
+    rt_log("settings: page \"Pixel art update\" (converter %d, now %d)\n", have, PIX2010_CONVERTER);
 }
 void settings_ui_poll(void) {  /* every frame: on Android the import can end while the menu is closed */
-    update_076_poll();
+    art_update_poll();
 #ifdef __ANDROID__
     pix_poll();
     custom_android_poll();
+    upd_poll();
+    ctrlui_host_pad(SDL_GetBooleanProperty(SDL_GetGlobalProperties(), "ffd.touch_pad", false));  /* touch_android.c nativeSetActive */
 #endif
 }
 static void pix_import_start(void) {
@@ -670,7 +715,14 @@ static void cu_start(void) {
 }
 #endif
 static int value_row(int r) { return r < R_IMPORT || (r == R_DATADIR && dd_value_row()) || r == R_RESTORE; }
-static int two_versions(void) { return g_host.choose_version && g_host.version_count && g_host.version_count() >= 2; }
+static int two_versions(void) {  /* asked for several rows on every menu frame, and the answer reads config.txt and looks at the game files: twice a second is enough (Fable G3) */
+    static Uint64 at;
+    static int two;
+    if (!g_host.choose_version || !g_host.version_count) return 0;
+    Uint64 now = SDL_GetTicks();
+    if (!at || now - at >= 500) { two = g_host.version_count() >= 2; at = now ? now : 1; }
+    return two;
+}
 
 /* Android: the window is always the immersive full screen and the compositor vsyncs, so Display / Window size / VSync
  * do nothing there (VSync off asks Vulkan for the Immediate present mode, which many Android GPUs lack): hidden. */
@@ -900,7 +952,7 @@ static void change(int d) {
         if (d > 0) {
             memset(g_held, 0, sizeof g_held);
 #ifdef __ANDROID__
-            custom_android_start();  /* owner 12-19: Folder / Zip, the copy, then the one import (custom_android.c -> pixassets.c) */
+            custom_android_start(0);  /* owner 12-19: Folder / Zip, the copy, then the one import (custom_android.c -> pixassets.c) */
 #else
             pg_open();
 #endif
@@ -919,7 +971,7 @@ static void change(int d) {
         apply_settings();
         break;
 #ifdef __ANDROID__
-    case R_CUSTIMP: if (d > 0) { memset(g_held, 0, sizeof g_held); custom_android_start(); } break;
+    case R_CUSTIMP: if (d > 0) { memset(g_held, 0, sizeof g_held); custom_android_start(0); } break;
 #else
     case R_CUSTIMP: if (d > 0) { memset(g_held, 0, sizeof g_held); cu_start(); } break;
 #endif
@@ -942,7 +994,8 @@ static void change(int d) {
         break;
     case R_LOGDIR: if (d > 0) {
             memset(g_held, 0, sizeof g_held);
-            if (!winlog_open_folder(datadir_root())) rt_log("settings: Show log folder: could not open it\n");
+            g_log_state = winlog_open_folder(datadir_root());
+            if (!g_log_state) { g_log_state = 3; rt_log("settings: Show log folder: could not open it\n"); }
         } break;
     case R_SHORTCUT: if (d > 0) { memset(g_held, 0, sizeof g_held); g_shortcut_state = gameicon_shortcut(g_host.running_version) ? 1 : 2; } break;
     case R_DATADIR:
@@ -1091,7 +1144,12 @@ static int switch_press(int pb, int down, int src) {
     if (!g_open) return 0;
     const int touch_before = v2_on() && v2t_on();
     ctrlui_input(src);
-    if (touch_before && !v2t_on()) { g_switch_up[pb] = 1; return 1; }
+#ifdef __ANDROID__
+    const int page = g_upd;
+#else
+    const int page = g_pg;
+#endif
+    if (touch_before && !v2t_on() && !page) { g_switch_up[pb] = 1; return 1; }  /* (a page looks the same in both: the press counts) */
     return 0;
 }
 void settings_ui_button(int pb, int down, uint64_t ms) { if (switch_press(pb, down, KEYS_GAMEPAD)) return; ui_button(pb, down, ms, 0); }
@@ -1275,7 +1333,11 @@ static const char *row_label(int r) {
 #endif
     }
     case R_SHORTCUT: return "Home-screen shortcut...";
+#ifdef __ANDROID__
+    case R_LOGDIR: return "Save log file...";  /* the app's data folder is private: one text file, where the player chooses (poslog.c) */
+#else
     case R_LOGDIR: return "Show log folder";
+#endif
     case R_DATADIR: {
         static char l[200];
         int pct = 0, st = datadir_move_status(&pct, NULL, 0);
@@ -1562,7 +1624,12 @@ static const char *row_help(int r) {
         pix_poll(); return g_pix_line[0] ? g_pix_line : "Choose the folder with your Final Fantasy Legends (i-mode) downloads (the chapter folders with their .sp files). "
                                                          "Its art is converted into the data folder for Pixel mode; nothing leaves your device.";
     case R_SAVEEXP: return g_save_msg[0] ? g_save_msg : "Write a copy of your save (save.bin) to a place you choose, e.g. before uninstalling or to move it to another device.";
+#ifdef __ANDROID__
+    case R_LOGDIR: return g_log_state == 1 ? "Saved. Send the file when you report a problem." : g_log_state == 3 ? "The log file could not be saved there. Try another place." :
+                          "Saves the logs of this run, the run before and the last crashed run as one text file, where you choose. Send it when you report a problem.";
+#else
     case R_LOGDIR: return "Opens the folder with this run's log (last-run.txt), the one before (previous-run.txt) and the last crashed run (last-crash.txt): send them when you report a problem.";
+#endif
     case R_SHORTCUT: return g_shortcut_state == 1 ? "Confirm in the system dialog: the shortcut starts this app with the game's own icon."
                           : g_shortcut_state == 2 ? "This launcher does not offer pinned shortcuts."
                           : "Adds a home-screen shortcut with the game's own icon (from your imported files). The app's icon stays as it is.";
@@ -1610,24 +1677,21 @@ static int portraits_missing(void) {
     if (custom_ready()) { snprintf(p, sizeof p, "%s/art/portraits.txt", custom_dir()); have |= SDL_GetPathInfo(p, &pi); }
     return miss = (pix2010_ready() || custom_ready()) && !have;
 }
-/* issue #19: an i-mode import from before 0.7.6 drew Sarah's and Alba's Warrior, Monk and Thief on the men's sheets (pix2010 writes
- * female-jobs.txt beside the fixed ones); same rhythm as portraits_missing */
-static int female_jobs_missing(void) {
+/* an i-mode import by an older converter (issue #19: the women's jobs on the men's sheets; B149: KO poses cut off); same rhythm as
+ * portraits_missing */
+static int conversion_old(void) {
     static int miss = -1, age;
     if (miss >= 0 && age++ < 60) return miss;
     age = 0;
-    char p[1400];
-    SDL_PathInfo pi;
-    snprintf(p, sizeof p, "%s/female-jobs.txt", pix2010_dir());
-    return miss = pix2010_ready() && !SDL_GetPathInfo(p, &pi);
+    return miss = pix2010_ready() && pix2010_converter() < PIX2010_CONVERTER;
 }
 static const char *row_value_help(int r) {
     const settings_t *S = &g_settings;
     if (row_off(r)) return NULL;  /* greyed: row_help says why */
     if (r == R_PXSRC0 + PXC_FIELDCHR - 1 && S->pix_src[PXC_FIELDCHR] != PXS_ORIG && portraits_missing())
         return "Pixel art: on the field, in battle, in the menus and on the save list. For the menu and save-list faces, import the pixel art again.";
-    if (r == R_PXSRC0 + PXC_FIELDCHR - 1 && S->pix_src[PXC_FIELDCHR] != PXS_ORIG && female_jobs_missing())
-        return "Pixel art: on the field, in battle, in the menus and on the save list. Import the pixel art again to fix the women's Warrior, Monk and Thief sprites.";
+    if (r == R_PXSRC0 + PXC_FIELDCHR - 1 && S->pix_src[PXC_FIELDCHR] != PXS_ORIG && conversion_old())
+        return "Pixel art: on the field, in battle, in the menus and on the save list. Import the pixel art again for the newest fixes (fallen characters in full).";
     if (r == R_PXSRC0 + PXC_FIELDCHR - 1)
         return S->pix_src[PXC_FIELDCHR] == PXS_ORIG ? V2_HD_ART ": the characters in the game's own art, everywhere."
                                                     : "Pixel art: the characters on the field, in battle, in the menus and on the save list.";

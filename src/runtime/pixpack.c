@@ -52,7 +52,7 @@ static uint32_t g_bands[8];  /* 0xRRGGBB00 */
 static const char *style_dir(int st) { return st == 1 ? "thin" : st == 2 ? "thick" : NULL; }
 static int g_style_refresh;  /* W 12-20: the style changed after it was latched: pixpack_refresh swaps the UI sheet's replacement */
 static int g_src_pick[PXC_COUNT], g_refresh_all;  /* the art source per category (PXS_*); a file choice changed: rebuild every pixel version */
-int pixpack_cat_has_imode(int cat) { return cat == PXC_TILES || cat == PXC_FIELDCHR || cat == PXC_BATTLECHR || cat == PXC_MON || cat == PXC_BTLBG || cat == PXC_PORTRAIT; }  /* #18: portraits made from the sheets */
+int pixpack_cat_has_imode(int cat) { return cat == PXC_TILES || cat == PXC_FIELDCHR || cat == PXC_BATTLECHR || cat == PXC_MON || cat == PXC_BTLBG || cat == PXC_PORTRAIT || cat == PXC_ICONS || cat == PXC_DIGITS; }  /* #18: portraits made from the sheets */
 static int file_pick(int s) { return s == PXS_ORIG ? PXS_AUTO : s; }  /* 1.2.0 keeps the Auto file (hidden per draw), so switching back is instant */
 void pixpack_source(int cat, int src) {
     if (cat <= 0 || cat >= PXC_COUNT) return;
@@ -346,6 +346,7 @@ int pixpack_use(int kind, int is_auto) {
     kind &= 15;
     if (is_auto == 2) return 1;  /* the player's custom art: always (they chose it; no coverage rule) */
     if (kind == PIX_MON) return 1;
+    if (cat == PXC_ICONS || cat == PXC_DIGITS) return 1;  /* B156: icons and signs are not the map's art: the same on every map */
     if (!g_in_field) return 1;  /* battles, menus over no field */
     if (!g_field_ok) return 0;
     if (!is_auto) return 1;
@@ -393,6 +394,13 @@ static char grp_of(const char *name) {  /* 0 = not listed (no groups file: an im
     return r ? r->g : 0;
 }
 
+/* B154 (ORCH for the owner, 12-22): Dusk's haze behind the land (0xffffae88) is orange and the i-mode sky pink. While the conversion's
+ * feimg3_2 is the sky on screen the engines draw the haze in the colour of its horizon (DrawMapField); a sky from the player's art or from
+ * 1.2.0 keeps the game's */
+static int g_dusk_imode;
+uint32_t pixpack_haze(uint32_t argb) {
+    return argb == 0xffffae88u && g_dusk_imode && pixpack_on() && pixpack_use(PIX_OTHER | PXC_TILES << 4, 0) ? 0xfffdcadfu : argb;  /* 253, 202, 223 */
+}
 /* the image for the tagged upload (w x h = the texture the game uploads), malloc'd RGBA; NULL = the game's own pixels. Clears the tag */
 uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
     if (!g_tag[0] || (!g_dir[0] && !g_cdir[0])) return NULL;
@@ -406,6 +414,7 @@ uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
     int custom = 0;
     FILE *f = NULL;
     int cat = pixpack_cat_of(name);
+    if (!strcmp(name, "feimg3_2")) g_dusk_imode = 0;  /* (set below when the conversion's is used) */
     (void)file_pick;
     /* owner 12-20 (issue #17): one "Pixel art" set per category: the player's own art where they have it, else the i-mode art, then the 1.2.0
      * art (no file): the owner's order (12-20: their changed versions win). 1.2.0 is a per-draw choice (pixpack_use), so
@@ -425,6 +434,7 @@ uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
     int recol = 0;
     if (yours && !f && g_cdir[0] && g_c120 && grp != 'c' && grp != 's') { snprintf(path, sizeof path, "%s/../c120/%s.png", g_cdir, name); f = fopen(path, "rb"); custom = recol = f != NULL; }  /* owner 12-20: their art, recoloured */
     if (yours && !f && g_cdir[0]) { snprintf(path, sizeof path, "%s/%s.png", g_cdir, name); f = fopen(path, "rb"); custom = f != NULL; }
+    if (g_c120 && (!strncmp(name, "feimg3", 6) || !strncmp(name, "feimg4", 6))) imode = 0;  /* B154: with 1.2.0's colours, 1.2.0's sky and clouds (they fit its haze) */
     if (imode && !f && g_dir[0] && g_c120) { snprintf(path, sizeof path, "%s/c120/%s.png", g_dir, name); f = fopen(path, "rb"); if (g_log > 0 && f) rt_log("pixpack: %s in 1.2.0 colours\n", name); }
     if (imode && !f && g_dir[0]) { snprintf(path, sizeof path, "%s/%s.png", g_dir, name); f = fopen(path, "rb"); }
     if (g_log > 0) rt_log("pixpack: %s: %s (group %c, colours %s)\n", name, !f ? "none" : custom ? (recol ? "player art recoloured" : "player art") : "i-mode",
@@ -435,7 +445,9 @@ uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
     if (len > 0 && len < (64L << 20) && fseek(f, 0, SEEK_SET) == 0 && (file = malloc((size_t)len)) && fread(file, 1, (size_t)len, f) != (size_t)len) { free(file); file = NULL; }
     fclose(f);
     int iw = 0, ih = 0, n = 0;
-    uint8_t *px = file ? stbi_load_from_memory(file, (int)len, &iw, &ih, &n, 4) : NULL;
+    /* the size first: a picture larger than its texture is never used, and a huge one would stop the game while it is decoded (Fable E6) */
+    const int fits = file && stbi_info_from_memory(file, (int)len, &iw, &ih, &n) && iw <= w && ih <= h;
+    uint8_t *px = fits ? stbi_load_from_memory(file, (int)len, &iw, &ih, &n, 4) : NULL;
     free(file);
     if (g_log < 0) { const char *e = getenv("FFD_PIXPACK_LOG"); g_log = e && *e && *e != '0'; }
     /* a picture at its own size where the game uploads it in a power-of-two texture (an INP file: the picture at the top left, the rest
@@ -443,7 +455,7 @@ uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
      * the texture's size (every importer-written pack) takes the plain copy, as before. */
     const int padded = px && (iw != w || ih != h) && iw <= w && ih <= h && iw * 2 > w && ih * 2 > h;
     if (!px || ((iw != w || ih != h) && !padded)) {
-        if (g_log) rt_log("pixpack: %s %s (%dx%d, texture %dx%d)\n", name, px ? "size differs: 1.2.0 art" : "unreadable", iw, ih, w, h);
+        if (g_log) rt_log("pixpack: %s %s (%dx%d, texture %dx%d)\n", name, iw > 0 ? "size differs: 1.2.0 art" : "unreadable", iw, ih, w, h);
         if (px) stbi_image_free(px);
         return NULL;
     }
@@ -457,6 +469,7 @@ uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
     r = g_src ? bsearch(&key, g_src, (size_t)g_nsrc, sizeof *g_src, cmp_src) : NULL;
     *is_auto = custom ? 2 : r && r->src == 'a';  /* 2: custom art (pixpack_use) */
     g_ovw = r && !custom ? r->ow : 0; g_ovh = r && !custom ? r->oh : 0;
+    if (out && !strcmp(name, "feimg3_2")) g_dusk_imode = !custom;
     if (g_log && out) rt_log("pixpack: %s %dx%d%s%s%s\n", name, w, h, padded ? " (padded)" : "", *is_auto == 1 ? " (half-size 1.2.0)" : "", recol ? " (custom, 1.2.0 colours)" : custom ? " (custom)" : "");
     return out;
 }

@@ -278,7 +278,7 @@ int winlog_open_folder(const char *root) {  /* Explorer on the plain path (Fable
     CreateDirectoryA(p, NULL);
     return (INT_PTR)ShellExecuteA(NULL, "open", p, NULL, NULL, SW_SHOWNORMAL) > 32;
 }
-#else
+#elif !defined(__APPLE__) && !defined(__ANDROID__)  /* macOS and Android: poslog.c */
 void winlog_start(void) {}
 void winlog_dir(const char *root) { (void)root; }
 int winlog_drain(int ms) { (void)ms; return 1; }

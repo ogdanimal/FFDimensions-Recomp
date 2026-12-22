@@ -59,11 +59,21 @@ void gl1_line_width(float w);
  * (SurfaceSourceXlibWindow / SurfaceSourceWaylandSurface / ...), or NULL for offscreen only.
  * Returns 0 on success. */
 int gl1_gpu_init(const void *surface_desc, int width, int height);
+int gl1_gpu_lost(void);  /* the GPU device is gone (driver reset, update, GPU switch): nothing is drawn any more */
 /* Window (drawable) size in pixels changed. */
 void gl1_gpu_resize(int width, int height);
 /* Window surface went away (Android background) / came back with a new native window (surface_desc as for init). */
 void gl1_gpu_surface_lost(void);
 int gl1_gpu_surface_new(const void *surface_desc, int width, int height);
+#ifdef __ANDROID__
+/* Android destroys the native window on its UI thread, while a frame may be on its way to it: a present to a dead window loses the whole
+ * device (a black picture until the app is restarted). gl1_gpu_window_gone (UI thread, before the window goes) waits for the frame that uses
+ * the window now, at most `ms`, and stops later ones: returns 1 = nothing uses it any more. Every window has a number (_serial, read BEFORE
+ * the window's pointer; _use: the surface made next belongs to it), so a frame never presents to a window that is gone */
+int gl1_gpu_window_gone(int ms);
+int gl1_gpu_window_serial(void);
+void gl1_gpu_window_use(int serial);
+#endif
 /* Encode and submit everything the game drew since the last call, then present. */
 void gl1_gpu_end_frame(void);
 /* Write the last finished frame to a PNG file. Returns 0 on success. */

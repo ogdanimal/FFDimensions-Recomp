@@ -2,6 +2,7 @@
 #include "gpu_surface.h"
 #include "../gfx/gl1.h"
 #include "../runtime/runtime.h"
+#include "../runtime/testhooks.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -29,6 +30,7 @@ static bool lifecycle_watch(void *ud, SDL_Event *ev) {
         if (g_on_bg) g_on_bg();  /* the pump blocks right after this until the activity resumes */
     } else if (ev->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
         rt_log("lifecycle: did enter foreground\n");
+        gl1_gpu_window_use(gl1_gpu_window_serial());  /* before the pointer: a window destroyed from here on is not used (gl1.h) */
         g_anw.window = SDL_GetPointerProperty(SDL_GetWindowProperties(g_win), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, NULL);
         int w = 0, h = 0;
         SDL_GetWindowSizeInPixels(g_win, &w, &h);
@@ -39,6 +41,17 @@ static bool lifecycle_watch(void *ud, SDL_Event *ev) {
     return true;
 }
 int gpu_surface_background(void) { return g_background; }
+
+/* Java's surfaceDestroyed (FfdActivity), on the UI thread, before the window goes (gl1.h gl1_gpu_window_gone). libmain.so and libffd113.so
+ * each have this module: the engine that draws hands libmain its own (launcher.c) */
+static int (*_Atomic g_gone)(int ms);
+void gpu_surface_set_gone(int (*fn)(int ms)) { g_gone = fn; }
+int gpu_surface_window_gone(int ms) {
+    int (*fn)(int) = g_gone, ok = gl1_gpu_window_gone(ms);
+    if (fn) ok &= fn(ms);
+    if (!ok) rt_log("lifecycle: a frame still used the window after %d ms\n", ms);
+    return ok;
+}
 #else
 int gpu_surface_background(void) { return 0; }
 #endif
@@ -67,6 +80,7 @@ int gpu_surface_init(SDL_Window *win, void (*on_background)(void), void (*on_for
     WGPUSurfaceSourceAndroidNativeWindow anw = {0};
     if (drv && !strcmp(drv, "android")) {
         anw.chain.sType = WGPUSType_SurfaceSourceAndroidNativeWindow;
+        gl1_gpu_window_use(gl1_gpu_window_serial());  /* before the pointer (gl1.h) */
         anw.window = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, NULL);
         if (!anw.window) { rt_log("no ANativeWindow: %s\n", SDL_GetError()); return 1; }
         sdesc = &anw;
@@ -105,7 +119,7 @@ int gpu_surface_init(SDL_Window *win, void (*on_background)(void), void (*on_for
     int pw, ph;
     SDL_GetWindowSizeInPixels(win, &pw, &ph);
     rt_log("SDL video driver %s, window %dx%d pixels\n", drv, pw, ph);
-    if (gl1_gpu_init(sdesc, pw, ph) != 0) { fprintf(stderr, "no WebGPU device\n"); return 1; }
+    if (test_getenv("FFD_TEST_NO_GPU") || gl1_gpu_init(sdesc, pw, ph) != 0) { fprintf(stderr, "no WebGPU device\n"); return 1; }
     return 0;
 }
 

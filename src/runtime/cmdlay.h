@@ -7,9 +7,11 @@
 void cmdlay_sync(int dx, int cmd);   /* every frame before render: dx = widescreen margin, cmd = ctrlui_active() */
 void cmdlay_scope(int on, int dx);   /* around DrawMainMenu / InitMenuItemCtrl (dx = the current ws_dx()) */
 void cmdlay_member_scope(int on);    /* around DrawMemberInfo */
-int cmdlay_member_rows(void);
+int cmdlay_member_rows(void);  /* v0.1.5: DrawMemberInfo draws the HP / MP and JLV / AP blocks together (ctrlui_w.c) */
 int cmdlay_pick_fill(int x, int y, int w, int h);
-int cmdlay_title_x(void);  /* finding 14: the member pick's title x (8 at 4:3, 0 with side room) */  /* v0.1.5: a fill inside the member pick's title window (no edge bleed) */  /* v0.1.5: DrawMemberInfo draws the HP / MP and JLV / AP blocks together (ctrlui_w.c) */
+int cmdlay_title_x(void);  /* finding 14: the sub-menu title windows' x (8 at 4:3, 0 with side room) */
+int cmdlay_keep_begin(int mode);  /* issue #20: around DrawMainMenu's body, the mode to draw */
+void cmdlay_keep_end(void);
 int cmdlay_id_patched(int id);       /* the record of this id moves with the layout (AddWidget leaves it alone) */
 int cmdlay_wanted(int dx);           /* the scope hooks have something to do */
 void cmdlay_list_note(int k, uint64_t item);  /* AddItem of the main page's party list (k 0) / member-pick list (k 1) */

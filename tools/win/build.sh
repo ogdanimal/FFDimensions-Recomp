@@ -16,6 +16,9 @@ if command -v wslpath > /dev/null 2>&1; then upath() { wslpath -u "$1"; }; wpath
 else upath() { cygpath -u "$1"; }; wpath() { cygpath -w "$1"; }; fi
 # rsync -a --delete SRC... DEST/ (DEST ends in /), or cp -a into a fresh DEST where rsync is missing (Git Bash)
 sync_to() { if command -v rsync > /dev/null 2>&1; then rsync -a --delete "$@"; else local d=${*: -1}; mkdir -p "$d"; cp -a "${@:1:$#-1}" "$d"; fi; }
+# our own sources: compared by content, a changed file gets the time of the copy. With -a (the source's time) a file edited while a build ran
+# arrived later with a time older than its object, and Ninja kept the old object (12-22: an exe that mixed two commits)
+sync_src() { if command -v rsync > /dev/null 2>&1; then rsync -rlpc --delete "$@"; else sync_to "$@"; fi; }
 WIN_ROOT=${1:-D:/ffd-build}
 ROOT=$(upath "$WIN_ROOT")
 DAWN_VERSION=$(sed -n 's/^DAWN_VERSION=\([^ ]*\).*/\1/p' tools/fetch-deps.sh)
@@ -29,9 +32,9 @@ else
 fi
 [ -d build/deps/fonts ] || tools/fetch-deps.sh fonts
 mkdir -p "$ROOT/src/build" "$ROOT/deps" "$ROOT/game"
-sync_to src tools CMakeLists.txt "$ROOT/src/"
+sync_src src tools CMakeLists.txt "$ROOT/src/"
 rm -rf "$ROOT/src/tools/difftest" "$ROOT/src/tools/ghidra"
-sync_to build/gen "$ROOT/src/build/"
+sync_src build/gen "$ROOT/src/build/"
 # the 1.1.3 engine (ffd113.dll, src/v113 added by the root CMakeLists when build/third_party/dynarmic exists): dynarmic + Boost headers
 # from tools/v113/fetch-dynarmic.sh, where src/v113/CMakeLists.txt looks for them (<sources>/build/third_party)
 if [ -f build/third_party/dynarmic/CMakeLists.txt ]; then

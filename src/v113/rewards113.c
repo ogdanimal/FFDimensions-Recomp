@@ -188,15 +188,28 @@ static int g_in_ctrl, g_in_speed;
 static int walk_frames(void) { gaddr gc = game_class(), tab = gc ? gld32(gc + 0x40474) : 0; return tab ? (int)gld8(tab + 0x11e) : 0; }
 
 /* issue #8 step guard (1.2.0 rewards.c step_guard, B95): CheckMovePass 0xa5195 (dx = dy = 0, flags +0x48 | 0xc40 for the test),
- * SetCharaPosition 0xa54fd (the 6-argument one), CheckSyncEventActive 0xb5fa9; controlled chara FieldClass+0x8bc4, map +0xbf00,
+ * SetCharaPosition 0xa54fd (the 6-argument one), field113_sync_event (rewards.h); controlled chara FieldClass+0x8bc4, map +0xbf00,
  * view mode +0xa5c, control lock / UI suspend +0xc350 / +0xc354, vehicle var0[4] +0xc6a4. The chara record is the same as 1.2.0's. */
+int field113_sync_event(uint32_t f) {  /* src/runtime/rewards.h; 1.2.0: rewards.c field_sync_event */
+    if ((gld32(f + 0xb74) >> 16) == 4) return -1;  /* battle */
+    gaddr ev = gld32(f + 0xd2dc), depth = gld32(f + 0xd2e0);
+    int n = (int)gld32(f + 0xd2bc) + (int)gld32(f + 0xd2cc);  /* the map's events + the common ones */
+    if (!ev || !depth) return -1;
+    for (int i = 0; i < n; i++) {
+        if ((int)gld32(depth + (gaddr)i * 4) <= 0) continue;
+        gaddr e = gld32(ev + (gaddr)i * 4), info = e ? gld32(e) : 0;
+        if (!info) return -1;
+        if (gld32(info + 16) == 0 && gld32(info) == 1) return 1;
+    }
+    return 0;
+}
 static void step_guard(g32 *c, gaddr f, gaddr ch) {
     int mode = stepguard_mode();
     if (!mode || !f || !ch || ch != gld32(f + 0x8bc4)) return;
     stepguard_cell cur = {(int)gld32(f + 0xbf00), (int)gld32(ch + 8), (int)gld32(ch + 0xc), (int)gld32(ch + 0x10), (int)gld32(ch + 0x14) >> 5, (int)gld32(ch + 0x5c)};
     int ride = gld32(f + 0xc6a4) != 0;  /* B95 5: script var0[4] = the vehicle, 0 on foot */
     int skip = gld32(f + 0xa5c) == 1 || (int)gld32(f + 0xc350) > 0 || (int)gld32(f + 0xc354) > 0 || ride;
-    if (!skip) { uint32_t a = f; skip = (int)g32_call(c, IMG32(0xb5fa9), 1, &a) != 0; }
+    if (!skip) skip = field113_sync_event(f) != 0;
     if (!stepguard_need_test(skip, &cur)) return;
     uint32_t flags = gld32(ch + 0x48);
     gst32(ch + 0x48, flags | 0xc40);

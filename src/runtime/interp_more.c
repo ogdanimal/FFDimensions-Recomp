@@ -35,9 +35,104 @@ typedef struct { const uint8_t *a; uint32_t mem; float v; } exact_t;
 static exact_t g_exact[IM_MAXV * 2];
 static int g_exact_n;
 
+static void efc_log(void);
 void interp_more_render_end(void) {
-    while (r_n > 0) { r_n--; memcpy(r_addr[r_n], &r_val[r_n], 4); }
+    if (g_interp_log) efc_log();
+    while (r_n > 0) { r_n--; if (r_addr[r_n]) memcpy(r_addr[r_n], &r_val[r_n], 4); }
     g_exact_n = 0;
+}
+/* ---- effects (interp_more.h) ---- */
+#define EFC_N 32
+#define EFC_L 40  /* layers per effect; the rest of a larger one is drawn as it is */
+enum { EV = 14, EG = 8 };
+static const uint16_t k_ev[EV] = {0x5c, 0x60, 0x64, 0x68, 0x6c, 0x70, 0x74, 0x78, 0x98, 0x9c, 0xa0, 0xa4, 0xa8, 0xac};  /* rotation, scale, colour, anchor, position */
+static const float k_ethr[EV] = {45, 1, 1, 1, 1e9f, 1e9f, 1e9f, 1e9f, 96, 96, 96, 96, 96, 96};  /* a larger change per step snaps the layer */
+/* a layer before its first key frame: a drawn one is caught by "visible"; a parent (others hang from it) is never visible, so without this its
+ * children flew in from the effect's origin (Bahamut's Mega Flare: the star at the muzzle, 12-22) */
+static const float k_ereset[EV] = {0, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0};
+static const uint16_t k_eg[EG] = {0x00, 0x04, 0x08, 0x0c, 0x10, 0x14, 0x7c, 0xb0};  /* visible, type data, blend mode, the anchor flag (a byte) */
+typedef struct {
+    uintptr_t owner, arr;
+    uint64_t data;
+    int n, have, last_render, seen_step;
+    float t[2], anc[2][3], v[2][EFC_L][EV];  /* [0] the step before, [1] the newest */
+    uint32_t g[2][EFC_L][EG];
+} efc_t;
+static efc_t g_efc[EFC_N];
+static struct { uint8_t *a; uint32_t v; } g_er[EFC_L * EV + 3];
+static int g_er_n;
+static struct { long freed, guard, back, gap, scene, start, blended; } g_est;  /* FFD_INTERP_LOG */
+static void ewr(uint8_t *p, float v) { g_er[g_er_n].a = p; g_er[g_er_n].v = rd(p); g_er_n++; memcpy(p, &v, 4); }
+void interp_more_efc_end(void) { while (g_er_n > 0) { g_er_n--; if (g_er[g_er_n].a) memcpy(g_er[g_er_n].a, &g_er[g_er_n].v, 4); } }
+void interp_more_scene_reset(void) { for (int i = 0; i < EFC_N; i++) if (g_efc[i].owner) { g_efc[i].owner = 0; g_est.scene++; } }
+int interp_more_efc(const im_efc_t *e) {
+    if (!g_interp_smooth || g_er_n || !e->owner || !e->layers || e->n <= 0) return 0;
+    const int render = interp_core_render_count(), n = e->n < EFC_L ? e->n : EFC_L;
+    efc_t *s = NULL;
+    for (int i = 0; i < EFC_N; i++) if (g_efc[i].owner == e->owner) { s = &g_efc[i]; break; }
+    if (!s) {  /* a free one, else the one drawn longest ago */
+        s = &g_efc[0];
+        for (int i = 0; i < EFC_N; i++) { if (!g_efc[i].owner) { s = &g_efc[i]; break; } if (g_efc[i].last_render < s->last_render) s = &g_efc[i]; }
+        s->owner = e->owner; s->have = 0;
+    }
+    float t;
+    memcpy(&t, e->time, 4);
+    if (s->have) {
+        if (s->arr != e->arr || s->data != e->data || s->n != n) { s->have = 0; g_est.guard++; }
+        else if (render - s->last_render > 1) { s->have = 0; g_est.gap++; }
+        else if (t < s->t[1]) { s->have = 0; g_est.back++; }
+    }
+    s->arr = e->arr; s->data = e->data; s->n = n; s->last_render = render;
+    if (!s->have || s->seen_step != g_step_seq) {
+        if (s->have) { s->t[0] = s->t[1]; memcpy(s->anc[0], s->anc[1], sizeof s->anc[0]); memcpy(s->v[0], s->v[1], sizeof s->v[0]); memcpy(s->g[0], s->g[1], sizeof s->g[0]); }
+        s->t[1] = t;
+        memcpy(s->anc[1], e->anchor, sizeof s->anc[1]);
+        for (int l = 0; l < n; l++) {
+            const uint8_t *p = e->layers + (size_t)l * 0xb4;
+            for (int i = 0; i < EV; i++) memcpy(&s->v[1][l][i], p + k_ev[i], 4);
+            for (int i = 0; i < EG; i++) s->g[1][l][i] = i == EG - 1 ? p[k_eg[i]] : rd(p + k_eg[i]);
+        }
+        s->have = s->have ? 2 : 1;
+        s->seen_step = g_step_seq;
+    }
+    const float a = interp_core_alpha();
+    if (s->have < 2 || a >= 1.0f) return 0;
+    float now[3];
+    memcpy(now, e->anchor, sizeof now);
+    int snap = 0;
+    for (int i = 0; i < 3; i++) { float d = s->anc[1][i] - s->anc[0][i]; snap |= !(d <= 96 && d >= -96) || memcmp(&now[i], &s->anc[1][i], 4); }
+    for (int i = 0; i < 3 && !snap; i++) if (s->anc[0][i] != s->anc[1][i]) ewr(e->anchor + 4 * i, s->anc[0][i] + (s->anc[1][i] - s->anc[0][i]) * a);
+    for (int l = 0; l < n; l++) {
+        uint8_t *p = e->layers + (size_t)l * 0xb4;
+        if (memcmp(s->g[0][l], s->g[1][l], sizeof s->g[0][l])) continue;
+        if (!memcmp(s->v[0][l], k_ereset, sizeof k_ereset)) { g_est.start += memcmp(s->v[1][l], k_ereset, sizeof k_ereset) != 0; continue; }
+        snap = 0;
+        for (int i = 0; i < EV; i++) { float d = s->v[1][l][i] - s->v[0][l][i]; snap |= !(d <= k_ethr[i] && d >= -k_ethr[i]); }
+        if (snap) continue;
+        for (int i = 0; i < EV; i++) {
+            if (s->v[0][l][i] == s->v[1][l][i] || memcmp(p + k_ev[i], &s->v[1][l][i], 4)) continue;  /* still, or changed outside the step */
+            ewr(p + k_ev[i], s->v[0][l][i] + (s->v[1][l][i] - s->v[0][l][i]) * a);
+        }
+    }
+    g_est.blended += g_er_n;
+    return g_er_n;
+}
+static void efc_log(void) {
+    static long was;
+    long sum = g_est.freed + g_est.guard + g_est.back + g_est.gap + g_est.scene;
+    if (interp_core_render_count() % 600 || !(sum + g_est.blended) || sum + g_est.blended == was) return;
+    was = sum + g_est.blended;
+    rt_log("interp+: effects: %ld values blended; histories dropped: %ld freed, %ld another effect, %ld time back, %ld gap, %ld new map; %ld layers started\n", g_est.blended, g_est.freed, g_est.guard, g_est.back, g_est.gap, g_est.scene, g_est.start);
+}
+int interp_more_freed(uint64_t p, const uint8_t *h, size_t n) {  /* the owner's history, the pending write-backs, the unrounded values */
+    int d = 0;
+    for (int i = 0; i < EFC_N; i++)
+        if (g_efc[i].owner && ((g_efc[i].owner >= p && g_efc[i].owner < p + n) || (g_efc[i].arr >= p && g_efc[i].arr < p + n))) { g_efc[i].owner = 0; g_est.freed++; d++; }
+    for (int i = 0; i < g_er_n; i++) if (g_er[i].a >= h && g_er[i].a < h + n) g_er[i].a = NULL;
+    for (int k = 0; k < IM_NSRC; k++) if (g_src[k].owner >= p && g_src[k].owner < p + n) { g_src[k].owner = 0; g_src[k].have = 0; d++; }
+    for (int i = 0; i < r_n; i++) if (r_addr[i] >= h && r_addr[i] < h + n) { r_addr[i] = NULL; d++; }
+    for (int i = 0; i < g_exact_n; i++) if (g_exact[i].a >= h && g_exact[i].a < h + n) g_exact[i].a = NULL;
+    return d;
 }
 
 int interp_more_exact(const void *addr, float *out) {

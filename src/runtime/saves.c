@@ -42,11 +42,13 @@
 #include "testhooks.h"  /* test_getenv: compiled out of release builds (Fable 6.3) */
 
 void (*rt_error_hook)(const char *title, const char *msg);
+void (*rt_fatal_hook)(const char *detail);
 
 static int env_on(const char *name) { const char *v = getenv(name); return v && *v && strcmp(v, "0"); }
 static int test_env_on(const char *name) { const char *v = test_getenv(name); return v && *v && strcmp(v, "0"); }  /* testhooks.h */
 
 int rt_no_dialogs(void) { return env_on("FFD_NO_DIALOGS") || env_on("FFD_NO_ERROR_BOX"); }
+int rt_no_boxes(void) { return rt_no_dialogs() || env_on("FFD_HIDDEN_WINDOW"); }
 
 void rt_error_exit(const char *title, const char *fmt, ...) {
     char msg[2048];
@@ -61,6 +63,35 @@ void rt_error_exit(const char *title, const char *fmt, ...) {
 #endif
     if (rt_error_hook && !rt_no_dialogs()) rt_error_hook(title, msg);
     _exit(1);  /* not exit(): this can run inside a guest call, and static destructors (GPU, audio) would crash */
+}
+
+static void wait_forever(void) {
+    for (;;) {
+#ifdef _WIN32
+        Sleep(1000);
+#else
+        sleep(1);
+#endif
+    }
+}
+static atomic_int g_fatal;        /* a FATAL ended the game: its message may stay on screen for minutes, so ... */
+static __thread int g_fatal_here;
+static void no_save_after_fatal(void) { if (atomic_load(&g_fatal) && !g_fatal_here) wait_forever(); }  /* ... no other thread writes a save from the broken state */
+void rt_fatal_end(const char *detail) {
+    fflush(stderr);
+#ifdef _WIN32
+    win32_log_drain(1000);  /* the log file gets the FATAL line before the process ends (Fable A4) */
+#endif
+    if (g_fatal_here) abort();
+    if (atomic_exchange(&g_fatal, 1)) wait_forever();  /* the first one is shown */
+    g_fatal_here = 1;
+    if (!rt_fatal_hook) abort();
+    rt_fatal_hook(detail);  /* (FFD_NO_DIALOGS: only a line on stderr) */
+#ifdef _WIN32
+    win32_log_drain(1000);
+#endif
+    if (rt_no_boxes()) abort();
+    _exit(1);
 }
 
 /* ------------------------------------------------------------------ crash-safe writes */
@@ -163,6 +194,7 @@ FILE *saves_fopen(const char *path, const char *mode) {
     int w = mode[0] == 'w', rp = mode[0] == 'r' && strchr(mode, '+');
     static int direct = -1;
     if (direct < 0) direct = test_env_on("FFD_DIRECT_SAVES");  /* test knob: the game's own in-place writes */
+    if (w || rp) no_save_after_fatal();
     if (!(w || rp) || direct) return fopen(path, mode);
     struct stat st;
     int exists = stat(path, &st) == 0;
@@ -198,6 +230,7 @@ int saves_fclose(FILE *f, int *rc) {
     for (int i = 0; i < 8; i++) if (g_open[i].f == f) { t = &g_open[i]; break; }
     unlock();
     if (!t) return 0;
+    no_save_after_fatal();
     int bad = fflush(f) != 0 || ferror(f);
     if (!bad && sync_file(f) != 0) bad = 1;
     int err = errno;
@@ -212,6 +245,7 @@ int saves_fclose(FILE *f, int *rc) {
         fflush(stderr);
         _exit(9);
     }
+    no_save_after_fatal();
     if (!bad && replace(t->tmp, t->path) != 0) { bad = 1; err = errno; }
     if (bad) {
         remove(t->tmp);

@@ -8,6 +8,7 @@
 #include "../runtime/testhooks.h"
 #include "../runtime/ff.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -206,6 +207,31 @@ int winopts_button_of_pad(int b) {  /* the remap (remap.c; defaults: d-pad, sout
 
 static int g_scripted;
 void winopts_set_scripted(int on) { g_scripted = on; }
+
+/* every frame, both hosts (M 12-22: 1.1.3's never did it): the window's insets in drawing pixels, from the SDL safe area only. The bottom one
+ * (owner 12-14): the hint line and the menu page stay above it (wsaxis.h; v0.1.5: no Android minimum any more; the RP5's 54 px black strip it
+ * worked around was our own window, BACKLOG #13, now gone). The larger side one (B FULLWIDTH-FIT, W 12-20; a notch / rounded corner): Full
+ * width stops short of it (wsaxis.h ws_win_dx). TEST: FFD_TEST_SAFE_INSET=l,t,r,b (window pixels), as the settings menu's */
+extern int g_ws_hint_inset, g_ws_side_inset;  /* runtime/ctrlui.c, one copy per engine */
+void winopts_safe_insets(int win_w, int win_h) {
+    int l = 0, t = 0, r = 0, b = 0, n = 0;
+    SDL_Window **ws = SDL_GetWindows(&n);
+    if (ws && n > 0) {
+        SDL_Rect sa;
+        int ww = 0, wh = 0;
+        SDL_GetWindowSize(ws[0], &ww, &wh);
+        if (ww > 0 && wh > 0 && SDL_GetWindowSafeArea(ws[0], &sa)) {
+            if (sa.h > 0) b = (int)((float)(wh - sa.y - sa.h) * (float)win_h / (float)wh);
+            if (sa.w > 0) { l = (int)((float)sa.x * (float)win_w / (float)ww); r = (int)((float)(ww - sa.x - sa.w) * (float)win_w / (float)ww); }
+        }
+    }
+    SDL_free(ws);
+    const char *e = test_getenv("FFD_TEST_SAFE_INSET");
+    if (e && *e && sscanf(e, "%d,%d,%d,%d", &l, &t, &r, &b) != 4) l = r = b = 0;
+    if (r > l) l = r;
+    g_ws_side_inset = l > 0 ? l : 0;
+    g_ws_hint_inset = b > 0 ? b : 0;
+}
 int winopts_pad_allowed(SDL_JoystickID id) {
     if (!g_scripted || SDL_IsJoystickVirtual(id)) return 1;
 #ifdef __ANDROID__

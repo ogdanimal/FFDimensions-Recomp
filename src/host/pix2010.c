@@ -15,6 +15,7 @@
  * Every read is bounds-checked: the files are the player's, untrusted. */
 #include "pix2010.h"
 #include "datadir.h"
+#include "artstore.h"  /* checked writes, the swap */
 #include "../runtime/edgeload.h"
 #include "../runtime/sha256.h"
 #include "../runtime/testhooks.h"
@@ -54,7 +55,8 @@ static void buf_free(buf_t *b) { free(b->d); b->d = NULL; b->n = 0; }
 
 /* player texts name no internal path (M's RP5 test, 12-17: a folder without downloads showed ".../files/pix-src"); the log does */
 #define NO_FILES "No Final Fantasy Legends (i-mode) files found"
-#define NO_WRITE "The images could not be written. Is the disk full?"
+#define NO_WRITE AS_NO_WRITE
+#define NO_SWAP AS_NO_SWAP
 static char *g_msg; static size_t g_msgn, g_msgl;
 static void say(const char *f, ...) {
     char line[512];
@@ -63,8 +65,8 @@ static void say(const char *f, ...) {
     if (g_msg && g_msgl + 1 < g_msgn) { int k = snprintf(g_msg + g_msgl, g_msgn - g_msgl, "%s\n", line); if (k > 0) g_msgl += (size_t)k; if (g_msgl >= g_msgn) g_msgl = g_msgn - 1; }
 }
 
-/* a zip with one entry (named "0", else the first): stored or deflate (stb's raw inflate), via the central directory */
-static int unzip0(const uint8_t *z, size_t n, buf_t *out) {
+/* a zip's entry (want NULL: the one named "0", else the first): stored or deflate (stb's raw inflate), via the central directory */
+static int unzip_entry(const uint8_t *z, size_t n, const char *want, buf_t *out) {
     if (n < 22) return -1;
     size_t e = n - 22;
     for (;; e--) { if (le32(z + e) == 0x06054b50) break; if (e == 0 || n - e > 22 + 65535) return -1; }
@@ -74,7 +76,7 @@ static int unzip0(const uint8_t *z, size_t n, buf_t *out) {
         if (p + 46 > n || le32(z + p) != 0x02014b50) return -1;
         uint32_t nl = le16(z + p + 28), el = le16(z + p + 30), cl = le16(z + p + 32);
         if (p + 46 + nl > n) return -1;
-        if (pick == (size_t)-1 || (nl == 1 && z[p + 46] == '0')) pick = p;
+        if (want ? nl == strlen(want) && !memcmp(z + p + 46, want, nl) : pick == (size_t)-1 || (nl == 1 && z[p + 46] == '0')) pick = p;
         p += 46 + nl + el + cl;
     }
     if (pick == (size_t)-1) return -1;
@@ -89,6 +91,7 @@ static int unzip0(const uint8_t *z, size_t n, buf_t *out) {
     buf_free(out);
     return -1;
 }
+static int unzip0(const uint8_t *z, size_t n, buf_t *out) { return unzip_entry(z, n, NULL, out); }
 
 /* pack entries: count and [start, end) of entry i */
 static int pack_count(const uint8_t *b, size_t n) {
@@ -199,11 +202,12 @@ static int gif_decode(const uint8_t *b, size_t n, img_t *m) {
     }
 }
 
-static int img_decode(const uint8_t *b, size_t n, img_t *m) {
+static int img_decode_in(const uint8_t *b, size_t n, img_t *m, int depth) {
     if (n >= 2 && b[0] == 'P' && b[1] == 'K') {
+        if (depth > 3) return -1;  /* zips in zips without end (a crafted file) would run off the stack (Fable G2); the downloads have one */
         buf_t u = {0};
         if (unzip0(b, n, &u)) return -1;
-        int r = img_decode(u.d, u.n, m);
+        int r = img_decode_in(u.d, u.n, m, depth + 1);
         buf_free(&u);
         return r;
     }
@@ -211,6 +215,7 @@ static int img_decode(const uint8_t *b, size_t n, img_t *m) {
     if (n >= 3 && !memcmp(b, "GIF", 3)) return gif_decode(b, n, m);
     return -1;
 }
+static int img_decode(const uint8_t *b, size_t n, img_t *m) { return img_decode_in(b, n, m, 0); }
 static int is_image(const uint8_t *b, size_t n) {
     return n >= 3 && ((b[0] == 'i' && b[1] == 'c') || !memcmp(b, "GIF", 3) || (b[0] == 'P' && b[1] == 'K'));
 }
@@ -528,16 +533,14 @@ static uint8_t *halfres_edge(const icpi_t *t, int cell) {
 /* ---- output ---- */
 static char g_out[1200];
 static int g_nfiles, g_nbytes;
-static void png_cb(void *ctx, void *data, int size) { SDL_IOStream *io = ctx; SDL_WriteIO(io, data, (size_t)size); g_nbytes += size; }
 static int write_png(const char *name, int w, int h, const uint8_t *rgba) {
     char p[1400];
     snprintf(p, sizeof p, "%s/%s.png", g_out, name);
-    SDL_IOStream *io = SDL_IOFromFile(p, "wb");
-    if (!io) return -1;
-    int ok = stbi_write_png_to_func(png_cb, io, w, h, 4, rgba, w * 4);
-    ok = SDL_CloseIO(io) && ok;
-    if (ok) g_nfiles++;
-    return ok ? 0 : -1;
+    long k = as_failed() ? -1 : as_png(p, w, h, rgba);  /* (after a failed write the import ends without a swap: nothing more is written) */
+    if (k < 0) return -1;
+    g_nbytes += (int)k;
+    g_nfiles++;
+    return 0;
 }
 /* what was written, for the Colours pass (colours_pass): the file's name and source, a map sheet's chips with i-mode art */
 typedef struct { char name[40], src[24], chips[65]; } rec_t;
@@ -556,7 +559,7 @@ static void rec_note(const char *line) {
 static void manifest(SDL_IOStream *mf, const char *f, ...) {
     char line[700];
     va_list ap; va_start(ap, f); int k = vsnprintf(line, sizeof line, f, ap); va_end(ap);
-    if (k > 0) SDL_WriteIO(mf, line, (size_t)(k < (int)sizeof line ? k : (int)sizeof line - 1));
+    if (k > 0) as_write(mf, line, (size_t)(k < (int)sizeof line ? k : (int)sizeof line - 1));
     if (k > 0) { rec_note(line); const char *c = strstr(line, "\nchips "); if (c) rec_note(c); }
 }
 
@@ -1477,10 +1480,15 @@ static int chara_plane(int id, int tid, const img_t *im, const icp_t *t0, plane_
         if (m < 0 || m >= ncell || m >= 96 || (m / cols120) * 50 + 50 > t0->ch) continue;
         /* W 12-21 (the #19 matrix): a blank 2010 frame does not take its cell (Frey's cell 14 stayed empty: the stand-in below never ran),
          * and a cell 1.2.0 leaves empty stays empty (the Jobless sheets got a stray 2010 arm piece in cell 8, a cell 1.2.0 never fills) */
-        int sx = (f % (w / 16)) * 16, sy = (f / (w / 16)) * 24, ink = 0;
-        for (int y = 0; y < 24 && !ink; y++) for (int x = 0; x < 16; x++) if (im->px[(size_t)(sy + y) * w + sx + x]) { ink = 1; break; }
+        int sx = (f % (w / 16)) * 16, sy = (f / (w / 16)) * 24, sw = 16, ox = 9, ink = 0;
+        if (w == 80) {  /* B149 (12-22, the 2010 battle data's own rects): two poses are wider than the 16 px frame */
+            if (f == 25 && h == 144) { sx = 0; sw = 24; ox = 1; }  /* KO, lying: 24 x 24, into the half of frame 26 we called empty (the head or legs were cut) */
+            else if (f == 9) { sx = 60; sw = 20; ox = 1; }         /* the wave: the raised hand reaches 4 px into frame 8; the body stays at 9 */
+            else if (f == 8) continue;                              /* holds only that hand; no animation draws its cell */
+        }
+        for (int y = 0; y < 24 && !ink; y++) for (int x = 0; x < sw; x++) if (im->px[(size_t)(sy + y) * w + sx + x]) { ink = 1; break; }
         if (!ink || (t0->rgba && !cell_art(t0, m, cols120))) continue;
-        plane_put2x(pl, im, sx, sy, 16, 24, (m % cols120) * 50 + 9, (m / cols120) * 50 + 1);
+        plane_put2x(pl, im, sx, sy, sw, 24, (m % cols120) * 50 + ox, (m / cols120) * 50 + 1);
         used[m] = 1;
     }
     if (w == 80 && h == 144 && id == 23 && ncell > 14 && !used[14]) {  /* B106: a pose 1.2.0 added (side-on standing): frame 10 stands in */
@@ -2038,7 +2046,7 @@ static int scen_ids(void *obb, int sc, idset_t *s) {
 }
 
 /* ---- finding the chapters ---- */
-typedef struct { char sp[MAX_CH][1200]; int n; } found_t;
+typedef struct { char sp[MAX_CH][1200]; int n, more; } found_t;  /* more: found past MAX_CH, not read */
 static SDL_EnumerationResult find_cb(void *u, const char *dir, const char *fname) {
     found_t *f = u;
     char p[1400];
@@ -2051,7 +2059,7 @@ static SDL_EnumerationResult find_cb(void *u, const char *dir, const char *fname
         if (depth < 32) SDL_EnumerateDirectory(p, find_cb, u);
     } else if (pi.type == SDL_PATHTYPE_FILE && pi.size >= SP_SIZE && pi.size <= SP_SIZE + 64) {
         size_t l = strlen(fname);
-        if (l > 3 && !SDL_strcasecmp(fname + l - 3, ".sp") && f->n < MAX_CH) snprintf(f->sp[f->n++], sizeof f->sp[0], "%s", p);
+        if (l > 3 && !SDL_strcasecmp(fname + l - 3, ".sp")) { if (f->n < MAX_CH) snprintf(f->sp[f->n++], sizeof f->sp[0], "%s", p); else f->more++; }
     }
     return SDL_ENUM_CONTINUE;
 }
@@ -2315,30 +2323,201 @@ static int convert_btlbg(void *obb, SDL_IOStream *mf) {
     free(fr); free(tex); free(bg); free(an);
     return made;
 }
+/* the airship's shadow, the world map's sky and clouds (B154, docs/decomp/IMODE-SKY-B154.md in the decomp notes): the 1.2.0 OBB still holds the
+ * i-mode feimg.dat (a pack per id: the picture, then its raw palettes). Its own pictures have the colours of the World of Light only; those of
+ * the World of Darkness (_1) and of Dusk (_2) are in the feimg.dat of a download of Chapter 3 or later. ch NULL (a pack imported before: the
+ * downloads are gone) or no such palette: only the Light pictures, 1.2.0's stay for the others. In the size and places of the 1.2.0 pictures */
+#define FEIMG_FILES 7
+static int feimg_pic(const uint8_t *d, size_t n, int id, img_t *im) {  /* picture id of a feimg.dat */
+    uint32_t s, e, s0, e0;
+    if (!d || pack_count(d, n) <= id) return -1;
+    pack_ent(d, id, &s, &e);
+    if (e <= s || e > n || pack_count(d + s, e - s) < 1) return -1;
+    pack_ent(d + s, 0, &s0, &e0);
+    return e0 > s0 && e0 <= e - s ? img_decode(d + s + s0, e0 - s0, im) : -1;
+}
+static int feimg_pal(const uint8_t *d, size_t n, int id, int k, uint8_t pal[256][3]) {  /* its palette k over pal; 0 = there */
+    uint32_t s, e, a, c;
+    if (!d || pack_count(d, n) <= id) return -1;
+    pack_ent(d, id, &s, &e);
+    if (e <= s || e > n || pack_count(d + s, e - s) <= k) return -1;
+    pack_ent(d + s, k, &a, &c);
+    if (c <= a || c > e - s || (c - a) % 3 || c - a > 768) return -1;
+    memcpy(pal, d + s + a, c - a);
+    return 0;
+}
+static int convert_feimg(void *obb, chap_t *ch, int nch, SDL_IOStream *mf) {
+    static const struct { int id, w, h, iw, ih; } k_f[] = {{1, 32, 16, 16, 8}, {3, 320, 120, 240, 160}, {4, 142, 96, 144, 72}};
+    static const struct { int from, to, at, x1; } k_cloud[] = {{0, 23, 0, 142}, {23, 45, 36, 142}, {45, 61, 64, 142}, {61, 72, 83, 64}};  /* strips of rows; the last only left of x 64 (its rectangle in feanm.dat cuts the right cloud) */
+    size_t n = 0;
+    uint8_t *d = ffobb_read(obb, "feimg.dat", &n);
+    buf_t cf = {0};
+    for (int i = 0; i < nch && !cf.d; i++) {  /* the first download with all four extra palettes */
+        uint8_t t[256][3];
+        if (chap_file(&ch[g_order[i]], "feimg.dat", &cf)) { buf_free(&cf); continue; }
+        if (feimg_pal(cf.d, cf.n, 3, 1, t) || feimg_pal(cf.d, cf.n, 3, 2, t) || feimg_pal(cf.d, cf.n, 4, 1, t) || feimg_pal(cf.d, cf.n, 4, 2, t)) buf_free(&cf);
+    }
+    int made = 0;
+    for (size_t f = 0; d && f < sizeof k_f / sizeof k_f[0]; f++) {
+        const int id = k_f[f].id, w = k_f[f].w, h = k_f[f].h;
+        img_t im;
+        if (feimg_pic(d, n, id, &im)) continue;
+        uint8_t *o = im.w == k_f[f].iw && im.h == k_f[f].ih ? malloc((size_t)w * h * 4) : NULL;
+        for (int k = 0; o && k < (id == 1 ? 1 : 3); k++) {
+            char name[40], dat[48];
+            snprintf(name, sizeof name, "feimg%d_%d", id, k); snprintf(dat, sizeof dat, "%s.dat", name);
+            uint8_t pal[256][3];
+            memcpy(pal, im.pal, sizeof pal);
+            if (!obb_has(obb, dat) || (k && feimg_pal(cf.d, cf.n, id, k, pal))) continue;
+            memset(o, 0, (size_t)w * h * 4);
+            if (id == 4) {
+                for (size_t s = 0; s < sizeof k_cloud / sizeof k_cloud[0]; s++)
+                    for (int y = k_cloud[s].from; y < k_cloud[s].to; y++)
+                        for (int x = 0; x < k_cloud[s].x1; x++) {
+                            int v = im.px[y * im.w + x];
+                            uint8_t *q = o + ((size_t)(k_cloud[s].at + y - k_cloud[s].from) * w + x) * 4;
+                            if (v) { memcpy(q, pal[v], 3); q[3] = 255; }
+                        }
+            } else
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < w; x++) {
+                        int v = id == 1 ? im.px[y / 2 * im.w + x / 2] : im.px[(y + 40) * im.w + x % 80];  /* the sky: rows 40 .. 159, its columns repeat every 80 */
+                        uint8_t *q = o + ((size_t)y * w + x) * 4;
+                        if (v || id == 3) { memcpy(q, pal[v], 3); q[3] = 255; }
+                    }
+            if (write_png(name, w, h, o) == 0) { if (mf) manifest(mf, "file %s imode\n", name); made++; }
+        }
+        free(o);
+        img_free(&im);
+    }
+    free(d); buf_free(&cf);
+    return made;
+}
+/* the i-mode item and status icons, damage digits and battle signs (B156, docs/decomp/IMODE-ICONS-B156.md in the decomp notes): icon_all.bmp and
+ * btl_system.bmp in the downloads' app (bin/<name>.jar), at 2x into 1.2.0's own sheets sysimg0_0 / sysimg1_0. The rest of the sheets
+ * (windows, hand, arrows, touch buttons, the translated MISS / STUN, icons the i-mode game does not have) stays 1.2.0's. The pictures are
+ * the same in the known app versions, so any download with its app will do */
+typedef struct { const char *want[2]; buf_t f[2]; } jarpic_t;
+static SDL_EnumerationResult jarpic_cb(void *u, const char *dir, const char *fname) {
+    jarpic_t *j = u;
+    size_t l = strlen(fname), n = 0;
+    char p[1400];
+    if (l <= 4 || SDL_strcasecmp(fname + l - 4, ".jar")) return SDL_ENUM_CONTINUE;
+    snprintf(p, sizeof p, "%s%s", dir, fname);
+    uint8_t *d = SDL_LoadFile(p, &n);
+    if (!d) return SDL_ENUM_CONTINUE;
+    int ok = !unzip_entry(d, n, j->want[0], &j->f[0]);
+    ok = ok && !unzip_entry(d, n, j->want[1], &j->f[1]);
+    SDL_free(d);
+    if (ok) return SDL_ENUM_SUCCESS;
+    buf_free(&j->f[0]); buf_free(&j->f[1]);
+    return SDL_ENUM_CONTINUE;
+}
+static int bmp_decode(const uint8_t *b, size_t n, int w, int h, img_t *m) {  /* 8 bits, uncompressed, bottom row first, of this size; colour 0 is clear */
+    memset(m, 0, sizeof *m);
+    if (n < 54 || b[0] != 'B' || b[1] != 'M' || le32(b + 14) < 40 || le32(b + 14) > 256 || (int)le32(b + 18) != w || (int)le32(b + 22) != h || le16(b + 28) != 8 || le32(b + 30) != 0) return -1;
+    const size_t po = 14 + (size_t)le32(b + 14), off = le32(b + 10), st = ((size_t)w + 3) & ~(size_t)3;
+    if (po + 1024 > n || off > n || st * h > n - off || !(m->px = malloc((size_t)w * h))) return -1;
+    for (int k = 0; k < 256; k++) { m->pal[k][0] = b[po + k * 4 + 2]; m->pal[k][1] = b[po + k * 4 + 1]; m->pal[k][2] = b[po + k * 4]; }
+    for (int y = 0; y < h; y++) memcpy(m->px + (size_t)y * w, b + off + st * (h - 1 - y), (size_t)w);
+    m->w = w; m->h = h; m->nc = 256;
+    return 0;
+}
+/* clears w x h of a 256 x 256 sheet at (dx, dy) and draws the picture's part from (sx, sy) there at 2x; flip 1 = turned by 180 degrees */
+static void icon_put(uint8_t *o, const img_t *m, int sx, int sy, int dx, int dy, int w, int h, int flip) {
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            uint8_t *q = o + ((size_t)(dy + y) * 256 + dx + x) * 4;
+            const int v = m->px[(sy + (flip ? h - 1 - y : y) / 2) * m->w + sx + (flip ? w - 1 - x : x) / 2];
+            if (v) { memcpy(q, m->pal[v], 3); q[3] = 255; } else memset(q, 0, 4);
+        }
+}
+static int convert_icons(void *obb, chap_t *ch, int nch, SDL_IOStream *mf) {
+    jarpic_t j = {{"icon_all.bmp", "btl_system.bmp"}, {{0}}};
+    for (int i = 0; i < nch && !j.f[0].d; i++) {
+        char bin[1300];
+        snprintf(bin, sizeof bin, "%s", ch[g_order[i]].path);
+        for (int up = 0; up < 2; up++) { char *s = strrchr(bin, '/'), *t = strrchr(bin, '\\'); if (t > s) s = t; if (!s) break; *s = 0; }
+        size_t l = strlen(bin);
+        snprintf(bin + l, sizeof bin - l, "/bin");
+        SDL_EnumerateDirectory(bin, jarpic_cb, &j);
+    }
+    img_t ic = {0}, bt = {0};
+    int made = 0;
+    if (j.f[0].d && !bmp_decode(j.f[0].d, j.f[0].n, 208, 56, &ic) && !bmp_decode(j.f[1].d, j.f[1].n, 80, 72, &bt))
+        for (int k = 0; k < 2; k++) {
+            char name[16], dat[24];
+            snprintf(name, sizeof name, "sysimg%d_0", k); snprintf(dat, sizeof dat, "%s.dat", name);
+            icp_t t;
+            if (icp_read(obb, dat, &t, 1)) continue;
+            if (t.tw == 256 && t.th == 256) {
+                uint8_t *o = t.rgba;
+                if (k == 0) {  /* the rectangles 52 .. 125 of sysanm.dat's block 0 */
+                    for (int c = 0; c < 5; c++) icon_put(o, &ic, c * 8, 0, 1 + c * 16, 1, 15, 15, 0);  /* potion, glasses, speech, two signs */
+                    for (int c = 0; c < 26; c++)  /* the item types: bright, dark */
+                        for (int d = 0; d < 2; d++) { const int n = 2 + c * 2 + d; icon_put(o, &ic, c * 8, 8 + d * 8, n % 16 * 16, 16 + n / 16 * 16, 16, 16, 0); }
+                    for (int c = 0; c < 14; c++) icon_put(o, &ic, c * 8, 24, c * 16, 97, 16, 15, 0);  /* status signs (row 112: the window's line) */
+                } else {
+                    /* from, to, size on the sheet, turned: turn arrows, blind, poison, hits, silence, sleep, confusion, death, the ring */
+                    static const uint8_t k_sign[][7] = {
+                        {2, 57, 164, 1, 24, 14, 0}, {18, 57, 196, 1, 24, 14, 0}, {34, 57, 228, 1, 24, 14, 0}, {0, 2, 192, 32, 32, 12, 0}, {0, 10, 224, 32, 32, 12, 0},  /* (the glasses on the eyes, as 1.2.0's) */
+                        {48, 56, 160, 48, 16, 16, 0}, {56, 56, 176, 48, 16, 16, 0}, {72, 64, 192, 48, 16, 16, 0}, {32, 48, 208, 48, 16, 16, 0}, {40, 48, 224, 48, 16, 16, 0},
+                        {48, 48, 240, 48, 16, 16, 0}, {48, 0, 128, 64, 32, 32, 0}, {64, 56, 160, 16, 32, 16, 1}, {64, 56, 192, 16, 32, 16, 0}, {64, 56, 224, 16, 16, 16, 0}};
+                    static const uint8_t k_part[][6] = {{16, 0, 3, 73, 28, 18}, {20, 9, 36, 68, 8, 8}, {26, 9, 50, 64, 12, 14}, {32, 0, 68, 64, 10, 32}, {38, 0, 84, 64, 8, 32}, {42, 0, 100, 64, 10, 32}};
+                    for (int c = 0; c < 10; c++) for (int d = 0; d < 4; d++) icon_put(o, &bt, c * 8, 16 + d * 8, c * 16, d * 16, 16, 16, 0);  /* the digits in four colours */
+                    for (int y = 64; y < 96; y++) memset(o + ((size_t)y * 256) * 4, 0, 112 * 4);  /* the parts below fill only some of their rectangles */
+                    for (int y = 32; y < 48; y++) memset(o + ((size_t)y * 256 + 192) * 4, 0, 64 * 4);
+                    for (size_t i = 0; i < sizeof k_part / sizeof k_part[0]; i++) { const uint8_t *a = k_part[i]; icon_put(o, &bt, a[0], a[1], a[2], a[3], a[4], a[5], 0); }
+                    for (size_t i = 0; i < sizeof k_sign / sizeof k_sign[0]; i++) { const uint8_t *a = k_sign[i]; icon_put(o, &bt, a[0], a[1], a[2], a[3], a[4], a[5], a[6]); }
+                    for (int y = 16; y < 32; y++)  /* the ring's third picture: its left half and the mirror, open at the bottom as 1.2.0's */
+                        for (int x = 0; x < 16; x++) {
+                            uint8_t *q = o + ((size_t)y * 256 + 224 + x) * 4;
+                            if (y >= 24 && x >= 8) memset(q, 0, 4);
+                            memcpy(o + ((size_t)y * 256 + 255 - x) * 4, q, 4);
+                        }
+                }
+                if (write_png(name, 256, 256, o) == 0) { if (mf) manifest(mf, "file %s imode\n", name); made++; }
+            }
+            free(t.rgba);
+        }
+    img_free(&ic); img_free(&bt);
+    buf_free(&j.f[0]); buf_free(&j.f[1]);
+    return made;
+}
+static void feimg_mark(const char *dir, int n) {
+    char p[1300], t[64];
+    snprintf(p, sizeof p, "%s/feimg-1.txt", dir);
+    as_save(p, t, (size_t)snprintf(t, sizeof t, "feimg 1 %d\n", n));
+}
 static void btlbg_mark(const char *dir, int n) {  /* the backgrounds are done for this pack (also when the OBB has none: not tried again) */
     char p[1300];
     snprintf(p, sizeof p, "%s/btlbg-1.txt", dir);
-    SDL_IOStream *io = SDL_IOFromFile(p, "wb");
-    if (io) { char t[64]; int k = snprintf(t, sizeof t, "btlbg 1 %d\n", n); SDL_WriteIO(io, t, (size_t)k); SDL_CloseIO(io); }
+    char t[64];
+    as_save(p, t, (size_t)snprintf(t, sizeof t, "btlbg 1 %d\n", n));
 }
 const char *pix2010_dir(void);
 /* a pack imported before the backgrounds existed (v0.6.x): they are made once, into the pack folder, before Pixel mode starts */
 void pix2010_topup(void) {
     if (datadir_open() != 0 || !pix2010_ready()) return;
-    char p[1300];
+    char p[1300], q[1300];
     SDL_PathInfo pi;
     snprintf(p, sizeof p, "%s/btlbg-1.txt", pix2010_dir());
-    if (SDL_GetPathInfo(p, &pi)) return;
+    snprintf(q, sizeof q, "%s/feimg-1.txt", pix2010_dir());
+    const int bg = !SDL_GetPathInfo(p, &pi), fe = !SDL_GetPathInfo(q, &pi);
+    if (!bg && !fe) return;
     ffd_paths_t pth;
     datadir_paths(FFD_V120, &pth);
     void *obb = datadir_ready(FFD_V120) ? ffobb_open(pth.obb) : NULL;
     if (!obb) return;
     snprintf(g_out, sizeof g_out, "%s", pix2010_dir());
     uint64_t t0 = SDL_GetTicks();
-    int n = convert_btlbg(obb, NULL);
+    as_begin();
+    int n = bg ? convert_btlbg(obb, NULL) : 0, nf = fe ? convert_feimg(obb, NULL, 0, NULL) : 0;
     ffobb_close(obb);
-    btlbg_mark(g_out, n);
-    SDL_Log("pix2010: %d battle backgrounds added to the pack (%u ms)", n, (unsigned)(SDL_GetTicks() - t0));
+    if (as_failed()) { SDL_Log("pix2010: the battle backgrounds / the sky could not be written"); return; }  /* no marker: tried again at the next start */
+    if (bg) btlbg_mark(g_out, n);
+    if (fe) feimg_mark(g_out, nf);
+    SDL_Log("pix2010: %d battle backgrounds, %d sky pictures added to the pack (%u ms)", n, nf, (unsigned)(SDL_GetTicks() - t0));
 }
 /* tests only (`ffd --pixel-btlbg OUTDIR`): the battle backgrounds alone into OUTDIR */
 /* W 12-20 (touch settings, B SETTINGS-B.md "Touch Config parts"): one of the game's pictures (e.g. sysimg0_0.dat), decoded from the player's
@@ -2365,6 +2544,7 @@ int pix2010_btlbg(const char *outdir) {
     if (!obb) return -3;
     snprintf(g_out, sizeof g_out, "%s", outdir);
     SDL_CreateDirectory(g_out);
+    as_begin();
     int n = convert_btlbg(obb, NULL);
     ffobb_close(obb);
     return n;
@@ -2409,6 +2589,15 @@ static void rm_dir_level(const char *d, int depth) {
     SDL_RemovePath(d);
 }
 static void rm_dir_files(const char *d) { rm_dir_level(d, 2); }
+int pix2010_converter(void) {
+    char p[1300];
+    snprintf(p, sizeof p, "%s/converter.txt", pix2010_dir());
+    char *t = SDL_LoadFile(p, NULL);
+    int v = t ? SDL_atoi(t) : 0;
+    SDL_free(t);
+    return v;
+}
+void pix2010_recover(void) { as_recover(pix2010_dir(), rm_dir_files); as_tidy(pix2010_dir(), rm_dir_files); }
 /* owner 12-20: Remove pixel art: the converted i-mode art (with its recoloured copies and menu portraits); 0 = gone */
 int pix2010_remove(void) {
     if (!datadir_root()[0]) return -1;
@@ -2502,10 +2691,8 @@ int pix2010_portraits(void *obb, const char *dir, SDL_IOStream *mf) {
             }
             if (ok && nf) {
                 snprintf(p, sizeof p, "%s/%s.png", dir, tname);
-                SDL_IOStream *io = SDL_IOFromFile(p, "wb");
-                int w_ok = io && stbi_write_png_to_func(png_cb, io, st.tw, st.th, 4, out, st.tw * 4);
-                if (io) w_ok = SDL_CloseIO(io) && w_ok;
-                if (w_ok) { made++; if (mf) manifest(mf, "file %s portrait from %s\n", tname, sname); }
+                long k9 = as_failed() ? -1 : as_png(p, st.tw, st.th, out);
+                if (k9 >= 0) { g_nbytes += (int)k9; made++; if (mf) manifest(mf, "file %s portrait from %s\n", tname, sname); }
             } else if (nf) SDL_Log("pix2010: %s kept in the 1.2.0 art (a frame not found in %s)", tname, sname);
             free(out);
             if (px) stbi_image_free(px);
@@ -2514,8 +2701,8 @@ int pix2010_portraits(void *obb, const char *dir, SDL_IOStream *mf) {
     if (made) {  /* the marker the settings menu reads (an older import has none: its help says to import again) */
         char p[1400];
         snprintf(p, sizeof p, "%s/portraits.txt", dir);
-        SDL_IOStream *io = SDL_IOFromFile(p, "wb");
-        if (io) { char t[32]; int k = snprintf(t, sizeof t, "%d\n", made); SDL_WriteIO(io, t, (size_t)k); SDL_CloseIO(io); }
+        char t[32];
+        as_save(p, t, (size_t)snprintf(t, sizeof t, "%d\n", made));
     }
     return made;
 }
@@ -2542,6 +2729,7 @@ static int import_inner(const char *folder, char *msg, size_t n) {
     SDL_PathInfo pi;
     if (!folder || !SDL_GetPathInfo(folder, &pi) || pi.type != SDL_PATHTYPE_DIRECTORY) { SDL_Log("pix2010: not a folder: %s", folder ? folder : "(none)"); say(NO_FILES); ffobb_close(obb); free(fd); free(ch); return 5; }
     SDL_EnumerateDirectory(folder, find_cb, fd);
+    if (fd->more) say("%d more downloads in this folder were not read (at most %d): choose a folder with one copy of each chapter.", fd->more, MAX_CH);  /* Fable G4 */
     int nch = 0;
     for (int i = 0; i < fd->n; i++) {
         chap_t *c = &ch[nch];
@@ -2601,7 +2789,8 @@ static int import_inner(const char *folder, char *msg, size_t n) {
     SDL_CreateDirectory(g_out);
     char mp[1300];
     snprintf(mp, sizeof mp, "%s/manifest.txt.part", g_out);
-    SDL_IOStream *mf = SDL_IOFromFile(mp, "wb");
+    as_begin();
+    SDL_IOStream *mf = as_open(mp);
     if (!mf) { SDL_Log("pix2010: cannot write %s", g_out); say(NO_WRITE); for (int i = 0; i < nch; i++) chap_close(&ch[i]); free(ch); ffobb_close(obb); rm_dir_files(g_out); return 7; }  /* Fable 12-20: the half-made folder goes */
     free(g_rec); g_rec = NULL; g_nrec = g_caprec = 0;
     manifest(mf, "pixel2010 1\n");
@@ -2618,14 +2807,14 @@ static int import_inner(const char *folder, char *msg, size_t n) {
     if (g_female) {  /* issue #19: the marker the settings menu reads (an import from before 0.7.6 has none: its help says to import again) */
         char fp[1400];
         snprintf(fp, sizeof fp, "%s/female-jobs.txt", g_out);
-        SDL_IOStream *io = SDL_IOFromFile(fp, "wb");
-        if (io) { char t[32]; int k = snprintf(t, sizeof t, "%d\n", g_female); SDL_WriteIO(io, t, (size_t)k); SDL_CloseIO(io); }
+        char t[32];
+        as_save(fp, t, (size_t)snprintf(t, sizeof t, "%d\n", g_female));
     }
-    {   /* the converter's version (settings_ui.c update_076_poll): 2 = 0.7.6, the same colours on every platform (detmath.h) */
+    {
         char fp[1400];
         snprintf(fp, sizeof fp, "%s/converter.txt", g_out);
-        SDL_IOStream *io = SDL_IOFromFile(fp, "wb");
-        if (io) { SDL_WriteIO(io, "2\n", 2); SDL_CloseIO(io); }
+        char t[16];
+        as_save(fp, t, (size_t)snprintf(t, sizeof t, "%d\n", PIX2010_CONVERTER));
     }
     convert_mon(ch, nch, obb, mf, &nmon, &skm);
     int njc = 0, njm = 0, namc = 0, nachr = 0;
@@ -2649,6 +2838,9 @@ static int import_inner(const char *folder, char *msg, size_t n) {
     convert_auto_mon(obb, mf, &nauto);
     int nbtlbg = convert_btlbg(obb, mf);  /* owner 12-18: the i-mode battle backgrounds (Pixel mode phase 2) */
     btlbg_mark(g_out, nbtlbg);
+    int nfe = convert_feimg(obb, ch, nch, mf);  /* 12-22 (B154): the airship's shadow, the world map's sky and clouds */
+    feimg_mark(g_out, nfe);
+    int nicon = convert_icons(obb, ch, nch, mf);  /* 12-22 (B156): item and status icons, damage digits, battle signs */
     int ncol = colours_pass(obb, mf);  /* owner 12-20: the Colours row's 1.2.0-colour copies */
     {   /* issue #18 (owner 12-20): the menu and save-list faces (fldchr<id>_<k>_1) from the pixel sheets just written, the colour copies too */
         char c120[1300];
@@ -2663,31 +2855,21 @@ static int import_inner(const char *folder, char *msg, size_t n) {
     nfull = cov.nfull; n95 = cov.n95; nmaps = cov.nmaps;
     g_cov95 = n95; g_covmaps = nmaps;
     pct_to(99);
-    int ok = SDL_CloseIO(mf);
+    as_close(mf);
     for (int i = 0; i < nch; i++) chap_close(&ch[i]);
     free(ch);
     ffobb_close(obb);
     char mfin[1300];
     snprintf(mfin, sizeof mfin, "%s/manifest.txt", g_out);
-    if (!ok || !SDL_RenamePath(mp, mfin)) { say(NO_WRITE); rm_dir_files(g_out); return 8; }
+    if (as_failed() || !SDL_RenamePath(mp, mfin)) { say(NO_WRITE); rm_dir_files(g_out); return 8; }
     /* the swap: the old pack aside first, the new one in, then the old one deleted; a failure puts the old pack back (never no pack) */
-    char old[1300];
-    snprintf(old, sizeof old, "%s.old", fin);
-    rm_dir_files(old);
-    SDL_PathInfo fpi;
-    int had = SDL_GetPathInfo(fin, &fpi);
-    if (had && !SDL_RenamePath(fin, old)) { SDL_Log("pix2010: cannot move the old %s aside", fin); say(NO_WRITE); rm_dir_files(g_out); return 9; }
-    if (!SDL_RenamePath(g_out, fin)) {
-        SDL_Log("pix2010: cannot move %s into place", g_out);
-        if (had) SDL_RenamePath(old, fin);
-        say(NO_WRITE);
-        return 9;
-    }
-    rm_dir_files(old);
+    if (as_swap(fin, rm_dir_files)) { say(NO_SWAP); rm_dir_files(g_out); return 9; }
     if (g_jdir[0]) say("From Jorsal1's pack (Reddit u/Jorsal1): %d character sheets, %d monsters, and tile chips in the sheets above", njc, njm);
     say("Final Fantasy Legends Pixel Assets (i-mode): %d tile sheets, %d character sheets, %d monsters; at half size from the HD Redrawn art: %d monsters and %d tile "
         "sheets (%d files, %.1f MB); %d of %d maps draw pixel art (95 %% or more of their tiles have it), %d of them in every tile", nmc, nchr, nmon, nauto, namc, g_nfiles,
         g_nbytes / 1048576.0, n95, nmaps, nfull);
+    if (nfe) say("World map: %d of %d sky, cloud and shadow pictures%s", nfe, FEIMG_FILES, nfe < FEIMG_FILES ? " (the dark and dusk skies need a download of Chapter 3 or later)" : "");
+    say(nicon == 2 ? "Icons, damage numbers and battle signs: added" : "Icons, damage numbers and battle signs: not added (they are in the .jar file of a download, next to its .sp)");
     say("Colours: %d pictures differ from the HD Redrawn colours (recoloured copies for Pixel Mode > Colours)", ncol);
     (void)skc; (void)skm;
     return 0;
@@ -2832,7 +3014,7 @@ static int colours_core(void *obb, const char *name, const char *p, const char *
             }
         char nm[64];
         snprintf(nm, sizeof nm, "c120/%s", name);
-        if (out ? stbi_write_png(out, w, h, 4, O, w * 4) != 0 : write_png(nm, w, h, O) == 0) { *pct = diffpix * 100 / opaque; *nd = ndiff; made = 1; }
+        if (out ? !as_failed() && as_png(out, w, h, O) >= 0 : write_png(nm, w, h, O) == 0) { *pct = diffpix * 100 / opaque; *nd = ndiff; made = 1; }
     }
     #undef PC_IN
     free(bins); free(tab); free(t.rgba); stbi_image_free(O);
@@ -2876,8 +3058,8 @@ int pix2010_colours_art(void *obb, const char *art, const char *out) {
     int np = n ? pix2010_portraits(obb, out, NULL) : 0;
     char p[1400];
     snprintf(p, sizeof p, "%s/made.txt", out);
-    SDL_IOStream *io = SDL_IOFromFile(p, "wb");
-    if (io) { char l[80]; int k = snprintf(l, sizeof l, "%d recoloured pictures\n", n + np); SDL_WriteIO(io, l, (size_t)k); SDL_CloseIO(io); }
+    char l[80];
+    as_save(p, l, (size_t)snprintf(l, sizeof l, "%d recoloured pictures\n", n + np));
     SDL_Log("custom: Colours: %d of %d pictures differ from the HD Redrawn colours (+ %d menu faces)", n, g_ccol_seen, np);
     return n + np;
 }
@@ -2888,14 +3070,14 @@ static int colours_pass(void *obb, SDL_IOStream *mf) {
     int n = 0;
     for (int i = 0; i < g_nrec; i++) n += colours_one(obb, &g_rec[i], mf);
     snprintf(dir, sizeof dir, "%s/c120/made.txt", g_out);  /* the marker pixpack_colours_made reads */
-    SDL_IOStream *io = SDL_IOFromFile(dir, "wb");
-    if (io) { char l[80]; int k = snprintf(l, sizeof l, "%d recoloured pictures\n", n); SDL_WriteIO(io, l, (size_t)k); SDL_CloseIO(io); }
+    char l[80];
+    as_save(dir, l, (size_t)snprintf(l, sizeof l, "%d recoloured pictures\n", n));
     free(g_rec); g_rec = NULL; g_nrec = g_caprec = 0;
     return n;
 }
 
 const char *pix2010_failed(int rc, const char **text) {
-    *text = rc == 6 || rc == 5 ? "Choose the folder that holds your downloads." : rc == 3 ? "Import the game files of version 1.2.0 first." : NO_WRITE;
+    *text = rc == 6 || rc == 5 ? "Choose the folder that holds your downloads." : rc == 3 ? "Import the game files of version 1.2.0 first." : rc == 9 ? NO_SWAP : NO_WRITE;
     return rc == 6 || rc == 5 ? NO_FILES : rc == 3 ? "Version 1.2.0 is needed" : "The import did not work";
 }
 

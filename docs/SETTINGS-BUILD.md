@@ -31,7 +31,7 @@ Engine work (step 6-8) can move ahead of 3-5 if ORCH wants the live changes firs
 ## Layout and previews (owner 12-20)
 
 - **Layout = the owner-approved mockups** (ORCH's scratch folder settings-mock: preview-compact / -full / -large, interface, display,
-  pixel-mode): a title window and the category window on the left; the right window with the category's name, a line, its groups;
+  pixel-mode): a title window and the category window on the right (owner 12-22; before: on the left); the left window with the category's name, a line, its groups;
   below it a **Preview window** (help left, the real picture right in a framed box, "The picture changes as you change the value.")
   for rows with a preview, else a help window; the game dimmed dark; a dark key bar along the bottom.
 - **Help is never cut**: the largest size from 31 down to 24 that fits whole; the generic note goes first when space is short; the

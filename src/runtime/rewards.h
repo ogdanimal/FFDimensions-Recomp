@@ -7,6 +7,14 @@
 #pragma once
 #include <stdint.h>
 
+/* Is a blocking event running on the field? 1 yes, 0 no, -1 the field has no event lists now (no game function may be asked). f = FieldClass.
+ * The same answer as the game's FieldClass::CheckSyncEventActive (1.2.0 0x3d051c, 1.1.3 0xb5fa8), read here with every pointer tested. The game's
+ * function reads the lists without a test, and ReleaseEvent leaves them null from the battle until the field is loaded again: on the field's
+ * first frames after a battle (GameClass scene = field already, the field's mode word still battle) it crashed (12-22: a language change that
+ * waited for a quiet moment; M on the Mac and the RP5, W under ASan). Never call the game's function from our code */
+int field_sync_event(uint64_t f);       /* rewards.c */
+int field113_sync_event(uint32_t f);    /* v113/rewards113.c */
+
 void rewards_set(int exp_pct, int gil_pct, int jp_pct);  /* settings_apply_enhancements; 50..400, or 0 = Off (no battle EXP / Gil / AP) */
 extern int g_reward_pct[3];  /* exp, gil, jp in percent */
 int rewards_active(void);    /* any rate != 100 */

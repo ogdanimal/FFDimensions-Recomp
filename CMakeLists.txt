@@ -104,6 +104,7 @@ if(FFD_GENERATE)
     COMMAND "${CMAKE_SOURCE_DIR}/tools/mkhashes.sh" "${FFD_GEN_DIR}"
     DEPENDS "${CMAKE_SOURCE_DIR}/config/ffd-1.2.0.sha256" "${CMAKE_SOURCE_DIR}/config/ffd-1.2.0-extracted.sha256"
             "${CMAKE_SOURCE_DIR}/config/ffd-1.1.3.sha256" "${CMAKE_SOURCE_DIR}/config/ffd-1.1.3-extracted.sha256"
+            "${CMAKE_SOURCE_DIR}/config/ffd-1.1.3.sizes"
             "${CMAKE_SOURCE_DIR}/tools/mkhashes.sh"
     COMMENT "import_hashes.h" VERBATIM)  # (mkhashes.sh writes into FFD_GEN_DIR)
   add_custom_target(ffd_gen DEPENDS "${FFD_GEN_DIR}/funcs.h" "${FFD_GEN_DIR}/import_hashes.h")
@@ -180,8 +181,12 @@ set(CMAKE_CXX_STANDARD 20)
 if(NOT WIN32 AND NOT ANDROID)
   set(CMAKE_CXX_EXTENSIONS OFF)  # -std=c++20, as the Makefile
   # executables go to build/ (build/ffd, build/ffd-headless: the test scripts and package-macos.sh use these paths)
-  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/build")
+  set(FFD_BIN_DIR "${CMAKE_SOURCE_DIR}/build" CACHE PATH "where ffd and ffd-headless go")  # (tools/memcheck: a folder of its own)
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${FFD_BIN_DIR}")
 endif()
+# memory checks (docs/MEMORY-CHECKS.md, tools/memcheck): e.g. -DFFD_SANITIZE=address,undefined. Our code and the generated C; Dawn and SDL
+# are prebuilt, so there only what they pass to the C library is seen
+set(FFD_SANITIZE "" CACHE STRING "clang sanitizers for ffd (empty = none)")
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")  # static CRT: no VC++ redistributable needed
 
 file(GLOB RT_SRC CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/runtime/*.c")
@@ -224,6 +229,14 @@ target_compile_options(ffdcore PRIVATE $<$<COMPILE_LANGUAGE:C>:${FFD_C_FLAGS}> $
 # can never quote it (Fable CI review C.5). Source options come after the target's, so -w wins over -Wall. Errors still fail the build.
 if(GEN_SRC)
   set_source_files_properties(${GEN_SRC} PROPERTIES COMPILE_OPTIONS "-w;-fno-caret-diagnostics")
+endif()
+if(FFD_SANITIZE)  # the generated C without UBSan: its shifts, overflows and unaligned words are the guest CPU's, on purpose
+  set(FFD_SAN_FLAGS "-fsanitize=${FFD_SANITIZE}" -fsanitize-recover=all -fno-sanitize=alignment,function,vptr -fno-omit-frame-pointer)
+  target_compile_options(ffdcore PUBLIC ${FFD_SAN_FLAGS})
+  target_link_options(ffdcore PUBLIC "-fsanitize=${FFD_SANITIZE}")
+  if(GEN_SRC)
+    set_source_files_properties(${GEN_SRC} PROPERTIES COMPILE_OPTIONS "-w;-fno-caret-diagnostics;-fno-sanitize=undefined")
+  endif()
 endif()
 
 if(WIN32)
@@ -284,7 +297,7 @@ if(FFD_WITH_V113 AND WIN32)
 elseif(FFD_WITH_V113 AND NOT APPLE)
   # Linux (docs/LAUNCHER.md section 6): the engine is build/v113-hook/libffd113.so, copied next to ffd and dlopened by launcher.c. ffd
   # links in and exports the SDL / Dawn symbols the library leaves undefined (lists written by its POST_BUILD step).
-  set(FFD_V113_DIR "${CMAKE_SOURCE_DIR}/build/v113-hook")
+  set(FFD_V113_DIR "${CMAKE_SOURCE_DIR}/build/v113-hook" CACHE PATH "the build folder of src/v113 (libffd113.so)")
   target_compile_definitions(ffd PRIVATE FFD_WITH_V113=1)
   target_link_options(ffd PRIVATE "-Wl,--dynamic-list=${FFD_V113_DIR}/ffd113-imports.dyn" "${FFD_V113_DIR}/ffd113-imports.ld")
   set_property(TARGET ffd APPEND PROPERTY LINK_DEPENDS "${FFD_V113_DIR}/ffd113-imports.ld" "${FFD_V113_DIR}/libffd113.so")
@@ -337,7 +350,7 @@ if(WIN32)
     if(EXISTS "${FFD_WIN_RES}/version.txt")
       file(STRINGS "${FFD_WIN_RES}/version.txt" FFD_VERSION LIMIT_COUNT 1)
     endif()
-    set(FFD_RELEASE_VERSION "0.7.6")  # owner 12-11: the first public release was 0.1.0; 0.1.1 = 12-13 fixes; 0.1.2 = 12-13 features; 0.1.3 = 12-13 hotfix; 0.1.4 = 12-14 controller look; 0.5.0 = 12-15 frame rates, pacing, look hold; 0.5.1 = 12-16 walk-in / smoothing fix, launcher follow-ups, review nits; 0.6.0 = pixel mode; 0.6.1 = Pixel-perfect input fixes, issue #14; 0.7.0 = one pixel assets import, custom art, menu styles, Coins / slot fixes; 0.7.5 = the new settings menu (touch + controller layouts), menu portraits, Colours for your art; 0.7.6 = hotfix: 1.1.3 exit crash, import one folder deeper, women's job sprites (#19), Pixel art order (Android versionName / macOS bundle use the same number)
+    set(FFD_RELEASE_VERSION "0.7.7")  # owner 12-11: the first public release was 0.1.0; 0.1.1 = 12-13 fixes; 0.1.2 = 12-13 features; 0.1.3 = 12-13 hotfix; 0.1.4 = 12-14 controller look; 0.5.0 = 12-15 frame rates, pacing, look hold; 0.5.1 = 12-16 walk-in / smoothing fix, launcher follow-ups, review nits; 0.6.0 = pixel mode; 0.6.1 = Pixel-perfect input fixes, issue #14; 0.7.0 = one pixel assets import, custom art, menu styles, Coins / slot fixes; 0.7.5 = the new settings menu (touch + controller layouts), menu portraits, Colours for your art; 0.7.6 = hotfix: 1.1.3 exit crash, import one folder deeper, women's job sprites (#19), Pixel art order (Android versionName / macOS bundle use the same number)
     string(REPLACE "." "," FFD_VER_NUM "${FFD_RELEASE_VERSION},0")
     set_property(SOURCE "${CMAKE_SOURCE_DIR}/src/host/winlog.c" APPEND PROPERTY COMPILE_DEFINITIONS  # the log file's first line (owner 12-21)
                  "FFD_LOG_RELEASE=\"${FFD_RELEASE_VERSION}\"" "FFD_LOG_BUILD=\"${FFD_VERSION}\"")

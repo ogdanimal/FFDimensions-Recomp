@@ -35,17 +35,20 @@ const int k_lang_codes[LANG_COUNT] = {0, 1, 2, LANG_ES, 6, 7, 8};
 /* reward rates (owner 12-11): "0.5x" / "1.5" / "2x" -> percent, snapped to 50..400 in steps of 50; "off" / "0" / "0x" = 0 (owner v0.1.5:
  * no EXP / Gil / AP from battles); anything else = 100 */
 static int ci_cmp(const char *a, const char *b);
+/* x * 100 rounded as an int; a huge, inf or nan value from a hand-edited file is clamped / 0 (no out-of-range cast: UBSan, fuzz-settings) */
+static int pct_of(double x) { return x != x ? 0 : x > 1e6 ? 1000000 : x < -1e6 ? -1000000 : (int)(x * 100.0 + 0.5); }
 static int parse_rate(const char *v) {
     char *end;
     double x = strtod(v, &end);
-    int pct = (int)(x * 100.0 + 0.5);
+    int pct = pct_of(x);
     if (!ci_cmp(v, "off") || (end != v && x == 0.0 && (!*end || !ci_cmp(end, "x")))) return 0;
     if (x <= 0.0) return 100;
     pct = (pct + 25) / 50 * 50;
     return pct < 50 ? 50 : pct > 400 ? 400 : pct;
 }
 static int parse_rate_any(const char *v) {  /* encounter_rate: 0.5x .. 4x by 0.5x (owner 12-19; the old 0.25x reads as 0.5x) */
-    int pct = (int)(atof(v) * 100.0 + 0.5);
+    double x = atof(v);
+    int pct = pct_of(x);
     if (pct == 25) return 50;
     return pct >= 50 && pct <= 400 && pct % 50 == 0 ? pct : 100;
 }
@@ -441,10 +444,10 @@ void settings_apply_enhancements(void) {
     pixpack_menu_style(s->menu_style);  /* owner 12-19: latched when the UI sheet loads (from the next start) */  /* owner 12-18: the custom art layer (FFD_CUSTOM_DIR) on / off, before pixpack_setting */
     font_custom_set(s->font_custom, 0);  /* the custom font (FFD_FONT_FILE): live (W 12-20, font.c) */
     pixpack_setting(s->pixel_mode);  /* W41 Pixel mode: before the aspect too (its upload hook) */
+    interp_core_set(s->motion_smoothing);  /* before the aspect: the effects' draw hook (enhance.c) */
     rt_widescreen_set(aspect[s->widescreen]);
     rt_ff_set_speed(s->ff_speed);
     rt_ff_set_mode(s->ff_mode);
-    interp_core_set(s->motion_smoothing);
     rewards_set(s->exp_rate, s->gil_rate, s->jp_rate);
     encounter_set(s->encounter_rate);
     invincible_set(s->invincible);
