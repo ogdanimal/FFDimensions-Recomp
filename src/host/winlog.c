@@ -1,8 +1,9 @@
 /* The run's log in the data folder, Windows (owner 12-21, issue #21: players had no way to send a log; the GUI exe's stderr went nowhere).
  * <data folder>\logs\last-run.txt = this run's stdout + stderr (every rt_log line, both engines: ffd113.dll's CRT writes to the same
  * handles), previous-run.txt = the run before. The game thread only writes into a pipe (a memory copy; a write to a redirected FILE blocks
- * ~15 ms on Windows, winopts.c); a reader thread writes the file. Until the data folder is known the lines wait in memory. The user's
- * home folder is written as %USERPROFILE%; 5 MB per run, then a note. A redirect the player or a test set up still gets every byte.
+ * ~15 ms on Windows, winopts.c); a reader thread per stream writes the file. Until the data folder is known the lines wait in memory.
+ * The user's home folder is written as %USERPROFILE%; 5 MB per run, then a note. A redirect of stdout or stderr (RecompLauncher reads
+ * --rl-import's answer on stdout) still gets every byte of its own stream, as printed.
  * Crashes: win32.c's handler prints "[crash] ..." with the stack and waits for this thread (winlog_drain). Other platforms: nothing. */
 #include "winlog.h"
 #ifdef _WIN32
@@ -25,12 +26,19 @@
 
 void win32_crash_install(void);  /* win32.c */
 
-static HANDLE g_rd = INVALID_HANDLE_VALUE, g_wr = INVALID_HANDLE_VALUE, g_tee = INVALID_HANDLE_VALUE, g_file = INVALID_HANDLE_VALUE;
+/* one per stream (stdout, stderr): its own pipe and reader, its original handle (a redirect: RecompLauncher reads --rl-import's answer on
+ * stdout, CI checks both, W 12-21 after CI's host checks failed with one shared pipe), both into the one file */
+typedef struct {
+    HANDLE rd, wr, tee, drained;
+    char buf[65536], line[8192], batch[131072];
+    size_t ln, batchn;
+} stream_t;
+static stream_t g_st[2];  /* 0 stdout, 1 stderr */
+static HANDLE g_file = INVALID_HANDLE_VALUE;
 static CRITICAL_SECTION g_cs;
 static char *g_mem;
 static size_t g_memn, g_written;
 static int g_capped, g_on;
-static HANDLE g_drained;  /* set by the reader when it reaches a drain marker (winlog_drain) */
 static const char k_mark[] = "\x01winlog-drain\x02\n";  /* (never printed by anything else) */
 static char g_home[2][MAX_PATH + 1];  /* the user's home folder with \ and with / */
 
@@ -50,17 +58,15 @@ static void put_file(const char *s, size_t n) {  /* (g_cs held) the file, or mem
     WriteFile(g_file, s, (DWORD)n, &w, NULL);
     g_written += n;
 }
-static char g_batch[131072];  /* the reader's lines since its last read, written in one call (batch_flush) */
-static size_t g_batchn;
-static void batch_flush(void) {
-    if (!g_batchn) return;
+static void batch_flush(stream_t *st) {  /* the reader's lines since its last read, written in one call */
+    if (!st->batchn) return;
     EnterCriticalSection(&g_cs);
-    put_file(g_batch, g_batchn);
+    put_file(st->batch, st->batchn);
     LeaveCriticalSection(&g_cs);
-    g_batchn = 0;
+    st->batchn = 0;
 }
 /* one complete line (or the rest at a pause): the home folder replaced, \n -> \r\n for Notepad */
-static void put_line(const char *s, size_t n) {
+static void put_line(stream_t *st, const char *s, size_t n) {
     char out[8400];
     size_t o = 0;
     for (size_t i = 0; i < n && o + 32 < sizeof out; ) {
@@ -78,54 +84,56 @@ static void put_line(const char *s, size_t n) {
         if (s[i] == '\n' && (i == 0 || s[i - 1] != '\r')) out[o++] = '\r';
         out[o++] = s[i++];
     }
-    if (g_batchn + o > sizeof g_batch) batch_flush();
-    if (o > sizeof g_batch) { EnterCriticalSection(&g_cs); put_file(out, o); LeaveCriticalSection(&g_cs); return; }
-    memcpy(g_batch + g_batchn, out, o); g_batchn += o;
+    if (st->batchn + o > sizeof st->batch) batch_flush(st);
+    memcpy(st->batch + st->batchn, out, o); st->batchn += o;
+}
+static void tee(stream_t *st, const char *s, size_t n) {  /* the original handle gets the bytes as printed (paths unchanged) */
+    if (st->tee != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(st->tee, s, (DWORD)n, &w, NULL); }
 }
 static DWORD WINAPI reader(void *u) {
-    (void)u;
-    static char buf[65536], line[8192];
-    size_t ln = 0;
+    stream_t *st = u;
     for (;;) {
         DWORD got = 0, avail = 0;
-        if (!ReadFile(g_rd, buf, sizeof buf, &got, NULL) || !got) break;
+        if (!ReadFile(st->rd, st->buf, sizeof st->buf, &got, NULL) || !got) break;
         for (DWORD i = 0; i < got; i++) {
-            line[ln++] = buf[i];
-            if (buf[i] == '\n' || ln == sizeof line) {
-                if (ln == sizeof k_mark - 1 && !memcmp(line, k_mark, ln)) {  /* everything before it is written: winlog_drain may go on */
-                    batch_flush();
+            st->line[st->ln++] = st->buf[i];
+            if (st->buf[i] == '\n' || st->ln == sizeof st->line) {
+                if (st->ln == sizeof k_mark - 1 && !memcmp(st->line, k_mark, st->ln)) {  /* everything before it is written: winlog_drain goes on */
+                    batch_flush(st);
                     EnterCriticalSection(&g_cs);
                     if (g_file != INVALID_HANDLE_VALUE) FlushFileBuffers(g_file);
                     LeaveCriticalSection(&g_cs);
-                    SetEvent(g_drained);
+                    SetEvent(st->drained);
                 } else {
-                    if (g_tee != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(g_tee, line, (DWORD)ln, &w, NULL); }
-                    put_line(line, ln);
+                    tee(st, st->line, st->ln);
+                    put_line(st, st->line, st->ln);
                 }
-                ln = 0;
+                st->ln = 0;
             }
         }
-        /* a pause (only this thread reads the pipe, so the peek never waits on a pending read): the partial line too */
-        if (ln && PeekNamedPipe(g_rd, NULL, 0, NULL, &avail, NULL) && !avail) {
-            if (g_tee != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(g_tee, line, (DWORD)ln, &w, NULL); }
-            put_line(line, ln); ln = 0;
-        }
-        batch_flush();
+        /* a pause (only this thread reads its pipe, so the peek never waits on a pending read): the partial line too */
+        if (st->ln && PeekNamedPipe(st->rd, NULL, 0, NULL, &avail, NULL) && !avail) { tee(st, st->line, st->ln); put_line(st, st->line, st->ln); st->ln = 0; }
+        batch_flush(st);
         Sleep(25);  /* wake at most ~40 times a second: the game thread's frame wake-ups stay undisturbed (the pipe holds 1 MB meanwhile) */
     }
-    if (ln) put_line(line, ln);
-    batch_flush();
+    if (st->ln) { tee(st, st->line, st->ln); put_line(st, st->line, st->ln); }
+    batch_flush(st);
     return 0;
 }
-/* waits until every byte written so far is in the file (exit); 1 = drained. A marker line through the pipe, not a peek at it: a peek from
- * another thread waits for the reader's pending ReadFile (synchronous handles), which at exit never returns (W 12-21: the first try hung) */
+/* waits until every byte written so far is in the file and the original handles (exit); 1 = drained. A marker line through each pipe,
+ * not a peek at it: a peek from another thread waits for the reader's pending ReadFile (synchronous handles), which at exit never returns */
 int winlog_drain(int ms) {
     if (!g_on) return 1;
     fflush(stdout); fflush(stderr);
-    ResetEvent(g_drained);
-    DWORD w;
-    if (!WriteFile(g_wr, k_mark, sizeof k_mark - 1, &w, NULL)) return 0;
-    return WaitForSingleObject(g_drained, (DWORD)ms) == WAIT_OBJECT_0;
+    int ok = 1;
+    for (int k = 0; k < 2; k++) {
+        stream_t *st = &g_st[k];
+        ResetEvent(st->drained);
+        DWORD w;
+        if (!WriteFile(st->wr, k_mark, sizeof k_mark - 1, &w, NULL)) { ok = 0; continue; }
+        ok &= WaitForSingleObject(st->drained, (DWORD)ms) == WAIT_OBJECT_0;
+    }
+    return ok;
 }
 static void at_exit(void) { winlog_drain(1000); }
 
@@ -134,24 +142,33 @@ void winlog_start(void) {
     const char *off = getenv("FFD_NO_LOGFILE");
     if (off && *off && *off != '0') return;
     InitializeCriticalSection(&g_cs);
-    if (!(g_drained = CreateEventA(NULL, TRUE, FALSE, NULL)) || !CreatePipe(&g_rd, &g_wr, NULL, 1 << 20)) return;
-    HANDLE old = GetStdHandle(STD_ERROR_HANDLE);  /* a redirect the player or a test set up keeps every byte */
-    if (old && old != INVALID_HANDLE_VALUE) DuplicateHandle(GetCurrentProcess(), old, GetCurrentProcess(), &g_tee, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    const DWORD which[2] = {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
+    for (int k = 0; k < 2; k++) {
+        stream_t *st = &g_st[k];
+        st->tee = INVALID_HANDLE_VALUE;
+        if (!(st->drained = CreateEventA(NULL, TRUE, FALSE, NULL)) || !CreatePipe(&st->rd, &st->wr, NULL, 1 << 20)) return;
+        HANDLE old = GetStdHandle(which[k]);  /* a redirect the player, a launcher or a test set up keeps every byte of its stream */
+        if (old && old != INVALID_HANDLE_VALUE) DuplicateHandle(GetCurrentProcess(), old, GetCurrentProcess(), &st->tee, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    }
     DWORD hl = GetEnvironmentVariableA("USERPROFILE", g_home[0], MAX_PATH);
     if (hl == 0 || hl >= MAX_PATH) g_home[0][0] = 0;
     for (size_t i = 0; i <= strlen(g_home[0]); i++) g_home[1][i] = g_home[0][i] == '\\' ? '/' : g_home[0][i];
-    SetStdHandle(STD_ERROR_HANDLE, g_wr);
-    SetStdHandle(STD_OUTPUT_HANDLE, g_wr);
-    int fd = _open_osfhandle((intptr_t)g_wr, _O_WRONLY | _O_BINARY);
-    if (fd >= 0) { _dup2(fd, 1); _dup2(fd, 2); }
+    for (int k = 0; k < 2; k++) {
+        stream_t *st = &g_st[k];
+        SetStdHandle(which[k], st->wr);
+        int fd = _open_osfhandle((intptr_t)st->wr, _O_WRONLY | _O_BINARY);
+        if (fd >= 0) _dup2(fd, k + 1);  /* fd 1 stdout, fd 2 stderr */
+    }
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
-    HANDLE th = CreateThread(NULL, 0, reader, NULL, 0, NULL);
-    if (!th) return;
-    SetThreadPriority(th, THREAD_PRIORITY_LOWEST);  /* never ahead of the game or audio threads */
-    CloseHandle(th);
+    for (int k = 0; k < 2; k++) {
+        HANDLE th = CreateThread(NULL, 0, reader, &g_st[k], 0, NULL);
+        if (!th) return;
+        SetThreadPriority(th, THREAD_PRIORITY_LOWEST);  /* never ahead of the game or audio threads */
+        CloseHandle(th);
+    }
     g_on = 1;
-    SetEnvironmentVariableA("FFD_LOG_ACTIVE", "1");          /* win32.c: the crash handler waits for the reader (both modules) */
+    SetEnvironmentVariableA("FFD_LOG_ACTIVE", "1");          /* win32.c: the crash handler waits for the readers (both modules) */
     SetEnvironmentVariableA("FFD_LOG_BUILD", FFD_LOG_RELEASE " (" FFD_LOG_BUILD ")");
     atexit(at_exit);
     win32_crash_install();
