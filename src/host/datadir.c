@@ -3,6 +3,7 @@
 #define _GNU_SOURCE /* glibc: nftw / FTW_* need X/Open extensions, which -std=gnu11 alone does not give */
 #endif
 #include "datadir.h"
+#include "winlog.h"
 
 #include <SDL3/SDL.h>
 #include <errno.h>
@@ -1250,6 +1251,7 @@ int datadir_open(void) {
     opened = 1;
     setenv("FFD_DATADIR_ROOT", g_root, 1);  /* Fable 1.7: for a second module's datadir_open (see the top) */
     setenv("FFD_DATADIR_DEFAULT", g_default, 1);
+    winlog_dir(g_root);  /* owner 12-21: Windows: logs\last-run.txt here from now on (winlog.c) */
     const char *tm = getenv("FFD_TEST_MOVE_TO");  /* tests: one move at start, wait for it, log the result, exit (0 done, 2 failed) */
     if (tm && *tm) {
         datadir_move_start(tm);

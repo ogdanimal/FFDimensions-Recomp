@@ -18,7 +18,7 @@ typedef struct { const char *name, *help; v2_group_t g[V2_NG]; } v2_cat_t;
 static const v2_cat_t k_cats[] = {  /* SETTINGS-REDESIGN-DRAFT.md: 9 categories, every existing row (R_CUSTIMP is gone: one import) */
     {"Game", "The game version and the language.", {{"", {R_VER, R_LANG, -1}}}},
     {"Saves & Data", "Save backups, importing and exporting saves, the game files and the data folder.",
-     {{"Saves", {R_RESTORE, R_SAVEIMP, R_SAVEEXP, -1}}, {"Game files", {R_IMPORT, R_REMOVE, -1}}, {"Data", {R_DATADIR, R_SHORTCUT, -1}}}},
+     {{"Saves", {R_RESTORE, R_SAVEIMP, R_SAVEEXP, -1}}, {"Game files", {R_IMPORT, R_REMOVE, -1}}, {"Data", {R_DATADIR, R_SHORTCUT, R_LOGDIR, -1}}}},
     {"Display", V2_DISPLAY_HELP, {{V2_SCREEN_GROUP, {R_MODE, R_SIZE, R_FPS, R_VSYNC, R_LOWLAT, -1}}, {"Picture", {R_WS, R_SCALING, R_FZOOM, -1}}}},
     {"Graphics", "Filters, supersampling, the art upscaler and motion smoothing.", {{"", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_MOTION, -1}}}},
     {"Pixel Mode", "The pixel art, the menu style and the font.",

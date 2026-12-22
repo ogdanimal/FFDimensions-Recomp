@@ -144,11 +144,13 @@ int launcher_app(int argc, char **argv) {
     custom_env();  /* owner 12-18: the custom art / font folders, before engine_load (the DLL's CRT copies the environment) */
     setenv("FFD_SETTINGS", datadir_settings_path(), 0);  /* D6a: the one settings.ini (FFD_SETTINGS from the caller still wins) */
     if (!had_settings) setenv("FFD_SETTINGS_LAUNCHER", "1", 1);  /* Fable 1.3: ours, not the caller's: a data folder move may redirect it */
+    setenv("FFD_LOG_GAME", "1.1.3", 1);  /* the crash report's game line (win32.c) */
     if (engine_load() != 0) {  /* plays 1.2.0 instead (Android: the engine library is missing), with the environment it had */
         if (!had_data) unsetenv("FFD113_DATA");
         unsetenv("FFD113_JITDIR");
         if (!had_launcher) unsetenv("FFD_LAUNCHER");
         if (!had_settings) { unsetenv("FFD_SETTINGS"); unsetenv("FFD_SETTINGS_LAUNCHER"); }
+        unsetenv("FFD_LOG_GAME");
         return -1;
     }
     datadir_set_last(FFD_V113);

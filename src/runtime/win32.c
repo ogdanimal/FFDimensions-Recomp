@@ -283,6 +283,12 @@ static LONG WINAPI crash_handler(PEXCEPTION_POINTERS ep) {
         return EXCEPTION_CONTINUE_SEARCH;
     static volatile LONG once;
     if (InterlockedExchange(&once, 1)) return EXCEPTION_CONTINUE_SEARCH;
+    {   /* owner 12-21 (#21): which build and which game crashed, at the top of the report (winlog.c / launcher.c set them) */
+        char b[160] = "", g[32] = "";
+        GetEnvironmentVariableA("FFD_LOG_BUILD", b, sizeof b);
+        GetEnvironmentVariableA("FFD_LOG_GAME", g, sizeof g);
+        fprintf(stderr, "[crash] FFDimensions %s, game %s\n", b[0] ? b : "?", g[0] ? g : "1.2.0");
+    }
     fprintf(stderr, "[crash] exception 0x%08lx thread %lu", (unsigned long)code, (unsigned long)GetCurrentThreadId());
     if (code == EXCEPTION_ACCESS_VIOLATION && ep->ExceptionRecord->NumberParameters >= 2)
         fprintf(stderr, " %s 0x%llx", ep->ExceptionRecord->ExceptionInformation[0] == 8 ? "exec" : ep->ExceptionRecord->ExceptionInformation[0] ? "write" : "read",
@@ -305,9 +311,16 @@ static LONG WINAPI crash_handler(PEXCEPTION_POINTERS ep) {
         crash_where("  from", c.Rip);
     }
     fflush(stderr);
+    {   /* the log file (winlog.c): its reader thread writes the report before the process ends */
+        char on[4] = "";
+        if (GetEnvironmentVariableA("FFD_LOG_ACTIVE", on, sizeof on) && on[0] == '1') Sleep(600);
+    }
     return EXCEPTION_CONTINUE_SEARCH;
 }
+void win32_crash_install(void) { SetUnhandledExceptionFilter(crash_handler); }  /* winlog.c: always with the log file */
 __attribute__((constructor)) static void crash_install(void) {
+    char on[4] = "";
+    if (GetEnvironmentVariableA("FFD_LOG_ACTIVE", on, sizeof on) && on[0] == '1') { SetUnhandledExceptionFilter(crash_handler); return; }  /* ffd113.dll, loaded after winlog_start */
     const char *e = getenv("FFD_WIN_CRASHLOG");
     if (!e || !*e || *e == '0') return;
     SetUnhandledExceptionFilter(crash_handler);

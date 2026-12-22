@@ -44,6 +44,7 @@ int rt_msg_shown(void);  /* enhance.c */
 #include "import.h"
 #include "pix2010.h"
 #include "custom_assets.h"
+#include "winlog.h"
 #include "pixassets.h"
 #include "datadir.h"
 #include "launcher.h"
@@ -595,6 +596,7 @@ static int ffd_run(int argc, char **argv) {  /* see main() at the end */
 
 
 int main(int argc, char **argv) {
+    winlog_start();  /* owner 12-21 (#21): Windows: every line of this run also goes to <data folder>\logs\last-run.txt (winlog.c) */
 #ifdef __ANDROID__
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");  /* v0.1.2 (#4): Back is a key for us (remap: the settings), not "leave the app";
                                                            * first, so the 1.1.3 host (launcher_app below, same SDL) has it too */
@@ -823,6 +825,11 @@ int main(int argc, char **argv) {
     double slow_ms = getenv("FFD_SLOW") ? atof(getenv("FFD_SLOW")) : 0;  /* FFD_SLOW=ms: the hitch log below */
     int down = 0, box_down = 0, focused = 1, minimized = 0;
     for (int f = 0; g_running && (frames < 0 || f < frames); f++) {
+        {   /* TEST (owner 12-21, the log file): FFD_TEST_CRASH_FRAME=N crashes at frame N, for the crash report in logs\last-run.txt */
+            static int crash_at = -2;
+            if (crash_at == -2) { const char *e = test_getenv("FFD_TEST_CRASH_FRAME"); crash_at = e && *e ? atoi(e) : -1; }
+            if (f == crash_at) { rt_log("test: crashing at frame %d (FFD_TEST_CRASH_FRAME)\n", f); { volatile int *volatile z = (volatile int *)(uintptr_t)8; *z = 1; } }
+        }
         SDL_Event ev;
         { static int pads_done; if (!pads_done) { pads_done = 1; pads_open_all(); } }
         while (SDL_PollEvent(&ev)) {
