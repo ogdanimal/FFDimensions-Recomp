@@ -351,7 +351,7 @@ jobs:
           tools/linux/check-cpu.sh t/*/ffd t/*/libffd113.so
           sudo apt-get install -y -qq qemu-user > /dev/null
           D=$(ls -d t/*/)
-          old() { docker run --rm -e FFD_NO_DIALOGS=1 -e FFD_DATA_DIR=/tmp/d -v "$PWD/$D:/p:ro" -v "$(readlink -f "$(command -v qemu-x86_64)"):/q:ro" \
+          old() { docker run --rm -e SDL_VIDEO_DRIVER=dummy -e FFD_NO_DIALOGS=1 -e FFD_DATA_DIR=/tmp/d -v "$PWD/$D:/p:ro" -v "$(readlink -f "$(command -v qemu-x86_64)"):/q:ro" \
             "$GLIBC_234_IMAGE" /q -cpu Nehalem /p/ffd "$@" 2>&1 || true; }
           out=$(old --mute --frames 2); grep -q 'It does not include the game' <<< "$out" || { echo "$out"; echo "::error::ffd does not start on an old processor"; exit 1; }
           out=$(old --v113-headless); grep -q 'main.113.obb' <<< "$out" || { echo "$out"; echo "::error::the 1.1.3 engine does not load on an old processor"; exit 1; }
