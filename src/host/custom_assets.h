@@ -7,12 +7,14 @@
 const char *custom_dir(void);      /* <data dir>/custom */
 int custom_ready(void);            /* something was imported (custom/import.txt) */
 int custom_font_file(char *out, size_t n);  /* the imported font's path; 0 = none */
+int custom_recolour(int check);     /* the art sets' recoloured copies made by older rules, again (check: only whether there are any); slow */
 void custom_groups(int force);      /* custom/groups.txt: each picture of the player's art against the i-mode conversion (pixpack.c) */
 void custom_env(void);             /* at start, before the engine loads: FFD_CUSTOM_DIR / FFD_FONT_FILE when they exist */
 
 /* pick: a .zip, a folder, or any file inside the folder (its folder is used). Runs on a thread (about a minute for a full set).
  * 0 = imported (the old custom/ replaced as a whole); nonzero = nothing changed. The report is filled either way. */
 #define CUSTOM_KINDS 7
+#define CUSTOM_SETS 4
 typedef struct {
     int n[CUSTOM_KINDS], total;     /* pictures used per kind (custom_kind_name), all */
     char font[96]; int font_chars;  /* the font used ("" = none) and how many characters it has */
@@ -21,13 +23,20 @@ typedef struct {
     int nstyles;                    /* i-mode menu styles (Menu-styles: thin, thick) */
     char kept[400], held[400], unknown[400], size[400], damaged[400], missing[400];  /* missing (owner 12-19): listed in Inventory.csv, no file */  /* the first names of each, ", " between them */
     char error[300];                /* when nothing changed: why */
+    int nsets, nsetbad, mixed;      /* the art sets of the pack (artsets.h): added (hidden ones not counted), not added; its Mixed list */
+    struct { char name[24]; int total; } set[CUSTOM_SETS];  /* name "" = a set without a Set.txt */
+    char seterr[300];               /* the first one that was not added: why */
 } custom_report_t;
 int custom_import(const char *pick, custom_report_t *rep);
+void custom_begin(void);            /* one import starts: the limits on what its zips may hold (pixassets.c, then custom_import_part) */
+int custom_import_part(const char *pick, custom_report_t *rep);
 int custom_progress(void);         /* 0..100 while custom_import runs */
 const char *custom_kind_name(int k);
-int custom_remove(void);
+int custom_remove(void);           /* every art set */
+int custom_remove_set(const char *id);  /* one (artsets.h); with fewer than two left Mixed and its hidden sets go too */
 /* owner 12-20: bumped by every pixel art import / removal; the settings read what the art holds again (settings_ui.c pinv) */
 void custom_art_changed(void);
 int custom_art_gen(void);
+int custom_unzip_mem(const void *zip, size_t len, const char *dest, char *err, size_t en);  /* the same from memory */
 int custom_unzip(const char *zip, const char *dest, char *err, size_t en);  /* a whole .zip into dest (pixassets.c); 0 = ok */
 void custom_rm_tree(const char *p);           /* deletes <data dir>/custom; 0 = gone */

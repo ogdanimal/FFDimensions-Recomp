@@ -1,15 +1,13 @@
 # macOS (Apple Silicon)
 
-Status 2026-12-07 (Worker M, branch `mac`): the macOS arm64 build reaches the same point as Linux. Boot
-logos → title ("TOUCH TO START", copyright) → title menu (New Game / Help) → New Game → opening story text,
-with sound. Both hosts work: the window (`build/ffd`, SDL3 Cocoa + Dawn Metal + CoreAudio) and headless
-(`build/ffd-headless`, offscreen Metal). Tested on an M4 with macOS 26.3 and Command Line Tools only
-(Apple clang 21, no Xcode, no Homebrew).
+One app (`build/ffd`, SDL3 Cocoa + Dawn Metal + CoreAudio) plays both game versions; `build/ffd-headless` renders without a window. Released since v0.1.0 as
+`FFDimensions-macos-arm64`. Worked on and tested on an M4 with macOS 26.3 and Command Line Tools only (Apple clang, no Xcode, no Homebrew). Sections with a date
+tell what was measured then.
 
 ## Setup
 
 ```bash
-tools/extract.sh <your game files>/ffd-1.2.0     # the five Play splits; uses shasum -a 256 when sha256sum is missing
+tools/extract.sh <your game files>/ffd-1.2.0     # the Play splits; uses shasum -a 256 when sha256sum is missing
 python3 -m venv .venv
 .venv/bin/pip install capstone==5.0.9 pyelftools==0.32 cmake
 PATH=$PWD/.venv/bin:$PATH make -j10              # first run: tools/fetch-deps.sh (Dawn darwin-arm64, SDL3 from source, fonts)
@@ -50,7 +48,7 @@ clicks need a person, or a tool with Accessibility permission to post CGEvents.
 ## App bundle and first run
 
 `make app` (runs `make`, then `tools/package-macos.sh`) builds `build/FFDimensions.app`: `Contents/MacOS/ffd` (the
-window host), `Info.plist` (id `com.ffdimensions.recomp`, high-DPI, minimum system version = the
+window host), `Info.plist` (id `com.ffdimensions.recomp`, version from `android/app/build.gradle`, high-DPI, minimum system version = the
 binary's deployment target), `Resources/fonts` (the Noto fonts; `font.c` looks in `../Resources/fonts` first)
 and a generated placeholder icon (`tools/mkicon.c`: "FFD" on a blue square, no game art). It is ad-hoc signed
 (`codesign -s -`), so it starts by double-click or `open build/FFDimensions.app`. The bundle holds no game files.
@@ -61,17 +59,13 @@ and a generated placeholder icon (`tools/mkicon.c`: "FFD" on a blue square, no g
 `v120/ffd-data/` (saves); layout and the move of older installs (which had `game/` and `ffd-data/` at the top): docs/LAUNCHER.md section 3. The CLI form `ffd <lib> <obb> <raw dir>` is unchanged and still keeps saves in `./ffd-data`.
 Options such as `--volume 0.2` work in both: `open build/FFDimensions.app --args --volume 0.2`.
 
-**First run:** with no verified import, a message explains what is needed, then a folder dialog asks for the folder
-with the five Google Play splits of 1.2.0 (`base.apk`, `split_asset_pack.apk`, `split_config.arm64_v8a.apk`,
-`split_config.en.apk`, `split_config.xhdpi.apk`). `src/host/import.c` checks their SHA-256 against
-`config/ffd-1.2.0.sha256` (compiled in by `tools/mkhashes.sh` into `build/gen/import_hashes.h`; hashes only), unpacks
-the library, `main.obb` and `res/raw/*` with its own zip reader, checks the library and obb against
-`config/ffd-1.2.0-extracted.sha256`, then writes `config.txt`. A small window shows a progress bar (about 4 s on an
-M4). A missing file or a hash mismatch gives a message with the file name and expected/actual hash prefix ("needs
-FFD Android 1.2.0"), then "Choose another folder" or "Quit". Later launches go straight to the game.
+**First run:** the app's own window (docs/FIRST-RUN.md; `firstrun.c`, `import.c`): Welcome, choose a folder or one .apks file, the import, "Your game is ready", then the
+pixel art pages. If the window can't open, message boxes ask instead. Needed: `base.apk`, `split_config.arm64_v8a.apk` and `split_asset_pack.apk` of version 1.2.0,
+and / or the APK and .obb of 1.1.3. Every file is checked against `config/*.sha256` (compiled in, hashes only), unpacked, checked again, then `config.txt` is written.
+Later launches go straight to the game.
 
 Env vars: `FFD_DATA_DIR=<dir>` (data folder, for tests), `FFD_IMPORT_DIR=<dir>` (skip the folder dialog and import from
-that folder; on an error it shows the message and quits). With `open`, pass them as `open --env FFD_DATA_DIR=...`.
+that folder without any page; on an error it prints the message and quits). Neither it nor `--pixel-assets-import` goes through the first-run pages: see "The main thread" below. With `open`, pass them as `open --env FFD_DATA_DIR=...`.
 **Reset:** quit the game and delete the data folder (this also deletes the saves).
 
 Limits: ad-hoc signed and not notarized, so on another Mac Gatekeeper blocks the first launch ("Apple could not verify").
@@ -92,8 +86,9 @@ macOS 26.3 so far; nobody has tried an older Mac.
 `make dist` (`tools/package-macos.sh dist`) builds the app, then writes `build/dist/FFDimensions-macos-arm64-<git describe>.zip`
 (`ditto -c -k --norsrc --noextattr --keepParent`: no `._*` AppleDouble entries; the signature still verifies after
 `ditto -x` and after a plain `unzip`, checked 12-07) and a `.dmg` (`hdiutil create -srcfolder ... -format UDZO`,
-no UI needed). Both hold one folder with `FFDimensions.app` and a `README.txt` (what it is, the five APK splits of 1.2.0 to
-bring, first-run import, the Gatekeeper steps (Open Anyway / xattr; right-click > Open up to macOS 14), where the data lives, how to reset). About 25 MB zip, 26 MB dmg;
+no UI needed). Both hold one folder with `FFDimensions.app`, `README.txt` (`tools/mac/README-dist.txt`: what to bring, the first run, the Gatekeeper steps, where the
+data lives), `THIRD-PARTY.txt` and `recomplauncher.json`. The script stops when the test hooks are on, when the program's download marker is not what `release/pack-source.txt`
+says (`tools/pack/check-marker.sh`), on a build-machine path, or on any file it does not know. First sizes (12-07): about 25 MB zip, 26 MB dmg;
 contents are the binary, the Noto fonts, the icon and Info.plist: no `.so`, `.obb`, `.apk`, `raw` or `save.bin` (checked
 with `unzip -l`). Dry run from the unzipped package (12-07): `codesign --verify --deep` valid; `spctl --assess` rejects it
 (ad-hoc, not notarized, as expected); with `FFD_DATA_DIR` + `FFD_IMPORT_DIR` the first launch imported in a few seconds, the
@@ -115,7 +110,34 @@ autotaps only). The fixture `save.bin` is 260000 bytes. A fresh run with `--save
 world-map frame at 1500 matches the full-route one (same pixels as far as seen). Evidence in `build/route-evidence/`
 (`route-worldmap.png`, `resume-worldmap.png`, `name.png`, `help.png`; ignored).
 
+## The main thread (12-22)
+
+**macOS ends an app that reads window events on any other thread** (an abort inside AppKit, no message of ours). Windows and Linux let it pass, so shared code that works there
+can still end the Mac app.
+- Found 12-22: the first pixel art import at the first start ended the app. The import runs on its own thread; right after a first import that thread was the first to
+  check the game files, and import.c's `ui_pump()` read the events there. Now `ui_pump()` returns when it is not on the main thread (`SDL_IsMainThread()`).
+- Rule: `SDL_PumpEvents`, `SDL_PollEvent`, windows and dialogs only on the main thread. A thread reports its progress in variables; the main thread draws it.
+- It had not shown because my import tests went through the command line (`--pixel-assets-import`, `FFD_IMPORT_DIR`): no pages, no second thread.
+  **Test an import through the first-run pages too** (docs/REFERENCE.md, "Tests by hand on the Mac and the RP5").
+
+## The pixel art download (12-22)
+
+- `src/host/net_mac.m` (NSURLSession): one request per call; all rules are in the shared packdl.c. What it sends and refuses: docs/orch/DOWNLOAD.md sections 8 and 13.
+- One copy for both engines: the 1.1.3 engine object leaves `net_fetch` undefined and binds to this one, as with `mac_pick.m`.
+- Its answers come on a queue of the system's, while the caller waits on the download's thread and looks at `*stop` ten times a second. After a stop it still waits for the
+  system's "completed", because the answers use the caller's memory. So `net_cancel()` is empty here, and two requests share nothing.
+- In a package without an address the program holds no network code (`FFD_NET` 0; `check-marker.sh` looks for `NSURLSession` in the finished file).
+- Quitting: the window's close button, Cmd+Q's quit request and SIGTERM end a running download at once, nothing is imported. Quitting during an import lets the import
+  finish first (19 s with the final pack), then the app ends.
+
+## Logs
+
+`<data folder>/logs/`: `last-run.txt`, `previous-run.txt`, `last-crash.txt` (`src/host/poslog.c`, 12-22). Settings > Saves & Data > "Show log folder". The home folder is written as `~`.
+`FFD_NO_LOGFILE=1` turns it off. Memory checks with Guard Malloc: docs/MEMORY-CHECKS.md.
+
 ## Settings menu (12-07, Worker M on A's gen 9 menu)
+
+(Since v0.7.5 the menu has nine categories, the same on every system: docs/SETTINGS-BUILD.md. What follows about windows and full screen still holds.)
 
 `settings.ini` is in the data folder next to `config.txt` (`~/Library/Application Support/FFDimensions/`, or `$FFD_DATA_DIR`); CLI runs use
 `ffd-data/settings.ini` or `FFD_SETTINGS=<file>`. F1 / gamepad Back opens the menu over the paused game. Checked on the M4 (macOS 26.3, 2560x1440 display,

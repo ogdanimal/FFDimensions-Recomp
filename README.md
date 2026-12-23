@@ -41,6 +41,7 @@ Get your platform's package from [Releases](../../releases). Each one has a READ
 **Importing:**
 - **Desktop:** put the files in one folder and choose it
 - **Android:** select all the files
+- **1.2.0 from a backup app:** its one **.apks** file is enough
 
 ## Features
 
@@ -59,20 +60,23 @@ Settings: **F1** · gamepad **Back / View** · Android **Back** or a two-finger 
 - **The whole world in 16-bit:** towns, dungeons, the world map, characters and monsters, drawn sharp at whole-pixel sizes
 - **16-bit battle backgrounds:** the originals, extended at the sides and bottom to fill a wide screen, and lined up with your party
 - **Menus and battles to match:** the classic windows, icons, status symbols and damage digits
-  - **Menu style:** Original, i-mode thin or i-mode thick (settings > Picture)
+  - **Menu style:** Original, i-mode thin or i-mode thick (Settings > Pixel Mode)
 - **A pixel font:**
   - Replaces the smooth smartphone lettering to match the art
   - Switches on by itself when you import the pack
-  - Settings > Game > **Font** switches between Game and Custom
+  - Settings > Pixel Mode > **Font** switches between Game and Custom
   - Any letter the font lacks falls back to the game's own
 - **What survived:**
   - Only some i-mode chapter downloads were found and preserved: Chapters 1, 3, 4 and 5 and the Gladiators' Hall
   - Shared art still covers most maps, characters, monsters and battle backgrounds
   - The missing pieces were filled in with Astra 6.3, piece by piece, in the same 16-bit style, so the whole game matches
-- **Switch any time:** settings > Picture > **Pixel mode** On / Off; your import stays
-- **Uses your own Final Fantasy Legends downloads,** which are not included: import them once in settings > Game, from a folder or a .zip
-- **This file is the COMPLETE FFLegends assets for pixel mode. Most of it is only compatible with v0.7.0 and up.**
-https://www.mediafire.com/file/zxrod7fszzhepvu/FFLegends_assets-Complete_Fixed_2026_12_21.zip/file
+- **Switch any time:** Settings > Pixel Mode > **Pixel mode** On / Off; your import stays
+- **Two art sets:** the FFLegends pack by ogdanimal and [Jorsall1's](https://github.com/Jorsall1/Final-Fantasy-Dimensions-Pixel-Remaster) pixel art. **Mixed** shows the best of both
+- **Add the art in the game,** at the first start or in Settings > Pixel Mode > **Add pixel art**. It's optional:
+  - **Download and import for me:** 40 MB from Google Drive, and the game does the rest. It goes online only when you press this
+  - **Open in your browser:** download the zip yourself from [MediaFire](https://www.mediafire.com/file/6pzhlsr5zbfnpfl/FFLegends_assets-Complete_2026_12_22.zip/file), then choose **Import pixel art**
+  - **Your own files:** a folder or .zip with your Final Fantasy Legends downloads, art or font
+- **What's in the download:** fan art, a font and the original i-mode game files. It is hosted outside this project, and works best with v0.8.0 and up
 
 #### Picture
 - **Widescreen** at any window shape, without border art *(default)*
@@ -97,7 +101,7 @@ https://www.mediafire.com/file/zxrod7fszzhepvu/FFLegends_assets-Complete_Fixed_2
 #### Language
 - **English, Japanese, French, Simplified Chinese, Traditional Chinese and Korean:** the game's own languages
 - **Spanish:** fan translation by joseas (pictures with text in them stay in English)
-- **Auto** *(default)* follows your system language; change it in settings > Game > Language
+- **Auto** *(default)* follows your system language; change it in Settings > Game > Language
 
 #### Controls
 - A gamepad plays the whole game; several can be connected
@@ -106,7 +110,7 @@ https://www.mediafire.com/file/zxrod7fszzhepvu/FFLegends_assets-Complete_Fixed_2
 
 #### Saves
 - One save for both versions
-- Export and import from settings > Game
+- Export and import from Settings > Saves & Data
 - An automatic backup at every start (the last 10)
 - **Android:** export before uninstalling, since uninstalling deletes the save
 
@@ -157,7 +161,7 @@ See [BUILDING.md](BUILDING.md). A build needs your own game files.
 - RockmanCosmo, Kahvibreak and Keitai World
 
 **Also thanks to:**
-- Jorsal1 (Reddit), for sharing their Final Fantasy Dimensions pixel remaster work, which shaped pixel mode
+- [Jorsall1](https://github.com/Jorsall1/Final-Fantasy-Dimensions-Pixel-Remaster), for the new art set and for permission to use it; their pixel remaster also shaped pixel mode
 - joseas, for the Spanish translation ([#3](https://github.com/ogdanimal/FFDimensions-Recomp/issues/3))
 - [@epic-ship-it](https://github.com/epic-ship-it), for the on-screen controls ([#25](https://github.com/ogdanimal/Goemon64Recomp-Android/pull/25))
 - FFD-Vita (Rinnegatamante) and the FFD Switch port, which showed the way

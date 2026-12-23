@@ -118,7 +118,7 @@ static const char *v2_pv_note(void) {  /* the line under the Preview's help */
         }
         return have ? "Your last saved battle. Fight one to see changes." : "Fight a battle once to see this here.";
     }
-    return "The picture changes as you change the value.";
+    return "The picture changes with the value.";  /* short: one line in a pixel font too, at every window size */
 }
 /* no picture yet for this screen: the help says where to get one */
 static void v2_window_note(int r, char *note, size_t n) {

@@ -28,6 +28,7 @@ typedef struct {
 /* Resolve the root (Android: the app files dir; desktop: FFD_DATA_DIR, else SDL_GetPrefPath), create it, and move an old 1.2.0
  * layout into v120/ (when migration is on, see datadir.c). 0 ok, nonzero = no data folder (message on stderr). */
 int datadir_open(void);
+long long datadir_free_bytes(const char *path);  /* free space on its drive; -1 = unknown */
 const char *datadir_root(void);
 
 /* Paths for a version, with the fallback reader for 1.2.0's old root layout. */

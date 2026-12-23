@@ -9,6 +9,7 @@
 #include "textbox.h"
 #include "../gfx/gl1.h"
 #include "../runtime/runtime.h"
+#include "../runtime/font.h"
 #include "../runtime/wsaxis.h"
 
 static ov_canvas g_cv;
@@ -82,7 +83,27 @@ static int text_outlined(ov_canvas *c, int x, int y, float ts, const char *t, ui
     return ov_text(c, x, y, ts, t, rgb);
 }
 
+/* one line at the top for ten seconds: the player's font was switched off at this start (font.c, the start guard) */
+static void font_note_draw(int win_w, int win_h) {
+    static int left;
+    static ov_canvas cv;
+    if (!font_guard_note) return;
+    if (!left) { left = 600; rt_log("[font] told the player: Font is set to Game (%d)\n", font_guard_note); }
+    if (!--left) { font_guard_note = 0; return; }
+    const char *t = font_guard_note == 1 ? "The game closed while it tried your font. Font is set to Game again (Settings, Game, Font)."
+                                         : "Your font file cannot be read. Font is set to Game again (Settings, Game, Font).";
+    float ts = (float)win_h * 0.028f;
+    if (ts < 13) ts = 13;
+    while (ts > 9 && ov_text_width(ts, t) > win_w * 9 / 10) ts -= 0.5f;
+    int pad = (int)(ts * 0.6f), w = ov_text_width(ts, t) + 2 * pad, h = ov_font_height(ts) + pad;
+    ov_begin(&cv, w, h, 0xe0100c08u);
+    ov_outline(&cv, 0, 0, w, h, 1, 0xff806050u);
+    ov_text(&cv, pad, pad / 2, ts, t, 0xffffff);
+    gl1_overlay_rgba(cv.px, w, h, (win_w - w) / 2, win_h / 20);
+}
+
 void promptbar_draw(int win_w, int win_h) {
+    font_note_draw(win_w, win_h);
     padui_glyph_width = ov_glyph_width;  /* the title prompt's layout (ctrlui_hooks.c title_prompt) measures the glyph with it */
     if (!ctrlui_active() || padui_modal || textbox_active()) { int r[4]; padui_title_glyph(win_w, win_h, r); return; }  /* (a stale slot never shows later) */
     (void)item_tag_draw;  /* owner 12-14: LB Use / RB Discard are in the hint line now (below) */

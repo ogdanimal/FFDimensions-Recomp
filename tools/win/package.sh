@@ -31,6 +31,7 @@ cp "$ROOT/out/ffd.exe" "$ROOT/out/SDL3.dll" "$ROOT/out/webgpu_dawn.dll" "$ROOT/o
 for b in "$STAGE/ffd.exe" $([ $V113 = 1 ] && echo "$STAGE/ffd113.dll"); do
     grep -aq "this build has no test hooks (FFD_TEST_HOOKS=OFF)" "$b" || { echo "$(basename "$b") was built with the test hooks ON (FFD_TEST_HOOKS): not a release build" >&2; exit 1; }
 done
+tools/pack/check-marker.sh "$STAGE/ffd.exe" $([ $V113 = 1 ] && echo "$STAGE/ffd113.dll") || exit 1  # the pixel art download: on or off, as release/pack-source.txt says
 # The VC++ runtime, app-local (ORCH/owner 12-10, decision (a)): the prebuilt webgpu_dawn.dll and dxcompiler.dll import it; our own modules
 # link the CRT statically. From the Build Tools' redist folder (never System32), the newest Microsoft.VC*.CRT, and it must be at least the
 # toolset Dawn's DLLs were linked with (Microsoft's rule for the redistributable). FFD_VCRT_ALLOW_OLDER=1 = test packages only: the zip

@@ -600,7 +600,8 @@ static int gauge_pad(void) {
 #define ST_SCALE 0.6f
 static uint8_t g_st_has[8];  /* per party row */
 static int g_st_row, g_st_pushed;
-static uint64_t g_st_gfx;
+static uint64_t g_st_gfx, g_st_m;  /* the BTLACT at the last call */
+static int g_st_y, g_st_fit;
 static int st_any(uint64_t m) {  /* the BTLACT has an icon to show */
 #ifdef FFD_V113
     enum { ATK = 0x13c, DEF = 0x140, MAG = 0x148, SPD = 0x134, FL = 0xb4, EL = 0x214 };
@@ -614,10 +615,48 @@ static void st_icons(cui_hook_t c, int name_x, int x0) {  /* at the call: args g
     int o[PR_N];
     pr_layout(o);
     if (x0 == 478 && g_st_row > 0 && g_st_row <= 8) g_st_has[g_st_row - 1] = (uint8_t)st_any(cui_hook_arg(c, 2));  /* (the row's gauge was drawn before) */
-    g_st_gfx = cui_hook_arg(c, 1); g_st_pushed = 1;
+    g_st_gfx = cui_hook_arg(c, 1); g_st_pushed = 1; g_st_m = cui_hook_arg(c, 2); g_st_y = (int)(int32_t)cui_hook_arg(c, 4);
     cui_gfx_matrix(c, g_st_gfx, 0, 0);
     cui_gfx_translate(c, g_st_gfx, (float)(name_x + o[PR_GAUGE] - gauge_pad()) - ST_SCALE * (float)x0, (1 - ST_SCALE) * (float)(int32_t)cui_hook_arg(c, 4));
     cui_gfx_scale(c, g_st_gfx, ST_SCALE, ST_SCALE);
+}
+static void st_pop(cui_hook_t c) { if (g_st_fit) { g_st_fit = 0; gl1_text_fit_off(); } if (g_st_pushed) { g_st_pushed = 0; cui_gfx_matrix(c, g_st_gfx, 2, 0); } }
+/* target select's second half of a row: the ailments (seven icon places, 14 apart, from x 374, then one word, "Berserk", at 504) lie right of the
+ * window here (ORCH 12-22: who picks a target to heal needs them). A second line under the icons above: from the first ailment's icon, the word
+ * right after the last one, squeezed when both are too long for the window */
+static void st_ailments(cui_hook_t c, int word) {  /* word 0: before the icon loop, 1: at the word's call */
+#ifdef FFD_V113
+    enum { ST = 0xb0, FL = 0xb4 };
+#else
+    enum { ST = 0xb4, FL = 0xb8 };
+#endif
+    static const uint8_t k_bit[7] = {64, 2, 1, 4, 8, 16, 32};  /* the game's order (0x418740) */
+    static const struct { uint32_t bit; int id; } k_word[] = {{0x80, 0x11f}, {0, 0x127}, {0x1000, 0x124}, {0x800, 0x123}, {0x200, 0x121}, {0x4000, 0x126}, {0x400, 0x122}, {0x100, 0x120}};
+    st_pop(c);
+    if (!g_st_m || !ctrlui_active()) return;
+    const uint32_t st = (uint32_t)cui_rd32(g_st_m + ST), fl = (uint32_t)cui_rd32(g_st_m + FL);
+    int first = 7, last = -1, id = fl & 0x40 ? 0x152 : 0;
+    for (int i = 0; i < 7; i++) if (st & k_bit[i]) { if (first == 7) first = i; last = i; }
+    for (int i = 0; i < (int)(sizeof k_word / sizeof k_word[0]); i++) if (k_word[i].bit ? st & k_word[i].bit : fl & 1) { id = k_word[i].id; break; }  /* DrawPlayerErrorStatus2Msg's order */
+    const int span = last < 0 ? 0 : (last - first) * 14 + 16;
+    float w = (float)span;
+    if (id) {
+        uint64_t tab = cui_rd_ptr(field_class() - O(CUI_GAME_FIELD) + O(CUI_GAME_4DE00)), s = tab ? cui_rd_ptr(tab + cui_ptr_size * (uint64_t)id) : 0;
+        w += (float)((span ? 4 : 0) + (s ? cui_str_width(c, s) : 0));
+    }
+    int o[PR_N], el, ew, pl, pw;
+    pr_layout(o);
+    band_rects(&el, &ew, &pl, &pw);
+    const float x = (float)(12 + o[PR_GAUGE] - gauge_pad()), room = (float)(pw - 4) - x, sx = w * ST_SCALE > room ? room / w : ST_SCALE;
+    g_st_pushed = 1;
+    cui_gfx_matrix(c, g_st_gfx, 0, 0);
+    if (word) {  /* text takes its size from the font, not from the matrix: its glyphs are drawn smaller, about the line's middle */
+        cui_gfx_translate(c, g_st_gfx, x + (span ? sx * (float)(span + 4) : 0.0f) - 504.0f, 6.5f);
+        gl1_text_fit(sx, ST_SCALE, 0); g_st_fit = 1;
+        return;
+    }
+    cui_gfx_translate(c, g_st_gfx, x - sx * (float)(374 + (first < 7 ? first : 0) * 14), 10.0f + (1 - ST_SCALE) * (float)g_st_y);
+    cui_gfx_scale(c, g_st_gfx, sx, ST_SCALE);
 }
 static int st_gauge_dy(void) { return g_st_row > 0 && g_st_row <= 8 && g_st_has[g_st_row - 1] ? 5 : 0; }
 
@@ -1713,7 +1752,9 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         break;
     case 0x388048: st_icons(c, 180, 478); break;  /* `bl DrawPlayerMagicStatusIcon` of a party row; target select's */
     case 0x387b30: st_icons(c, 12, 278); break;
-    case 0x38804c: case 0x387b34: if (g_st_pushed) { g_st_pushed = 0; cui_gfx_matrix(c, g_st_gfx, 2, 0); } break;  /* after it */
+    case 0x38804c: case 0x387820: st_pop(c); break;  /* after it; after the ailment word */
+    case 0x387b34: st_ailments(c, 0); break;  /* after target select's: the ailment icons follow */
+    case 0x38781c: st_ailments(c, 1); break;  /* `bl DrawPlayerErrorStatus2Msg` */
     /* the party row columns (normal window: member x20, name 180; target mode: member x27, name 12) */
     case 0x38827c: pr_col(c, 0, 180, 0); break;
     case 0x3882b4: pr_col(c, 1, 180, 0); break;

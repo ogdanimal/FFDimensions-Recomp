@@ -27,7 +27,8 @@ static void hk_scene_draw(g32 *c, gaddr pc, void *user) {
     if (!f) return;
     if (pixpack_on()) {  /* W41 Pixel mode: the map's rule for this frame (scenario GameClass+0x190c0, map f + 0xbf00) */
         gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
-        pixpack_scene(gc ? (int)gld32(gc + 0x190c0) : -1, (int)gld32(f + 0xbf00));
+        const int set[2] = {(int)gld32(f + 0xbdc8), (int)gld32(f + 0xbdd8)}, pal[2] = {(int)gld32(f + 0xbdcc), (int)gld32(f + 0xbddc)};  /* (LoadChipImage 0xa81c8) */
+        pixpack_scene(gc ? (int)gld32(gc + 0x190c0) : -1, (int)gld32(f + 0xbf00), set, pal);
     }
     /* issue #21 (W 12-21): as 1.2.0 (src/runtime/interp.c): in battle mode (the field's mode word, 1.1.3 +0xb74 (1.2.0 +0xc18), high half
      * 4: FieldClass::SceneDraw 0xa10b0 tests the same word) the layer records are freed: no field blending there */

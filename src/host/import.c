@@ -45,7 +45,8 @@ static int replace_file(const char *tmp, const char *dest) {
 #include "firstrun.h"    /* the first run's own screens (owner 12-16) */
 #include "titlemusic.h"  /* the title theme under them */
 #include "pix2010.h"
-#include "pixassets.h"     /* owner 12-19: the one pixel assets import */     /* the optional 2010 pixel art, offered at their end */
+#include "pixassets.h"
+#include "artflow.h"     /* owner 12-19: the one pixel assets import */     /* the optional 2010 pixel art, offered at their end */
 #define FR_ACTIVE fr_active()
 #else
 #define FR_ACTIVE 0
@@ -105,12 +106,15 @@ static void dlg_drain(void) {
 #ifndef __ANDROID__
 static const char *phase_text(void) {  /* the first-run screen's words for g_phase */
     static const char *const T[][2] = {{"checking files", "Checking your files"}, {"unpacking", "Unpacking the game data"}, {"unpacking 1.1.3", "Unpacking version 1.1.3"},
-                                       {"copying the 1.1.3 data file", "Copying the data of version 1.1.3"}, {"looking for version 1.1.3", "Looking for game files"}};
+                                       {"copying the 1.1.3 data file", "Copying the data of version 1.1.3"}, {"looking for version 1.1.3", "Looking for game files"},
+                                       {"opening the .apks file", "Opening the .apks file"}};
     for (int i = 0; i < N_ARR(T); i++) if (!strcmp(g_phase, T[i][0])) return T[i][1];
     return "Importing";
 }
 #endif
 static void ui_pump(int pct, int force) {
+    if (!SDL_IsMainThread()) return;  /* the pixel art's thread (artflow.c) checks the game files too, for the first time right after a first import: macOS ends an
+                                       * app that reads its events elsewhere, and the main thread draws the page there already (M 12-22) */
     uint64_t now = SDL_GetTicks();
     if (!force && now - g_last_ui < 100) return;
     g_last_ui = now;
@@ -122,7 +126,7 @@ static void ui_pump(int pct, int force) {
         return;
     }
 #ifndef __ANDROID__
-    if (fr_active()) { if (fr_progress("Importing your game files", phase_text(), "This takes about a minute and happens only once.", pct, 1)) g_abort = 1; return; }
+    if (fr_active()) { if (fr_progress("Importing your game files", phase_text(), "This takes about a minute and happens only once.", pct, "Quit")) g_abort = 1; return; }
 #endif
     dlg_drain();
     if (SDL_HasEvent(SDL_EVENT_QUIT)) g_abort = 1;  /* stays queued: the game's loop quits after the import returns */
@@ -188,15 +192,16 @@ static uint32_t u32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (
 static void zip_close(zip_t *z);
 /* Fable S1 (12-13): Import save feeds user files here: every failure closes the file and frees the entries, the central directory has to
  * lie inside the file, and each entry's name / extra / comment inside the directory */
-static int zip_open_(zip_t *z, const char *path);
-static int zip_open(zip_t *z, const char *path) {
-    int r = zip_open_(z, path);
+static int zip_open_(zip_t *z, FILE *f);
+static int zip_open_file(zip_t *z, FILE *f) {  /* takes f over: closed by zip_close, or here when it is no zip */
+    int r = zip_open_(z, f);
     if (r) zip_close(z);
     return r;
 }
-static int zip_open_(zip_t *z, const char *path) {
+static int zip_open(zip_t *z, const char *path) { return zip_open_file(z, fopen(path, "rb")); }
+static int zip_open_(zip_t *z, FILE *f) {
     memset(z, 0, sizeof *z);
-    z->f = fopen(path, "rb");
+    z->f = f;
     if (!z->f) return -1;
     fseeko(z->f, 0, SEEK_END);
     int64_t size = ftello(z->f);
@@ -222,7 +227,7 @@ static int zip_open_(zip_t *z, const char *path) {
     if (!z->e) { free(cd); return -1; }
     uint32_t p = 0;
     for (int i = 0; i < n; i++) {
-        if (p + 46 > cdsize || u32(cd + p) != 0x02014b50) { free(cd); return -1; }
+        if ((uint64_t)p + 46 > cdsize || u32(cd + p) != 0x02014b50) { free(cd); return -1; }
         zent_t *t = &z->e[z->n++];
         t->method = u16(cd + p + 10);
         t->crc = u32(cd + p + 16);
@@ -238,6 +243,39 @@ static int zip_open_(zip_t *z, const char *path) {
     return 0;
 }
 
+#ifdef __ANDROID__
+/* a deflated entry in pieces (M 12-22): the way below holds the packed and the unpacked data in memory, up to 800 MB for a part of a compressed
+ * .apks file; a phone ends the app long before. zlib is a system library on Android. The entry's data starts at z->f's position. Returns
+ * zip_extract's `bad` */
+#include <zlib.h>
+static int inflate_entry(zip_t *z, const zent_t *t, FILE *o, uint32_t *crc) {
+    static uint8_t in[1 << 18], out[1 << 20];
+    z_stream s;
+    memset(&s, 0, sizeof s);
+    if (inflateInit2(&s, -MAX_WBITS) != Z_OK) return 1;
+    uint32_t left = t->csize, got = 0;
+    int bad = 0, r = Z_OK;
+    while (!bad && r != Z_STREAM_END) {
+        if (!s.avail_in && left) {
+            const uint32_t k = left < sizeof in ? left : sizeof in;
+            if (fread(in, 1, k, z->f) != k) { bad = 1; break; }
+            s.next_in = in; s.avail_in = k; left -= k;
+        }
+        s.next_out = out; s.avail_out = sizeof out;
+        r = inflate(&s, Z_NO_FLUSH);
+        const uint32_t k = (uint32_t)(sizeof out - s.avail_out);
+        if ((r != Z_OK && r != Z_STREAM_END) || k > t->usize - got) { bad = 1; break; }  /* damaged, cut off, or more than it claims */
+        if (k && fwrite(out, 1, k, o) != k) { bad = 3; break; }
+        *crc = crc32_update(*crc, out, k);
+        got += k;
+        progress(k);
+        if (g_abort) bad = 2;
+    }
+    inflateEnd(&s);
+    return bad ? bad : got != t->usize;
+}
+#endif
+
 static void zip_close(zip_t *z) { if (z->f) fclose(z->f); free(z->e); memset(z, 0, sizeof *z); }
 
 static int zip_find(zip_t *z, const char *name) {
@@ -245,7 +283,7 @@ static int zip_find(zip_t *z, const char *name) {
     return -1;
 }
 
-/* Extract entry i to `dest` (written as dest.tmp; caller renames after checks). 0 = ok. */
+/* Extract entry i to `dest` (written as dest.tmp; caller renames after checks). 0 = ok, -1 = the entry is bad, -2 = the user quit, -3 = the disk. */
 static int zip_extract(zip_t *z, int i, const char *dest, char *err, size_t en) {
     zent_t *t = &z->e[i];
     uint8_t lh[30];
@@ -267,27 +305,34 @@ static int zip_extract(zip_t *z, int i, const char *dest, char *err, size_t en) 
         uint32_t left = t->usize;
         while (left && !bad) {
             size_t k = left < sizeof buf ? left : sizeof buf;
-            if (fread(buf, 1, k, z->f) != k || fwrite(buf, 1, k, o) != k) bad = 1;
+            if (fread(buf, 1, k, z->f) != k) bad = 1;
+            else if (fwrite(buf, 1, k, o) != k) bad = 3;
             crc = crc32_update(crc, buf, k);
             left -= (uint32_t)k;
             progress(k);
             if (g_abort) bad = 2;
         }
+#ifdef __ANDROID__
+    } else if (t->method == 8) {
+        bad = inflate_entry(z, t, o, &crc);
+#endif
     } else if (t->method == 8 && t->usize < 0x7FFFFFFF && t->csize < 0x7FFFFFFF) {
         uint8_t *cb = malloc(t->csize ? t->csize : 1);
         char *ob = malloc(t->usize ? t->usize : 1);
         if (!cb || !ob || fread(cb, 1, t->csize, z->f) != t->csize) bad = 1;
         else if (t->usize) {
             int got = stbi_zlib_decode_noheader_buffer(ob, (int)t->usize, (const char *)cb, (int)t->csize);
-            if (got != (int)t->usize || fwrite(ob, 1, t->usize, o) != t->usize) bad = 1;
+            if (got != (int)t->usize) bad = 1;
+            else if (fwrite(ob, 1, t->usize, o) != t->usize) bad = 3;
             crc = crc32_update(0, (uint8_t *)ob, t->usize);
         }
         free(cb);
         free(ob);
         progress(t->usize);
     } else bad = 1;
-    fclose(o);
+    if (fclose(o) != 0 && !bad) bad = 3;
     if (bad == 2) { remove(tmp); return -2; }
+    if (bad == 3) { remove(tmp); snprintf(err, en, "Cannot write %s (disk full?)", tmp); return -3; }
     if (!bad && crc != t->crc) bad = 1;
     if (bad) { remove(tmp); snprintf(err, en, "%s: could not be unpacked (damaged or unsupported zip entry)", t->name); return -1; }
     return 0;
@@ -741,6 +786,8 @@ static char g_part120[4];
 static int import_from(const char *dir, char *err, size_t en) { return import120(dir, err, en); }
 #endif
 
+#include "import_apks.inc"
+
 /* ---- dialogs ---- */
 #ifdef __ANDROID__
 /* the app's storage has no path a player can open: a file in it is shown by its name, the folder itself in words (the log keeps the paths) */
@@ -815,6 +862,37 @@ static int pick_folder(dlg_t *d) {
 }
 
 #ifndef __ANDROID__
+static int pick_apks(dlg_t *d) {  /* one .apks file; 1 with d->path set, 0 when cancelled. A scripted first run answers as for pick_folder */
+    d->done = 0;
+    d->path[0] = 0;
+    if (rt_no_dialogs() && !getenv("FFD_FR_SCRIPT")) { fprintf(stderr, "dialog (FFD_NO_DIALOGS): file picker -> cancelled\n"); return 0; }
+    if (getenv("FFD_FR_SCRIPT")) return pick_folder(d);
+    static const SDL_DialogFileFilter f[] = {{"App backup (.apks)", "apks"}, {"All files", "*"}};
+    SDL_ShowOpenFileDialog(dlg_cb, d, fr_window(), f, 2, getenv("HOME"), false);
+    while (!d->done) {
+        if (fr_active()) fr_idle(); else dlg_drain();
+        SDL_Delay(30);
+    }
+    return d->path[0] != 0;
+}
+#endif
+static int pick_source(dlg_t *d) {  /* outside the first run's own screens: a box asks which, then the picker; 0 = cancelled */
+#ifndef __ANDROID__
+    if (!rt_no_dialogs()) {
+        const SDL_MessageBoxButtonData bt[3] = {{SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Folder..."}, {0, 1, ".apks file..."}, {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 2, "Cancel"}};
+        const SDL_MessageBoxData m = {SDL_MESSAGEBOX_INFORMATION, NULL, "Final Fantasy Dimensions (recomp)",
+                                      "Choose the folder with your game files, or one .apks file (a backup app's export of the game).", 3, bt, NULL};
+        int id = 2;
+        if (SDL_ShowMessageBox(&m, &id)) {
+            if (id == 1) return pick_apks(d);
+            if (id != 0) return 0;
+        }
+    }
+#endif
+    return pick_folder(d);
+}
+
+#ifndef __ANDROID__
 /* owner 12-19: the pixel assets pick (one import, pixassets.h): a .zip or any file in the folder (the Mac: a folder or a .zip); scripted
  * first runs answer from FFD_PICK_FOLDER as pick_folder. 1 with d->path set, 0 when cancelled */
 static int pick_any(dlg_t *d) {
@@ -840,15 +918,21 @@ static void fr_problem(fr_page_t *p, const char *dir, const char *err) {
     char t[600];
     for (int i = 0; i < N_ARR(IMPORT_SPLITS); i++) if (split_req(i)) { need++; there += g_split_st[i] != 0; wrong += g_split_st[i] == 2; }
     memset(p, 0, sizeof *p);
-    p->btn[0] = "Choose another folder"; p->btn[1] = p->esc = "Quit"; p->nbtn = 2;
+    p->btn[0] = "Choose folder"; p->btn[1] = "Choose .apks file"; p->btn[2] = p->esc = "Quit"; p->nbtn = 3;
+    const int file = file_exists(dir), known = file && ends_ci(dir, ".apks") && strncmp(err, "The .apks file is damaged", 25);
+    p->focus = file;  /* after a file, another file */
+    if (file && !known) {  /* another kind of file, or a damaged one */
+        p->title = ends_ci(dir, ".apks") ? "The .apks file is damaged" : "This file cannot be imported";
+        bp_line(p, BP_TEXT, ends_ci(dir, ".apks") ? "Export the game again, or copy the file again." : "Choose an .apks file, or the folder with your game files.", NULL);
+    } else
     if (!wrong && there < need && g_seen113 && !there) {
         p->title = "Some files are missing";
-        bp_line(p, BP_TEXT, "Version 1.1.3 needs both of these in one folder:", NULL);
+        bp_line(p, BP_TEXT, file ? "Version 1.1.3 needs both of these in the .apks file:" : "Version 1.1.3 needs both of these in one folder:", NULL);
         for (int i = 0; i < N_ARR(IMPORT_V113); i++)
             bp_line(p, g_seen113 & 1 << i ? BP_FOUND : BP_BAD, strstr(IMPORT_V113[i].name, ".apk") ? "The game's APK" : IMPORT_V113[i].name, g_seen113 & 1 << i ? "Found" : "Missing");
     } else if (wrong || there < need) {
         p->title = wrong ? "Some files do not match" : there ? "Some files are missing" : "No game files found";
-        bp_line(p, BP_TEXT, "Version 1.2.0 needs these three files in one folder:", NULL);
+        bp_line(p, BP_TEXT, file ? "Version 1.2.0 needs these three parts in the .apks file:" : "Version 1.2.0 needs these three files in one folder:", NULL);
         for (int i = 0; i < N_ARR(IMPORT_SPLITS); i++)
             if (split_req(i)) bp_line(p, g_split_st[i] == 1 ? BP_FOUND : BP_BAD, IMPORT_SPLITS[i].name, g_split_st[i] == 1 ? "Found" : g_split_st[i] ? "Does not match" : "Missing");
     } else {  /* a full disk, a file that cannot be read ... */
@@ -858,73 +942,54 @@ static void fr_problem(fr_page_t *p, const char *dir, const char *err) {
         if (h) *h = 0;
         bp_line(p, BP_TEXT, t, NULL);
     }
-    snprintf(t, sizeof t, "Folder: %s", dir);
+    if (wrong && known) bp_line(p, BP_NOTE, "It may be another version of the game: 1.2.0 from Google Play is needed.", NULL);
+    snprintf(t, sizeof t, "%s: %s", file ? "File" : "Folder", dir);
     bp_line(p, BP_PATH, t, NULL);
 }
 /* "Add 2010 pixel art" on the last page (owner 12-16): 0 = back, 1 = imported, -1 = the window was closed */
 static int g_pixel_added;
 int import_pixel_added(void) { return g_pixel_added; }
-typedef struct { char folder[2048]; pa_report_t rep; int rc; SDL_AtomicInt done; } pixjob_t;
-static int SDLCALL pix_main(void *u) {  /* owner 12-19: the one pixel assets import (pixassets.h): i-mode downloads and / or art + font */
-    pixjob_t *j = u;
-    j->rc = pa_import(j->folder, &j->rep);
-    SDL_SetAtomicInt(&j->done, 1);
-    return 0;
-}
-static int first_run_pixel(void) {
+static int first_run_ready(const fr_page_t *ready) {  /* "Your game is ready" and the pixel art pages (artflow.h); 0 = start the game, 1 = the window was closed */
     static dlg_t d;
-    static pixjob_t j;
-    fr_page_t p;
-#ifdef __APPLE__
-    pa_page(&p, PAP_CHOOSE, "Choose folder or .zip", NULL, 0);
-#else
-    pa_page(&p, PAP_CHOOSE, "Choose a .zip or a file in the folder", NULL, 0);
-#endif
+    af_open(AF_FIRST, ready);
     for (;;) {
-        int b = fr_box(&p);
-        if (b) return b < 0 ? -1 : 0;
-        if (!pick_any(&d)) continue;
-        snprintf(j.folder, sizeof j.folder, "%s", d.path);
-        SDL_SetAtomicInt(&j.done, 0);
-        SDL_PropertiesID tp = SDL_CreateProperties();
-        SDL_SetPointerProperty(tp, SDL_PROP_THREAD_CREATE_ENTRY_FUNCTION_POINTER, (void *)pix_main);
-        SDL_SetPointerProperty(tp, SDL_PROP_THREAD_CREATE_USERDATA_POINTER, &j);
-        SDL_SetStringProperty(tp, SDL_PROP_THREAD_CREATE_NAME_STRING, "pix2010");
-        SDL_SetNumberProperty(tp, SDL_PROP_THREAD_CREATE_STACKSIZE_NUMBER, 8 << 20);
-        SDL_Thread *th = SDL_CreateThreadWithProperties(tp);
-        SDL_DestroyProperties(tp);
-        int quit = 0;
-        if (!th) j.rc = -1;
-        while (th && !SDL_GetAtomicInt(&j.done)) {
-            if (fr_progress(PAP_TITLE, PAP_PHASE, PAP_NOTE, pa_progress(), 0) && !quit) { quit = 1; SDL_HideWindow(fr_window()); }  /* it cannot stop half-way: the app ends when it is done */
+        int quit = 0, what = AF_STAY;
+        const pa_report_t *r = NULL;
+        while (af_running()) {
+            const char *t, *ph, *n, *c;
+            int pct = af_progress(&t, &ph, &n, &c), q = fr_progress(t, ph, n, pct, c);
+            if (q == 1 && !quit) { quit = 1; SDL_HideWindow(fr_window()); af_do(0); }  /* a download is cancelled (Fable 12-22, M2); an import cannot stop half-way: the app ends when it is done */
+            if (q == 2) af_do(0);
+            if (af_poll(&r)) {
+                fprintf(stderr, "first run: pixel art import: i-mode %d / %d, art %d / %d\n%s\n", r->imode, r->imode_rc, r->custom, r->custom_rc, r->imode_msg);
+                g_pixel_added = 1 | (r->custom && r->custom_rc == 0 ? 2 : 0) | (r->cu.font[0] ? 4 : 0) | (r->imode && r->imode_rc == 0 ? 8 : 0);
+            }
             SDL_Delay(30);
         }
-        if (th) SDL_WaitThread(th, NULL);
-        fprintf(stderr, "first run: pixel assets import rc=%d (i-mode %d / %d, art %d / %d)\n%s\n", j.rc, j.rep.imode, j.rep.imode_rc, j.rep.custom, j.rep.custom_rc, j.rep.imode_msg);
-        if (j.rc == 0) g_pixel_added = 1 | (j.rep.custom && j.rep.custom_rc == 0 ? 2 : 0) | (j.rep.cu.font[0] ? 4 : 0) | (j.rep.imode && j.rep.imode_rc == 0 ? 8 : 0);
-        if (quit) return -1;
-        if (j.rc == 0) break;
-        pa_page(&p, PAP_FAILED, NULL, &j.rep, 0);
-        if (p.nbtn == 1) return fr_box(&p) < 0 ? -1 : 0;  /* the game files first: back */
+        if (quit) return 1;
+        int b = fr_box(af_page());
+        if (b < 0) return 1;
+        what = af_do(b);
+        if (what == AF_PICK) af_picked(pick_any(&d) ? d.path : NULL);
+        else if (what != AF_STAY) return 0;
     }
-    pa_page(&p, PAP_DONE, "Start game", &j.rep, 0);
-    return fr_box(&p) < 0 ? -1 : 1;
 }
 static int first_run(void) {  /* 0 imported, 1 the player quit */
     static dlg_t d;
     static char err[4096];
-    fr_page_t p = {.title = "Final Fantasy Dimensions", .title_size = 56, .btn = {"Choose folder", "Quit"}, .nbtn = 2, .esc = "Quit"};
+    fr_page_t p = {.title = "Final Fantasy Dimensions", .title_size = 56, .btn = {"Choose folder", "Choose .apks file", "Quit"}, .nbtn = 3, .esc = "Quit"};
     bp_line(&p, BP_BODY, "This app needs your own copy of the game.", NULL);
-    bp_line(&p, BP_BODY, "Choose the folder that holds your game files from Google Play.", NULL);
+    bp_line(&p, BP_BODY, "Choose the folder with your game files, or an .apks file.", NULL);
     bp_line(&p, BP_NOTE, "Which files? See the README.", NULL);
     for (;;) {
-        if (fr_box(&p) != 0) return 1;
-        if (!pick_folder(&d)) continue;  /* cancelled: the same page again */
+        int b = fr_box(&p);
+        if (b != 0 && b != 1) return 1;
+        if (!(b ? pick_apks(&d) : pick_folder(&d))) continue;  /* cancelled: the same page again */
         memset(g_total, 0, sizeof g_total);
         memset(g_done, 0, sizeof g_done);
         memset(g_split_st, 0, sizeof g_split_st);
         g_seen113 = g_abort = g_ph = g_pct = 0;
-        int r = import_from(d.path, err, sizeof err);
+        int r = import_path(d.path, err, sizeof err);
         if (r == 0) break;
         if (r == 2) return 1;
         fprintf(stderr, "import failed:\n%s\n", err);
@@ -933,8 +998,6 @@ static int first_run(void) {  /* 0 imported, 1 the player quit */
     const int both = (1 << FFD_V120) | (1 << FFD_V113);
     memset(&p, 0, sizeof p);
     p.title = "Your game is ready";
-    p.btn[0] = "Start game"; p.nbtn = 1;
-    if (g_imported & 1 << FFD_V120) { p.btn[1] = "Add Final Fantasy Legends Pixel Assets (i-mode)";  /* owner 12-19: the name stays; it takes art + fonts too */ p.nbtn = 2; p.column = 1; }  /* it is built in the shapes of 1.2.0's files */
     bp_line(&p, BP_BODY, (g_imported & both) == both ? "Versions 1.2.0 and 1.1.3 were imported." : g_imported & 1 << FFD_V113 ? "Version 1.1.3 was imported." : "Version 1.2.0 was imported.", NULL);
     char part[280];
     if (g_part120[0]) {
@@ -943,11 +1006,9 @@ static int first_run(void) {  /* 0 imported, 1 the player quit */
         bp_line(&p, BP_NOTE, part, NULL);
     }
     bp_line(&p, BP_NOTE, "Press F1 at any time for the settings.", NULL);
-    for (;;) {
-        int b = fr_box(&p);
-        if (b == 1 && (b = first_run_pixel()) == 0) continue;
-        return b < 0;  /* the window's close button: the files stay imported */
-    }
+    if (g_imported & 1 << FFD_V120) return first_run_ready(&p);  /* (the art is built in the shapes of 1.2.0's files) */
+    p.btn[0] = "Start game"; p.nbtn = 1;
+    return fr_box(&p) < 0;  /* the window's close button: the files stay imported */
 }
 #endif
 
@@ -967,6 +1028,43 @@ static void SDLCALL saf_cb(void *ud, const char *const *list, int filter) {
 }
 
 static void android_clean(const char *tmp);
+static int g_stage_apks;  /* the last android_stage unpacked an .apks file (android_apks_err) */
+/* One .apks file (issue #11, import_apks.inc) from the picker: known by what is in it, a content:// address need not carry the file's name.
+ * -1 = no .apks file, else apks_unpack's result (0 ok, 1 problem, 2 user quit); takes f over */
+#define APKS_WHAT "the chosen .apks file"
+static int android_apks(FILE *f, const char *tmp, char *err, size_t en) {
+    zip_t z;
+    int n = 0;
+    if (!f || zip_open_file(&z, f)) return -1;
+    for (int i = 0; i < z.n; i++) n += ends_ci(z.e[i].name, ".apk");
+    if (!n) { zip_close(&z); return -1; }
+    z.cap = APKS_MAX_PART;
+    fprintf(stderr, "import: an .apks file (%d entries, %d APKs, %lld bytes)\n", z.n, n, (long long)z.size);
+    g_phase = "opening the .apks file";
+    g_ph = 0;
+    g_stage_apks = 1;
+    int r = apks_unpack(&z, tmp, APKS_WHAT, err, en);
+    zip_close(&z);
+    if (r == 1) str_swap(err, en, "\n\nFile: " APKS_WHAT, "");
+    return r;
+}
+static int cut_zip(const char *path) {  /* starts as a zip (an .apk or .apks file), but its list at the end is not there */
+    char h[4] = "";
+    zip_t z;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    const int pk = fread(h, 1, 4, f) == 4 && !memcmp(h, "PK\3\4", 4);
+    fclose(f);
+    if (!pk || zip_open(&z, path)) return pk;
+    zip_close(&z);
+    return 0;
+}
+static void android_apks_err(const char *tmp, char *err, size_t en) {  /* import_from's words name the folder the parts were unpacked to */
+    if (!g_stage_apks) return;
+    char in[1300];
+    snprintf(in, sizeof in, "in %s\n", tmp);
+    str_swap(err, en, in, "in " APKS_WHAT "\n");
+}
 static int g_stage_note;  /* import_more (F1, in game): tell before the copy that the picture will stand still */
 /* Copy the picked files into tmp (real split names), 0 ok, 1 problem (err filled), 2 user quit, 3 nothing chosen (err filled) */
 static int android_stage(const char *tmp, char *err, size_t en) {
@@ -986,10 +1084,18 @@ static int android_stage(const char *tmp, char *err, size_t en) {
     android_clean(tmp);  /* leftovers of an earlier try */
     mkdirs(tmp);
     int found[N_ARR(IMPORT_SPLITS)] = {0}, unknown = 0, v113 = 0;
+    g_stage_apks = 0;
     static uint8_t buf[1 << 20];
     for (int k = 0; k < d.n; k++) {
         SDL_IOStream *io = SDL_IOFromFile(d.uri[k], "rb");
         if (!io) { snprintf(err, en, "Cannot read the chosen file %d (%s)", k + 1, SDL_GetError()); return 1; }
+        /* an .apks file: read where it is, no copy of its 218 MB, when the documents app gives a real file (a cloud one may give a pipe) */
+        FILE *fp = SDL_GetPointerProperty(SDL_GetIOProperties(io), SDL_PROP_IOSTREAM_STDIO_FILE_POINTER, NULL);
+        if (test_getenv("FFD_TEST_APKS_PIPE")) fp = NULL;  /* TEST: as if it were a pipe */
+        const int fd = fp && fseeko(fp, 0, SEEK_END) == 0 && ftello(fp) > 0 ? dup(fileno(fp)) : -1;
+        const int ar = fd >= 0 ? android_apks(fdopen(fd, "rb"), tmp, err, en) : -1;
+        if (ar >= 0) { SDL_CloseIO(io); if (ar) return ar; continue; }
+        if (fp) { clearerr(fp); fseeko(fp, 0, SEEK_SET); }
         Sint64 total = SDL_GetIOSize(io);
         char part[2200], got[65];
         snprintf(part, sizeof part, "%s/pick%d.part", tmp, k);
@@ -1022,8 +1128,17 @@ static int android_stage(const char *tmp, char *err, size_t en) {
                     if (replace_file(part, dest)) { snprintf(err, en, "Cannot write %s", dest); return 1; }
                 }
 #endif
+            if (!bit) {  /* an .apks file that could only be read from start to end: from the copy */
+                const int pr = android_apks(fopen(part, "rb"), tmp, err, en);
+                const int cut = pr < 0 && d.n == 1 && cut_zip(part);
+                remove(part);
+                if (cut) { snprintf(err, en, "The chosen file is damaged or not complete. Copy it to this device again, or export the game again with your backup app."); return 1; }
+                if (pr > 0) return pr;
+                if (pr) unknown++;
+                continue;
+            }
             remove(part);
-            if (bit) v113 |= bit; else unknown++;
+            v113 |= bit;
             continue;
         }
         char dest[2200];
@@ -1033,6 +1148,11 @@ static int android_stage(const char *tmp, char *err, size_t en) {
         snprintf(dest, sizeof dest, "%s/%s", tmp, IMPORT_SPLITS[m].name);
         if (replace_file(part, dest)) { if (icon_split) { remove(part); continue; } snprintf(err, en, "Cannot write %s", dest); return 1; }
         if (!icon_split) found[m] = 1;
+    }
+    if (g_stage_apks) {  /* what it held; a wrong part stays, and import_from says which one */
+        char f[2200];
+        for (int i = 0; i < N_ARR(IMPORT_SPLITS); i++) { snprintf(f, sizeof f, "%s/%s", tmp, IMPORT_SPLITS[i].name); if (split_req(i) && file_exists(f)) found[i] = 1; }
+        for (int i = 0; i < N_ARR(IMPORT_V113); i++) { snprintf(f, sizeof f, "%s/%s", tmp, IMPORT_V113[i].name); if (file_exists(f)) v113 |= 1 << i; }
     }
     size_t used = 0;
     err[0] = 0;
@@ -1044,7 +1164,8 @@ static int android_stage(const char *tmp, char *err, size_t en) {
     if ((v113 & 3) == 3) { err[0] = 0; return 0; }  /* a complete 1.1.3 set (with or without the 1.2.0 splits): import_from takes what is complete */
 #endif
     if (missing && v113) { v113_note(v113, err, en); return 1; }
-    if (missing) { snprintf(err + used, en - used, "\nChoose all the files at once (tap and hold one, then tap the others).\n\n" NEED); return 1; }
+    if (missing) { snprintf(err + used, en - used, g_stage_apks ? "\nExport the game again with your backup app, with all its parts.\n\n" NEED
+                                                               : "\nChoose all the files at once (tap and hold one, then tap the others), or one .apks file.\n\n" NEED); return 1; }
     err[0] = 0;
     return 0;
 }
@@ -1065,6 +1186,7 @@ static void android_clean(const char *tmp) {
         snprintf(f, sizeof f, "%s/pick%d.part", tmp, k);
         remove(f);
     }
+    { char f[2200]; snprintf(f, sizeof f, "%s/part.tmp", tmp); remove(f); }  /* apks_unpack */
     rmdir(tmp);
 }
 
@@ -1230,7 +1352,7 @@ int import_rl(const char *game_dir, const char *v113_dir) {
         memset(g_done, 0, sizeof g_done);
         g_abort = 0;
         g_ph = 0;
-        int r = import_from(dirs[i], err, sizeof err);
+        int r = import_path(dirs[i], err, sizeof err);
         if (r == 0 && i == 0 && !(g_imported & 1 << FFD_V120)) {
             snprintf(err, sizeof err, "No version 1.2.0 here: it needs base.apk, split_config.arm64_v8a.apk and split_asset_pack.apk from Google Play.");
             r = 1;
@@ -1333,21 +1455,43 @@ int export_save_file(char *msg, size_t mn) {
     return 0;
 }
 
+/* a file's SHA-256 for the check below: no progress page, no abort, a buffer of its own. The pixel art import and its rebuild ask on their own threads */
+static int sha_quiet(const char *path, char out[65]) {
+    FILE *f = fopen(path, "rb");
+    uint8_t *buf = f ? malloc(1 << 20) : NULL;
+    if (!buf) { if (f) fclose(f); return -1; }
+    sha_t s;
+    sha_init(&s);
+    size_t n;
+    while ((n = fread(buf, 1, 1 << 20, f)) > 0) sha_update(&s, buf, n);
+    const int bad = ferror(f);
+    fclose(f);
+    free(buf);
+    sha_hex(&s, out);
+    return bad ? -1 : 0;
+}
 static char g_damaged[FFD_NVER];
-static int import_check_files(ffd_ver_t v, const char *lib, const char *obb) {
+static int check_files(ffd_ver_t v, const char *lib, const char *obb) {
     static struct { long long lsz, lmt, osz, omt; int known, ok; } was[FFD_NVER];  /* once per file state: this is asked each frame by the menu */
     struct stat l, o;
     if (stat(lib, &l) != 0 || stat(obb, &o) != 0) return 0;
     if (was[v].known && was[v].lsz == (long long)l.st_size && was[v].lmt == (long long)l.st_mtime && was[v].osz == (long long)o.st_size && was[v].omt == (long long)o.st_mtime) return was[v].ok;
     const char *want = v == FFD_V120 ? IMPORT_EXTRACTED[0].sha : IMPORT_V113_EXTRACTED[0].sha;
     char hex[65] = "";
-    int lok = sha_file(lib, hex) == 0 && !strcmp(hex, want), ook = ffobb_whole(obb);
+    int lok = sha_quiet(lib, hex) == 0 && !strcmp(hex, want), ook = ffobb_whole(obb);
     if (!lok) fprintf(stderr, "datadir: %s is damaged or another version (%lld bytes, sha256 %.16s): import the game files again\n", lib, (long long)l.st_size, hex);
     if (!ook) fprintf(stderr, "datadir: %s is damaged or incomplete (%lld bytes): import the game files again\n", obb, (long long)o.st_size);
     was[v].lsz = l.st_size; was[v].lmt = l.st_mtime; was[v].osz = o.st_size; was[v].omt = o.st_mtime;
     was[v].known = 1; was[v].ok = lok && ook;
     g_damaged[v] = !was[v].ok;
     return was[v].ok;
+}
+static int import_check_files(ffd_ver_t v, const char *lib, const char *obb) {  /* from any thread: one at a time, the second one gets the first one's answer */
+    static SDL_SpinLock lock;  /* (it sleeps while it waits) */
+    SDL_LockSpinlock(&lock);
+    int r = check_files(v, lib, obb);
+    SDL_UnlockSpinlock(&lock);
+    return r;
 }
 void import_check_install(void) { datadir_check = import_check_files; }
 
@@ -1433,16 +1577,17 @@ int import_prepare(char *lib, char *obb, char *raw, size_t n) {
 #if defined(__ANDROID__) && defined(FFD_WITH_V113)
         if (msgbox("Final Fantasy Dimensions (recomp)",
                    "The game is not included: you need your own Google Play files.\n\n"
-                   "Put all the files in one folder, then choose them all at once on the next screen.\n"
+                   "Choose all of them at once:\n"
                    "1.2.0: base.apk, split_config.arm64_v8a.apk, split_asset_pack.apk\n"
-                   "1.1.3: the game APK and its .obb, which must sit next to the APK.\n\n"
-                   "One save is shared by both versions; the version is a setting.",
+                   "1.1.3: the game APK and its .obb\n\n"
+                   "Or one .apks file (a backup app's export).",
                    "Choose files...", "Quit") != 0)
             return 1;
 #elif defined(__ANDROID__)
         if (msgbox("Final Fantasy Dimensions (recomp)",
                    "The game is not included: you need your own Google Play files.\n\n"
-                   "Put base.apk, split_config.arm64_v8a.apk and split_asset_pack.apk in one folder, then choose them all at once on the next screen.",
+                   "Put base.apk, split_config.arm64_v8a.apk and split_asset_pack.apk in one folder, then choose them all at once on the next screen. "
+                   "Or choose one .apks file: a backup app's export of the game.",
                    "Choose files...", "Quit") != 0)
             return 1;
 #else
@@ -1471,7 +1616,7 @@ int import_prepare(char *lib, char *obb, char *raw, size_t n) {
 pick:
 #define ANOTHER "Choose files again..."
 #else
-#define ANOTHER "Choose another folder..."
+#define ANOTHER "Choose again..."
 #endif
     for (;;) {
         const char *dir = auto_dir && *auto_dir ? auto_dir : NULL;
@@ -1495,8 +1640,8 @@ pick:
         }
 #endif
         if (!dir) {
-            if (!pick_folder(&d)) {
-                if (msgbox("Final Fantasy Dimensions (recomp)", "No folder was chosen.", "Choose folder...", "Quit") != 0) return 1;
+            if (!pick_source(&d)) {
+                if (msgbox("Final Fantasy Dimensions (recomp)", "Nothing was chosen.", "Choose again...", "Quit") != 0) return 1;
                 continue;
             }
             dir = d.path;
@@ -1504,9 +1649,9 @@ pick:
         memset(g_total, 0, sizeof g_total);
         memset(g_done, 0, sizeof g_done);
         g_abort = 0;
-        int r = import_from(dir, err, sizeof err);
+        int r = import_path(dir, err, sizeof err);
 #ifdef __ANDROID__
-        if (dir == stage) android_clean(stage);
+        if (dir == stage) { if (r == 1) android_apks_err(stage, err, sizeof err); android_clean(stage); }
 #endif
         if (g_pw) { SDL_HideWindow(g_pw); SDL_DestroyWindow(g_pw); g_pw = NULL; for (int k = 0; k < 5; k++) { SDL_PumpEvents(); SDL_Delay(20); } }
         if (r == 0) break;
@@ -1567,13 +1712,13 @@ void import_more(int running) {
     }
 #else
     if (auto_dir && *auto_dir) snprintf(d.path, sizeof d.path, "%s", auto_dir);
-    else if (!pick_folder(&d)) return;
+    else if (!pick_source(&d)) return;
 #endif
     g_skip = 1 << running;
-    int r = import_from(d.path, err, sizeof err);
+    int r = import_path(d.path, err, sizeof err);
     g_skip = 0;
 #ifdef __ANDROID__
-    if (stage[0]) android_clean(stage);
+    if (stage[0]) { if (r == 1) android_apks_err(stage, err, sizeof err); android_clean(stage); }
 #endif
     if (g_pw) { SDL_HideWindow(g_pw); SDL_DestroyWindow(g_pw); g_pw = NULL; for (int k = 0; k < 5; k++) { SDL_PumpEvents(); SDL_Delay(20); } }
     if (r == 0) {

@@ -40,7 +40,8 @@ int ov_font_height(float size) { return font_height(size); }
 
 int ov_text(ov_canvas *c, int x, int y, float size, const char *s, uint32_t rgb) {
     uint8_t r = rgb & 0xff, g = (rgb >> 8) & 0xff, b = (rgb >> 16) & 0xff;
-    int h = font_height(size), x0 = x;
+    const int rise = font_rise(size), h = font_height(size) + rise, x0 = x;
+    y -= rise;
     if (ov_clip.on && (y + h <= ov_clip.y0 || y >= ov_clip.y1)) return ov_text_width(size, s);  /* (rows outside the clip: nothing drawn) */
     int32_t *cell = malloc(sizeof(int32_t) * (size_t)(h * h + 2));
     for (const unsigned char *p = (const unsigned char *)s; *p;) {
@@ -77,7 +78,8 @@ int ov_text_ink(float size, const char *s, int *x0, int *y0, int *x1, int *y1) {
         *x0 = cache[hsh].b[0]; *y0 = cache[hsh].b[1]; *x1 = cache[hsh].b[2]; *y1 = cache[hsh].b[3];
         return cache[hsh].ok;
     }
-    int h = font_height(size), x = 0, bx0 = 1 << 30, by0 = 1 << 30, bx1 = -1, by1 = -1;
+    const int rise = font_rise(size), h = font_height(size) + rise;
+    int x = 0, bx0 = 1 << 30, by0 = 1 << 30, bx1 = -1, by1 = -1;
     int32_t *cell = malloc(sizeof(int32_t) * (size_t)(h * h + 2));
     for (const unsigned char *p = (const unsigned char *)s; cell && *p;) {
         int n = ov_utf8_len(*p);
@@ -95,6 +97,7 @@ int ov_text_ink(float size, const char *s, int *x0, int *y0, int *x1, int *y1) {
     }
     free(cell);
     int ok = bx1 >= 0;
+    if (ok) { by0 -= rise; by1 -= rise; }
     *x0 = bx0; *y0 = by0; *x1 = bx1; *y1 = by1;
     if (strlen(s) < 64) { snprintf(cache[hsh].s, sizeof cache[hsh].s, "%s", s); cache[hsh].size = size; cache[hsh].b[0] = bx0; cache[hsh].b[1] = by0; cache[hsh].b[2] = bx1; cache[hsh].b[3] = by1; cache[hsh].ok = ok; cache[hsh].gen = gen; }
     return ok;

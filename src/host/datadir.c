@@ -87,6 +87,7 @@ void datadir_paths(ffd_ver_t v, ffd_paths_t *p) {
 static char g_cfg[CFG_MAX][128];
 static int g_ncfg;
 
+static SDL_SpinLock g_cfg_lock;  /* the file: read by an import thread too (datadir_imported); the lines in g_cfg are the main thread's */
 static void cfg_read(void) {
     char path[1100], line[256];
     snprintf(path, sizeof path, "%s/" CONFIG_NAME, g_root);
@@ -117,12 +118,15 @@ static int cfg_write(void) {
     fsync(fileno(f));
 #endif
     if (fclose(f) != 0) { remove(tmp); return -1; }
+    SDL_LockSpinlock(&g_cfg_lock);
 #ifdef _WIN32
-    if (win32_replace(tmp, path) != 0) { remove(tmp); return -1; }  /* rename() would refuse the existing file */
+    const int bad = win32_replace(tmp, path) != 0;  /* rename() would refuse the existing file */
 #else
-    if (rename(tmp, path) != 0) { remove(tmp); return -1; }
+    const int bad = rename(tmp, path) != 0;
 #endif
-    return 0;
+    SDL_UnlockSpinlock(&g_cfg_lock);
+    if (bad) remove(tmp);
+    return bad ? -1 : 0;
 }
 
 static int cfg_find(const char *line) {
@@ -136,7 +140,20 @@ static int cfg_find_key(const char *key) {  /* "last_version=" */
 }
 static void cfg_del(int i) { memmove(g_cfg[i], g_cfg[i + 1], (size_t)(g_ncfg - i - 1) * sizeof g_cfg[0]); g_ncfg--; }
 
-int datadir_imported(ffd_ver_t v) { cfg_read(); return cfg_find(VIMPORT[v]) >= 0; }
+int datadir_imported(ffd_ver_t v) {  /* from any thread */
+    char path[1100], line[256];
+    int yes = 0;
+    snprintf(path, sizeof path, "%s/" CONFIG_NAME, g_root);
+    SDL_LockSpinlock(&g_cfg_lock);
+    FILE *f = fopen(path, "r");
+    for (int n = 0; f && !yes && n < CFG_MAX && fgets(line, sizeof line, f);) {  /* the lines cfg_read takes */
+        line[strcspn(line, "\r\n")] = 0;
+        if (line[0]) { n++; yes = !strcmp(line, VIMPORT[v]); }
+    }
+    if (f) fclose(f);
+    SDL_UnlockSpinlock(&g_cfg_lock);
+    return yes;
+}
 
 static void join(char *out, size_t n, const char *a, const char *b);
 /* a symlink, or on Windows any reparse point (junction, directory symlink): the removers of our own folders delete the link, never what
@@ -687,6 +704,7 @@ static long long free_bytes(const char *p) {
     return statvfs(p, &v) == 0 ? (long long)v.f_bavail * (long long)v.f_frsize : -1;
 #endif
 }
+long long datadir_free_bytes(const char *p) { return free_bytes(p); }
 static int SDLCALL move_worker(void *ud) {
     (void)ud;
     char old[1024], nw[1024], stage[1200], marker[1200], ptr[1200];

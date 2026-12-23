@@ -71,6 +71,7 @@ public class FfdActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        NetFetch.appOpen();
         super.onCreate(savedInstanceState);
         /* v0.1.5 #13 (RP5 bottom black strip): without FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS the DecorView paints a black "legacy" navigation
          * bar background over the bottom inset (54 px on the RP5, also with the bar hidden). SDL's surface alone never showed it, but the
@@ -147,6 +148,7 @@ public class FfdActivity extends SDLActivity {
         if (pixState == 1) pixState = 3;
         cuStop = true;
         if (cuState == 1) cuState = 3;
+        NetFetch.appClosed();
         super.onDestroy();
         if (mSDLMainFinished) {
             android.util.Log.v("FFD", "main() finished: process exits with the activity");
@@ -584,6 +586,9 @@ public class FfdActivity extends SDLActivity {
         }
     }
 
+    /** A request for the pixel art download (src/host/net_android.c); only builds with an address or test hooks call it. */
+    public NetFetch netFetch() { return new NetFetch(); }
+
     /* ---- Custom asset import (owner 12-18, docs/CUSTOM-ASSETS-PLAN.md; M 12-18): the player's own pictures and font, a folder or a .zip,
      * through the system picker (no permission). The importer (src/host/custom_assets.c) reads plain files, so a folder's PNG / CSV / TTF / OTF
      * files (not Masters/) are copied into <data folder>/cu-src/<folder>, a zip as one file; custom_import reads it there, then it is deleted.
@@ -629,7 +634,7 @@ public class FfdActivity extends SDLActivity {
     /** Folder or zip: a dialog a controller can drive (A = the focused button, B = Cancel), then the matching system picker. */
     private void cuChoose() {
         /* the one pixel assets import (owner 12-19): the words of the desktop page (pixassets.c) */
-        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Add Final Fantasy Legends Pixel Assets (i-mode)")
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Import pixel art")
             .setMessage("Choose the folder or .zip with your Final Fantasy Legends (i-mode) downloads, art (PNGs or an art folder) and fonts.").setCancelable(false);
         b.setPositiveButton("Folder", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { cuPick(CU_REQ_DIR); } });
         b.setNeutralButton("Zip file", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { cuPick(CU_REQ_ZIP); } });
@@ -714,11 +719,13 @@ public class FfdActivity extends SDLActivity {
     }
 
     /** What the importer reads: PNG, CSV (Inventory.csv, Keep-originals.csv), TTF / OTF, and (owner 12-19, the one pixel assets import,
-     *  src/host/pixassets.c) the i-mode downloads' .sp / .jar / .jam. Masters/ is never read. Makes the folders too. */
+     *  src/host/pixassets.c) the i-mode downloads' .sp / .jar / .jam; Set.txt and the other .txt of a pack with several sets. Masters/ is never
+     *  read. A folder with a Pack.txt is copied whole: the game compares it with that list (artflow.c). Makes the folders too. */
+    private boolean cuWhole;
     private void cuListDir(android.net.Uri tree, String docId, java.io.File out, int depth, java.util.List<PixFile> todo) throws java.io.IOException {
         if (depth > CU_MAX_DEPTH) return;
         if (cuStop) throw new java.io.IOException("stopped");
-        java.util.ArrayList<String[]> dirs = new java.util.ArrayList<>(), files = new java.util.ArrayList<>();
+        java.util.ArrayList<String[]> dirs = new java.util.ArrayList<>(), files = new java.util.ArrayList<>(), masters = new java.util.ArrayList<>();
         String[] cols = {android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                          android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE, android.provider.DocumentsContract.Document.COLUMN_SIZE};
         try (android.database.Cursor c = getContentResolver().query(
@@ -727,14 +734,19 @@ public class FfdActivity extends SDLActivity {
                 String name = pixName(c.getString(1));
                 if (name == null) continue;
                 if (android.provider.DocumentsContract.Document.MIME_TYPE_DIR.equals(c.getString(2))) {
-                    if (!name.equalsIgnoreCase("Masters")) dirs.add(new String[] {c.getString(0), name});
+                    (name.equalsIgnoreCase("Masters") ? masters : dirs).add(new String[] {c.getString(0), name});
                 } else if (c.isNull(3) || c.getLong(3) <= CU_MAX_FILE) files.add(new String[] {c.getString(0), name});
             }
         }
+        if (depth == 0) {
+            cuWhole = false;
+            for (String[] f : files) cuWhole |= f[1].equals("Pack.txt");
+        }
+        if (cuWhole) for (String[] m : masters) dirs.add(m);
         boolean made = out.isDirectory();
         for (String[] f : files) {
             String n = f[1].toLowerCase(java.util.Locale.ROOT);
-            if (!n.endsWith(".png") && !n.endsWith(".csv") && !n.endsWith(".ttf") && !n.endsWith(".otf")
+            if (!cuWhole && !n.endsWith(".txt") && !(n.endsWith(".zip") && out.getName().equalsIgnoreCase("Sets")) && !n.endsWith(".png") && !n.endsWith(".csv") && !n.endsWith(".ttf") && !n.endsWith(".otf")
                 && !n.endsWith(".sp") && !n.endsWith(".jar") && !n.endsWith(".jam")) continue;
             if (todo.size() >= CU_MAX_FILES) throw new PixLimit("the folder holds too many files; choose the set's own folder");
             if (!made && !(made = out.mkdirs())) throw new java.io.IOException("cannot create " + out);

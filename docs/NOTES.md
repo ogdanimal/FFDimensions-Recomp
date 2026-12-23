@@ -2346,3 +2346,40 @@ All of it is controller look only (`ctrlui_active()`; `g_cui_on` gates the gener
   save_yn_up includes them so the message keeps its classic place; the Left / Right = Up / Down pad mapping stays mode 10 only. Saving to
   an empty or used slot returns straight to the menu ("Save complete." closes, no 0x1e frames drawn): no flash before or after. Frame-
   stepped (every frame across the switch) on both engines: before 1.2.0 f1086..1110 / 1.1.3 f3106..3130 pills, after none.
+
+## v0.8.0 in short (2026-12-22, worker W)
+
+- **Art sets, the kept zip, the rebuild, the recolouring (issue #22):** PIXEL-MODE-ENGINE.md, "v0.8.0". Accepted files: CUSTOM-ASSETS-PLAN.md. Pages: FIRST-RUN.md.
+- **Pages in the player's font:** a pixel font has whole sizes only, so a text a hair too wide drops by a third. `v2_value_fit` tries every wording at the full size first; an art
+  set's name may lose a last word "pack". Texts are measured with the menu's own scale (`v2_fit` sets the view before anything is measured), or lines run past the edge
+  on a screen with an inset. Touch labels that don't fit get two lines and "...", never their neighbour's cell.
+
+### The pixel art download
+
+One button fetches one known file. The rules are in `src/host/packdl.c`; a system's part (`net_win.c` WinHTTP, `net_curl.c` the system's libcurl, `net_mac.m`, `net_android.c`
+with `NetFetch.java`) makes one request per call and decides nothing.
+- **When:** only after "Download and import for me". The network library is loaded at the press. Never at a start, never in the background, never in a scripted run of a release. The button
+  ignores presses in the first 0.3 s, so a double tap doesn't press it.
+- **What is sent:** a plain request with the name `FFDimensions`. No version, system, language, cookies or player id. Google sees the internet address, as with any download.
+- **Where from:** two host names, https only, at most five redirects, each checked by the same rule. Certificates are checked by the system; no build has an exception.
+- **What is taken:** exactly one size and one SHA-256, built into the program. The file stays in memory until it is whole and right; those same bytes are unpacked and kept.
+- **Broken connections:** three tries within one press, resumed with Range and If-Range (Google sends no ETag, the date does it).
+- **"Open in your browser"** opens a page; the zip chosen afterwards is compared with the same values. Any other file gets a page "Is this the right file?" first.
+- One request at a time: a new download waits for a cancelled one to end. On Linux SIGPIPE is blocked on the download's thread.
+
+### The address file
+
+`release/pack-source.txt` (five lines: drive, page, size, sha256, list) is the only place with an address. Empty on work branches; filled for a release.
+- `tools/pack/pack-source.cmake` is its only reader. Empty and without test hooks: the program has no network code, and on Android no internet permission.
+- `tools/pack/set-source.cmd` (Windows, double-click) fills it: it downloads both copies, compares them with the zip and writes only when all is right.
+- Every program says `pack-download: off` or `pack-download: on <size> <sha256>`; `tools/pack/check-marker.sh` compares that in every package. The release notes' last line says it
+  too, and `@PACK_PAGE@` in the notes becomes the browser page.
+- A new zip gets a new address and a new release: an older version takes only its own file.
+- The public copy needs `release/` and `tools/pack/` (`tools/make-public.sh`): without them it doesn't configure.
+
+### Checks for it
+
+- `tools/ci/host-checks.sh`: the rules with a made-up transport, curl's numbers, the address file's wrong forms. `tools/ci/dl-server.py` + `dl-real.c`: the real transports against
+  a server on this machine. `tools/smoke/netwatch.c` (Linux): every connection and network library of a run, from its system calls; `tools/smoke/pack-import.sh`: the pack through
+  the Windows and the Linux package.
+- ThreadSanitizer (`tools/memcheck`): if its symbolizer crashes on the program, the run ends with exit code 141 and no report. Use `TSAN_OPTIONS=symbolize=0` and `addr2line`.

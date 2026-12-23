@@ -27,6 +27,7 @@ int rt_msg_shown(void);  /* enhance113.c */
 #include "../runtime/runtime.h"  /* KEYS_*, PB_* */
 #include "../runtime/testhooks.h"
 #include "../runtime/rewards.h"  /* run_hold (owner 12-12) */
+#include "../host/packdl.h"  /* dl_args */
 #include "../host/remap.h"  /* buttons / keys (owner 12-12) */
 
 #include <SDL3/SDL.h>
@@ -199,6 +200,7 @@ static void pads_open_all(void) {
 }
 
 int main(int argc, char **argv) {
+    dl_args(argc, argv);
     const char *pos[3] = {0};
     enum { MAX_SHOTS = 256 };  /* test shots (12-12: was 8, and a 9th --shot was dropped without a word) */
     static int shot_f[MAX_SHOTS];

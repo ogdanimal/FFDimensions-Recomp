@@ -811,6 +811,10 @@ void game_script_before(int f) {
             rt_log("script: FieldClass::SetNextMode(%#x) at frame %d\n", mode, f);
             guest_call(g_ctx, IMG(0x3b1a84), 2, a);
         } else if (e->kind == EV_BATTLE) {
+            /* only while the field runs (scene 3, mode word 0x2....): in a battle or while the map loads after one, the forced start skipped the load
+             * and the field was drawn without its map (B 12-22: the memory checks' DrawChara reports; the game never does that) */
+            { uint64_t gb = game_gc(); int md = gb && rd32g(gb + 0x175f8) == 3 ? (int)((uint32_t)rd32g(gb + 0x350d0 + 0xc18) >> 16) : -1;
+              if (md != 2) { rt_log("script: battle %d at frame %d ignored (field mode %d)\n", e->action, f, md); continue; } }
             uint64_t app = *(uint64_t *)(uintptr_t)IMG(0x465268), gc = app ? *(uint64_t *)(uintptr_t)app : 0;
             if (!gc) continue;
             uint64_t b[2] = {gc + 0x44d80, 0};

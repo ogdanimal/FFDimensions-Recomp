@@ -34,6 +34,24 @@ typedef struct {
 int interp_more_efc(const im_efc_t *e);
 void interp_more_efc_end(void);
 void interp_more_scene_reset(void);  /* a new map: every effect history goes */
+/* Small things drawn by one function (12-22, B153 part 2: menu lists, the menu's page slide): up to IM_SMALL values of one object, blended before its
+ * draw and put back right after it (hit tests and the next step read the real ones). All of them snap together: when one moved past its thr, when a
+ * guard changed, on the first draw and after a gap. thr 0 = never between (a list under the finger). k = interp_more_small(..., &u); draw;
+ * if (k) interp_more_small_end(&u). May nest (a list in a page): each call keeps its own undo */
+#define IM_SMALL 6
+typedef struct { int n; uint8_t *a[IM_SMALL]; uint32_t real[IM_SMALL], drawn[IM_SMALL]; } im_undo_t;
+int interp_more_small(uintptr_t owner, const im_val_t *v, int n, im_undo_t *u);
+void interp_more_small_end(const im_undo_t *u);
+/* the item window's scroll (menu pages, shops): off under the finger and for the pad's row steps, on while it flings (MoveWidget: the speed it had
+ * under the finger, less 10 % a step); while an item is carried to the edge (flag 0x20000) the window moves 8 a step */
+static inline float interp_more_itemscroll_thr(uint32_t flags, int finger, float speed) { return flags & 0x20000 ? 8.0f : finger || speed == 0 ? 0.0f : 200.0f; }
+/* Particles (part 4): x / y of every live particle of a manager, called for each before the manager's draw; interp_more_particles_end() after it.
+ * They come from a pool without a free: it is the same one only if its life went down by exactly one step and its picture is the same. The size is
+ * not blended (it is also the size of the picture area read). More than the table holds: drawn as they are */
+void interp_more_particle(uintptr_t addr, uint8_t *x, uint8_t *y, int life, uint64_t tex);
+int interp_more_particles_end(void);  /* how many were blended */
+/* how far value i (a float) of the object was drawn from its real place this render (0 = not blended): for what we draw on top of it later */
+float interp_more_small_off(uintptr_t owner, int i);
 /* a fade drawn as colour * cnt / dur (field DrawFade, battle ScreenEffectDraw): the counter is blended and drawn at 16x resolution
  * (cnt*16 + fraction over dur*16: the game's own integer formula then gives the in-between alpha). owner = the struct; thr = the
  * largest counter change per step that still blends (a new fade snaps). */

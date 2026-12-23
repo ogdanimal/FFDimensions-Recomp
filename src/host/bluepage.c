@@ -8,11 +8,11 @@
 #include <string.h>
 
 #define RGBC(r, g, b) (0xff000000u | (uint32_t)(b) << 16 | (uint32_t)(g) << 8 | (uint32_t)(r))
-static const uint32_t C_WHITE = RGBC(255, 255, 255), C_SOFT = RGBC(190, 200, 232), C_GOOD = RGBC(150, 232, 170), C_BAD = RGBC(255, 190, 120), C_SHADOW = RGBC(4, 6, 30);
+static const uint32_t C_WHITE = RGBC(255, 255, 255), C_SOFT = RGBC(190, 200, 232), C_GOOD = RGBC(150, 232, 170), C_BAD = RGBC(255, 190, 120), C_SHADOW = RGBC(4, 6, 30), C_DIM = RGBC(160, 172, 216);
 
 static ov_canvas *V;        /* the view being drawn */
 static float K = 1, OX, OY; /* page -> canvas pixels */
-static struct { float x0, y0, x1, y1; } g_hit[2];
+static struct { float x0, y0, x1, y1; } g_hit[sizeof((bp_page_t *)0)->btn / sizeof(char *)];  /* a button each */
 static int g_nhit;
 
 void bp_view(ov_canvas *c, float k, float ox, float oy) { V = c; K = k; OX = ox; OY = oy; }
@@ -308,7 +308,41 @@ static void ellipsis(char *out, size_t n, const char *s, float z, float maxw) { 
         snprintf(out, n, "%.*s...%s", (int)a, s, s + b);
     }
 }
-static const struct { float size, gap, first; } k_kind[] = {{36, 58, 80}, {26, 68, 80}, {32, 54, 70}, {26, 86, 70}, {32, 54, 70}, {32, 54, 70}, {36, 58, 80}};  /* baseline distances */
+static const struct { float size, gap, first; } k_kind[] = {{36, 58, 80}, {26, 68, 80}, {32, 54, 70}, {26, 86, 70}, {32, 54, 70}, {32, 54, 70}, {36, 58, 80}, {32, 54, 80}};  /* baseline distances */
+
+static int lines_at(const char *s, float z, float mw) {  /* how many lines s takes, cut at spaces */
+    char t[640];
+    int n = 0;
+    for (; *s; n++) {
+        size_t take = 0, len = strlen(s);
+        for (size_t i = 1; i <= len && i < sizeof t; i++) {
+            if (s[i] && s[i] != ' ') continue;
+            snprintf(t, sizeof t, "%.*s", (int)i, s);
+            if (take && t_width(t, z) > mw * K) break;
+            take = i;
+        }
+        for (s += take ? take : len; *s == ' '; s++) {}
+    }
+    return n;
+}
+/* a column's buttons: one size for all, each on one line of at most `max`; first smaller, then the short words, then smaller still */
+#define SOFT .7f
+static const char *btn_word(const bp_page_t *p, int i, int brief) { return brief && p->brief[i] ? p->brief[i] : p->btn[i]; }
+static float btn_width(const bp_page_t *p, int i, float z, int brief) {
+    float w = (float)t_width(btn_word(p, i, brief), z) / K;
+    return p->soft[i] ? w + .3f * z + (float)t_width(p->soft[i], z * SOFT) / K : w;
+}
+static float btn_size(const bp_page_t *p, float max, int *brief) {
+    float z = 40;
+    for (*brief = 0; *brief < 2; ++*brief)
+        for (z = 40; z >= (*brief ? 22 : 34); z--) {
+            int ok = 1;
+            for (int i = 0; i < p->nbtn; i++) ok &= btn_width(p, i, z, *brief) <= max;
+            if (ok) return z;
+        }
+    *brief = 1;
+    return z;
+}
 
 typedef struct { int kind; char t[640]; const char *right; float y, z; } row_t;
 /* wraps the page's lines for a window `w` wide; returns its height, *by = the buttons' baseline (both from the window's top) */
@@ -317,8 +351,12 @@ static float layout(const bp_page_t *p, float w, row_t *r, int *nr, int max, flo
     *nr = 0;
     for (int i = 0; i < p->n; i++) {
         int k = p->line[i].kind, again = 0;
-        float z = k_kind[k].size, mw = k == BP_BODY || k == BP_NOTE || k == BP_PAIR ? w - 80 : inner;
+        float z = k_kind[k].size, mw = k == BP_BODY || k == BP_NOTE || k == BP_PAIR ? w - 80 : k == BP_MID ? w - 140 : inner;
         const char *s = p->line[i].left;
+        if (k == BP_MID || (k == BP_BODY && strchr(s, ' '))) {  /* the narrowest width with as many lines: no single word on the last one */
+            const int n = lines_at(s, z, mw);
+            for (float lo = 300; n > 1 && mw - lo > 10; ) { float m = (lo + mw) / 2; if (lines_at(s, z, m) == n) mw = m; else lo = m; }
+        }
         do {
             row_t *q = &r[*nr];
             if (*nr >= max) break;
@@ -337,6 +375,10 @@ static float layout(const bp_page_t *p, float w, row_t *r, int *nr, int max, flo
                     if (t_width(q->t, z) <= mw * K) break;
                     for (n = take; n > 0 && s[n - 1] != ' '; n--) {}
                     while (n > 0 && s[n - 1] == ' ') n--;
+                    if (!n && k == BP_BODY) {  /* a web address: whole, over two lines, the second a little smaller when it needs that */
+                        if (again && t_width(s, z - 2) <= mw * K) { q->z = z - 2; snprintf(q->t, sizeof q->t, "%s", s); take = strlen(s); break; }
+                        for (n = take - 1; n > 0 && s[n - 1] != '/'; n--) {}
+                    }
                     if (!n) { ellipsis(q->t, sizeof q->t, s, z, mw); take = strlen(s); break; }
                     take = n;
                 }
@@ -344,14 +386,14 @@ static float layout(const bp_page_t *p, float w, row_t *r, int *nr, int max, flo
                 while (*s == ' ') s++;
             }
             int row = k == BP_FOUND || k == BP_BAD, prow = *nr && (r[*nr - 1].kind == BP_FOUND || r[*nr - 1].kind == BP_BAD);
-            y += !*nr ? k_kind[k].first : again ? z * 1.45f : row && !prow ? 66 : k == BP_NOTE && r[*nr - 1].kind != BP_NOTE ? 64 : k_kind[k].gap;
+            y += !*nr ? k_kind[k].first : again ? z * 1.45f : k == BP_MID && r[*nr - 1].kind != BP_MID ? 78 : row && !prow ? 66 : k == BP_NOTE && r[*nr - 1].kind != BP_NOTE ? 64 : k_kind[k].gap;
             q->y = y;
             again = 1;
             (*nr)++;
         } while (*s);
     }
     *by = y + (p->column ? 100 : p->n > 2 ? 108 : 118);
-    return p->nbtn ? *by + (p->column ? 66 * (float)(p->nbtn - 1) : 0) + 72 : y + 78;
+    return p->nbtn ? *by + (p->column ? 66 * (float)(p->nbtn - 1) : 0) + 72 + (p->column && p->foot ? 54 : 0) : y + 78;
 }
 float bp_draw(const bp_page_t *p, float minh, int focus) {  /* the window with title and text; returns its top, g_hit = the buttons */
     row_t r[24];
@@ -364,29 +406,40 @@ float bp_draw(const bp_page_t *p, float minh, int focus) {  /* the window with t
     while (tz > 30 && t_width(p->title, tz) > (w - 140) * K) tz--;  /* a long title */
     text(960, y + 97, p->title, tz, C_WHITE, 1);
     rrect(x + 80, y + 133, w - 160, 2, 0, RGBC(120, 134, 206), RGBC(120, 134, 206), 0, 1);
+    int mid = 0;
+    for (int i = 0; i < nr; i++) mid |= r[i].kind == BP_MID;
     for (int i = 0; i < nr; i++) {
         int k = r[i].kind;
         if (k == BP_PAIR) {  /* "Pixel mode: On" */
             float a = (float)t_width(r[i].t, 36) / K, b = (float)t_width(r[i].right, 36) / K;
             text(960 - (a + b) / 2, y + r[i].y, r[i].t, 36, C_WHITE, 0);
             text(960 - (a + b) / 2 + a, y + r[i].y, r[i].right, 36, C_GOOD, 0);
-        } else if (k == BP_BODY || k == BP_NOTE) text(960, y + r[i].y, r[i].t, k_kind[k].size, k == BP_BODY ? C_WHITE : C_SOFT, 1);
+        } else if (k == BP_BODY || k == BP_NOTE || k == BP_MID || (mid && k == BP_PATH)) text(960, y + r[i].y, r[i].t, r[i].z, k == BP_BODY || k == BP_MID ? C_WHITE : C_SOFT, 1);
         else {
             int row = k == BP_FOUND || k == BP_BAD;
             text(x + (row ? 140 : 100), y + r[i].y, r[i].t, r[i].z, k == BP_BAD ? C_BAD : k == BP_PATH ? C_SOFT : C_WHITE, 0);
             if (r[i].right) text(x + w - 100, y + r[i].y, r[i].right, k_kind[k].size, k == BP_FOUND ? C_GOOD : C_BAD, 2);
         }
     }
-    float tw = p->column ? 0 : 150 * (float)(p->nbtn - 1), bx;
-    for (int i = 0; i < p->nbtn; i++) { float q = (float)t_width(p->btn[i], 40) / K; tw = p->column ? fmaxf(tw, q) : tw + q; }
+    const float gap = p->nbtn > 2 ? 130 : 150;  /* three buttons: room for the hand */
+    float tw = p->column ? 0 : gap * (float)(p->nbtn - 1), bx;
+    int brief = 0;
+    const float bz = p->column ? btn_size(p, w - 210, &brief) : 40;  /* (the hand on the left, a margin on the right) */
+    for (int i = 0; i < p->nbtn; i++) { float q = btn_width(p, i, bz, brief); tw = p->column ? fmaxf(tw, q) : tw + q; }
     bx = 960 + (p->column ? 50 : p->nbtn > 1 ? 30 : 45) - tw / 2;
     g_nhit = p->nbtn;
     for (int i = 0; i < p->nbtn; i++) {
-        float bw = (float)t_width(p->btn[i], 40) / K, b = y + by + (p->column ? 66 * (float)i : 0);
-        text(bx, b, p->btn[i], 40, i == focus ? C_WHITE : C_SOFT, 0);
+        float bw = btn_width(p, i, bz, brief), b = y + by + (p->column ? 66 * (float)i : 0);
+        text(bx, b, btn_word(p, i, brief), bz, i == focus ? C_WHITE : C_SOFT, 0);
+        if (p->soft[i]) text(bx + bw, b, p->soft[i], bz * SOFT, C_DIM, 2);
         if (i == focus) hand(bx - 14, b - 14, .92f);
-        g_hit[i].x0 = bx - (p->column ? 120 : 60); g_hit[i].x1 = bx + bw + 40; g_hit[i].y0 = b - (p->column ? 46 : 56); g_hit[i].y1 = b + (p->column ? 20 : 30);
-        if (!p->column) bx += bw + 150;
+        g_hit[i].x0 = bx - (p->column ? 120 : 60); g_hit[i].x1 = bx + (p->column ? tw : bw) + 40; g_hit[i].y0 = b - (p->column ? 46 : 56); g_hit[i].y1 = b + (p->column ? 20 : 30);
+        if (!p->column) bx += bw + gap;
+    }
+    if (p->column && p->foot) {
+        float fz = 26;
+        while (fz > 16 && t_width(p->foot, fz) > (w - 80) * K) fz--;
+        text(960, y + by + 66 * (float)(p->nbtn - 1) + 68, p->foot, fz, C_SOFT, 1);
     }
     return y;
 }
@@ -403,6 +456,17 @@ float bp_progress(const char *title, const char *phase, const char *note) {
     float y = bp_draw(&p, 430, 0);
     text(490, y + 210, phase, 32, C_WHITE, 0);
     text(960, y + 352, note, 28, C_SOFT, 1);
+    return y;
+}
+float bp_progress_cancel(const char *title, const char *phase, const char *note, const char *btn) {
+    bp_page_t p = {.title = title};
+    float y = bp_draw(&p, 520, 0), w = (float)t_width(btn, 40) / K, bx = 960 + 45 - w / 2, b = y + 450;
+    text(490, y + 210, phase, 32, C_WHITE, 0);
+    text(960, y + 352, note, 28, C_SOFT, 1);
+    text(bx, b, btn, 40, C_WHITE, 0);
+    hand(bx - 14, b - 14, .92f);
+    g_nhit = 1;
+    g_hit[0].x0 = bx - 120; g_hit[0].x1 = bx + w + 40; g_hit[0].y0 = b - 56; g_hit[0].y1 = b + 30;
     return y;
 }
 int bp_at(float x, float y) {  /* canvas pixels -> the button there, -1 = none */

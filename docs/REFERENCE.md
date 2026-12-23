@@ -145,8 +145,8 @@ route force-stopped our app, Settings was in front again, and when the next rout
 does not engage immediately after a sleep), the swipe landed on Settings itself. Over a 22-route loop the owner saw the device
 cycling through the Settings pairing search. Now:
 - `device_state()` reads `dumpsys power` (mWakefulness) and `dumpsys window` (isKeyguardShowing, mCurrentFocus); read only.
-- `wake()` sends KEYCODE_WAKEUP only when the device is not Awake, and dismisses the lock screen with `wm dismiss-keyguard`
-  (no touch input) only when it is showing. Still off or locked afterwards: `ABORT`, nothing else sent.
+- `wake()` sends KEYCODE_WAKEUP only when the device is not Awake, and opens the lock screen by pressing A twice (owner 12-10; no PIN, no touch input)
+  only when it is showing. Still off or locked afterwards: `ABORT`, nothing else sent.
 - After `am start`, `wait_focus()` waits up to 15 s for mCurrentFocus to be our app; otherwise the route stops with
   `ABORT <flavour> <route>: ... did not come to the front (focus: ...)` and exit code 1. Loops over routes must stop on it
   (`... || break`).
@@ -172,7 +172,7 @@ default (`--owner-app` = the old recomp side, guarded); `tools/enhance/dev.py` a
 (Why: on 12-08 a worker restoring the owner's files/ tried `rm -rf files/*` in the recomp app; a safety check blocked it.)
 
 ### Round 3 routes (12-07, evening: other scenarios, normal magic, event opcodes)
-The recompiled side is the **cov flavour** (`refdiff.py diff ROUTE --cov`; same generated code plus counters; the installed recomp app has no `--map` scenario / `--flag` options and stays untouched). New host options (game.c): `--map N:id:x:y:dir:scenario`
+The recompiled side is the **cov flavour** (`refdiff.py diff ROUTE --cov`, today the default; same generated code plus counters; the installed recomp app has no `--map` scenario / `--flag` options and stays untouched). New host options (game.c): `--map N:id:x:y:dir:scenario`
 (var5[3] = scenario, `SetMapChangeLoad` through guest_call) and `--flag` / `--var` (`SetFlag` / `SetVariable`); both are guest_call paths, so the ref flavour runs them natively. Fixtures: docs/SAVEEDIT.md.
 
 | routes | what | frames | recomp vs ref |
@@ -196,3 +196,56 @@ still shows it at f02700). Also: the tap position of a DIVERGE list depends on t
 ### Round 4 routes (12-07, night: later chapters)
 Same flavours (cov vs ref), fixture `normalmagic99`; routes built from `PLAY` in refdiff.py (town NPCs and battle events of scenarios 1-12 and 15, walked with touch drags): `play1 play2 play3 play4 play5 play6 play7 play8 play9 play10 play11 play12 play15`
 (98 / 98 / 98 / 74 / 74 / 122 / 74 / 74 / 122 / 98 / 122 / 98 / 50 frames) and `s12m2500`, `s15m2500` (the chapter prompt NPC, 33 frames each): **1,288 frames, all identical**. the desktop crash on that NPC (key-driven run; a game out-of-bounds read passed to `%s` in a log formatter, fixed in `gformat` in round 5, COVERAGE.md round 4) never happened on either device flavour.
+
+## Tests by hand on the Mac and the RP5 (12-22)
+
+What the routes above don't reach: imports, the first start, the download. Everything here uses made-up files or the player's own; a test build (hooks on) may only load
+from `127.0.0.1`. Put loops into bash scripts (zsh does not split `$VAR`), and start them with `</dev/null` (a `grep` whose file name is empty waits for ever).
+
+### The first start on the Mac, through its pages
+
+A command-line import (`--pixel-assets-import`, `FFD_IMPORT_DIR`) does **not** test the first start: no pages, no import thread. The crash of 12-22 showed only here.
+
+```sh
+D=$(mktemp -d)      # an empty data folder each time: the second start is already another case
+env FFD_DATA_DIR=$D FFD_HIDDEN_WINDOW=1 FFD_NO_DIALOGS=1 "FFD_PICK_FOLDER=<game files>|<pack.zip>" \
+  "FFD_FR_SCRIPT=key:return;wait:500;key:down;key:return;wait:500;key:return;wait:500;key:return" build/ffd --mute --frames 400 > run.log 2>&1; echo "rc=$?"
+grep -E "first run: |pixel art: |pixel art import" run.log     # the pages in their order, then the import's result
+```
+
+- `FFD_PICK_FOLDER` answers the pickers in turn. Each page takes the next steps up to its button; the last `key:return` is "Start game". One step too few and the last page
+  waits for ever, so put a time limit around the run. With `FFD_TEST_PACK` the pages have other buttons: follow the page names in the log.
+- Pass = rc 0, "Pixel art is ready", and `custom/`, `pixel2010/` there (32 s on an M4 with the final pack). Then once by hand in a visible window, with the real picker.
+- Quitting in between: `FFD_FR_QUIT_AT=20` with `FFD_FR_QUIT_EVENT=1` (the window's close button while the game files are imported) or `=2` (during the download); SIGTERM; and the
+  quit request of Cmd+Q, sent with `NSRunningApplication.terminate()` from a small program. Nothing may be imported after a quit during the download.
+
+### The download, on the Mac and on the RP5
+
+- `FFD_TEST_PACK="<page> <size> <sha256> <sha256 of Pack.txt> <address>"` shows the pages in a test build and gives the download its address on `127.0.0.1`.
+  `FFD_TEST_NO_BROWSER=1` opens no browser.
+- Server: `tools/ci/dl-server.py FILE PORTFILE [CERT KEY]`; its head lists the cases (407 and an empty answer are not in it: add them for a run by hand). `tools/ci/dl-real.c` runs one request without the game.
+- RP5: `adb reverse tcp:PORT tcp:PORT` makes the Mac's server reachable as the device's own 127.0.0.1; the variables go into the cov app's `args.txt` as `ENV` lines. The certificate case
+  needs a second port. "No network" = remove the `adb reverse` for one run.
+- Cases, in both versions, through the pages: good file; cut once (goes on by Range); 401; 407; 404; web page or empty answer; no network; bad certificate; a server that stalls (30 s).
+- Beyond the server's answers, all of these found a fault once or guard one: Cancel and at once again, four times in a row; the app swiped away in front and after HOME;
+  HOME and back after 25 s; a double tap on the page before (`adb shell "input tap X Y & sleep 0.13; input tap X Y; wait"`); Back.
+- Look at the server's log as well: which headers were sent, and when the client went away.
+
+### An import gives the same files everywhere
+
+Digests of the finished pictures, to compare the Mac, the RP5 and the PC. In the data folder (on the RP5 with `run-as`, `sha256sum` in place of `shasum -a 256`):
+
+```sh
+for d in pixel2010/c120 custom/c120 custom.sets/*/c120; do
+  echo "$d $(find $d -name '*.png' | wc -l) $(find $d -name '*.png' | LC_ALL=C sort | tr '\n' '\0' | xargs -0 shasum -a 256 | shasum -a 256 | cut -c1-16)"
+done
+```
+
+`LC_ALL=C` matters (macOS sorts differently), and so does the count: a missing folder also gives a digest. `groups.txt` holds the same lines in another order on each system: sort it first.
+
+### Damaged fonts
+
+`tools/fontcheck/run.sh [COUNT] [FONT...]`: the game's font code (font.c, stb_truetype) with AddressSanitizer and UBSan. It draws every character of ten small made-up fonts (nine with one fault each),
+of the bundled Noto fonts or the FONTs given, and of COUNT (300) damaged copies of each. Ends with `fontcheck: PASS` or `FAIL`. macOS or Linux with clang; needs `build/deps/fonts`. With 20
+copies about 7 s on an M4. Run it after any change to font.c or stb_truetype.h (which has patches of ours). A font of the player's: give its path, the file stays where it is.
+In the game a start guard backs this up: `custom/font-try.txt` is there while a player's font is tried; found at a start, the game's own font is used.

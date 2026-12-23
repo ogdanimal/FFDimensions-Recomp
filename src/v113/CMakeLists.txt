@@ -21,6 +21,8 @@ else()
   set(FFD_TEST_HOOKS_01 0)
 endif()
 configure_file("${FFD_ROOT}/src/runtime/ffd_testhooks.h.in" "${CMAKE_CURRENT_BINARY_DIR}/config/ffd_testhooks.h")
+include("${FFD_ROOT}/tools/pack/pack-source.cmake")
+ffd_pack_source("${FFD_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/config")
 include_directories("${CMAKE_CURRENT_BINARY_DIR}/config")  # every target here (v113core, v113host, ffd113)
 if(NOT MSVC)  # no build-machine paths in released binaries (__FILE__, clang's lambda names), as in the root CMakeLists
   add_compile_options("-fmacro-prefix-map=${FFD_DEPS_DIR}/=deps/" "-fmacro-prefix-map=${FFD_ROOT}/=")
@@ -91,7 +93,7 @@ target_link_libraries(v113core PRIVATE merry::mcl)  # cpu.cpp uses the A32 IR em
 target_include_directories(v113core PRIVATE "${FFD_TP}/boost_1_86_0")
 # the window host's shared 1.2.0 modules: F1 settings menu, its canvas, window options, data folder, GPU surface (src/host; SDL only, no engine)
 set(V113HOST_SRC "${SRC}/host/settings_ui.c" "${SRC}/host/overlay.c" "${SRC}/host/bluepage.c" "${SRC}/host/promptbar.c" "${SRC}/host/textbox.c" "${SRC}/host/controls_page.c"
-    "${SRC}/host/winopts.c" "${SRC}/host/remap.c" "${SRC}/host/settings_os.c" "${SRC}/host/datadir.c" "${SRC}/host/winlog.c" "${SRC}/host/poslog.c" "${SRC}/host/hostfatal.c" "${SRC}/host/pix2010.c" "${SRC}/host/artstore.c" "${SRC}/host/custom_assets.c" "${SRC}/host/pixassets.c" "${SRC}/host/custom_android.c" "${SRC}/host/gameicon.c" "${SRC}/host/gpu_surface.c" "${SRC}/host/longpress.c" "${SRC}/host/touchq.c" "${SRC}/host/savedpics.c" "${SRC}/host/prelude.c" "${SRC}/host/vorbis_impl.c")
+    "${SRC}/host/winopts.c" "${SRC}/host/remap.c" "${SRC}/host/settings_os.c" "${SRC}/host/datadir.c" "${SRC}/host/winlog.c" "${SRC}/host/poslog.c" "${SRC}/host/hostfatal.c" "${SRC}/host/pix2010.c" "${SRC}/host/artstore.c" "${SRC}/host/custom_assets.c" "${SRC}/host/artsets.c" "${SRC}/host/artflow.c" "${SRC}/host/packsrc.c" "${SRC}/host/packdl.c" "${SRC}/host/packdl_job.c" "${SRC}/host/packkeep.c" "${SRC}/host/net_curl.c" "${SRC}/host/net_win.c" "${SRC}/host/net_android.c" "${SRC}/host/pixassets.c" "${SRC}/host/custom_android.c" "${SRC}/host/gameicon.c" "${SRC}/host/gpu_surface.c" "${SRC}/host/longpress.c" "${SRC}/host/touchq.c" "${SRC}/host/savedpics.c" "${SRC}/host/prelude.c" "${SRC}/host/vorbis_impl.c")
 if(WIN32)
   # All-in-one launcher on Windows x64 (docs/LAUNCHER.md section 6; added by the root CMakeLists from tools/win/build.bat): both 1.1.3 hosts
   # as ffd113.dll next to ffd.exe, loaded by launcher.c with LoadLibrary (the Android shape). Exports only the three entries

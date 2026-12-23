@@ -25,6 +25,9 @@ int pix2010_remove(void);            /* owner 12-20 (Remove pixel art): deletes 
 /* the converter's version, written to <pack>/converter.txt; raise it when the pictures change: the settings then ask once for a new import
  * (settings_ui.c art_update_poll). 2 = 0.7.6 (the women's jobs, the same colours on every platform), 3 = KO and wave poses in full (B149) */
 #define PIX2010_CONVERTER 3
+#define PIX2010_COLOURS 2     /* the rules of Colours = HD Redrawn (colours_core), noted in every c120/made.txt; 1 = up to v0.7.6 (no note), 2 = issue #22. Another
+                               * number: the art sets' recoloured copies are made again at a start (custom_recolour); the conversion's come with PIX2010_CONVERTER */
+const char *pix2010_source(int i);  /* the .sp files the last import used, by their paths; NULL after the last (packkeep.c) */
 int pix2010_converter(void);        /* the imported pack's; 0 = none, or from before 0.7.6 */
 void pix2010_recover(void);         /* at start, before pix2010_ready: an import that was cut off between its two renames (artstore.h) */
 int pix2010_ready(void);            /* <data dir>/pixel2010/manifest.txt exists */
@@ -33,8 +36,8 @@ const char *pix2010_dir(void);      /* <data dir>/pixel2010 */
 /* the import's pages (bluepage.h), the same at the first run (import.c) and in the F1 menu (settings_ui.c); texts approved by the owner 12-16.
  * CHOOSE: a, rc unused; FAILED: a = the "Folder: ..." line, rc = pix2010_import's; DONE: a = the button's label, rc 1 = in the game */
 enum { PIXP_CHOOSE, PIXP_FAILED, PIXP_DONE };
-#define PIXP_TITLE "Adding pixel assets"
-#define PIXP_PHASE "Converting the pixel assets"
+#define PIXP_TITLE "Adding pixel art"
+#define PIXP_PHASE "Converting the pixel art"
 #define PIXP_NOTE "This takes less than a minute."
 const char *pix2010_failed(int rc, const char **text);  /* after a failed import: the title, *text = the line below; no internal paths */
 void pix2010_page(bp_page_t *p, int which, const char *a, int rc);

@@ -15,6 +15,9 @@ What you need (either version, or both)
   Pull them from your own Android device (for example with adb:
   "adb shell pm path com.square_enix.android_googleplay.ffl_gp" lists them,
   "adb pull <path>" copies each one).
+  Or one .apks file: the export that a backup app (SAI, for example) makes of
+  the game installed on your device. It must hold the parts of version 1.2.0
+  named above.
   Version 1.1.3: the game APK and its data file
     main.113.com.square_enix.android_googleplay.ffl_gp.obb
   (Google Play keeps the data file in
@@ -30,11 +33,12 @@ First run
   1. Unpack this folder anywhere and run ./ffd. Keep libffd113.so and the
      deps folder next to it.
   2. The first window asks for your game files: "Choose folder", then pick the
-     folder with your files (the folder dialog needs xdg-desktop-portal or
+     folder with your files, or "Choose .apks file" (the dialogs need xdg-desktop-portal or
      zenity, which desktops normally have). Every complete version in it is
      checked (SHA-256) and unpacked once (about a minute). A wrong or
      incomplete set is refused, and the window lists what is missing.
-     Without a folder dialog: FFD_IMPORT_DIR=/path/to/apks ./ffd
+     Without a folder dialog: FFD_IMPORT_DIR=/path/to/apks ./ffd (or to the
+     .apks file)
   With both versions imported the version played last starts (1.2.0 the
   first time); change it in the settings (F1, Game version). Later runs go
   straight to its title screen.
@@ -108,19 +112,24 @@ Picture and play options (F1; saved in settings.ini)
                     the title logo).
   Pixel mode        Off (default) / On: draws map tiles, characters and
                     monsters with the pixel art of Final Fantasy Legends, the
-                    i-mode original, from your own downloads. Import them
-                    first: "Add Final Fantasy Legends Pixel Assets (i-mode)"
-                    after the first import, or F1, Pixel Mode. Choose the folder
-                    with the chapter folders (each with its .sp file). Needs
-                    version 1.2.0's files; works in both versions. Maps your
-                    downloads do not cover keep the usual art.
+                    i-mode original, and with fan art. Add it in F1, Pixel
+                    Mode, "Add pixel art" (or at the first start): from your
+                    own files (a folder or .zip with the i-mode downloads,
+                    art or fonts), or, where the page offers it, as a
+                    download of about 40 MB from Google Drive. The download
+                    is optional, hosted outside this project, and holds fan
+                    art and the original i-mode game files. The game goes
+                    online only when you press that button and sends nothing
+                    about you or your game. Needs version 1.2.0's files;
+                    works in both versions. Maps the art does not cover keep
+                    the usual art.
                     Pixel mode is only possible thanks to the people
                     preserving Japanese feature-phone games: NaoyaShinota,
                     GoodTofuFriday and Yuuku, who dumped the Final Fantasy
                     Legends downloads, and RockmanCosmo, Kahvibreak and
-                    Keitai World. Thanks to Jorsal1 (Reddit) for sharing
-                    their Final Fantasy Dimensions pixel remaster work, which
-                    shaped pixel mode.
+                    Keitai World. The art sets are the project's own
+                    (FFLegends pack) and that of Jorsall1, whose Final
+                    Fantasy Dimensions pixel remaster also shaped pixel mode.
   Picture size      Fit (default) or Pixel-perfect: the game drawn at a
                     whole-number scale, showing more of the world around
                     the edges. Needs a window of at least 1280x768

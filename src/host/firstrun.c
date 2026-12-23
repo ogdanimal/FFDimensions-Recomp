@@ -221,7 +221,7 @@ static int script_step(void) {
 }
 
 int fr_box(const fr_page_t *p) {
-    g_focus = 0;
+    g_focus = p->focus;
     g_hover_btn = -1;
     rt_log("first run: page \"%s\"\n", p->title);
     draw_box(p);
@@ -230,7 +230,7 @@ int fr_box(const fr_page_t *p) {
         int had = SDL_WaitEventTimeout(&ev, 50), in = had ? input(&ev, p->nbtn) : IN_NONE;
         if (!had) { script_step(); continue; }
         switch (in) {
-        case IN_PREV: case IN_NEXT: if (p->nbtn > 1) g_focus = (g_focus + 1) % p->nbtn; draw_box(p); break;
+        case IN_PREV: case IN_NEXT: if (p->nbtn > 1) g_focus = (g_focus + (in == IN_PREV ? p->nbtn - 1 : 1)) % p->nbtn; draw_box(p); break;
         case IN_OK: rt_log("first run: \"%s\"\n", p->btn[g_focus]); return g_focus;
         case IN_ESC: if (p->esc) { rt_log("first run: \"%s\" (Esc / B)\n", p->btn[p->nbtn - 1]); return p->nbtn - 1; } break;
         case IN_CLOSE: rt_log("first run: window closed\n"); return -1;
@@ -240,22 +240,24 @@ int fr_box(const fr_page_t *p) {
     }
 }
 
-int fr_progress(const char *title, const char *phase, const char *note, int pct, int can_quit) {
+int fr_progress(const char *title, const char *phase, const char *note, int pct, const char *stop) {
+    const int can_quit = stop && !strcmp(stop, "Quit"), button = stop && !can_quit;
+    int cancel = 0;
     static float y;
-    static const char *last_phase, *last_title;
+    static char last_phase[200], last_title[200];  /* (the words, not their address: a caller counts up in one buffer) */
     static int last_style;
     int quit = 0;
     SDL_Event ev;
-    while (SDL_PollEvent(&ev)) { int in = input(&ev, 0); if (in == IN_CLOSE || (in == IN_ESC && can_quit)) quit = 1; }
+    while (SDL_PollEvent(&ev)) { int in = input(&ev, button); if (in == IN_CLOSE || (in == IN_ESC && can_quit)) quit = 1; else if (button && (in == IN_ESC || in == IN_OK)) cancel = 1; }
     if (quit) rt_log("first run: quit while importing\n");
-    int same = g_back_ok && phase == last_phase && title == last_title && key_style() == last_style;
+    if (cancel && !quit) { g_back_ok = 0; return 2; }
+    int same = g_back_ok && !strcmp(phase, last_phase) && !strcmp(title, last_title) && key_style() == last_style;
     if (same && pct == g_last_pct) return quit;
     if (!same) {  /* everything but the bar is drawn once per phase */
         static const int B = OVG_B;
-        static const char *const L = "Quit";
         frame_begin();
-        y = bp_progress(title, phase, note);
-        bp_keys(&g_cv, K, key_style(), &B, &L, can_quit ? 1 : 0);
+        y = button ? bp_progress_cancel(title, phase, note, stop) : bp_progress(title, phase, note);
+        bp_keys(&g_cv, K, key_style(), &B, &stop, stop ? 1 : 0);
         ov_begin(&g_back, g_cv.w, g_cv.h, 0);
         memcpy(g_back.px, g_cv.px, (size_t)g_cv.w * g_cv.h * 4);
         g_back_ok = 1;
@@ -271,15 +273,17 @@ int fr_progress(const char *title, const char *phase, const char *note, int pct,
         shot = can_quit ? 1 : 2;
         if (c) { SDL_SaveBMP(c, two); SDL_DestroySurface(c); }
     }
-    const char *qp = getenv("FFD_FR_QUIT_AT");  /* tests: Esc at this percentage */
-    if (qp && can_quit && pct >= atoi(qp)) {
+    const char *qp = getenv("FFD_FR_QUIT_AT"), *qe = getenv("FFD_FR_QUIT_EVENT");  /* tests: Esc at this percentage; FFD_FR_QUIT_EVENT=2: on the download's page */
+    if (qp && (qe && *qe == '2' ? button : can_quit) && pct >= atoi(qp)) {
         SDL_Event e; SDL_zero(e);
-        if (getenv("FFD_FR_QUIT_EVENT")) e.type = SDL_EVENT_QUIT;  /* tests: the window's close button instead (memory checks of the import) */
+        if (qe) e.type = SDL_EVENT_QUIT;  /* tests: the window's close button instead (memory checks of the import) */
         else { e.type = SDL_EVENT_KEY_DOWN; e.key.scancode = SDL_SCANCODE_ESCAPE; e.key.down = true; }
         SDL_PushEvent(&e);
     }
+    qp = getenv("FFD_FR_CANCEL_AT");  /* tests: a click on the page's button at this percentage */
+    if (qp && button && pct >= atoi(qp)) { SDL_Event e; SDL_zero(e); e.type = SDL_EVENT_KEY_DOWN; e.key.scancode = SDL_SCANCODE_RETURN; e.key.down = true; SDL_PushEvent(&e); }
     g_last_pct = pct;
-    last_phase = phase; last_title = title; last_style = key_style();
+    snprintf(last_phase, sizeof last_phase, "%s", phase); snprintf(last_title, sizeof last_title, "%s", title); last_style = key_style();
     return quit;
 }
 

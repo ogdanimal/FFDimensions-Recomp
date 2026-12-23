@@ -92,6 +92,8 @@ void script113_frame(int f) {  /* before render f */
             break;
         }
         case EV_BATTLE: {  /* InitDropData, InitAppearEnemy, LoadFormation(formation), SetNextMode(0x40000) */
+            int md = (int)gld32(gc + 0x166dc) == 3 ? (int)(gld32(fld + 0xb74) >> 16) : -1;  /* only while the field runs (1.2.0: src/host/game.c) */
+            if (md != 2) { g32_log("script: battle %d at frame %d ignored (field mode %d)\n", e->v[0], f, md); break; }
             uint32_t b[2] = {btl, (uint32_t)e->v[0]};
             call(F_INIT_DROP, 1, b);
             call(F_INIT_APPEAR, 1, b);

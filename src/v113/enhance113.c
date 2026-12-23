@@ -214,6 +214,67 @@ static int hk_efcdraw(g32 *c, gaddr pc, void *u) {
     return g_on ? scr_draw(c, IMG32(0x6f20f), 3, &in) : G32_HOOK_CONTINUE;  /* (off: g_scr_* may be left from before) */
 }
 
+/* motion smoothing of the menus (B153 part 2; 1.2.0 enhance.c 0x3f4980 .. 0x407ca8): a list's scroll, a menu page's slide and item scroll. The
+ * job list's entry has the controller UI's own site too (cui_eng113.c k_pre 0xcff30): one hook per pc, so it runs from here */
+int cui113_listdraw_pre(g32 *c, gaddr pc);  /* cui_eng113.c */
+static int hk_listdraw(g32 *c, gaddr pc, void *u) {
+    static int in[2];
+    const int j = u ? 1 : 0;
+    gaddr l = c->r[0];
+    if (!in[j] && g_interp_smooth && l) {
+        const float thr = (j ? gld8(l + 0xa4) && gld8(l + 0xa6) : gld8(l + 0xcc) && gld8(l + 0xce)) ? 0 : 64;
+        const im_val_t v[2] = {{(uint8_t *)G2H(l + 0x44), IM_F32, 0, thr}, {(uint8_t *)G2H(l + 0x48), IM_F32, 0, thr}};
+        im_undo_t un;
+        if (interp_more_small(l, v, 2, &un)) {
+            call_body(c, j ? IMG32(0xd156d) : IMG32(0xcff31), 2, &in[j]);
+            interp_more_small_end(&un);
+            return G32_HOOK_RETURN;
+        }
+    }
+    return j ? G32_HOOK_CONTINUE : cui113_listdraw_pre(c, pc);
+}
+static float gldf(gaddr a);
+static int hk_pagedraw(g32 *c, gaddr pc, void *u) {
+    static int in;
+    (void)pc;
+    gaddr m = c->r[0];
+    if (in || !g_interp_smooth || !m) return G32_HOOK_CONTINUE;
+    const im_val_t v[2] = {{(uint8_t *)G2H(m + 0xb40), IM_I32, 0, gld32(m + 0xb3c) == 2 ? 0 : 200}, {(uint8_t *)G2H(m + 0xb50), IM_I32, 0, interp_more_itemscroll_thr(gld32(m + 0xb6c), gld8(m + 0xb38), gldf(m + 0xb74))}};
+    im_undo_t un;
+    if (!interp_more_small(m + 0xb40, v, 2, &un)) return G32_HOOK_CONTINUE;
+    call_body(c, u ? IMG32(0xe00b5) : IMG32(0xe19d9), 2, &in);
+    interp_more_small_end(&un);
+    return G32_HOOK_RETURN;
+}
+
+int cui113_particles_look(g32 *c, gaddr pc);  /* cui_eng113.c: the controller UI's battlefield translate at the same entry (one hook per pc) */
+static int hk_particles(g32 *c, gaddr pc, void *u) {  /* MtxParticleManager::Draw(manager, gfx) (part 4; 1.2.0 0x3776b8) */
+    static int in;
+    (void)u;
+    gaddr m = c->r[0];
+    if (in || !g_interp_smooth || !m) return cui113_particles_look(c, pc);
+    int n = 0;
+    for (gaddr p = gld32(m); p && n < 4096; p = gld32(p + 4), n++)
+        if (gld32(p + 0x10) == 1 && (int)gld32(p + 0x14) > 0)
+            interp_more_particle(p, (uint8_t *)G2H(p + 0x18), (uint8_t *)G2H(p + 0x30), (int)gld32(p + 0x14), gld32(p + 0x198));
+    if (!n) return cui113_particles_look(c, pc);
+    call_body(c, IMG32(0x76ee5), 2, &in);
+    interp_more_particles_end();
+    return G32_HOOK_RETURN;
+}
+static int hk_bganime(g32 *c, gaddr pc, void *u) {  /* the drifting layer (part 3; 1.2.0 0x3c9fdc) */
+    static int in;
+    (void)pc; (void)u;
+    gaddr f = c->r[0];
+    if (in || !g_interp_smooth || !f) return G32_HOOK_CONTINUE;
+    const im_val_t v[2] = {{(uint8_t *)G2H(f + 0xbe7c), IM_I32, 0, 64}, {(uint8_t *)G2H(f + 0xbe80), IM_I32, 0, 64}};
+    im_undo_t un;
+    if (!interp_more_small(f + 0xbe7c, v, 2, &un)) return G32_HOOK_CONTINUE;
+    call_body(c, IMG32(0xb1a91), 2, &in);
+    interp_more_small_end(&un);
+    return G32_HOOK_RETURN;
+}
+
 static int g_mapedge_pass;
 static int g_nowrap_pass;  /* the slot game's map in the wide pass: its x wrap off (mapedge_nowrap_map; 1.2.0 enhance.c) */
 /* the map extends its edges (mapedge.h; 1.1.3 offsets from B62, far flag from DrawFar 0xb1660): as 1.2.0 mapedge_map_on */
@@ -815,9 +876,20 @@ static int hk_script_button(g32 *c, gaddr pc, void *u) {  /* AddScriptButton(thi
 }
 
 static int hk_far(g32 *c, gaddr pc, void *u) {  /* DrawFar(this, gfx): the far background as a grid of mirrored copies over the view, centred (wsaxis.h ws_far_cell, 1.2.0 0x3c97dc) */
-    static int in;
+    static int in, in_sm;
     (void)pc; (void)u;
     gaddr field = c->r[0], gfx = c->r[1];
+    if (!in_sm && !in && g_interp_smooth && field) {  /* motion smoothing (B153 part 3): the two front layers, once around all the copies */
+        const im_val_t v[4] = {{(uint8_t *)G2H(field + 0xbe38), IM_I32, 0, 64}, {(uint8_t *)G2H(field + 0xbe3c), IM_I32, 0, 64},
+                               {(uint8_t *)G2H(field + 0xbe44), IM_I32, 0, 64}, {(uint8_t *)G2H(field + 0xbe48), IM_I32, 0, 64}};
+        im_undo_t un;
+        if (interp_more_small(field + 0xbe38, v, 4, &un)) {
+            call_body(c, IMG32(0xb1661), 2, &in_sm);
+            interp_more_small_end(&un);
+            return G32_HOOK_RETURN;
+        }
+    }
+    if (!g_on) return G32_HOOK_CONTINUE;
     float W = gldf(field + 0xc), H = gldf(field + 0x10);
     const float fsx = g_far_sx, fsy = g_far_sy;  /* field zoom: unit scale about the view's top-left (1.2.0 enhance.c case 0x3c97dc) */
     const float V = fsx != 0 ? W / fsx : W;  /* the columns are centred on the view (wsaxis.h ws_far_cell) */
@@ -1993,6 +2065,10 @@ void enhance113_install(void) {
     ws_hook(IMG32(0x76f25), hk_prim_init, "MtxPrimitive::Init(ws)");
     ws_hook(IMG32(0x767a9), hk_objdraw, "MtxObjCtrl::Draw(field zoom)");
     g32_hook_call(IMG32(0x6f20f), hk_efcdraw, NULL, "MtxEfcCtrl::Draw(field zoom, motion smoothing)");  /* (not gated: smoothing with widescreen off) */
+    g32_hook_call(IMG32(0xcff31), hk_listdraw, NULL, "JobsMenuListControl::Draw(motion smoothing, ctrlui)");
+    g32_hook_call(IMG32(0xd156d), hk_listdraw, (void *)1, "JobsMenuItemListControl::Draw(motion smoothing)");
+    g32_hook_call(IMG32(0xe19d9), hk_pagedraw, NULL, "MenuClass::DrawMenu(motion smoothing)");
+    g32_hook_call(IMG32(0xe00b5), hk_pagedraw, (void *)1, "MenuClass::DrawShop(motion smoothing)");
     ws_hook(IMG32(0x7387d), hk_fill5, "MtxGraphics3D::FillRect5(ws)");
     ws_hook(IMG32(0x73945), hk_fill8, "MtxGraphics3D::FillRect8(ws)");
     ws_hook(IMG32(0xa08c5), hk_fieldinit, "FieldClass::FieldSceneInit(ws)");
@@ -2000,7 +2076,9 @@ void enhance113_install(void) {
     ws_hook(IMG32(0xb2422), hk_money_win, "DrawMoneyWindow+DrawWindow(ws)");
     ws_hook(IMG32(0xb2456), hk_money_str, "DrawMoneyWindow+DrawString(ws)");
     ws_hook(IMG32(0xb27ad), hk_minimap, "FieldClass::DrawMiniMap(ws)");
-    ws_hook(IMG32(0xb1661), hk_far, "FieldClass::DrawFar(ws)");
+    g32_hook_call(IMG32(0xb1661), hk_far, NULL, "FieldClass::DrawFar(ws, motion smoothing)");
+    g32_hook_call(IMG32(0x76ee5), hk_particles, NULL, "MtxParticleManager::Draw(motion smoothing, ctrlui)");
+    g32_hook_call(IMG32(0xb1a91), hk_bganime, NULL, "FieldClass::DrawBGLayerAnime(motion smoothing)");
     ws_hook(IMG32(0xba1d5), hk_script_button, "FieldClass::AddScriptButton(ws)");
     ws_hook(IMG32(0xef635), hk_boxfset, "SpriteClass::BoxFSet(ws)");
     ws_hook(IMG32(0xb0e66), hk_scroll_x, "GetScrollPosX+GetScrollPosition(ws)");

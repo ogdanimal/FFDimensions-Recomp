@@ -4,15 +4,20 @@
 #pragma once
 #include "overlay.h"
 
-enum { BP_BODY, BP_NOTE, BP_TEXT, BP_PATH, BP_FOUND, BP_BAD, BP_PAIR };  /* big centred / small centred / left / small left, shortened in the middle /
-                                                                 * a file row: name left, state right (green), the same in orange / centred, right part green */
+enum { BP_BODY, BP_NOTE, BP_TEXT, BP_PATH, BP_FOUND, BP_BAD, BP_PAIR, BP_MID };  /* big centred / small centred / left / small left, shortened in the middle /
+                                                                 * a file row: name left, state right (green), the same in orange / centred, right part green /
+                                                                 * BP_TEXT centred, over lines of about one length (a BP_PATH on the same page is centred too) */
 #define BP_LINES 10
 typedef struct {
     const char *title;
     int title_size;              /* 0 = 50 */
+    int focus;                   /* the button the hand starts on (first run) */
     int n, nbtn, column;         /* column: the buttons below each other */
     struct { int kind; char left[600]; const char *right; } line[BP_LINES];
-    const char *btn[2];
+    const char *btn[4];
+    const char *soft[4];         /* column: said after a button's words, smaller and softer: "(via Google Drive)" */
+    const char *brief[4];        /* column: shorter words, used when the button's line does not fit */
+    const char *foot;            /* column: one small line below the buttons */
     const char *esc;             /* Esc / the pad's B = the last button, with this word in the key line; NULL = they do nothing */
 } bp_page_t;
 
@@ -20,6 +25,7 @@ void bp_line(bp_page_t *p, int kind, const char *left, const char *right);
 void bp_view(ov_canvas *c, float k, float ox, float oy);          /* page point (x, y) = canvas pixel (ox + x * k, oy + y * k), for all calls below */
 float bp_draw(const bp_page_t *p, float min_height, int focus);   /* returns the window's top (page units) */
 float bp_progress(const char *title, const char *phase, const char *note);  /* the progress page without its bar; returns the same */
+float bp_progress_cancel(const char *title, const char *phase, const char *note, const char *btn);  /* the same with a button (bp_at 0) */
 void bp_bar(float top, int pct);
 int bp_at(float x, float y);                                      /* the button of the page drawn last at a canvas pixel, -1 = none */
 void bp_keys(ov_canvas *c, float k, int style, const int *btn, const char *const *label, int n);

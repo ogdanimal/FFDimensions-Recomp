@@ -50,6 +50,8 @@ else()
   set(FFD_TEST_HOOKS_01 0)
 endif()
 configure_file(src/runtime/ffd_testhooks.h.in "${CMAKE_BINARY_DIR}/config/ffd_testhooks.h")
+include("${CMAKE_SOURCE_DIR}/tools/pack/pack-source.cmake")  # release/pack-source.txt: the pixel art download, off while that file is empty
+ffd_pack_source("${CMAKE_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/config")
 if(FFD_COVERAGE AND FFD_GEN_DIR STREQUAL "${CMAKE_SOURCE_DIR}/build/gen")
   set(FFD_GEN_DIR "${CMAKE_SOURCE_DIR}/build/gen-cov" CACHE PATH "" FORCE)
 endif()
@@ -137,7 +139,7 @@ elseif(ANDROID)
   set(SDL_TESTS OFF CACHE BOOL "" FORCE)
   set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
   add_subdirectory("${FFD_DEPS_DIR}/sdl-src" "${CMAKE_BINARY_DIR}/sdl3")
-  set(FFD_SYSLIBS "${FFD_DAWN_LIB}" log android dl m)
+  set(FFD_SYSLIBS "${FFD_DAWN_LIB}" log android dl m z)  # z: import.c inflate_entry
 else()
   # Same libraries and order as the old Makefile's link line (libs are plain files, no find_package).
   set(FFD_DAWN_LIB "${FFD_DEPS_DIR}/dawn/lib/libwebgpu_dawn.a")
@@ -197,7 +199,8 @@ file(GLOB HOST_SRC CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/host/*.c")
 list(FILTER HOST_SRC EXCLUDE REGEX "/main_[a-z]+\\.c$")
 if(APPLE)  # the native file-or-folder panel (datadir_pick_file); Cocoa is linked for SDL already
   enable_language(OBJC)
-  list(APPEND HOST_SRC "${CMAKE_SOURCE_DIR}/src/host/mac_pick.m")
+  list(APPEND HOST_SRC "${CMAKE_SOURCE_DIR}/src/host/mac_pick.m" "${CMAKE_SOURCE_DIR}/src/host/net_mac.m")  # net_mac.m: the pixel art download
+  set_source_files_properties("${CMAKE_SOURCE_DIR}/src/host/net_mac.m" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 endif()
 
 # -ffp-contract=off: the host compiler must not fuse a guest fmul + fadd into an FMA (different rounding).
@@ -350,7 +353,7 @@ if(WIN32)
     if(EXISTS "${FFD_WIN_RES}/version.txt")
       file(STRINGS "${FFD_WIN_RES}/version.txt" FFD_VERSION LIMIT_COUNT 1)
     endif()
-    set(FFD_RELEASE_VERSION "0.7.7")  # owner 12-11: the first public release was 0.1.0; 0.1.1 = 12-13 fixes; 0.1.2 = 12-13 features; 0.1.3 = 12-13 hotfix; 0.1.4 = 12-14 controller look; 0.5.0 = 12-15 frame rates, pacing, look hold; 0.5.1 = 12-16 walk-in / smoothing fix, launcher follow-ups, review nits; 0.6.0 = pixel mode; 0.6.1 = Pixel-perfect input fixes, issue #14; 0.7.0 = one pixel assets import, custom art, menu styles, Coins / slot fixes; 0.7.5 = the new settings menu (touch + controller layouts), menu portraits, Colours for your art; 0.7.6 = hotfix: 1.1.3 exit crash, import one folder deeper, women's job sprites (#19), Pixel art order (Android versionName / macOS bundle use the same number)
+    set(FFD_RELEASE_VERSION "0.8.0")  # owner 12-11: the first public release was 0.1.0; 0.1.1 = 12-13 fixes; 0.1.2 = 12-13 features; 0.1.3 = 12-13 hotfix; 0.1.4 = 12-14 controller look; 0.5.0 = 12-15 frame rates, pacing, look hold; 0.5.1 = 12-16 walk-in / smoothing fix, launcher follow-ups, review nits; 0.6.0 = pixel mode; 0.6.1 = Pixel-perfect input fixes, issue #14; 0.7.0 = one pixel assets import, custom art, menu styles, Coins / slot fixes; 0.7.5 = the new settings menu (touch + controller layouts), menu portraits, Colours for your art; 0.7.6 = hotfix: 1.1.3 exit crash, import one folder deeper, women's job sprites (#19), Pixel art order; 0.8.0 = pixel art download, several art sets, whole maps in pixel art (Android versionName / macOS bundle use the same number)
     string(REPLACE "." "," FFD_VER_NUM "${FFD_RELEASE_VERSION},0")
     set_property(SOURCE "${CMAKE_SOURCE_DIR}/src/host/winlog.c" APPEND PROPERTY COMPILE_DEFINITIONS  # the log file's first line (owner 12-21)
                  "FFD_LOG_RELEASE=\"${FFD_RELEASE_VERSION}\"" "FFD_LOG_BUILD=\"${FFD_VERSION}\"")

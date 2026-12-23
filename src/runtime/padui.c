@@ -31,6 +31,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "interp_more.h"  /* interp_more_small_off */
 
 /* key bits (GAMEPAD.md section 1) */
 #define KB_LEFT 0x10000u
@@ -1151,7 +1152,9 @@ void padui_hand_draw(cui_hook_t c) {
         bx = t->x + t->w * 0.5f - g_name_w[t->id - 0x162] * 0.5f - 20.0f; hx = 16.0f;  /* gap step: 36 before the label */
     }
     if (t->kind == T_ZONE && t->id == NAME_FIELD_ID) hx = 36.0f;  /* walk W16: the hand stood on the name's first letter */
-    uint64_t a[4] = {g, (uint64_t)(uint32_t)(bx < hx ? 0 : (int)(bx - hx)), (uint64_t)(uint32_t)(int)(t->y + t->h * 0.5f - 16.0f), (uint64_t)(uint32_t)cui_rd32(g + cui_off(CUI_GAME_17540))};
+    /* a row of a scrolling list: where the list was drawn this frame (motion smoothing), not where the game has it */
+    const float oy = t->owner ? interp_more_small_off((uintptr_t)t->owner, 1) : 0;
+    uint64_t a[4] = {g, (uint64_t)(uint32_t)(bx < hx ? 0 : (int)(bx - hx)), (uint64_t)(uint32_t)(int)(t->y + oy + t->h * 0.5f - 16.0f), (uint64_t)(uint32_t)cui_rd32(g + cui_off(CUI_GAME_17540))};
     cui_call_nested(c, CUI_FN_HAND_DRAW, 4, a);
     g_hand_drawn = 1;
 }

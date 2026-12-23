@@ -20,9 +20,14 @@ enum { PIX_OTHER, PIX_TILE, PIX_CHARA, PIX_MON };
 /* owner 12-19 / issue #17 (W 12-20): the art source per category (B SETTINGS-B.md section 6: the category from the texture name). The
  * category rides in the kind's high bits (kind = PIX_* | category << 4) */
 enum { PXC_OTHER, PXC_TILES, PXC_FIELDCHR, PXC_BATTLECHR, PXC_MON, PXC_BTLBG, PXC_EFFECT, PXC_CARDS, PXC_PORTRAIT, PXC_ICONS, PXC_DIGITS, PXC_COUNT };
-enum { PXS_AUTO, PXS_IMODE, PXS_YOURS, PXS_ORIG, PXS_COUNT };  /* owner 12-20: two choices, PXS_AUTO = "Pixel art" (your art, else i-mode, then 1.2.0) and
-                                                                 * PXS_ORIG = 1.2.0; PXS_IMODE / PXS_YOURS only in older settings files (read as Pixel art) */
-void pixpack_source(int cat, int src);  /* live: a changed file choice rebuilds the pixel versions at the next frame start */
+enum { PXS_AUTO, PXS_SET, PXS_ORIG, PXS_COUNT };  /* PXS_AUTO "Pixel art": the host's default set (artsets.c); PXS_SET: the art set the player named
+                                                  * (docs/orch/MIX-AND-MATCH.md); PXS_ORIG: 1.2.0 */
+#define PXSET_ID 24           /* an art set's id with its 0 byte: small letters, digits, hyphen */
+#define PXSET_FIRST "complete"  /* custom/ itself: the first set, and every import before v0.8.0 */
+#define PXSET_IMODE "imode"     /* no art set: the i-mode conversion alone */
+#define PXSET_MIXED "mixed"     /* custom.sets/mixed/Mixed.txt: per picture the set it comes from */
+/* the art of a category: PXS_ORIG, or the pictures of set `id`. Live: a changed file choice rebuilds the pixel versions at the next frame start */
+void pixpack_source(int cat, int src, const char *id);
 int pixpack_cat_has_imode(int cat);
 int pixpack_cat_of(const char *name);  /* the PXC_* of a 1.2.0 picture name (sysimg0_0, mc12_0, ...) */
 void pixpack_rule(int r);       /* the map switch rule: 0 95 % covered (default), 1 complete maps only, 2 always (FFD_PIX_RULE wins) */
@@ -43,7 +48,8 @@ int pixpack_thick_rects(int16_t r[8][5]);
 void pixpack_thick_window(int frame, int x, int y, int w, int h);  /* i-mode thick: a window drawn (DrawWindow) */
 int pixpack_thick_clip(int frame, int *x, int *y, int *w, int *h);  /* a row cell inside one keeps clear of its 6 px border; 1 = changed */  /* i-mode thick: window skin 0x14's 8 sysanm rects (texture, x, y, w, h); 0 = not thick */ /* the window fill's 8 bands (0xRRGGBB00, top first); NULL = the game's gradient */
 int pixpack_style_path(char *out, size_t n, const char *file);  /* the started style's file in custom/styles; 0 = none */
-void pixpack_scene(int scenario, int map);  /* FieldClass::SceneDraw: this frame's field map */
+void pixpack_scene(int scenario, int map, const int set[2], const int pal[2]);  /* FieldClass::SceneDraw: this frame's field map, and the chipset (-1 = none) and
+                                                                                * palette in its two tile slots */
 void pixpack_frame_end(void);               /* gl1, each frame */
 uint32_t pixpack_haze(uint32_t argb);       /* the world map's haze colour for the sky on screen (0xAARRGGBB; the same = as the game) */
 int pixpack_use(int kind, int is_auto);     /* gl1 record(): draw the pack version */

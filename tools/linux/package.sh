@@ -29,6 +29,7 @@ if [ -n "$ENGINE" ]; then cp "$ENGINE" "$STAGE/"; strip --strip-unneeded "$STAGE
 for b in "$STAGE/ffd" ${ENGINE:+"$STAGE/libffd113.so"}; do
     grep -aq "this build has no test hooks (FFD_TEST_HOOKS=OFF)" "$b" || { echo "$(basename "$b") was built with the test hooks ON (FFD_TEST_HOOKS): not a release build" >&2; exit 1; }
 done
+tools/pack/check-marker.sh "$STAGE/ffd" ${ENGINE:+"$STAGE/libffd113.so"} || exit 1  # the pixel art download: on or off, as release/pack-source.txt says
 cp -r build/deps/fonts "$STAGE/deps/"
 cp tools/fonts/OFL.txt tools/fonts/OFL-CJK.txt "$STAGE/deps/fonts/"   # the fonts' licences ship with them (OFL)
 # no build-machine paths in the binaries (__FILE__, clang's lambda names; CMake -fmacro-prefix-map). Dawn's own CI paths (/home/runner) are not ours.

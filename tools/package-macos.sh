@@ -76,6 +76,7 @@ if [ "${1:-}" = "dist" ]; then
   if nm build/ffd 2>/dev/null | grep " T _ffd113_main$" >/dev/null; then
     LC_ALL=C grep -aqF "$OFFMSG" build/v113-hook/ffd113engine.o 2>/dev/null || HOOKS_ON+=("the 1.1.3 engine (build/v113-hook)"); fi
   [ ${#HOOKS_ON[@]} = 0 ] || { echo "test hooks ON in: ${HOOKS_ON[*]}: build the package with make dist (TEST_HOOKS=OFF)" >&2; exit 1; }
+  tools/pack/check-marker.sh "$APP/Contents/MacOS/ffd" || exit 1  # the pixel art download: what the program says = release/pack-source.txt
   DIST=build/dist
   rm -rf "$DIST"; mkdir -p "$DIST/stage"
   cp -R "$APP" "$DIST/stage/"

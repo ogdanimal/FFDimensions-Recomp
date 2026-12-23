@@ -1,4 +1,8 @@
-# All-in-one launcher: design (no code yet)
+# All-in-one launcher: design (12-10), built since v0.1.0
+
+*What still holds: one program plays both versions, the data folder's layout (section 3) and the shared save (section 4). Since then added: `custom/`, `custom.sets/<id>/`,
+`pixel2010/` and `pack/` in the data folder (PIXEL-MODE-ENGINE.md, "v0.8.0"); one .apks file in the import (FIRST-RUN.md); the check of the game files at the start, once per
+file state (`import_check_files`), which any thread may ask for. The rest is the plan of its day.*
 
 Worker M, 2026-12-10, for the owner via ORCH. Goal: one desktop build and one Android APK that play **either** game version the user owns,
 1.2.0 (the recompiled engine, generated C) or 1.1.3 (the original 32-bit ARM engine under the dynarmic JIT, `src/v113`), from the user's own

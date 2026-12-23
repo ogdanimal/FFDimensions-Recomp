@@ -13,13 +13,15 @@ typedef struct {
     char imode_msg[8192];       /* pix2010_import's messages */
     char error[300];            /* nothing found / could not read */
     char pick[1200];
+    int kept;                   /* the kept zip (packkeep.h): 1 = this import, 0 = it could not be kept, -1 = nothing to keep */
 } pa_report_t;
+int pa_import_mem(const char *pick, const void *zip, size_t len, pa_report_t *r);  /* pick: a .zip that is already in memory */
 int pa_import(const char *pick, pa_report_t *r);  /* on a thread; 0 = at least one part imported */
 int pa_progress(void);                            /* 0..100 while pa_import runs */
 enum { PAP_CHOOSE, PAP_FAILED, PAP_DONE };
-#define PAP_TITLE "Adding pixel assets"
-#define PAP_PHASE "Converting and copying the pixel assets"
+#define PAP_TITLE "Adding pixel art"
+#define PAP_PHASE "Converting and copying the pixel art"
 #define PAP_NOTE "This takes about a minute."
 /* the pages: CHOOSE (btn = the pick button's words), FAILED (choose again / back), DONE (btn: "Back to the game" / "Start game";
- * ingame: the game runs, the new art shows from the next map) */
+ * ingame: not used since 12-22, one page for both) */
 void pa_page(bp_page_t *p, int which, const char *btn, const pa_report_t *r, int ingame);

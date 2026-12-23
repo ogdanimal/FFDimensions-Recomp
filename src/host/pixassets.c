@@ -1,7 +1,10 @@
 /* One "Import pixel assets" (owner 12-19): see pixassets.h */
 #include "pixassets.h"
 #include "pix2010.h"
+#include "packkeep.h"
 #include "datadir.h"
+#include "settings.h"
+#include "../runtime/pixpack.h"
 #include "../runtime/runtime.h"
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -28,6 +31,7 @@ static SDL_EnumerationResult scan_cb(void *u, const char *dir, const char *fname
     if (pi.type == SDL_PATHTYPE_DIRECTORY) {
         if (s->depth < 12) { s->depth++; SDL_EnumerateDirectory(p, scan_cb, u); s->depth--; }
     } else if (ends_ci(fname, ".sp") || ends_ci(fname, ".jam") || ends_ci(fname, ".jar")) s->sp = 1;
+    else if (ends_ci(fname, ".zip") && (ends_ci(dir, "/Sets/") || ends_ci(dir, "\\Sets\\"))) s->art = 1;  /* a further art set (custom_assets.c in_sets) */
     else if (!SDL_strcasecmp(fname, "Inventory.csv") || ends_ci(fname, ".png") || ends_ci(fname, ".ttf") || ends_ci(fname, ".otf")) s->art = 1;
     return s->sp && s->art ? SDL_ENUM_SUCCESS : SDL_ENUM_CONTINUE;
 }
@@ -43,19 +47,48 @@ static void up(char *p) {
 }
 static int is_dir(const char *p) { SDL_PathInfo pi; return SDL_GetPathInfo(p, &pi) && pi.type == SDL_PATHTYPE_DIRECTORY; }
 
-int pa_import(const char *pick, pa_report_t *r) {
+/* what the last page leaves out: the numbers and the names (custom/import.txt has them too) */
+static void log_details(const pa_report_t *r) {
+    const custom_report_t *c = &r->cu;
+    if (r->imode && r->imode_rc == 0) { int n95 = 0, maps = 0; pix2010_coverage(&n95, &maps); rt_log("pixel assets: %d of %d maps can use the i-mode art\n", n95, maps); }
+    if (!r->custom || r->custom_rc) return;
+    for (int i = 0; i < c->nsets; i++) rt_log("pixel assets: art set \"%s\", %d pictures\n", c->set[i].name, c->set[i].total);
+    for (int i = 0; i < CUSTOM_KINDS; i++) if (c->n[i]) rt_log("pixel assets: %s %d\n", custom_kind_name(i), c->n[i]);
+    if (c->nvariants || c->nstyles) rt_log("pixel assets: map variants %d, menu styles %d\n", c->nvariants, c->nstyles);
+    if (c->nfonts) rt_log("pixel assets: font \"%s\" (%d characters), %d found\n", c->font, c->font_chars, c->nfonts);
+    const struct { const char *what; int n; const char *names; } l[] = {{"kept the game's own art", c->nkept, c->kept}, {"held for review, not used", c->nheld, c->held},
+        {"not used by this game", c->nunknown, c->unknown}, {"wrong size", c->nsize, c->size}, {"damaged or changed", c->ndamaged, c->damaged}, {"listed but not in the folder", c->nmissing, c->missing}};
+    for (size_t i = 0; i < sizeof l / sizeof l[0]; i++) if (l[i].n) rt_log("pixel assets: %s (%d): %s\n", l[i].what, l[i].n, l[i].names);
+    if (c->nsetbad) rt_log("pixel assets: %d art sets not added: %s\n", c->nsetbad, c->seterr);
+}
+
+int pa_import(const char *pick, pa_report_t *r) { return pa_import_mem(pick, NULL, 0, r); }
+static int import_all(const char *pick, const void *zip, size_t len, pa_report_t *r);
+int pa_import_mem(const char *pick, const void *zip, size_t len, pa_report_t *r) {
+    void *own = NULL;
+    SDL_PathInfo pi;
+    if (!zip && pick && ends_ci(pick, ".zip") && SDL_GetPathInfo(pick, &pi) && pi.type == SDL_PATHTYPE_FILE && (long long)pi.size <= PK_MAX)
+        zip = own = SDL_LoadFile(pick, &len);  /* read once: what is imported is what is kept. A larger one is unpacked from the disk */
+    pk_lock();  /* (the rebuild from the kept zip may be running) */
+    int rc = import_all(pick, zip, len, r);
+    pk_unlock();
+    SDL_free(own);
+    return rc;
+}
+static int import_all(const char *pick, const void *zip, size_t len, pa_report_t *r) {
     memset(r, 0, sizeof *r);
-    r->imode_rc = r->custom_rc = -1;
+    r->imode_rc = r->custom_rc = r->kept = -1;
     snprintf(r->pick, sizeof r->pick, "%s", pick ? pick : "");
     SDL_SetAtomicInt(&g_phase, 0);
     SDL_SetAtomicInt(&g_two, 0);
     if (!pick || !*pick) { snprintf(r->error, sizeof r->error, "Nothing was chosen."); return -1; }
     if (datadir_open() != 0) { snprintf(r->error, sizeof r->error, "The data folder could not be opened."); return -1; }
     char src[1300], unz[1300] = "";
-    if (ends_ci(pick, ".zip") && !is_dir(pick)) {  /* unpacked once for both parts */
+    custom_begin();
+    if (zip || (ends_ci(pick, ".zip") && !is_dir(pick))) {  /* unpacked once for both parts */
         snprintf(unz, sizeof unz, "%s/custom.pixel-unzip", datadir_root());  /* custom*: the delete guard (custom_assets.c own_path); not custom.unzip (custom_import clears that) */
         custom_rm_tree(unz);
-        if (custom_unzip(pick, unz, r->error, sizeof r->error)) { custom_rm_tree(unz); return -1; }
+        if (zip ? custom_unzip_mem(zip, len, unz, r->error, sizeof r->error) : custom_unzip(pick, unz, r->error, sizeof r->error)) { custom_rm_tree(unz); return -1; }
         snprintf(src, sizeof src, "%s", unz);
     } else if (is_dir(pick)) snprintf(src, sizeof src, "%s", pick);
     else {  /* a file inside the folder: its folder; from inside a chapter (Chapter_N, its bin) up to the downloads' folder */
@@ -73,43 +106,62 @@ int pa_import(const char *pick, pa_report_t *r) {
     r->imode = sc.sp; r->custom = sc.art;
     rt_log("pixel assets: %s: i-mode downloads %s, art / fonts %s\n", pick, sc.sp ? "yes" : "no", sc.art ? "yes" : "no");
     if (!sc.sp && !sc.art) {
-        snprintf(r->error, sizeof r->error, "No pixel assets were found there: choose the folder or .zip with your Final Fantasy Legends (i-mode) downloads, your art or your font.");
+        snprintf(r->error, sizeof r->error, "No pixel art was found there: choose the folder or .zip with your Final Fantasy Legends (i-mode) downloads, your art or your font.");
         if (unz[0]) custom_rm_tree(unz);
         return -1;
     }
     SDL_SetAtomicInt(&g_two, sc.sp && sc.art);
     if (sc.sp) r->imode_rc = pix2010_import(src, r->imode_msg, sizeof r->imode_msg);
+    if (sc.sp && r->imode_rc == 0) r->kept = (zip ? pk_keep_zip(zip, len) : pk_keep_folder()) == 0;  /* (the folder may be the unpacked large zip) */
     SDL_SetAtomicInt(&g_phase, 1);
-    if (sc.art) r->custom_rc = custom_import(src, &r->cu);
+    if (sc.art) r->custom_rc = custom_import_part(src, &r->cu);
     if (unz[0]) custom_rm_tree(unz);
     rt_log("pixel assets: i-mode rc %d, custom rc %d\n", r->imode_rc, r->custom_rc);
+    log_details(r);
     return r->imode_rc == 0 || r->custom_rc == 0 ? 0 : -1;
 }
 
-/* a name list shortened to about one line: "a, b, c and 9 more" (custom/import.txt keeps them all) */
-static void names(char *out, size_t n, const char *what, int count, const char *list) {
-    char t[200];
-    snprintf(t, sizeof t, "%s", list);
-    int shown = 1;
-    for (const char *q = list; *q; q++) shown += *q == ',';
-    if (strlen(list) > 90) {
-        char *cut = t + 90;
-        while (cut > t && *cut != ',') cut--;
-        *cut = 0;
-        shown = 1;
-        for (const char *q = t; *q; q++) shown += *q == ',';
+/* the last page (owner 12-22): what was added and what shows now, one or two sentences; below them only what went wrong */
+static void done_page(bp_page_t *p, const char *btn, const pa_report_t *r) {
+    const custom_report_t *c = &r->cu;
+    const int art = r->custom && r->custom_rc == 0 && c->total > 0, font = r->custom && r->custom_rc == 0 && c->font[0], imode = r->imode && r->imode_rc == 0, sets = art && c->nsets > 1;
+    char l[600];
+    p->title = art || imode ? "Pixel art is ready" : "Your font is ready";
+    if (sets) {
+        static const char *const N[] = {"Two", "Three", "Four"};
+        size_t o = 0;
+        l[0] = 0;
+        if (c->nsets <= 4) o = (size_t)snprintf(l, sizeof l, "%s art sets were added: ", N[c->nsets - 2]); else o = (size_t)snprintf(l, sizeof l, "%d art sets were added: ", c->nsets);
+        for (int i = 0; i < c->nsets && o < sizeof l; i++) o += (size_t)snprintf(l + o, sizeof l - o, "%s%s", i ? ", " : "", c->set[i].name[0] ? c->set[i].name : "your pixel art");
+        if (o + 1 < sizeof l) snprintf(l + o, sizeof l - o, ".");
+    } else if (art && c->nsets == 1 && c->set[0].name[0]) snprintf(l, sizeof l, "One art set was added: %s.", c->set[0].name);
+    else if (art) snprintf(l, sizeof l, font ? "Your pixel art and your font were added." : "Your pixel art was added.");
+    else if (imode) snprintf(l, sizeof l, font ? "The original i-mode art and your font were added." : "The original i-mode art was added.");
+    else snprintf(l, sizeof l, "Your font was added. The game uses it now.");
+    bp_line(p, BP_BODY, l, NULL);
+    if (art || imode) {
+        int own = 0;
+        for (int i = 1; i < PXC_COUNT; i++) own |= g_settings.pix_src[i] != PXS_AUTO;
+        bp_line(p, BP_BODY, own ? "Pixel Mode is on. What you chose there stays." : !sets || !c->mixed ? "Pixel Mode is on." : c->nsets == 2 ? "Pixel Mode is on and shows a mix of both." : "Pixel Mode is on and shows a mix of them.", NULL);
     }
-    if (count > shown) snprintf(out, n, "%s (%d): %s and %d more", what, count, t, count - shown);
-    else snprintf(out, n, "%s (%d): %s", what, count, t);
+    bp_line(p, BP_NOTE, sets ? "Choose another: Settings, Pixel Mode." : "You can change this: Settings, Pixel Mode.", NULL);
+    if (r->imode && r->imode_rc != 0) { const char *t2; snprintf(l, sizeof l, "The i-mode art was not added: %s.", pix2010_failed(r->imode_rc, &t2)); bp_line(p, BP_MID, l, NULL); }
+    if (r->custom && r->custom_rc != 0) { snprintf(l, sizeof l, "Your art was not added: %s", c->error); bp_line(p, BP_MID, l, NULL); }
+    if (r->custom && r->custom_rc == 0) {
+        const int badfont = c->nfonts && !c->font[0], left = c->nsize + c->nmissing + c->ndamaged - (badfont ? c->nfonts : 0);
+        if (c->nsetbad == 1) bp_line(p, BP_MID, "One art set could not be added. The log says why.", NULL);
+        else if (c->nsetbad) { snprintf(l, sizeof l, "%d art sets could not be added. The log says why.", c->nsetbad); bp_line(p, BP_MID, l, NULL); }
+        if (badfont) bp_line(p, BP_MID, "The font can't be used and was not added.", NULL);
+        if (left > 0) { snprintf(l, sizeof l, left == 1 ? "One picture was left out: damaged, missing or the wrong size." : "%d pictures were left out: damaged, missing or the wrong size.", left); bp_line(p, BP_MID, l, NULL); }
+    }
+    if (!r->kept) bp_line(p, BP_NOTE, "No copy was kept: a later version may ask for these files again.", NULL);
+    p->btn[0] = btn; p->nbtn = 1;
 }
-static void thousands(char *o, size_t n, int v) { if (v >= 1000) snprintf(o, n, "%d,%03d", v / 1000, v % 1000); else snprintf(o, n, "%d", v); }
 
 void pa_page(bp_page_t *p, int which, const char *btn, const pa_report_t *r, int ingame) {
-    static char l[BP_LINES][600];
-    int k = 0;
     memset(p, 0, sizeof *p);
     if (which == PAP_CHOOSE) {
-        p->title = "Add Final Fantasy Legends Pixel Assets (i-mode)";  /* owner 12-19: the name stays */
+        p->title = "Import pixel art";
         bp_line(p, BP_BODY, "Choose the folder or .zip with your", NULL);
         bp_line(p, BP_BODY, "Final Fantasy Legends (i-mode) downloads,", NULL);
         bp_line(p, BP_BODY, "art (PNGs or an art folder) and fonts.", NULL);
@@ -118,62 +170,15 @@ void pa_page(bp_page_t *p, int which, const char *btn, const pa_report_t *r, int
     }
     if (which == PAP_FAILED) {
         const char *t2 = r->error;
-        p->title = "Pixel assets were not added";
+        p->title = "Pixel art was not added";
         if (!r->error[0] && r->imode && r->imode_rc > 0) p->title = pix2010_failed(r->imode_rc, &t2);
         else if (!r->error[0] && r->custom) t2 = r->cu.error;
-        bp_line(p, BP_TEXT, t2, NULL);
+        bp_line(p, BP_MID, t2, NULL);
         if (r->pick[0]) bp_line(p, BP_PATH, r->pick, NULL);
         p->btn[0] = "Choose again"; p->btn[1] = p->esc = "Back"; p->nbtn = 2;
         if (r->imode && r->imode_rc == 3) { p->btn[0] = p->esc; p->nbtn = 1; }  /* the 1.2.0 game files first */
         return;
     }
-    p->title = "Pixel assets are ready";
-    if (r->imode) {
-        if (r->imode_rc == 0) {
-            int n95 = 0, maps = 0;
-            char a[16], b[16];
-            pix2010_coverage(&n95, &maps);
-            thousands(a, sizeof a, n95); thousands(b, sizeof b, maps);
-            snprintf(l[k], sizeof l[k], "i-mode art: %s of %s maps can use it.", a, b);
-        } else {
-            const char *t2;
-            const char *t1 = pix2010_failed(r->imode_rc, &t2);
-            snprintf(l[k], sizeof l[k], "i-mode art not added: %s", t1);
-        }
-        bp_line(p, BP_BODY, l[k++], NULL);
-    }
-    const custom_report_t *c = &r->cu;
-    if (r->custom && r->custom_rc != 0) { snprintf(l[k], sizeof l[k], "Your art was not added: %s", c->error); bp_line(p, BP_TEXT, l[k++], NULL); }
-    if (r->custom && r->custom_rc == 0 && c->total) {
-        char a[16];
-        thousands(a, sizeof a, c->total);
-        snprintf(l[k], sizeof l[k], "Your art: %s picture%s", a, c->total == 1 ? "" : "s");
-        bp_line(p, BP_BODY, l[k++], NULL);
-        size_t o = 0;
-        l[k][0] = 0;
-        for (int i = 0; i < CUSTOM_KINDS; i++) if (c->n[i]) o += (size_t)snprintf(l[k] + o, o < sizeof l[k] ? sizeof l[k] - o : 0, "%s%s %d", o ? ", " : "", custom_kind_name(i), c->n[i]);
-        if (c->nvariants) o += (size_t)snprintf(l[k] + o, o < sizeof l[k] ? sizeof l[k] - o : 0, ", map variants %d", c->nvariants);
-        if (c->nstyles) o += (size_t)snprintf(l[k] + o, o < sizeof l[k] ? sizeof l[k] - o : 0, ", menu styles %d", c->nstyles);
-        bp_line(p, BP_NOTE, l[k++], NULL);
-    }
-    if (r->custom && r->custom_rc == 0 && c->font[0]) {
-        snprintf(l[k], sizeof l[k], "Font: %s (%d characters)", c->font, c->font_chars);
-        bp_line(p, BP_NOTE, l[k++], NULL);
-    }
-    if (r->custom && r->custom_rc == 0) {  /* small and centred like the lines above them (M 12-19: "Kept" was large, left) */
-        if (c->nkept && k < BP_LINES - 3) { names(l[k], sizeof l[k], "Kept the game's own art", c->nkept, c->kept); bp_line(p, BP_NOTE, l[k++], NULL); }
-        if (c->nheld && k < BP_LINES - 3) { names(l[k], sizeof l[k], "Held for review, not used", c->nheld, c->held); bp_line(p, BP_NOTE, l[k++], NULL); }
-        if (c->nunknown && k < BP_LINES - 3) { names(l[k], sizeof l[k], "Not used by this game", c->nunknown, c->unknown); bp_line(p, BP_NOTE, l[k++], NULL); }
-        if (c->nsize && k < BP_LINES - 3) { names(l[k], sizeof l[k], "Wrong size", c->nsize, c->size); bp_line(p, BP_NOTE, l[k++], NULL); }
-        if (c->ndamaged && k < BP_LINES - 3) { names(l[k], sizeof l[k], "Damaged or changed", c->ndamaged, c->damaged); bp_line(p, BP_NOTE, l[k++], NULL); }
-        if (c->nmissing && k < BP_LINES - 3) { names(l[k], sizeof l[k], "Listed but not in the folder", c->nmissing, c->missing); bp_line(p, BP_NOTE, l[k++], NULL); }
-    }
-    bp_line(p, BP_PAIR, "Pixel mode: ", "On");
-    bp_line(p, BP_NOTE, ingame ? "You will see them from the next map on." :
-#ifdef __ANDROID__
-            "You can change this in the settings.", NULL);
-#else
-            "You can change this in the settings (F1).", NULL);
-#endif
-    p->btn[0] = btn; p->nbtn = 1;
+    (void)ingame;  /* (one page for both since 12-22) */
+    done_page(p, btn, r);
 }

@@ -1172,7 +1172,9 @@ static void stbtt__buf_seek(stbtt__buf *b, int o)
 
 static void stbtt__buf_skip(stbtt__buf *b, int o)
 {
-   stbtt__buf_seek(b, b->cursor + o);
+   /* FFD: no signed overflow with a damaged font's lengths */
+   if (o > b->size - b->cursor || o < -b->cursor) b->cursor = b->size;
+   else b->cursor += o;
 }
 
 static stbtt_uint32 stbtt__buf_get(stbtt__buf *b, int n)
@@ -1288,6 +1290,7 @@ static stbtt__buf stbtt__cff_index_get(stbtt__buf b, int i)
    stbtt__buf_skip(&b, i*offsize);
    start = stbtt__buf_get(&b, offsize);
    end = stbtt__buf_get(&b, offsize);
+   if (start < 0 || end < start || start > b.size) return stbtt__new_buf(NULL, 0);  /* FFD: no signed overflow below */
    return stbtt__buf_range(&b, 2+(count+1)*offsize+start, end - start);
 }
 
@@ -1333,6 +1336,15 @@ static stbtt_uint32 stbtt__find_table(stbtt_uint8 *data, stbtt_uint32 fontstart,
       if (stbtt_tag(data+loc+0, tag))
          return ttULONG(data+loc+8);
    }
+   return 0;
+}
+
+/* FFD: the table's length, for the CFF buffer (upstream assumes 512 MB) */
+static stbtt_uint32 stbtt__table_length(stbtt_uint8 *data, stbtt_uint32 fontstart, const char *tag)
+{
+   stbtt_int32 i, num_tables = ttUSHORT(data+fontstart+4);
+   for (i=0; i < num_tables; ++i)
+      if (stbtt_tag(data+fontstart+12+16*i, tag)) return ttULONG(data+fontstart+12+16*i+12);
    return 0;
 }
 
@@ -1438,8 +1450,8 @@ static int stbtt_InitFont_internal(stbtt_fontinfo *info, unsigned char *data, in
       info->fontdicts = stbtt__new_buf(NULL, 0);
       info->fdselect = stbtt__new_buf(NULL, 0);
 
-      // @TODO this should use size from table (not 512MB)
-      info->cff = stbtt__new_buf(data+cff, 512*1024*1024);
+      // FFD: the size from the table (upstream: 512 MB, reads past the file)
+      info->cff = stbtt__new_buf(data+cff, stbtt__table_length(data, fontstart, "CFF ") & 0x3fffffff);
       b = info->cff;
 
       // read the header
@@ -1563,7 +1575,7 @@ STBTT_DEF int stbtt_FindGlyphIndex(const stbtt_fontinfo *info, int unicode_codep
 
       // now decrement to bias correctly to find smallest
       search -= 2;
-      while (entrySelector) {
+      while (entrySelector && searchRange) {  // FFD: a damaged entrySelector ran on with a range of 0
          stbtt_uint16 end;
          searchRange >>= 1;
          end = ttUSHORT(data + search + searchRange*2);
@@ -1881,7 +1893,8 @@ static int stbtt__GetGlyphShapeTT(const stbtt_fontinfo *info, int glyph_index, s
          }
          else {
             // @TODO handle matching point
-            STBTT_assert(0);
+            // FFD: skip the two point numbers (upstream asserts here and would read them as the next field); font.c never draws these
+            comp += (flags & 1) ? 4 : 2;
          }
          if (flags & (1<<3)) { // WE_HAVE_A_SCALE
             mtx[0] = mtx[3] = ttSHORT(comp)/16384.0f; comp+=2;
@@ -1921,11 +1934,11 @@ static int stbtt__GetGlyphShapeTT(const stbtt_fontinfo *info, int glyph_index, s
                stbtt_vertex* v = &comp_verts[i];
                stbtt_vertex_type x,y;
                x=v->x; y=v->y;
-               v->x = (stbtt_vertex_type)(mtx[0]*x + mtx[2]*y + mtx[4]);
-               v->y = (stbtt_vertex_type)(mtx[1]*x + mtx[3]*y + mtx[5]);
+               v->x = (stbtt_vertex_type)(int)(mtx[0]*x + mtx[2]*y + mtx[4]);
+               v->y = (stbtt_vertex_type)(int)(mtx[1]*x + mtx[3]*y + mtx[5]);
                x=v->cx; y=v->cy;
-               v->cx = (stbtt_vertex_type)(mtx[0]*x + mtx[2]*y + mtx[4]);
-               v->cy = (stbtt_vertex_type)(mtx[1]*x + mtx[3]*y + mtx[5]);
+               v->cx = (stbtt_vertex_type)(int)(mtx[0]*x + mtx[2]*y + mtx[4]);
+               v->cy = (stbtt_vertex_type)(int)(mtx[1]*x + mtx[3]*y + mtx[5]);
             }
             // Append vertices.
             tmp = (stbtt_vertex*)STBTT_malloc((num_vertices+comp_num_verts)*sizeof(stbtt_vertex), info->userdata);
@@ -2072,12 +2085,15 @@ static int stbtt__run_charstring(const stbtt_fontinfo *info, int glyph_index, st
    float s[48];
    stbtt__buf subr_stack[10], subrs = info->subrs, b;
    float f;
+   int steps = 0;  /* FFD: a damaged font's subroutines can call each other for hours */
 
 #define STBTT__CSERR(s) (0)
 
    // this currently ignores the initial width value, which isn't needed if we have hmtx
    b = stbtt__cff_index_get(info->charstrings, glyph_index);
    while (b.cursor < b.size) {
+      if (++steps > 200000 || c->num_vertices > 100000) return STBTT__CSERR("too long");  /* FFD */
+      if (c->x > 1e6f || c->x < -1e6f || c->y > 1e6f || c->y < -1e6f) return STBTT__CSERR("too far");  /* FFD */
       i = 0;
       clear_stack = 1;
       b0 = stbtt__buf_get8(&b);
@@ -2331,6 +2347,7 @@ static int stbtt__GetGlyphShapeT2(const stbtt_fontinfo *info, int glyph_index, s
    stbtt__csctx output_ctx = STBTT__CSCTX_INIT(0);
    if (stbtt__run_charstring(info, glyph_index, &count_ctx)) {
       *pvertices = (stbtt_vertex*)STBTT_malloc(count_ctx.num_vertices*sizeof(stbtt_vertex), info->userdata);
+      if (!*pvertices) return 0;  /* FFD */
       output_ctx.pvertices = *pvertices;
       if (stbtt__run_charstring(info, glyph_index, &output_ctx)) {
          STBTT_assert(output_ctx.num_vertices == count_ctx.num_vertices);

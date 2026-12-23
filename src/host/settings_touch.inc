@@ -168,7 +168,7 @@ static const struct { int r; const char *v[5]; } k_tseg[] = {
     {R_PXMISSING, {V2_HD " as is", "Half size"}}, {R_PXGRID, {"Sharp", "Smooth"}}, {R_PXZOOM, {"Locked to 1x", "Allowed"}},
     {R_FILTER, {"Original", "Sharp", "Nearest"}}, {R_POST, {"Off", "CRT-lite", "Sharp pixels"}}, {R_FZOOM, {"Off", "1.25x", "1.5x"}},
     {R_TURNMARK, {"Side", "Above head", "Auto"}}, {R_DIFF, {"Easy", "Normal", "Hard"}}, {R_TOUCH, {"Off", "Auto", "Always"}},
-    {R_CUI, {"Off", "Auto", "On"}}, {R_PXPRESET, {"Full", "Characters only", "Custom"}},
+    {R_CUI, {"Off", "Auto", "On"}},
     {R_MSTYLE, {V2_HD, "i-mode thin", "i-mode thick"}},
     {R_WS, {"Off", "16:9", "21:9", "Fit window"}},
 };
@@ -176,7 +176,14 @@ static const struct { int r; const char *v[5]; } k_tseg[] = {
 static int v2t_options(int r, const char *out[5]) {
     char cur[96];
     row_value(r, cur, sizeof cur);
-    if (r >= R_PXSRC0 && r <= R_PXSRC_LAST) { out[0] = "Pixel art"; out[1] = V2_HD_ART; return 2; }  /* owner 12-20: two choices */
+    if (r == R_PXPRESET || (r >= R_PXSRC0 && r <= R_PXSRC_LAST)) {  /* the art: buttons with one art set, < name > with several */
+        const char *w[ARTSETS_MAX + 3];
+        if (src_multi()) return 0;
+        int n = r == R_PXPRESET ? art_list(w) : src_list(r - R_PXSRC0 + 1, w);
+        for (int i = 0; i < n; i++) out[i] = r == R_PXPRESET ? art_word(w, n, i) : src_name(w[i]);
+        if (r == R_PXPRESET) out[n++] = "Custom";
+        return n;
+    }
     if (r == R_MSTYLE) {  /* owner 12-20: the styles imported */
         static const char *const nm[3] = {V2_HD, "i-mode thin", "i-mode thick"};
         int n = 0, has = 0;
@@ -194,9 +201,10 @@ static int v2t_options(int r, const char *out[5]) {
 static void v2t_choose(int r, const char *want) {  /* the same steps as Right until the row shows it; the settings applied once (Fable 12-20) */
     char cur[96];
     select_row(r);
-    if (r == R_PXPRESET) {  /* one step: passing through Characters only would set the Art source rows on the way to Custom */
-        static const char *const pv[3] = {"Full", "Characters only", "Custom"};
-        for (int t = 0; t < 3; t++) if (!strcmp(want, pv[t]) && t != g_settings.pix_preset % 3) change(t - g_settings.pix_preset % 3);
+    if (r == R_PXPRESET) {  /* one step: Custom keeps what was showing, so nothing in between may be chosen on the way */
+        const char *w[ARTSETS_MAX + 3];
+        int n = art_list(w);
+        for (int t = 0; t <= n; t++) if (!strcmp(want, art_word(w, n, t)) && t != art_now(w, n)) { art_choose(t); apply_settings(); }
         return;
     }
     g_apply_defer = 1; g_apply_pending = 0;
@@ -236,7 +244,10 @@ static int v2t_held_on(const int *r) { return g_v2t_dx >= 0 && inside(r, g_v2t_d
 
 /* one row band: the label frame (the hand's place at its left), the value frame and its control; slot = the page row (option rects), -1 in a
  * pop-up (its taps use the row / arrow rects) */
-static const char *v2t_label(int r) { return r == R_PIXIMP ? (strncmp(row_label(r), "Importing", 9) ? "Import pixel art" : "Importing...") :  /* B: a running import shows on the button */ r == R_DATADIR ? "Data folder" : v2_label(r); }  /* the help line / the button says the rest */
+static const char *v2t_label(int r) {
+    if (r == R_KEEPRM && !g_keep_armed && !g_keep_failed) return "Kept download";  /* its button says Remove */
+    return r == R_PIXIMP ? (strncmp(row_label(r), "Importing", 9) ? "Add pixel art" : "Importing...") :  /* B: a running import shows on the button */ r == R_DATADIR ? "Data folder" : v2_label(r);  /* the help line / the button says the rest */
+}
 /* the volume slider while a finger drags it (owner 12-20): the band under the slider and its % (saved at the last full redraw), the slider
  * and % drawn over it, shown as a small picture over the kept page */
 static struct { ov_canvas bg, now; int x, y, w, h, saved, on; float px, py, pw, ph; } g_v2t_patch;
@@ -307,7 +318,8 @@ static void v2t_row(ov_canvas *c, int slot, int r, float X, float RW, float y, f
     if (bp_text_width(lab, lz) > LT) {  /* ORCH 12-20: one label size; two lines at it, a smaller size only as a last resort */
         char l2[3][640];
         float z2 = 33;
-        int n2 = v2_help_fit(lab, 33, 22, LT, 2, l2, &z2);
+        int n2 = v2_help_fit(lab, 33, 22, LT, 2, l2, &z2), cut;
+        if (n2 < 2 && bp_text_width(lab, 18) > LT) n2 = v2_wrap_n(lab, z2 = 22, LT, l2, 2, &cut);  /* too long even so (a pixel font's whole sizes): two lines and "...", never over its neighbours */
         if (n2 >= 2) { lend = 0; for (int q = 0; q < n2; q++) { float lh = z2 + 6; bp_text_box(cc - LT / 2, y + bh / 2 + (q - n2 / 2.f) * lh, LT, lh, l2[q], z2, lc); float wq = bp_text_width(l2[q], z2); if (wq > lend) lend = wq; } lw = lend; lend = cc + lend / 2; }
         else { while (lz > 18 && bp_text_width(lab, lz) > LT) lz -= 1; bp_text_box(cc - LT / 2, y, LT, bh, lab, lz, lc); lw = bp_text_width(lab, lz); lend = cc + lw / 2; }
     } else { bp_text_box(cc - LT / 2, y, LT, bh, lab, lz, lc); lw = bp_text_width(lab, lz); lend = cc + lw / 2; }  /* owner 12-20: centred in the label's cell */
@@ -373,7 +385,7 @@ static void v2t_row(ov_canvas *c, int slot, int r, float X, float RW, float y, f
         v2t_button(c, x1 - aw, cyy, aw, ch, 0, v2t_held_on(g_right_rect[r]));
         v2t_tri(x0 + aw / 2 - 10, cyy + ch / 2, -1, off);
         v2t_tri(x1 - aw / 2 - 10, cyy + ch / 2, 1, off);
-        float z = v2_value_fit(r, cur, sizeof cur, 33, 22, x1 - x0 - 2 * aw - 30);
+        float z = v2_value_fit(r, cur, sizeof cur, 33, 22, x1 - x0 - 2 * aw - (font_menu ? 6 : 30));
         bp_text_box(x0 + aw, cyy, x1 - x0 - 2 * aw, ch, cur, z, off ? V2_DIM : V2_WHITE);
     } else {  /* an action: one whole-width button */
         if (slot >= 0) { g_v2t_optn[slot] = -1; v2t_rect(g_v2t_opt[slot][0], x0, cyy, x1 - x0, ch); }
@@ -382,7 +394,7 @@ static void v2t_row(ov_canvas *c, int slot, int r, float X, float RW, float y, f
         char t[120];
         if (r == R_REFILL) snprintf(t, sizeof t, "%s", g_help_armed[0] ? "Press again to refill" : "Refill");
         else if (r == R_ADDGIL) snprintf(t, sizeof t, "%s", g_help_armed[1] ? "Press again to add" : "Add 10,000 Gil");
-        else snprintf(t, sizeof t, "%s", r == R_DATADIR || r == R_RESTORE ? cur : r == R_WINRESET ? "Reset" : "Open");
+        else snprintf(t, sizeof t, "%s", r == R_DATADIR || r == R_RESTORE ? cur : r == R_WINRESET ? "Reset" : r == R_KEEPRM ? "Remove" : "Open");
         float z = 31;
         while (z > 22 && bp_text_width(t, z) > x1 - x0 - 30) z -= 1;
         bp_text_box(x0, cyy, x1 - x0, ch, t, z, V2_WHITE);
@@ -413,7 +425,8 @@ static void v2t_overlays(ov_canvas *c, int w, int h, int pv) {
         char q[200], v[96];
         if (g_v2_cf == R_QUIT) snprintf(q, sizeof q, "Quit the game?");
         else if (g_v2_cf == R_REMOVE) snprintf(q, sizeof q, "Remove the %s game files?", datadir_version_name((ffd_ver_t)other_version()));
-        else if (g_v2_cf == R_CUSTRM) snprintf(q, sizeof q, "Remove the pixel art?");
+        else if (g_v2_cf == R_CUSTRM) rmset_question(q, sizeof q);
+        else if (g_v2_cf == R_KEEPRM) snprintf(q, sizeof q, "Remove the kept download?");
         else { row_value(R_RESTORE, v, sizeof v); snprintf(q, sizeof q, "Restore the backup %s?", v); }
         const float pw = 1000, ph = 360, px = (1920 - pw) / 2, py = (1080 - ph) / 2, bw = 152 * TP * .9f;
         g_v2_pop_box[0] = px; g_v2_pop_box[1] = py; g_v2_pop_box[2] = pw; g_v2_pop_box[3] = ph;
@@ -464,6 +477,7 @@ static void v2t_draw(int w, int h) {
         else if (g_host.lang_now ? g_host.lang_now() == -2 : want != g_boot_lang)
             snprintf(note, sizeof note, g_host.lang_now ? "%s: once the battle, message or event ends." : "Restart the game to play in %s.", k_lang_names[settings_lang_index(want)]);
         else if (g_v2_col == 1 && (g_sel == R_DWIDTH || g_sel == R_DSIZE) && rt_msg_shown()) snprintf(note, sizeof note, "This message keeps its layout; the next one shows the change.");
+        else if (g_v2_cat == V2_PIXEL_CAT && (pk_running() || pk_failed())) keep_note(note, sizeof note);
         else if (g_v2_col == 1 && !v2_has_preview(g_sel) && !row_off(g_sel)) v2_window_note(g_sel, note, sizeof note);  /* no picture yet */
     }
     char hl[6][640];
@@ -787,6 +801,7 @@ static void v2t_pointer(float x, float y, int click) {
         }
         if (inside(g_left_rect[r], x, y)) change(-1);
         else if (inside(g_right_rect[r], x, y)) change(1);
+        else if (v2_confirm_row(r)) v2_cf_open(r);  /* the value between the arrows: Restore a backup, Remove an art set */
         return;
     }
 }

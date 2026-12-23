@@ -1,10 +1,10 @@
 # Android (arm64-v8a)
 
 The same recompiled game as on the desktop, in an SDL3 `SDLActivity` app: SDL3 window/audio/input, Dawn (WebGPU) on Vulkan.
-App id `com.ffdimensions.recomp`, name "FFD (recomp)", minSdk 29 (Dawn needs Vulkan 1.1), targetSdk 35, landscape.
-The APK holds only our code, SDL3 and the Noto fonts: no game files. Status (12-07): runs on the Retroid Pocket 5 (Adreno 650,
-Vulkan via Dawn): title, menus and story at 60 fps; immersive full screen, background/foreground lifecycle, built-in
-controller and the in-app import of the five Google Play files are done and device-tested (sections below).
+App id `com.ffdimensions.recomp`, name "FFD (recomp)", minSdk 29 (Dawn needs Vulkan 1.1), targetSdk 35, landscape. One APK plays both game versions
+(1.1.3's engine is `libffd113.so`, docs/LAUNCHER.md). It holds only our code, SDL3 and the Noto fonts: no game files.
+Releases are built and signed on GitHub (below). Test device: the Retroid Pocket 5 (Adreno 650, Android 13); the only device these tests ran on.
+Sections with a date tell what was measured then; the code may have moved on.
 
 ## Toolchain (user level, nothing system-wide)
 
@@ -30,7 +30,7 @@ cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.1" 
 ```sh
 make -j10                       # once: produces build/gen (the generated C; Android reuses it, it never runs the generator)
 tools/fetch-deps.sh android     # build/deps-android: Dawn android-aarch64, SDL3 release-3.4.10 source, fonts (assets/fonts)
-source ~/Android/env.sh
+source ~/Android/env.sh         # JAVA_HOME = JDK 21. JDK 25 fails as soon as a build script has changed (Gradle 8.12)
 cd android && ./gradlew assembleRecompDebug
 # -> android/app/build/outputs/apk/recomp/debug/app-recomp-debug.apk (debug-signed, about 43 MB; first build ~1 min)
 # (there is a second flavour, "ref", that runs the ORIGINAL library natively for diffing: assembleRefDebug, docs/REFERENCE.md)
@@ -56,7 +56,7 @@ AC power (`mPlugType=1`) on its charger, so `stayon usb` does nothing.
 adb -s $ADB_SERIAL shell svc power stayon true                      # once per session; check: mStayOn=true
 adb -s $ADB_SERIAL shell input keyevent KEYCODE_WAKEUP              # only if mWakefulness is not Awake
 adb -s $ADB_SERIAL shell input keyevent KEYCODE_BUTTON_A            # only if isKeyguardShowing=true: A twice, 1 s apart
-adb -s $ADB_SERIAL shell input keyevent KEYCODE_BUTTON_A
+adb -s $ADB_SERIAL shell input keyevent KEYCODE_BUTTON_A            # the second one ONLY if it is still true: on an open launcher A starts the selected app (12-22)
 adb -s $ADB_SERIAL shell 'dumpsys power | grep -E "mWakefulness=|mStayOn="; dumpsys window | grep -E "isKeyguardShowing|mCurrentFocus"'
 # expect: mWakefulness=Awake, mStayOn=true, isKeyguardShowing=false, focus = the launcher; anything else: stop and ask
 ```
@@ -94,7 +94,12 @@ Reinstalling with `install -r` keeps `files/`; `adb uninstall` deletes it (and t
 - `import.c`: `import_prepare` uses `SDL_GetAndroidInternalStoragePath()` and the layout above. With `files/game` missing it
   runs the in-app import (below).
 - `font.c`: fonts are read from APK assets (`assets/fonts`) with `SDL_LoadFile`.
-- `main_sdl.c`: `<files dir>/args.txt` (one argument per line, `ENV NAME=VALUE` lines, `${FILES}`) replaces the command line when it exists (scripts for tools/refdiff).
+- `main_sdl.c`: `<files dir>/args.txt` (one argument per line, `ENV NAME=VALUE` lines, `${FILES}`) replaces the command line when it exists (scripts for
+  tools/refdiff). **A release reads it too**, long after `main()` has looked at its own arguments. Whatever judges the command line has to run again after
+  it: `dl_args()` (packdl_job.c: "is this a scripted run?", which a release never lets download) is called in `main()` and again in `ffd_run()`.
+- `poslog.c`: `<data folder>/logs/last-run.txt`, `previous-run.txt`, `last-crash.txt`, as on Windows. Settings > Saves & Data > "Save log file..." writes them as one
+  file where the player chooses (the data folder is private to the app).
+- `NetFetch.java` + `net_android.c`: the pixel art download's requests (below). `custom_android.c`: the picker for pixel art.
 - `runtime.c`: `rt_log` / `rt_fatal` also write to logcat. `gl1.cpp`'s `log_msg` does too (tag `ffd`).
 - Root `CMakeLists.txt`: ANDROID branch, no `-g`, PIC, 16 KB page alignment, no `ffd` / `ffd-headless` executables.
 
@@ -125,6 +130,15 @@ picture returns, text continues where it stopped, audio paused while backgrounde
 Test: start a new game to the story, then `input keyevent 3` (Home) and `am start` again; `input keyevent 223` / `224` plus a swipe up; `input keyevent 187`.
 `adb logcat -s ffd` shows `lifecycle: will enter background`, `suspend`, `lifecycle: did enter foreground`, `new surface 1920x1080`, `resume`.
 
+Later additions:
+- 12-14: "Quit the game" ends the process with the activity (`FfdActivity.onDestroy`, only when `main()` has finished): the next launch is a clean start.
+- 12-22: `surfaceDestroyed` first waits (at most half a second) until the native side has finished its frame (`nativeWindowGone`). Before, about one trip to
+  the background in 58 lost the graphics device: black picture until a restart.
+- 12-22: the system bars are hidden again a few times in the first 10 s; at a cold start the first attempt came too early.
+- **Swiping the app away does not always end its process.** Taken away while in front, Android kept it (the thread that downloads went on to the end);
+  after HOME it was gone at once. So anything that must stop with the app is stopped in `onDestroy`. Test both ways: `adb shell am stack list` gives the
+  task id, `adb shell am stack remove ID` takes it away.
+
 ### Vulkan confirmation (done)
 
 `gl1_gpu_init` logs the adapter through logcat (tag `ffd`). On the RP5:
@@ -140,34 +154,65 @@ arrives as a keyboard key, not from the pad (SDL only treats events from a known
 - D-pad up/down/left/right: walks on the field (`keys: walk right (CalcDir 8 ...)`), screenshots `t4-dpad-*.png`. Left stick: right, left, up walk.
 - B (BTN_EAST): back (`[java] back key`, "Quicksave" screen returned to the title). 
 - A: wired to the field confirm (`keys_confirm`); not seen in the field in this run (a random encounter interrupted); in menus it does nothing
-  (menus stay touch-only until worker A's gamepad menus land).
+  (12-07; since then the controller look and pad play in the touch look cover all menus: docs/CONTROLLER-UI.md).
 - The Android back key arrives as `SDLK_AC_BACK`; `main_sdl.c` now treats it like Escape (game back).
 Fixture route used: `build/fixtures/worldmap-mac/save.bin` pushed into the app's own `files/ffd-data/files/save.bin` (original backed up inside the app
 and restored afterwards), then the README Resume taps scaled x1.5 to 1920x1080: `960,600` (title), `1522,597` twice (Resume), `1644,520` (Yes), `960,540` (close).
 
-### In-app import (done, with a different picker than first planned)
+### Import of the game files
 
-SDL3 3.4 has **no folder picker on Android** (`SDL_ShowOpenFolderDialog` is unsupported there: SDL's Android dialog code only does
-`ACTION_OPEN_DOCUMENT` / `ACTION_CREATE_DOCUMENT`). So with `files/game` missing the app shows a message, then `SDL_ShowOpenFileDialog` with
-multi-select (the system DocumentsUI, Storage Access Framework). The user picks the five Google Play files at once (tap and hold one, tap the
-others). `SDL_IOFromFile` reads the returned `content://` URIs; each file is copied into `files/import-tmp/` and **matched by SHA-256, not by
-name** (a content URI does not have to carry the file name), stored under its real split name, and then the normal `import_from()` (hash check,
-unzip, extraction hashes) runs on that folder; the temp copies are deleted afterwards (they need about 220 MB free). Wrong or missing files give a
-message listing what is missing and the picker opens again. Progress: the same small progress window as on the desktop.
-Tested on the RP5 with the real splits pushed to `/sdcard/Download/ffd-splits-test/`: Downloads is MediaStore-backed and showed that folder as empty
-(adb-pushed files are not indexed); the root "Retroid Pocket 5" > Download > ffd-splits-test lists them. After the import
-`files/game/lib/arm64-v8a/libjniproxy.so` and `files/game/assets/main.obb` match `config/ffd-1.2.0-extracted.sha256`, `res/raw` is identical to the pushed set, the
-title comes up. Not tested: the wrong-file / missing-file error dialogs, cancelling the picker (code paths written, not run).
-A real folder tree picker would need our own `SDLActivity` subclass with `ACTION_OPEN_DOCUMENT_TREE` and a JNI hook; not worth it for five files.
+With no version imported, `import_prepare()` (import.c) shows Android's own message boxes (`FfdActivity.showScrollingMessagebox`: SDL's box with a text that scrolls, and
+A / B on a pad), not the desktop's first-run window.
+- **Installed game:** a Google Play install of the game is offered first ("Import from the installed game"); its files are only read.
+- **Picker:** SDL3 has no folder dialog on Android, so `SDL_ShowOpenFileDialog` opens the system's file picker with multi-select. Version 1.2.0: `base.apk`,
+  `split_config.arm64_v8a.apk`, `split_asset_pack.apk` (the language and density splits are not needed). Version 1.1.3: its APK and .obb.
+  All files of one pick have to lie in one folder.
+- Files are known by their **SHA-256, never by name**: a `content://` address need not carry one. Each is copied to `import-tmp/` in the data folder, imported from
+  there like a folder, and the copy is deleted.
+- **One .apks file (issue #11, 12-22):** picked like the others and known by what is in it (`android_apks`). A file of the device is read where it is; one that
+  can only be read from start to end (a cloud app gives a pipe) is copied first. Sizes and limits: docs/FIRST-RUN.md. TEST: `FFD_TEST_APKS_PIPE=1` = the copy path.
+  Tried on the RP5 with a real export of a backup app, and through the copy path. **Not tried:** a real cloud app.
+- **F1 > Saves & Data > Import game files** uses the same picker for the version that is not being played.
+- Picker facts (RP5): files pushed with adb are not in its "Downloads" view, whose list is old; open the device's own storage in the side menu, or search from
+  "Recent". `uiautomator` sees nothing in it: go by screenshots. Look at a picture before each tap: a row of apps can appear above the hits and move them.
+
+### Pixel art pages and the download (12-22)
+
+**Pages.** The same ones as on the desktop, from `src/host/artflow.c` (what each page says and what a button does); its interface for a host is in `artflow.h`.
+On Android settings_ui.c is the only host: it draws them over the game's picture.
+- After a first import of the game files the offer comes over the title, once per data folder (`.pixel-offered`), only with 1.2.0's files there
+  (`FFD_FIRST_IMPORT`, `art_update_poll`). The other ways in: Settings > Pixel Mode, and the update page after a new converter.
+- "Import pixel art": `custom_android.c` asks Folder or Zip, runs the system picker, and `FfdActivity` copies the choice to `<data folder>/cu-src`, because the importer reads
+  plain files. The copy stays until the pages are done with it ("Import anyway" reads it again); what a cut-off import left is removed at the next start.
+- **The browser and back:** Android may end the app while the player is in the browser. `<data folder>/.pixel-browser` holds the place; the next start
+  within three hours opens the same page again (`af_left`). Removed as soon as it is read.
+
+**Requests.** `net_android.c` calls `NetFetch.java` (HttpURLConnection) through JNI: one request per call; every rule is in the shared packdl.c. Options and what is sent:
+docs/orch/DOWNLOAD.md sections 8 and 13. Worth knowing when changing it:
+- Each running request stands in a list with its own `stop`; `net_cancel` ends only those whose `stop` is set. After Cancel the old request may still be ending while
+  the next one starts: with one shared "current request" the new one was cancelled in its place.
+- Android allows no network call on the main thread, and closing a secure connection is one: `cancel()` does it on a small thread of its own.
+- The reason of a failure comes from the exception's **type** (certificate, time limit, no network). Only a proxy's 407 has no type of its own and is read from the text.
+- The app is closed: `onDestroy` calls `NetFetch.appClosed()`, which ends the running requests and refuses new ones until `onCreate`. After HOME the download goes on;
+  the import starts when the player comes back.
+
+**The internet permission follows the marker.** The library says `pack-download: off` or `pack-download: on <size> <sha256>` (packsrc.c, from `release/pack-source.txt`, which is
+empty on every work branch). In a release build the Gradle task `downloadPermission...` reads that from the finished `libmain.so` and adds
+`android.permission.INTERNET` only for "on"; the manifest in git must not have it (the build stops). `check-release-apk.sh` checks the pair again, in both libraries.
+Debug builds have the permission and allow clear text, for a test server on the device itself (`app/src/debug/AndroidManifest.xml`).
+
+How to test all this: docs/REFERENCE.md, "Tests by hand on the Mac and the RP5".
 
 ## Reference flavour and diffing against the original library
 
 `./gradlew assembleRefDebug` builds the same app (id `com.ffdimensions.recomp.ref`) with the original `libjniproxy.so` running natively instead of the generated C;
 `tools/refdiff/refdiff.py` runs both on the RP5 and compares frames. See [REFERENCE.md](REFERENCE.md).
 
-## Release signing (Gradle wiring done 12-10; the key is not created yet: the owner's step before the first release)
+## Release signing
 
-- Keystore (run once, never commit it):
+Releases are signed on GitHub with the owner's key ("CI build" below, job `android-sign`). The key exists; the steps here are for a build by hand.
+
+- Keystore (how it was made; never commit it):
   `keytool -genkeypair -v -keystore <keys folder>/ffdrecomp-release.jks -alias ffdrecomp -keyalg RSA -keysize 4096 -validity 10000`
   (it prompts for the passwords and a distinguished name). Keep it **outside the repo** (`<keys folder>/`, mode 600) plus an offline backup: losing it
   means no updates over the installed app for sideload users and, for Play, only recovery through Play App Signing's upload-key reset.
@@ -178,7 +223,8 @@ A real folder tree picker would need our own `SDLActivity` subclass with `ACTION
 - Verify: `apksigner verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk` (build-tools 35.0.1 is on the PATH after
   `source ~/Android/env.sh`); check the SHA-256 certificate digest is the one you recorded.
 - versionCode: an integer that only ever grows, one per published build; derive it from the version, `major*10000 + minor*100 + patch`
-  (0.1.0 -> 100), and set `versionName` to the same `major.minor.patch`. Today: `versionCode 1`, `versionName "0.1"` in `app/build.gradle` and the manifest.
+  (0.1.0 -> 100), and set `versionName` to the same `major.minor.patch`. Both are in
+  `app/build.gradle` (0.8.0 -> 800); the macOS package takes its version from there too.
 - **Release gate (owner 12-11): `tools/android/check-release-apk.sh APK [EXPECTED_CERT_SHA256 | --any-cert]`** before anything is published. The signer must be the owner's release key by default (its public SHA-256 is in the script; `--any-cert` only for test keys). It exits 1 with one
   `FAIL:` line per problem: testOnly set or debuggable true; applicationId not exactly `com.ffdimensions.recomp` (no .cov / .ref / .perf); versionCode /
   versionName missing or not the expected ones (default `defaultConfig`, override `FFD_EXPECT_VERSION_CODE` / `_NAME`); not signed v2/v3, or the signer
@@ -186,6 +232,7 @@ A real folder tree picker would need our own `SDLActivity` subclass with `ACTION
   `config/*.sha256` import hashes) or a build-machine path in the .so strings (`/Users/`, `/home/<user>/`, `C:\`, temp dirs; the prebuilt Dawn's CI paths
   `/home/runner/work/dawn` are allowed and printed as a note). The .so search zeroes the ELF symbol hash tables (`.hash` / `.gnu.hash`, by name and type from the section headers) first:
   binary hash words that read `c:\K` failed the v0.5.0 RC (12-15); the drive-letter pattern is unchanged. Otherwise it prints `PASS` with id, version, schemes, cert, lib count and size.
+  Since 12-22 it also checks the pixel art download: both libraries say what `release/pack-source.txt` says, and the internet permission is there exactly with "on".
   12-11 results: RC1 APK (9b855e1, sha256 3c7ba9ee...) and a fresh `assembleRecompRelease` from main 3d8ac22 (acff6bf8...): only `not signed` (no key yet).
 - **testOnly guard (12-11, AGP 8.7.3, checked):** `android.injected.testOnly=false` in `android/gradle.properties` is read by AGP (the same line with
   `true` makes a testOnly APK), but a command-line `-Pandroid.injected.testOnly=true` (what an IDE run passes) overrides it. `-Pandroid.injected.build.abi`
@@ -229,10 +276,9 @@ and add the other platforms' artifacts of platform-specific ones (aapt2 `-linux`
 
 ## Settings menu (12-07, Worker M on A's gen 9 menu)
 
-**12-11: tabs.** The menu is split into tabs Game / Gameplay (EXP / Gil / AP rate (JP rate before v0.1.2), encounter rate, battle speed, invincible, 12-11 late) / Display / Picture / Controls / Sound (L / R, LB / RB or a tap on a tab; Back and Quit on
-every tab; it opens on Game, then on the last tab of the session). On Android, Game = Language, Data folder (pick-list: Internal / Shared
-(Android/data) / SD card when present), Import game files; Display = Widescreen and Picture size only (the window rows and VSync stay hidden).
-Renamed rows: Picture size (was Scaling), Pixel filter (was Scaling filter), Art upscaler (was Upscale), Window mode (desktop, was Display).
+**Today (since v0.7.5):** nine categories, the same as on the desktop (`k_cats` in `settings_menu.inc`; docs/SETTINGS-BUILD.md). Not shown on Android: Window mode, Window size
+and VSync. Only on Android: the touch controls (docs/TOUCH-CONTROLS.md), the home screen shortcut, and "Save log file..." in place of "Show log folder". The rest of this section
+is from 12-07 to 12-12; row names and places in it are older than the nine categories.
 
 `settings.ini` lives in the app's files dir (`/data/data/com.ffdimensions.recomp/files/settings.ini`, next to `config.txt`, `game/`, `ffd-data/`;
 read it with `adb shell run-as com.ffdimensions.recomp cat files/settings.ini`). It is written when the menu closes. The menu is the same
@@ -300,11 +346,10 @@ has no new silent run, no crash. Not measured: what the speaker really plays (SD
 **Refdiff** (recomp vs ref, fixed clock, game's own PNGs): title 17, story 79, world 99, battle 193, yn505 23, jobs 22, s2m1201 19, sb5f200 28, div902 19, ether 58 =
 557 frames, all byte-identical.
 
-## Limits and next steps
+## Limits
 
-- Touch arrives as SDL mouse events (SDL's default touch-to-mouse); multi-touch is not used.
-- Menus with the built-in controller (worker A's gamepad menus) and A = confirm outside the field: untested here.
-- Vulkan/Dawn backend selection is the default (`FFD_GPU` env cannot be set from the launcher); GPU compatibility across devices is unknown (only Adreno 650 seen).
-- Only the debug APK has been built; release signing is a plan (above).
+- GPUs: these tests ran only on the RP5's Adreno 650. `FFD_GPU` can't be set from the launcher.
+- The download: not tried with a certificate from a public issuer on Android (only that a bad one is refused), nor a release APK with an address together with
+  `--key` in args.txt.
 - Launcher icon: `tools/mkicon.c` placeholder ("FFD" on blue, no game art) at 48/72/96/144/192 px in `res/mipmap-*/ic_launcher.png`:
   `clang -O2 -o build/icon/mkicon tools/mkicon.c -lm; build/icon/mkicon build/deps/fonts/NotoSans-Regular.ttf build/icon/icon1024.png`, then `sips -z <px> <px> ...` per density.

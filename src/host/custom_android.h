@@ -1,12 +1,9 @@
-/* Custom asset import on Android (custom_android.c): the system picker + copy, then custom_import; called from settings_ui.c */
+/* Android's "Choose files" of the pixel art pages (artflow.h; settings_ui.c is the host): see custom_android.c. Desktop builds: empty */
 #pragma once
+#include <stddef.h>
 #ifdef __ANDROID__
-#include "pixassets.h"
-void custom_android_start(int page);     /* the "Import custom assets" row's A; page: the caller shows the progress and the result itself */
-int custom_android_progress(int *pct);   /* 0 choosing, 1 copying, 2 importing; pct of that step */
-int custom_android_result(const pa_report_t **r);  /* after start(1): 0 not yet, 2 imported, 3 failed (r->error), 4 nothing chosen; once */
-const char *custom_android_line(void);   /* the row's text while it runs or after a failure; NULL = the normal text */
-void custom_android_poll(void);          /* every frame: applies a finished import */
-int custom_android_running(void);
-void custom_android_tidy(void);          /* once at the start: the copies of an import that was cut off (the app was closed) */
+int custom_android_pick(void);                          /* asks Folder or Zip, runs the system picker and copies the choice; 1 = under way */
+int custom_android_picked(char *path, size_t n);        /* 0 = still at it, 1 = path is the copy, 2 = nothing chosen or not copied */
+int custom_android_progress(const char **title, const char **phase, const char **note);  /* 0..100, for the progress page */
+void custom_android_tidy(void);                         /* removes the copy; at start also what an import that was cut off left */
 #endif

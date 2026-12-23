@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- debug builds only (test hooks): the pixel art download against a server on this device (127.0.0.1, http). The release type has neither line;
+     its internet permission comes from app/build.gradle, only when the library was built with an address ("pack-download: on") -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application android:usesCleartextTraffic="true" tools:replace="android:usesCleartextTraffic" />
+</manifest>

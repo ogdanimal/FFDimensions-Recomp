@@ -121,10 +121,33 @@ jobs:
       - name: SHA256SUMS
         run: (cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
 
+      # Read from the packaged programs, not from release/pack-source.txt: does this release have the pixel art download?
+      - name: The pixel art download in the packages
+        run: |
+          mkdir -p "$RUNNER_TEMP/m/l" "$RUNNER_TEMP/m/w"
+          tar -C "$RUNNER_TEMP/m/l" -xzf out/FFDimensions-linux-x64-*.tar.gz
+          unzip -q -d "$RUNNER_TEMP/m/w" out/FFDimensions-windows-x64-*.zip
+          mapfile -t f < <(find "$RUNNER_TEMP/m" \( -name ffd -o -name ffd.exe -o -name libffd113.so -o -name ffd113.dll \) -type f)
+          [ "${#f[@]}" = 4 ] || { echo "::error::expected 4 programs, found ${#f[@]}"; exit 1; }
+          s=$(tools/pack/check-marker.sh "${f[@]}")
+          echo "::notice::$s"
+          echo "**$s**" >> "$GITHUB_STEP_SUMMARY"
+          # the notes' last line, on the draft's page and on the published one: whoever publishes sees it, and players can compare the file
+          read -r _ on size sha <<< "$s"
+          line="- Pixel art download in this version: **off**"
+          if [ "$on" = on ]; then line="- Pixel art download in this version: **on** ($size bytes, SHA-256 \`$sha\`)"; fi
+          { cat "release-notes/$GITHUB_REF_NAME.md"; echo "$line"; } > "$RUNNER_TEMP/notes.md"
+          # @PACK_PAGE@ in the notes = the browser page; the address stands in release/pack-source.txt only
+          page=$(sed -n 's/^page=//p' release/pack-source.txt)
+          if grep -q '@PACK_PAGE@' "$RUNNER_TEMP/notes.md"; then
+            [ -n "$page" ] || { echo "::error::the notes name the download page, but release/pack-source.txt is empty"; exit 1; }
+            sed -i "s|@PACK_PAGE@|$page|" "$RUNNER_TEMP/notes.md"
+          fi
+
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
-            --title "FFDimensions-Recomp $TAG" --notes-file "release-notes/$TAG.md" out/*
+            --title "FFDimensions-Recomp $TAG" --notes-file "$RUNNER_TEMP/notes.md" out/*

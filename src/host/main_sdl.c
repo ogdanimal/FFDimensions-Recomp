@@ -54,6 +54,7 @@ int rt_msg_shown(void);  /* enhance.c */
 #include "touchq.h"
 #include "settings.h"
 #include "settings_ui.h"
+#include "packdl.h"  /* dl_args */
 #include "winopts.h"
 
 #include <SDL3/SDL.h>
@@ -555,6 +556,7 @@ static int v113_spike(void) {
 static int ffd_run(int argc, char **argv) {  /* see main() at the end */
     char **from_file = load_args_file(&argc);
     if (from_file) argv = from_file;
+    dl_args(argc, argv);  /* here, not in main(): args.txt is read in a release too */
     winlog_start();  /* the log file (poslog.c); after args.txt: its ENV FFD_NO_LOGFILE counts */
 #ifdef FFD_COVERAGE
     if (test_getenv("FFD_V113_SPIKE")) return v113_spike();  /* debug-only spike (docs/LAUNCHER.md section 6): off unless args.txt sets it */
@@ -563,6 +565,7 @@ static int ffd_run(int argc, char **argv) {  /* see main() at the end */
 
 
 int main(int argc, char **argv) {
+    dl_args(argc, argv);
     winlog_start();  /* owner 12-21 (#21): Windows: every line of this run also goes to <data folder>\logs\last-run.txt (winlog.c) */
 #ifdef __ANDROID__
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");  /* v0.1.2 (#4): Back is a key for us (remap: the settings), not "leave the app";

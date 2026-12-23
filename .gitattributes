@@ -1,0 +1,2 @@
+release/pack-source.txt text eol=lf
+tools/pack/set-source.cmd text eol=crlf

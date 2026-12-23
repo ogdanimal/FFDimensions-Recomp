@@ -1,0 +1,20 @@
+/* The player's pixel art sets (docs/orch/MIX-AND-MATCH.md): custom/ is the first ("complete"), custom.sets/<id>/ the further ones with the same
+ * folders inside, custom.sets/mixed/Mixed.txt the list "Mixed". Which picture shows: src/runtime/pixpack.c */
+#pragma once
+#include <stddef.h>
+#include "../runtime/pixpack.h"
+
+#define ARTSETS_MAX 24
+typedef struct { char id[PXSET_ID], name[24], maker[48]; int order, hidden; } artset_t;  /* hidden: only for Mixed, not offered as a choice */
+
+int artset_id_ok(const char *id);                 /* small letters, digits, hyphens; not a name Windows keeps for a device */
+int artset_read(const char *file, artset_t *s);   /* a Set.txt; 0 = read, with a usable id and name */
+int artsets(const artset_t **list);               /* the sets installed, by order (hidden ones too); read again after custom_art_changed */
+int artsets_choice(void);                         /* 1 when there is something to choose between: two sets or more, hidden ones not counted */
+const char *artset_base(void);                     /* the set Mixed is based on (its default); "" without Mixed */
+int artset_mixed(void);                           /* Mixed can be used: its list, its default set and one more set are there */
+const char *artset_name(const char *id);          /* "FFLegends pack", "Mixed", "i-mode" */
+const char *artset_dir(const char *id, char *out, size_t n);  /* the set's folder (custom, custom.sets/<id>) */
+/* for both engines and settings.c (settings_art_set), at start and after every change: FFD_SETS_DIR (when there are further sets), FFD_SETS
+ * (",id,id," with "mixed", hidden ones not) and FFD_SETS_DEFAULT (what "Pixel art" shows: Mixed when it can be used, else the first set) */
+void artsets_env(void);

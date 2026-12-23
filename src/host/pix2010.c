@@ -343,7 +343,10 @@ static int asset_entry(const buf_t *f, int i, asset_t *a) {
     int ns = pack_count(b, n);
     for (int k = 0; k < ns; k++) {
         uint32_t s2, e2; pack_ent(b, k, &s2, &e2);
-        if (e2 <= s2) continue;
+        if (e2 <= s2) {  /* an empty swap keeps its number (Chapters 1 and 3: the Monk's 3 and 5; Chapter 3: the women's Ninja's 4 and 7) */
+            if (a->parts && a->npal < 63) a->npal++;
+            continue;
+        }
         if (is_image(b + s2, e2 - s2)) {
             if (a->parts++ == 0 && img_decode(b + s2, e2 - s2, &a->im)) return -1;
         } else if ((e2 - s2) % 3 == 0 && e2 - s2 <= 768 && a->npal < 63) {  /* a swap: 7 to 27 colours in the known downloads (16 the most common) */
@@ -710,6 +713,25 @@ static int pick_entry(chap_t *ch, int nch, int isene, int id, void *obb, asset_t
         asset_free(a);
     }
     if (best >= 0 && asset_entry(isene ? &ch[best].ene : &ch[best].chpk, id, a)) best = -1;
+    /* 12-22: a swap this chapter lacks, from another download with the very same picture (the Gladiators' Hall alone has 24: townspeople, the
+     * airship 77, the ship 139). They were derived from the 1.2.0 colours before */
+    for (int oi = 0; best >= 0 && oi < nch; oi++) {
+        asset_t *o = g_order[oi] == best ? NULL : malloc(sizeof *o);
+        if (!o) continue;
+        const chap_t *c = &ch[g_order[oi]];
+        if (!asset_entry(isene ? &c->ene : &c->chpk, id, o)) {
+            if (o->im.w == a->im.w && o->im.h == a->im.h && o->im.nc == a->im.nc && !memcmp(o->im.pal, a->im.pal, sizeof a->im.pal) &&
+                !memcmp(o->im.px, a->im.px, (size_t)a->im.w * a->im.h))
+                for (int k = 1; k <= o->npal; k++) {
+                    if (!o->palc[k] || (k <= a->npal && a->palc[k])) continue;
+                    memcpy(a->pals[k], o->pals[k], sizeof a->pals[k]);
+                    a->palc[k] = o->palc[k];
+                    if (k > a->npal) a->npal = k;  /* (the slots between are 0: asset_entry clears the whole record) */
+                }
+            asset_free(o);
+        }
+        free(o);
+    }
     return best;
 }
 
@@ -1484,12 +1506,17 @@ static int chara_plane(int id, int tid, const img_t *im, const icp_t *t0, plane_
         if (w == 80) {  /* B149 (12-22, the 2010 battle data's own rects): two poses are wider than the 16 px frame */
             if (f == 25 && h == 144) { sx = 0; sw = 24; ox = 1; }  /* KO, lying: 24 x 24, into the half of frame 26 we called empty (the head or legs were cut) */
             else if (f == 9) { sx = 60; sw = 20; ox = 1; }         /* the wave: the raised hand reaches 4 px into frame 8; the body stays at 9 */
-            else if (f == 8) continue;                              /* holds only that hand; no animation draws its cell */
+            else if (f == 8) continue;                              /* holds only that hand (below for the two sheets that use the cell) */
         }
         for (int y = 0; y < 24 && !ink; y++) for (int x = 0; x < sw; x++) if (im->px[(size_t)(sy + y) * w + sx + x]) { ink = 1; break; }
         if (!ink || (t0->rgba && !cell_art(t0, m, cols120))) continue;
         plane_put2x(pl, im, sx, sy, sw, 24, (m % cols120) * 50 + ox, (m / cols120) * 50 + 1);
         used[m] = 1;
+    }
+    if (w == 80 && ncell > 8 && !used[8] && t0->rgba && cell_art(t0, 8, cols120)) {  /* review 5 (12-22): the two guests of Chapter 5 (26, 27) have the wave's first pose
+        * there: in 1.2.0 it is cell 0 again, the figure standing in front */
+        plane_put2x(pl, im, 0, 0, 16, 24, (8 % cols120) * 50 + 9, (8 / cols120) * 50 + 1);
+        used[8] = 1;
     }
     if (w == 80 && h == 144 && id == 23 && ncell > 14 && !used[14]) {  /* B106: a pose 1.2.0 added (side-on standing): frame 10 stands in */
         plane_put2x(pl, im, 0, 48, 16, 24, (14 % cols120) * 50 + 9, (14 / cols120) * 50 + 1);
@@ -1646,6 +1673,11 @@ static int emit_plane(void *obb, SDL_IOStream *mf, const char *base, const plane
     }
     return n;
 }
+/* issue #19 (B, ISSUE19-B.md; 12-22: all jobs, found with Jorsal1's sprite table): gender is the palette. 1.2.0 / 1.1.3 draw a job with a
+ * woman's body in palettes 3 (Sarah), 5 (Alba) and 6 (Diana); the 2010 data has that body as a sheet of its own, with the same swap palettes.
+ * Each one is in the same downloads as the men's (the side jobs from Chapter 3, 4 or 5 or the Gladiators' Hall on), 112x48, the same cell layout.
+ * Seer's and Magus's hold the same art as the men's. White Mage, Black Mage and Summoner 36 to 38 have one sheet for everyone in 2010 too */
+static const uint8_t k_female[][2] = {{30, 31}, {32, 33}, {34, 35}, {39, 5}, {40, 123}, {41, 124}, {42, 126}, {43, 132}, {44, 143}, {45, 135}, {46, 144}, {47, 142}, {48, 145}, {49, 146}};
 static void convert_chara(chap_t *ch, int nch, void *obb, SDL_IOStream *mf, int *nout, int *nskip) {
     int maxid = 0;
     for (int c = 0; c < nch; c++) { int n = pack_count(ch[c].chpk.d, ch[c].chpk.n); if (n > maxid) maxid = n; }
@@ -1675,24 +1707,26 @@ static void convert_chara(chap_t *ch, int nch, void *obb, SDL_IOStream *mf, int 
         }
         if (ok) {
             char base[24]; snprintf(base, sizeof base, "fldchr%d", id);
-            /* issue #19 (B, ISSUE19-B.md): gender is the palette. 1.2.0 / 1.1.3 draw Warrior 30, Monk 32 and Thief 34 with a female body in
-             * palettes 3 (Sarah), 5 (Alba) and 6; the 2010 data has that body as its own sheets 31, 33, 35 (same 112x48 layout, same swap
-             * palettes, every chapter). Those k come from the female sheet (the best chapter for id + 1, placed with id's frame table) */
-            uint32_t fmask = 0;
+            /* issue #19: palettes 3, 5 and 6 come from the women's sheet (k_female; the best chapter that has it, placed with id's frame table).
+             * No such sheet in the downloads: those palettes stay in the 1.2.0 art (the right woman) instead of the man's body */
+            uint32_t fmask = 0, fskip = 0;
+            if (id == 109) { fskip = 1u << 1 | 1u << 2; manifest(mf, "skip fldchr109_1 fldchr109_2 1.2.0 shows other objects (a tank, a crate), not the cabinet in other colours\n"); }
+            int fid = 0;
+            for (size_t i = 0; i < sizeof k_female / sizeof k_female[0]; i++) if (k_female[i][0] == id) fid = k_female[i][1];
             plane_t pf = {t0.tw, t0.th, t0.cw, t0.ch, NULL, NULL};
             asset_t *af = NULL;
             int ffrom = -1, fkeep = 0;
-            if (id == 30 || id == 32 || id == 34) {
+            if (fid) {
                 af = malloc(sizeof *af);
-                ffrom = af ? pick_entry(ch, nch, 0, id + 1, obb, af) : -1;
+                ffrom = af ? pick_entry(ch, nch, 0, fid, obb, af) : -1;
                 if (ffrom >= 0 && af->im.w == a->im.w && af->im.h == a->im.h && (pf.idx = calloc((size_t)t0.tw * t0.th, 1)) &&
                     chara_plane(id, id, &af->im, &t0, &pf, &fkeep, NULL))
                     fmask = 1u << 3 | 1u << 5 | 1u << 6;
-                else manifest(mf, "note fldchr%d: no 2010 sheet %d of the same size, palettes 3 5 6 keep the male sheet (#19)\n", id, id + 1);
+                else { fskip |= 1u << 3 | 1u << 5 | 1u << 6; manifest(mf, "note fldchr%d: no 2010 sheet %d of the same size, palettes 3 5 6 keep the 1.2.0 art (#19)\n", id, fid); }
             }
-            *nout += emit_plane(obb, mf, base, &pl, a, ch[from].label, NULL, keep120, g_chr_done[id], ~0u & ~fmask);
+            *nout += emit_plane(obb, mf, base, &pl, a, ch[from].label, NULL, keep120, g_chr_done[id], ~0u & ~fmask & ~fskip);
             if (fmask) {
-                char lab[200]; snprintf(lab, sizeof lab, "%s sheet %d", ch[ffrom].label, id + 1);
+                char lab[200]; snprintf(lab, sizeof lab, "%s sheet %d", ch[ffrom].label, fid);
                 int nf = emit_plane(obb, mf, base, &pf, af, lab, NULL, fkeep, g_chr_done[id], fmask);
                 *nout += nf;
                 g_female += nf;
@@ -2607,6 +2641,9 @@ int pix2010_remove(void) {
 }
 
 static int import_inner(const char *folder, char *msg, size_t n);
+static char g_used[MAX_CH][1200];
+static int g_nused;
+const char *pix2010_source(int i) { return i >= 0 && i < g_nused ? g_used[i] : NULL; }
 static int colours_pass(void *obb, SDL_IOStream *mf);
 static void import_reset(void) {  /* a second import in one session (another folder, a pack added) starts clean */
     for (int id = 0; id < MAX_ID; id++) {
@@ -2716,7 +2753,7 @@ int pix2010_import(const char *folder, char *msg, size_t n) {
     return r;
 }
 static int import_inner(const char *folder, char *msg, size_t n) {
-    g_msg = msg; g_msgn = n; g_msgl = 0;
+    g_msg = msg; g_msgn = n; g_msgl = 0; g_nused = 0;
     if (msg && n) msg[0] = 0;
     if (datadir_open() != 0) { say("no data folder"); return 2; }
     ffd_paths_t pth;
@@ -2744,6 +2781,7 @@ static int import_inner(const char *folder, char *msg, size_t n) {
         if (!ver) ver = 130;  /* no jar / jam: the data decide; GIF monsters are 1.0.0 (I) */
         c->ver = ver;
         snprintf(c->path, sizeof c->path, "%s", fd->sp[i]);
+        snprintf(g_used[g_nused++], sizeof g_used[0], "%s", fd->sp[i]);
         nch++;
     }
     free(fd);
@@ -2882,11 +2920,91 @@ static int import_inner(const char *folder, char *msg, size_t n) {
  * >= 10 % of the samples, else none). A picture differs at >= 5 % of its opaque pixels; the copy: new a, b = the counterpart's, L halfway.
  * Map sheets: only the chips with i-mode art (the manifest's chips line). Skipped: 1.2.0-half monsters / sheets, other sizes, backgrounds */
 typedef struct { uint32_t rgb; int n, pix, ix; uint32_t out; } pc_t;  /* ix: the colour's bins (dense, so the bins fit the colours found) */
+/* Issue #22 (12-22): on characters and monsters small parts (an eye, a face, hair, a glove) do not lie exactly on the 1.2.0 picture's, so the most common
+ * colour under them was the cap's, the hood's or the robe's. A colour the rules above would change now stays i-mode when
+ * - the 1.2.0 picture has that colour too (at least 35 % of its share, within ab 18 and L 20) and fewer than 65 % of the samples agree on the new one, or
+ * - it covers under 3 % and nothing speaks for it: no larger colour of its family (hue within 20 degrees, or both grey) changes the same way, and its own
+ *   samples do not agree clearly (75 %, from 1 % on, with L within 30).
+ * Monsters stand the same way in both games: 55 % is enough there. k_c22: the few seen by eye (0 change, 1 keep, 2 change with 1.2.0's own brightness, not halfway) */
+typedef struct { int s, big, keep, bright; double li[3], lc[3], agree; } cand_t;
+static const struct { const char *name; uint32_t rgb; int how; } k_c22[] = {
+    {"fldchr32_6", 0x4b76d8, 0},                                                             /* Diana's Monk: the dress, as blue as her hair */
+    {"fldchr49_6", 0xd8d001, 1}, {"fldchr49_6", 0xae8414, 1}, {"fldchr49_6", 0x6c520d, 1},   /* Magus: the hat's moon, where 1.2.0 has hair */
+    {"fldchr49_7", 0xd8d001, 1}, {"fldchr49_7", 0xae8414, 1}, {"fldchr49_7", 0x6c520d, 1},
+    {"fldchr72_1", 0x641e32, 2}};                                                            /* the White Mage in pink: a dark red robe in the i-mode game */
 static int pc_find(pc_t *t, int cap, uint32_t rgb, int *nc) {
     uint32_t h = (rgb * 2654435761u) & (uint32_t)(cap - 1);
     while (t[h].n >= 0 && t[h].rgb != rgb) h = (h + 1) & (uint32_t)(cap - 1);
     if (t[h].n < 0) { if (*nc >= cap / 2) return -1; t[h].rgb = rgb; t[h].n = 0; t[h].pix = 0; t[h].out = rgb; t[h].ix = (*nc)++; }
     return (int)h;
+}
+/* sets cd[].keep. O the picture, R 1.2.0's (both w x h), tab its colours (cap entries) */
+static int colours_small(const char *name, const uint8_t *O, const uint8_t *R, int w, int h, pc_t *tab, int cap, int nc, int opaque, cand_t *cd, int n) {
+    const int mon = !strncmp(name, "mon", 3);
+    const double agree = mon ? 0.55 : 0.65;
+    int hcap = 64, hn = 0, *of = malloc((size_t)w * h * sizeof *of), *at = malloc((size_t)cap * sizeof *at);  /* of: a 1.2.0 pixel's colour; at: a colour's candidate */
+    while (hcap < 2 * w * h) hcap *= 2;
+    pc_t *ht = malloc((size_t)hcap * sizeof *ht);
+    double (*hl)[3] = NULL;
+    int ok = of && at && ht, ropaque = 0;
+    if (ok) {
+        for (int i = 0; i < hcap; i++) ht[i].n = -1;
+        for (int i = 0; i < w * h; i++) {
+            const uint8_t *c = R + (size_t)i * 4;
+            of[i] = -1;
+            if (c[3] < 128) continue;
+            int s = pc_find(ht, hcap, (uint32_t)c[0] << 16 | c[1] << 8 | c[2], &hn);
+            if (s < 0) { ok = 0; break; }
+            ht[s].pix++; ropaque++;
+            of[i] = ht[s].ix;
+        }
+        ok = ok && hn && (hl = malloc((size_t)hn * sizeof *hl)) != NULL;
+    }
+    if (ok) {
+        for (int i = 0; i < hcap; i++) if (ht[i].n >= 0) { uint8_t c[3] = {(uint8_t)(ht[i].rgb >> 16), (uint8_t)(ht[i].rgb >> 8), (uint8_t)ht[i].rgb}; to_lab(c, hl[ht[i].ix]); }
+        for (int i = 0; i < cap; i++) at[i] = -1;
+        for (int k = 0; k < n; k++) at[cd[k].s] = k;
+        for (int y = 0; y + 1 < h; y += 2)
+            for (int x = 0; x + 1 < w; x += 2) {
+                const uint8_t *o = O + ((size_t)y * w + x) * 4;
+                int k = o[3] < 128 ? -1 : at[pc_find(tab, cap, (uint32_t)o[0] << 16 | o[1] << 8 | o[2], &nc)];
+                for (int q = 0; k >= 0 && q < 4; q++) {
+                    int r = of[(size_t)(y + q / 2) * w + x + q % 2];
+                    if (r >= 0 && len2(hl[r][1] - cd[k].lc[1], hl[r][2] - cd[k].lc[2]) <= 18) cd[k].agree += 1;
+                }
+            }
+        for (int k = 0; k < n; k++) {
+            cand_t *c = &cd[k];
+            long has = 0, own = 0;  /* pixels near this colour, there and here */
+            c->agree /= tab[c->s].n;
+            for (int i = 0; i < hcap; i++) if (ht[i].n >= 0) { const double *l = hl[ht[i].ix]; if (len2(l[1] - c->li[1], l[2] - c->li[2]) <= 18 && fabs(l[0] - c->li[0]) <= 20) has += ht[i].pix; }
+            for (int i = 0; i < cap; i++) if (tab[i].n >= 0) {
+                uint8_t v[3] = {(uint8_t)(tab[i].rgb >> 16), (uint8_t)(tab[i].rgb >> 8), (uint8_t)tab[i].rgb};
+                double l[3];
+                to_lab(v, l);
+                if (len2(l[1] - c->li[1], l[2] - c->li[2]) <= 18 && fabs(l[0] - c->li[0]) <= 20) own += tab[i].pix;
+            }
+            c->keep = (double)has / ropaque >= 0.35 * own / opaque && c->agree < agree;
+            c->big = !c->keep && tab[c->s].pix * 100L >= 3L * opaque;
+        }
+        for (int k = 0; k < n; k++) {
+            cand_t *c = &cd[k];
+            if (c->big) continue;
+            const double cc = len2(c->li[1], c->li[2]);
+            int go = !c->keep && (mon ? c->agree >= 0.55 : tab[c->s].pix * 100L >= opaque && c->agree >= 0.75 && fabs(c->li[0] - c->lc[0]) <= 30);
+            for (int b = 0; b < n && !go; b++) {
+                const cand_t *g = &cd[b];
+                if (!g->big || len2(c->lc[1] - g->lc[1], c->lc[2] - g->lc[2]) > 25) continue;
+                const double gc = len2(g->li[1], g->li[2]);
+                if (cc < 15 && gc < 15) go = 1;
+                else if (!c->keep && cc >= 15 && gc >= 15) go = c->li[1] * g->li[1] + c->li[2] * g->li[2] >= 0.93969262078590838 * cc * gc;  /* cos 20 degrees */
+            }
+            c->keep = !go;
+        }
+        for (int k = 0; k < n; k++) for (size_t q = 0; q < sizeof k_c22 / sizeof *k_c22; q++) if (tab[cd[k].s].rgb == k_c22[q].rgb && !strcmp(name, k_c22[q].name)) { cd[k].keep = k_c22[q].how == 1; cd[k].bright = k_c22[q].how == 2; }
+    }
+    free(of); free(at); free(ht); free(hl);
+    return ok;
 }
 /* one picture: name = the 1.2.0 file's, src = the PNG to recolour, chips = a map sheet's chips to recolour (64 hex digits) or NULL (every
  * chip; with chip_auto, the chips whose pixels differ from 1.2.0's: the player's own art, owner 12-20), out = where the copy goes (NULL:
@@ -2948,7 +3066,9 @@ static int colours_core(void *obb, const char *name, const char *p, const char *
                 tab[s].n++;
             }
         }
-    int ndiff = 0, diffpix = 0;
+    int ndiff = 0, diffpix = 0, ncd = 0;
+    cand_t *cd = ok && opaque ? calloc((size_t)nc, sizeof *cd) : NULL;
+    if (ok && opaque && !cd) ok = 0;
     for (int s = 0; ok && opaque && s < CAP; s++) {
         if (tab[s].n <= 0) continue;
         uint32_t (*B_)[4] = bins[tab[s].ix];
@@ -2997,12 +3117,20 @@ static int colours_core(void *obb, const char *name, const char *p, const char *
             to_lab(cc, lc);
         }
         if (len2(li[1] - lc[1], li[2] - lc[2]) <= 18) continue;
-        uint8_t nc3[3];
-        from_lab((li[0] + lc[0]) / 2, lc[1], lc[2], nc3);
-        tab[s].out = (uint32_t)nc3[0] << 16 | nc3[1] << 8 | nc3[2];
-        ndiff++;
-        diffpix += tab[s].pix;
+        cand_t *c = &cd[ncd++];
+        c->s = s;
+        memcpy(c->li, li, sizeof li); memcpy(c->lc, lc, sizeof lc);
     }
+    if (ok && ncd && !mc) ok = colours_small(name, O, R, w, h, tab, CAP, nc, opaque, cd, ncd);
+    for (int k = 0; ok && k < ncd; k++) {
+        if (cd[k].keep) continue;
+        uint8_t nc3[3];
+        from_lab(cd[k].bright ? cd[k].lc[0] : (cd[k].li[0] + cd[k].lc[0]) / 2, cd[k].lc[1], cd[k].lc[2], nc3);
+        tab[cd[k].s].out = (uint32_t)nc3[0] << 16 | nc3[1] << 8 | nc3[2];
+        ndiff++;
+        diffpix += tab[cd[k].s].pix;
+    }
+    free(cd);
     int made = 0;
     if (ok && opaque && diffpix * 20 >= opaque) {  /* 5 % */
         for (int y = 0; y < h; y++)
@@ -3059,7 +3187,7 @@ int pix2010_colours_art(void *obb, const char *art, const char *out) {
     char p[1400];
     snprintf(p, sizeof p, "%s/made.txt", out);
     char l[80];
-    as_save(p, l, (size_t)snprintf(l, sizeof l, "%d recoloured pictures\n", n + np));
+    as_save(p, l, (size_t)snprintf(l, sizeof l, "%d recoloured pictures\nrule %d\n", n + np, PIX2010_COLOURS));
     SDL_Log("custom: Colours: %d of %d pictures differ from the HD Redrawn colours (+ %d menu faces)", n, g_ccol_seen, np);
     return n + np;
 }
@@ -3071,7 +3199,7 @@ static int colours_pass(void *obb, SDL_IOStream *mf) {
     for (int i = 0; i < g_nrec; i++) n += colours_one(obb, &g_rec[i], mf);
     snprintf(dir, sizeof dir, "%s/c120/made.txt", g_out);  /* the marker pixpack_colours_made reads */
     char l[80];
-    as_save(dir, l, (size_t)snprintf(l, sizeof l, "%d recoloured pictures\n", n));
+    as_save(dir, l, (size_t)snprintf(l, sizeof l, "%d recoloured pictures\nrule %d\n", n, PIX2010_COLOURS));
     free(g_rec); g_rec = NULL; g_nrec = g_caprec = 0;
     return n;
 }
@@ -3099,7 +3227,7 @@ void pix2010_page(bp_page_t *p, int which, const char *a, int rc) {
         if (rc == 3) { p->btn[0] = p->esc; p->nbtn = 1; }
         else if (a) bp_line(p, BP_PATH, a, NULL);
     } else {
-        p->title = "Pixel assets are ready";
+        p->title = "Pixel art is ready";
         snprintf(t, sizeof t, "%d,%03d of %d,%03d maps can use them.", g_cov95 / 1000, g_cov95 % 1000, g_covmaps / 1000, g_covmaps % 1000);
         if (g_cov95 < 1000) snprintf(t, sizeof t, "%d of %d,%03d maps can use them.", g_cov95, g_covmaps / 1000, g_covmaps % 1000);
         bp_line(p, BP_BODY, t, NULL);

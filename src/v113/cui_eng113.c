@@ -75,6 +75,7 @@ static int hk_handdraw(g32 *c, gaddr pc, void *user) { (void)pc; (void)user; if 
 /* JobsMenuListControl::Draw at 0xd062a (`cmp r0,#0` after `ldrb r0,[r6,#0xa1]`, not yet run): r6 = list, r0 = hand flag; the loop's hand row/col slots are [sp+0x68]/[sp+0x64] (B49) */
 int padui_list_hand(uint64_t list, int *col, int *row);
 static int hk_pre(g32 *c, gaddr pc, void *user);
+int cui113_listdraw_pre(g32 *c, gaddr pc) { return hk_pre(c, pc, (void *)(uintptr_t)0xcff30); }  /* enhance113.c hk_listdraw: one hook per pc */
 static int hk_listhand(g32 *c, gaddr pc, void *user) {
     (void)user;
     int col, row;
@@ -133,6 +134,7 @@ static int hk_look(g32 *c, gaddr pc, void *user) {
     if (!g_on) return G32_HOOK_CONTINUE;
     return rt_ctrlui113(c, (uint64_t)(uintptr_t)user) ? G32_HOOK_RETURN : G32_HOOK_CONTINUE;
 }
+int cui113_particles_look(g32 *c, gaddr pc) { return hk_look(c, pc, (void *)(uintptr_t)0x3776b8); }  /* enhance113.c hk_particles: one hook per pc */
 /* ---- Lb1b: mid-function sites (rt_ctrlui_pre113). A g32 call hook at the 1.1.3 instruction (Thumb bit set, runs before it); the per-site table
  * maps the 1.2.0 x-registers / arg indices the shared case reads to 1.1.3 registers / stack words (B50; targets: see cui_eng.h). Maps are set only
  * around the case call. Several rows may share one pc (one hook per pc, rows tried in order); `when_r1` = the row applies only if r1 holds that value
@@ -297,6 +299,7 @@ static const pre_site_t k_pre[] = {
     {0x3f5118, 0xd07f4, {{20, FRM(0x54)}, {-1, 0}, {-1, 0}}, {{0, AREG(3)}, {1, 4}, {-1, 0}}},  /* + B69: float y = [sp] */
     {0x388368, 0x8234a, NOM, {{0, AREG(3)}, {1, 4}, {-1, 0}}},  /* + the status icons: float y = [sp] */
     {0x388048, 0x825dc, NOM, NOM}, {0x38804c, 0x825e0, NOM, NOM}, {0x387b30, 0x81b56, NOM, NOM}, {0x387b34, 0x81b5a, NOM, NOM},  /* DrawPlayerMagicStatusIcon's calls */
+    {0x38781c, 0x81b7e, NOM, NOM}, {0x387820, 0x81b82, NOM, NOM},  /* target select's DrawPlayerErrorStatus2Msg call */
     {0x3884e4, 0x824c6, NOM, NOM}, {0x388520, 0x824f8, NOM, NOM}, {0x3885bc, 0x82578, NOM, NOM}, {0x388614, 0x825c8, NOM, NOM},
     {0x3971e8, 0x8e944, {{21, 5}, {-1, 0}, {-1, 0}}, NOM},
     /* MtxTouchPanel::SetTouchRect entry (this r0, x r1, y r2, w r3, h [sp,#0]; soft-float): the case's float args 0..3. The pc is enhance113's hk_touchrect
@@ -387,13 +390,14 @@ static void install_hooks(void) {
     g32_hook_call(IMG32(0xd3339), hk_cfg_group, NULL, "InitMenuItemCtrl config option group start (padui)");
     g32_hook_call(IMG32(0xd33ad), hk_cfg_opty, NULL, "InitMenuItemCtrl config option y (padui)");
     for (unsigned i = 0; i < sizeof k_look / sizeof k_look[0]; i++) {
+        if (k_look[i].off120 == 0x3776b8) continue;  /* enhance113.c hk_particles calls it */
         g32_hook_call(IMG32(k_look[i].fn113), hk_look, (void *)(uintptr_t)k_look[i].off120, k_look[i].name);
         g32_invalidate(IMG32(k_look[i].fn113) & ~1u, 4);
     }
     for (unsigned i = 0; i < sizeof k_pre / sizeof k_pre[0]; i++) {
         unsigned j = 0;
         while (j < i && k_pre[j].pc113 != k_pre[i].pc113) j++;
-        if (j < i || k_pre[i].pc113 == 0xd062a || (k_pre[i].pc113 == 0xe66cc && g_enh113_wmpanel) || (k_pre[i].pc113 == 0xe4770 && g_fit113_magic) || (k_pre[i].pc113 == 0x7be7e && g_enh113_touchrect)) continue;  /* rows sharing a pc: one hook; 0xd062a is hk_listhand's, 0x7be7e enhance113's hk_touchrect */
+        if (j < i || k_pre[i].pc113 == 0xd062a || k_pre[i].pc113 == 0xcff30 || (k_pre[i].pc113 == 0xe66cc && g_enh113_wmpanel) || (k_pre[i].pc113 == 0xe4770 && g_fit113_magic) || (k_pre[i].pc113 == 0x7be7e && g_enh113_touchrect)) continue;  /* rows sharing a pc: one hook; 0xd062a is hk_listhand's, 0x7be7e enhance113's hk_touchrect */
         g32_hook_call(IMG32(k_pre[i].pc113 | 1u), hk_pre, (void *)(uintptr_t)k_pre[i].pc113, "ctrlui look (mid-function site)");
         g32_invalidate(IMG32(k_pre[i].pc113) & ~1u, 4);
     }

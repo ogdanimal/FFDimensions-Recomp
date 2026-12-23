@@ -41,6 +41,13 @@ void interp_more_render_end(void) {
     while (r_n > 0) { r_n--; if (r_addr[r_n]) memcpy(r_addr[r_n], &r_val[r_n], 4); }
     g_exact_n = 0;
 }
+#define SMALL_N 32
+typedef struct { uintptr_t owner; int n, have, last_render, seen_step, drawn_render; uint32_t v[2][IM_SMALL]; float off[IM_SMALL]; } small_t;
+static small_t g_sm[SMALL_N];
+static long g_sm_blended;
+
+static void pt_clear(void);
+
 /* ---- effects (interp_more.h) ---- */
 #define EFC_N 32
 #define EFC_L 40  /* layers per effect; the rest of a larger one is drawn as it is */
@@ -64,7 +71,7 @@ static int g_er_n;
 static struct { long freed, guard, back, gap, scene, start, blended; } g_est;  /* FFD_INTERP_LOG */
 static void ewr(uint8_t *p, float v) { g_er[g_er_n].a = p; g_er[g_er_n].v = rd(p); g_er_n++; memcpy(p, &v, 4); }
 void interp_more_efc_end(void) { while (g_er_n > 0) { g_er_n--; if (g_er[g_er_n].a) memcpy(g_er[g_er_n].a, &g_er[g_er_n].v, 4); } }
-void interp_more_scene_reset(void) { for (int i = 0; i < EFC_N; i++) if (g_efc[i].owner) { g_efc[i].owner = 0; g_est.scene++; } }
+void interp_more_scene_reset(void) { for (int i = 0; i < EFC_N; i++) if (g_efc[i].owner) { g_efc[i].owner = 0; g_est.scene++; } memset(g_sm, 0, sizeof g_sm); pt_clear(); }
 int interp_more_efc(const im_efc_t *e) {
     if (!g_interp_smooth || g_er_n || !e->owner || !e->layers || e->n <= 0) return 0;
     const int render = interp_core_render_count(), n = e->n < EFC_L ? e->n : EFC_L;
@@ -117,8 +124,111 @@ int interp_more_efc(const im_efc_t *e) {
     g_est.blended += g_er_n;
     return g_er_n;
 }
+/* ---- small things (interp_more.h) ---- */
+float interp_more_small_off(uintptr_t owner, int i) {
+    for (int k = 0; k < SMALL_N; k++) if (g_sm[k].owner == owner) return g_sm[k].drawn_render == interp_core_render_count() ? g_sm[k].off[i] : 0;
+    return 0;
+}
+void interp_more_small_end(const im_undo_t *u) {
+    for (int i = u->n - 1; i >= 0; i--) if (rd(u->a[i]) == u->drawn[i]) memcpy(u->a[i], &u->real[i], 4);  /* (written by the draw itself: that stays) */
+}
+int interp_more_small(uintptr_t owner, const im_val_t *v, int n, im_undo_t *u) {
+    u->n = 0;
+    if (!g_interp_smooth || !owner || n > IM_SMALL) return 0;
+    const int render = interp_core_render_count();
+    small_t *s = NULL;
+    for (int i = 0; i < SMALL_N; i++) if (g_sm[i].owner == owner) { s = &g_sm[i]; break; }
+    if (!s) {
+        s = &g_sm[0];
+        for (int i = 0; i < SMALL_N; i++) { if (!g_sm[i].owner) { s = &g_sm[i]; break; } if (g_sm[i].last_render < s->last_render) s = &g_sm[i]; }
+        memset(s, 0, sizeof *s);
+        s->owner = owner;
+    }
+    if (s->n != n || render - s->last_render > 1) s->have = 0;
+    s->n = n; s->last_render = render;
+    if (!s->have || s->seen_step != g_step_seq) {
+        if (s->have) memcpy(s->v[0], s->v[1], sizeof s->v[0]);
+        for (int i = 0; i < n; i++) s->v[1][i] = rd(v[i].a);
+        s->have = s->have ? 2 : 1;
+        s->seen_step = g_step_seq;
+    }
+    const float a = interp_core_alpha();
+    if (s->have < 2 || a >= 1.0f) return 0;
+    for (int i = 0; i < n; i++) {
+        if (rd(v[i].a) != s->v[1][i]) return 0;  /* changed outside the step */
+        if (v[i].kind == IM_GUARD) { if (s->v[0][i] != s->v[1][i]) return 0; continue; }
+        float d = v[i].kind == IM_F32 ? f32(s->v[1][i]) - f32(s->v[0][i]) : (float)((int32_t)s->v[1][i] - (int32_t)s->v[0][i]);
+        if (!(d <= v[i].thr && d >= -v[i].thr)) return 0;
+    }
+    memset(s->off, 0, sizeof s->off);
+    for (int i = 0; i < n; i++) {
+        if (v[i].kind == IM_GUARD || s->v[0][i] == s->v[1][i]) continue;
+        uint32_t w;
+        if (v[i].kind == IM_F32) { float p = f32(s->v[0][i]), c = f32(s->v[1][i]), b = p + (c - p) * a; s->off[i] = b - c; w = u32(b); }
+        else { float p = (float)(int32_t)s->v[0][i], c = (float)(int32_t)s->v[1][i], b = p + (c - p) * a; s->off[i] = b - c; w = (uint32_t)(int32_t)(b < 0 ? b - 0.5f : b + 0.5f); }
+        u->a[u->n] = v[i].a; u->real[u->n] = s->v[1][i]; u->drawn[u->n] = w; u->n++;
+        memcpy(v[i].a, &w, 4);
+    }
+    s->drawn_render = render;
+    g_sm_blended += u->n;
+    if (g_interp_log && u->n) rt_log("interp+: r%d small %#lx: %d values, first %g -> %g drawn at %g\n", render, (long)owner & 0xffffff, u->n, v[0].kind == IM_F32 ? f32(s->v[0][0]) : (float)(int32_t)s->v[0][0],
+                                     v[0].kind == IM_F32 ? f32(s->v[1][0]) : (float)(int32_t)s->v[1][0], (double)s->off[0]);
+    return u->n;
+}
+/* ---- particles (interp_more.h) ---- */
+#define PT_N 1024   /* a power of two */
+#define PT_MAX 512  /* blended per draw */
+typedef struct { uintptr_t a; uint64_t tex; int render, step, have, life; float v[2][2]; } pt_t;
+static pt_t g_pt[PT_N];
+static struct { uint8_t *a[2]; uint32_t real[2]; } g_pu[PT_MAX];
+static int g_pu_n;
+static void pt_clear(void) { memset(g_pt, 0, sizeof g_pt); }
+static long g_pt_blended, g_pt_new, g_pt_full;
+void interp_more_particle(uintptr_t addr, uint8_t *x, uint8_t *y, int life, uint64_t tex) {
+    if (!g_interp_smooth || g_pu_n >= PT_MAX) return;
+    const int render = interp_core_render_count();
+    unsigned h = (unsigned)((addr >> 3) * 2654435761u >> 12) & (PT_N - 1);
+    pt_t *s = NULL, *spare = NULL;
+    for (int k = 0; k < 16; k++) {
+        pt_t *e = &g_pt[(h + (unsigned)k) & (PT_N - 1)];
+        if (e->a == addr) { s = e; break; }
+        if (!spare && (!e->a || render - e->render > 1)) spare = e;  /* (a slot not drawn on the last render is free again) */
+    }
+    if (!s) {
+        if (!spare) { g_pt_full++; return; }
+        s = spare;
+        memset(s, 0, sizeof *s);
+        s->a = addr;
+    }
+    if (s->have && (render - s->render > 1 || s->tex != tex || (s->step == g_step_seq ? life != s->life : life != s->life - 1))) { s->have = 0; g_pt_new++; }
+    s->render = render; s->tex = tex;
+    if (!s->have || s->step != g_step_seq) {
+        if (s->have) memcpy(s->v[0], s->v[1], sizeof s->v[0]);
+        memcpy(&s->v[1][0], x, 4); memcpy(&s->v[1][1], y, 4);
+        s->have = s->have ? 2 : 1;
+        s->step = g_step_seq; s->life = life;
+    }
+    const float a = interp_core_alpha(), dx = s->v[1][0] - s->v[0][0], dy = s->v[1][1] - s->v[0][1];
+    if (s->have < 2 || a >= 1.0f || !(dx <= 96 && dx >= -96 && dy <= 96 && dy >= -96)) return;
+    if (memcmp(x, &s->v[1][0], 4) || memcmp(y, &s->v[1][1], 4)) return;  /* changed outside the step */
+    const float nx = s->v[0][0] + dx * a, ny = s->v[0][1] + dy * a;
+    g_pu[g_pu_n].a[0] = x; g_pu[g_pu_n].real[0] = rd(x); g_pu[g_pu_n].a[1] = y; g_pu[g_pu_n].real[1] = rd(y);
+    g_pu_n++;
+    memcpy(x, &nx, 4); memcpy(y, &ny, 4);
+}
+int interp_more_particles_end(void) {
+    const int n = g_pu_n;
+    while (g_pu_n > 0) { g_pu_n--; for (int k = 0; k < 2; k++) memcpy(g_pu[g_pu_n].a[k], &g_pu[g_pu_n].real[k], 4); }
+    g_pt_blended += n;
+    return n;
+}
 static void efc_log(void) {
     static long was;
+    static long pwas;
+    if (interp_core_render_count() % 600 == 0 && g_pt_blended != pwas) {
+        pwas = g_pt_blended;
+        rt_log("interp+: particles: %ld blended, %ld new at an old address, %ld without a slot\n", g_pt_blended, g_pt_new, g_pt_full);
+    }
     long sum = g_est.freed + g_est.guard + g_est.back + g_est.gap + g_est.scene;
     if (interp_core_render_count() % 600 || !(sum + g_est.blended) || sum + g_est.blended == was) return;
     was = sum + g_est.blended;
@@ -128,6 +238,7 @@ int interp_more_freed(uint64_t p, const uint8_t *h, size_t n) {  /* the owner's 
     int d = 0;
     for (int i = 0; i < EFC_N; i++)
         if (g_efc[i].owner && ((g_efc[i].owner >= p && g_efc[i].owner < p + n) || (g_efc[i].arr >= p && g_efc[i].arr < p + n))) { g_efc[i].owner = 0; g_est.freed++; d++; }
+    for (int i = 0; i < SMALL_N; i++) if (g_sm[i].owner && g_sm[i].owner >= p && g_sm[i].owner < p + n) { memset(&g_sm[i], 0, sizeof g_sm[i]); d++; }
     for (int i = 0; i < g_er_n; i++) if (g_er[i].a >= h && g_er[i].a < h + n) g_er[i].a = NULL;
     for (int k = 0; k < IM_NSRC; k++) if (g_src[k].owner >= p && g_src[k].owner < p + n) { g_src[k].owner = 0; g_src[k].have = 0; d++; }
     for (int i = 0; i < r_n; i++) if (r_addr[i] >= h && r_addr[i] < h + n) { r_addr[i] = NULL; d++; }

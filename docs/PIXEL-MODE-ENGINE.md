@@ -147,6 +147,7 @@ share it. The converter runs once, seconds of work.
 
 ## 4. Settings and UI
 
+- *(The plan of 12-15; since v0.7.5 all of this is on the page Settings > Pixel Mode, see "v0.8.0" at the end.)*
 - **"Pixel mode: Off / On"** in the Picture page (`settings_ui.c` row list `{"Picture", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_MOTION}}`),
   next to Upscale. Greyed with the help text "Import FF Legends (2010) art first" until `pixel2010/index.txt` exists; the import entry
   sits with the game-files import (F1 / first-run screen) as "Import 2010 art". Settings file key `pixel_mode=off|on`; RecompLauncher
@@ -197,7 +198,7 @@ Risks:
 What was built differs from the plan above in one point: following B105, the import writes every image at the **1.2.0 texture size**
 with the 2010 pixels at 2x nearest (no half-size GPU textures), so the engine needs no UV or size changes except the monster override.
 
-**Import** (`src/host/pix2010.c`; `ffd --pixel-import FOLDER`, the last first-run page, or F1 > Game > Import Final Fantasy Legends Pixel Assets (i-mode)...; desktop pages: `bluepage.c`):
+**Import** (`src/host/pix2010.c`; `ffd --pixel-import FOLDER`, the last first-run page, or Settings > Pixel Mode > Add pixel art; desktop pages: `bluepage.c`):
 - Reads the player's Keitai World folder (every `*.sp`; the version from the jar's SHA-256, else the `.jam` AppVer), the 1.2.0 main.obb
   (sizes, colours, maps). Players import their downloads alone (owner 12-16): no search for an extra pack and no question about one. For our own
   tests `--pixel-import FOLDER PACK_ASSETS [STANDINS]` still layers a Jorsal1-format pack and our stand-ins in.
@@ -237,7 +238,7 @@ is installed, else its 1.2.0 sprite, never a half-size one (owner 12-16; manifes
 guest-stack check; 1.1.3 nested hook 0x7b384); the pack image is uploaded beside the game's own (`gl1_tex_pack_alt`) and `record()` picks per
 draw (`pixpack_use`): nearest, never upscaled. The map's rule is set at FieldClass::SceneDraw (1.2.0 enhance hook 0x3b0328, 1.1.3
 interp113's SceneDraw observer). Motion smoothing moves in 2-unit steps. Monster size override after the texture load (+0x38 / +0x3c;
-1.2.0 pre-hook 0x37eb98). Settings: `pixel_mode=off|on`, Picture > Pixel mode; field zoom stays 1x while it is on; the host passes the pack
+1.2.0 pre-hook 0x37eb98). Settings: `pixel_mode=off|on`, Settings > Pixel Mode; field zoom stays 1x while it is on; the host passes the pack
 folder as FFD_PIXEL_DIR (set before either engine starts; after an in-game import the 1.1.3 engine sees it at its next start).
 
 **Tested (W, 12-16):** Windows + Linux smokes with pixel mode off identical to before (both engines, smoothing off / on); pixel mode on
@@ -247,7 +248,7 @@ with 2010 monsters and party, Fit / Pixel-perfect / Sharp filter (`battle-scalin
 
 ## v0.7.0 additions (W, 12-18 / 12-19)
 
-- **One import** for the i-mode downloads, custom art and fonts: F1 "Import Final Fantasy Legends Pixel Assets (i-mode)..." and the
+- **One import** for the i-mode downloads, custom art and fonts: Settings > Pixel Mode > "Add pixel art..." and the
   desktop first start; `src/host/pixassets.c`. Details, accepted formats and tests: [CUSTOM-ASSETS-PLAN.md](CUSTOM-ASSETS-PLAN.md).
 - **Custom art** over the i-mode pack (`custom/art`), per-map **variants** (LoadChipImage hint: 1.2.0 0x3bb5e0 via +0xdab0 + 16 slot,
   1.1.3 hk_loadchip via +0xbdc8 + 16 slot) and **menu styles** (Original 1.2.0 / i-mode thin / i-mode thick, latched when sysimg0_0
@@ -257,3 +258,46 @@ with 2010 monsters and party, Fit / Pixel-perfect / Sharp filter (`battle-scalin
 - **Slot game** (map 9901): no x wrap in the wide map pass; both margins repeat the right edge's plain gold columns (mapedge.h).
 - **Map-layer composite** (gl1.cpp, not pixel-mode specific): where filtering across a map cell's edge changes the alpha, the game's
   per-cell sample is used (hard edge, as the tile path); fixed half-dark rows / columns at carpet, counter and slot-machine edges.
+
+## v0.8.0 (W, 12-22)
+
+**Several art sets.** A set is one maker's pictures. One import can bring several.
+- On disk: `custom/` is the first set (id `complete`), every further one is `custom.sets/<id>/` with the same folders inside plus `Set.txt`. `custom.sets/mixed/` holds only
+  a list, `Mixed.txt`: which set a picture comes from; everything else comes from its default set. No picture is stored twice. Code: `src/host/artsets.c`.
+- Lookup (`pixpack_take`): the chosen set (for Mixed the set the list names), then the i-mode conversion, then the game's own picture. Never another set without being asked.
+- `groups.txt` per set (`custom_groups`): each picture against the conversion: x never shown (an old copy of it, or a picture of something else, `k_wrong_art`), m the same
+  pixels, c only other colours, t a map sheet with some chips of its own, s another shape, b fills a blank. With i-mode colours a picture of group c in the first set gives way
+  to the conversion; every other set always shows its own. The first line names the rules (`GROUPS_RULE`); a file made by older rules is made again.
+- **A map is one kind throughout.** A map that draws a tile sheet of the chosen set is pixel art, its people too, whatever rule C says about the conversion (`map_of_set`,
+  `pixpack_scene`; the two sheets come from the field: 1.2.0 +0xdab0 / +0xdab4 + 16 slot, 1.1.3 +0xbdc8 / +0xbdcc). Rule C decides for the rest.
+- **Map sheets show whole**, with both Colours. "The same outline" means nothing for a sheet of full squares, and one chip from here and one from there makes patches. The real
+  2010 chips are the same pixels in both, so they keep their colours. Map variants come first.
+- With HD Redrawn colours a sheet of group t uses its recoloured copy.
+- **Exceptions** (`k_sheet_fix`, by SHA-256, so a corrected sheet shows as drawn; written after the group in `groups.txt`): a few chips from the conversion (`sheet_chips`: the tall
+  cactus on mc50_1 / mc50_2, a wall and a pillar on mc23_1) or, in Mixed, from Jorsall1's sheet (olive rock on mc61_3), and "own" = no recoloured copy, because it lost the drawing (mc32_2, mc49_2, mc42_0).
+- A set's picture also beats a conversion with guessed colours (manifest source `derived`).
+- A picture that can't be read or has the wrong size gives way to the next one in the order.
+- Settings > Pixel Mode > **Art**: Mixed, each other set, Original i-mode, Custom. The rows per kind of picture show under Custom only. Saved as
+  `pixel_source_<kind>=set:<id>|imode|original|pixel`.
+
+**The kept files and the rebuild** (`src/host/packkeep.c`). After an import with i-mode downloads the game keeps the zip (`pack/pack.zip`, size and SHA-256 in `pack.txt`; of a
+folder only the download files; nothing over 200 MB). When a later version has a better converter (`PIX2010_CONVERTER`), the i-mode part is made again from it at a start,
+on one low-priority thread, while the old pictures stay in use. Two tries at most (`tried.txt`), then the "Pixel art update" page. An import, a download and the rebuild
+share one lock.
+
+**Threads.** The import from the pages runs on its own thread (`artflow.c`), the rebuild too. They may not touch the window or its events: `ui_pump` returns at once off the
+main thread, and the check of the game files (`import_check_files`) hashes with a buffer of its own, one at a time, without progress or abort. `datadir_imported` reads
+config.txt itself instead of the main thread's list.
+
+**Colours = HD Redrawn colours** (`colours_core`, copies in `c120/`). Each i-mode colour gets the colour the 1.2.0 picture shows most often under its pixels, when hue or
+chroma differ clearly. On characters and monsters `colours_small` then takes back what was only a matter of place (issue #22: a grey face under a white hood):
+- A colour the 1.2.0 picture also has (at least 35 % of its share) stays i-mode when fewer than 65 % of the samples agree on the new one.
+- A colour under 3 % of the picture changes only together with a larger one of its family, or when its own samples agree clearly (75 %).
+- Monsters stand the same way in both games: 55 % is enough there.
+- `k_c22`: four pictures set by hand after a look at every changed one. Map sheets are not touched by any of this.
+- A change to these rules changes the copies in `c120/` only. For the conversion it needs a new converter number after a release, so that players get it. For the art sets
+  raise `PIX2010_COLOURS`: `c120/made.txt` holds the number ("rule 2"), and older copies are made again in the background (`custom_recolour`, `pk_recolour`; 10 s on a PC).
+
+**More pictures and colours from the downloads:** women's sheets for every job that has them (`k_female`; White Mage, Black Mage and Summoner
+have one for everyone), empty palette slots keep their number, and colour sets a chapter
+lacks come from another download with byte for byte the same picture.

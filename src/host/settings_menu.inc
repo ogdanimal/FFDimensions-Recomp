@@ -22,7 +22,7 @@ static const v2_cat_t k_cats[] = {  /* SETTINGS-REDESIGN-DRAFT.md: 9 categories,
     {"Display", V2_DISPLAY_HELP, {{V2_SCREEN_GROUP, {R_MODE, R_SIZE, R_FPS, R_VSYNC, R_LOWLAT, -1}}, {"Picture", {R_WS, R_SCALING, R_FZOOM, -1}}}},
     {"Graphics", "Filters, supersampling, the art upscaler and motion smoothing.", {{"", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_MOTION, -1}}}},
     {"Pixel Mode", "The pixel art, the menu style and the font.",
-     {{"Pixel art", {R_PIXEL, R_PXPRESET, R_PIXIMP, R_CUSTRM, -1}},
+     {{"Pixel art", {R_PIXEL, R_PXPRESET, R_PIXIMP, R_CUSTRM, R_KEEPRM, -1}},
       {"Art source", {R_PXSRC0, R_PXSRC0 + 1, R_PXSRC0 + 2, R_PXSRC0 + 3, R_PXSRC0 + 4, R_PXSRC0 + 5, R_PXSRC0 + 6, R_PXSRC0 + 7, R_PXSRC0 + 8, R_PXSRC0 + 9, -1}},
       {"Rules", {R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXCOLOURS, R_PXVARIANTS, -1}},
       {"Look", {R_MSTYLE, R_FONT, -1}}}},
@@ -35,6 +35,7 @@ static const v2_cat_t k_cats[] = {  /* SETTINGS-REDESIGN-DRAFT.md: 9 categories,
     {"Sound", "Volume and music.", {{"", {R_VOLUME, R_MUSRES, R_PAUSE, -1}}}},
 };
 #define NCATS (int)(sizeof k_cats / sizeof k_cats[0])
+#define V2_PIXEL_CAT 4
 static int g_v2_cat, g_v2_col, g_v2_left;  /* the category shown; focus 0 = the category window, 1 = the rows; g_v2_left = the category window's cursor: a category, NCATS Back, NCATS + 1 Quit */
 static int g_v2_cat_rect[NCATS][4];
 /* step 3 (draft "Menu colour: one row, opens the sliders + Reset in a pop-up"; "Cheats in a pop-up, so they can't be pressed by accident"):
@@ -47,7 +48,7 @@ static float g_v2_pop_box[4];  /* page units: x, y, w, h */
  * two presses, so each row keeps its own code and its result label */
 static int g_v2_cf, g_v2_cf_yes;  /* the row asking (0 none), the hand on Yes */
 static int g_v2_cf_rect[2][4];
-static int v2_confirm_row(int r) { return r == R_REMOVE || r == R_RESTORE || r == R_CUSTRM || r == R_QUIT; }
+static int v2_confirm_row(int r) { return r == R_REMOVE || r == R_RESTORE || r == R_CUSTRM || r == R_KEEPRM || r == R_QUIT; }
 static float g_v2_k, g_v2_ox, g_v2_oy;
 static float g_v2_art_m = 1;  /* the window art's scale (1 = the menu's own; the window rows' drawn Preview draws it smaller) */
 
@@ -192,7 +193,7 @@ static void v2_window(ov_canvas *c, float x, float y, float w, float h) {
 
 static void v2_capture(void);
 static int g_v2_redraw_key[15];  /* (tentative; set below) */
-static int v2_pxkey(void) { int k = 0; for (int c = 1; c < PXC_COUNT; c++) k = k * 4 + g_settings.pix_src[c]; return (k * 64 + g_settings.pix_missing * 8 + g_settings.pix_smooth * 4 + g_settings.pix_zoom * 2 + g_settings.pix_novariants) * 2 + g_settings.pix_c120; }  /* the art sources, one number */
+static int v2_pxkey(void) { uint32_t k = src_hash(); return (int)((k * 64 + (uint32_t)(g_settings.pix_missing * 8 + g_settings.pix_smooth * 4 + g_settings.pix_zoom * 2 + g_settings.pix_novariants)) * 2 + (uint32_t)g_settings.pix_c120); }  /* the art sources, one number */
 static int g_v2_peek;
 static void v2_peek(int down) { g_v2_peek = down; }
 int settings_ui_peek(void) { return g_open && v2_on() && g_v2_peek && !g_rm; }
@@ -261,13 +262,13 @@ static void v2_open(void) {
 }
 static void v2_pop_open(int p) { v2_disarm(); g_v2_pop = p; g_v2_pop_from = g_sel; select_row(k_pops[p].rows[0]); }
 static void v2_pop_close(void) { v2_disarm(); g_v2_pop = 0; select_row(g_v2_pop_from); }
-static void v2_cf_open(int r) { v2_disarm(); g_cu_rm_armed = 0; select_row(r); g_v2_cf = r; g_v2_cf_yes = 0; }
+static void v2_cf_open(int r) { v2_disarm(); g_cu_rm_armed = g_keep_armed = 0; select_row(r); g_v2_cf = r; g_v2_cf_yes = 0; }
 static void v2_cf_answer(int yes) {
     int r = g_v2_cf;
     g_v2_cf = 0;
     if (!yes) return;
     select_row(r);
-    for (int i = 0; i < 2; i++) { if (r == R_RESTORE) bk_activate(); else change(1); }  /* the row's own two presses */
+    for (int i = 0; i < 2; i++) { if (r == R_RESTORE) bk_activate(); else if (r == R_CUSTRM) rm_activate(); else if (r == R_KEEPRM) keep_activate(); else change(1); }  /* the row's own two presses */
 }
 static void v2_activate(void) {  /* A on a row: as the old menu */
     if (row_off(g_sel)) return;  /* greyed (row_off) */
@@ -379,7 +380,7 @@ static void v2_pointer(float x, float y, int click) {
         if (!click) return;
         if (r == R_DATADIR && !(value_row(r) && (inside(g_left_rect[r], x, y) || inside(g_right_rect[r], x, y)))) { dd_activate(); return; }
         if (r == R_RESTORE && !inside(g_left_rect[r], x, y) && !inside(g_right_rect[r], x, y)) { v2_cf_open(r); return; }
-        if (r == R_REMOVE || r == R_CUSTRM) { v2_cf_open(r); return; }
+        if (r == R_REMOVE || r == R_KEEPRM || (r == R_CUSTRM && !inside(g_left_rect[r], x, y) && !inside(g_right_rect[r], x, y))) { v2_cf_open(r); return; }
         if (r == R_REMAP) { rm_open(); return; }
         if (r == R_WINPOP || r == R_CHEATS) { v2_pop_open(r == R_WINPOP ? 1 : 2); return; }
         if (value_row(r) && inside(g_left_rect[r], x, y)) change(-1);
@@ -420,7 +421,8 @@ static const char *v2_label(int r) {
 /* the help text in at most `max` lines `maxw` wide (more would not fit: "..." at the last one's end); returns the lines */
 static int v2_wrap_n_raw(const char *s, float z, float maxw, char out[][640], int max, int *cut);
 /* Fable 12-20 (menu fps): the wrap of a text was measured every frame (each line's prefixes, for each size tried): the results are kept,
- * by the text, size, width, line count and font (font_gen, font_menu) */
+ * by the text, size, width, line count, the view's scale (12-22, M: a pixel font's width jumps with it; lines from another window size ran
+ * past the edge) and font (font_gen, font_menu) */
 static int v2_wrap_n(const char *s, float z, float maxw, char out[][640], int max, int *cut) {
     enum { WC_N = 64, WC_L = 6 };
     static struct { uint64_t key; int n, cut, used; char out[WC_L][640]; } wc[WC_N];
@@ -429,7 +431,7 @@ static int v2_wrap_n(const char *s, float z, float maxw, char out[][640], int ma
     uint64_t k = 1469598103934665603ull;
 #define WC_MIX(v) do { k = (k ^ (uint64_t)(v)) * 1099511628211ull; } while (0)
     for (const unsigned char *p = (const unsigned char *)s; *p; p++) WC_MIX(*p);
-    WC_MIX(0xff); WC_MIX((int)(z * 64)); WC_MIX((int)(maxw * 64)); WC_MIX(max); WC_MIX(font_gen); WC_MIX(font_menu);
+    WC_MIX(0xff); WC_MIX((int)(z * 64)); WC_MIX((int)(maxw * 64)); WC_MIX(max); WC_MIX((int)(g_v2_k * 4096)); WC_MIX(font_gen); WC_MIX(font_menu);
 #undef WC_MIX
     for (int i = 0; i < WC_N; i++)
         if (wc[i].used && wc[i].key == k) { for (int j = 0; j < wc[i].n; j++) memcpy(out[j], wc[i].out[j], 640); *cut = wc[i].cut; return wc[i].n; }
@@ -515,6 +517,10 @@ static float v2_value_fit(int r, char *v, size_t n, float z, float zmin, float r
     }
     if (r == R_RESTORE && g_bk_n > 0 && g_bk_sel >= 0 && g_bk_sel < g_bk_n)  /* M 12-20: the date and the time, the play time dropped (not cut mid-word) */
         snprintf(cand[nc++], sizeof cand[0], "%s", g_bk[g_bk_sel].when);
+    size_t vl = strlen(v);
+    if (vl > 5 && !SDL_strcasecmp(v + vl - 5, " pack")) snprintf(cand[nc++], sizeof cand[0], "%.*s", (int)(vl - 5), v);  /* an art set's name (Set.txt) */
+    if (font_menu)  /* a pixel font has whole sizes only, the next one is a third smaller: every wording at the full size first (M 12-22, RP5) */
+        for (int c = 0; c < nc; c++) if (bp_text_width(cand[c], z) <= room) { snprintf(v, n, "%s", cand[c]); return z; }
     const float zread = z - (z - zmin) / 2;  /* a readable size: the shorter wording before a smaller one */
     for (int pass = 0; pass < 2; pass++)
         for (int c = 0; c < nc; c++) {
@@ -566,7 +572,7 @@ static void v2_row_at(int r, float x0, float w0, float y, float rh, int hand) { 
         if (num > 0) bp_rect(bx, by, bw * (float)num / (float)den, 14, 4, fc, fc, 1);
         bp_text_vc(vx1 - 24, y, rh, v, 29, V2_WHITE, 2);
     } else {
-        float z = v2_value_fit(r, v, sizeof v, 34, 20, vx1 - vx0 - 2 * ah - 20);  /* a long value steps down (shorter, cut) to stay between the arrows */
+        float z = v2_value_fit(r, v, sizeof v, 34, 20, vx1 - vx0 - 2 * ah - (font_menu ? 6 : 20));  /* (a pixel font has whole sizes only: a hair too wide would be a third smaller) */  /* a long value steps down (shorter, cut) to stay between the arrows */
         bp_text_box(vx0 + ah / 2, y, vx1 - vx0 - ah, rh, v, z, fixed ? V2_DIM : V2_WHITE);  /* between the arrows, by the ink */
     }
     int *lr = g_left_rect[r], *rt = g_right_rect[r];
@@ -633,7 +639,7 @@ static void v2_px_draw(ov_canvas *c, const uint8_t *px, int W, int H, float bx, 
 /* ORCH 12-20 (the draw-list replay): a battle art row outside a battle: the last battle of this run, drawn again with today's art */
 static int v2_replay_draw(ov_canvas *c, float bx, float by, float bw, float bh) {
     if (!v2_battle_row(g_sel) || padui_scene() == 4) return 0;
-    int key = g_settings.pixel_mode, w, h;
+    int key = (int)(src_hash() >> 13) * 2 + g_settings.pixel_mode, w, h;  /* (19 bits, 1, then 11 below) */
     for (int i = 1; i < PXC_COUNT; i++) key = key * 2 + (g_settings.pix_src[i] == PXS_ORIG);
     key = key * 2 + (g_settings.pix_src[PXC_BTLBG] == PXS_ORIG || !g_settings.pixel_mode);  /* bit 0: the kept frame (savedpics_menu_frame) */
     const uint8_t *px = savedpics_replay(key, &w, &h);
@@ -748,7 +754,8 @@ static void v2_overlays(ov_canvas *c, int w, int h, int pv) {
         char q[200], v[96];
         if (g_v2_cf == R_QUIT) snprintf(q, sizeof q, "Quit the game?");
         else if (g_v2_cf == R_REMOVE) snprintf(q, sizeof q, "Remove the %s game files?", datadir_version_name((ffd_ver_t)other_version()));
-        else if (g_v2_cf == R_CUSTRM) snprintf(q, sizeof q, "Remove the pixel art?");
+        else if (g_v2_cf == R_CUSTRM) rmset_question(q, sizeof q);
+        else if (g_v2_cf == R_KEEPRM) snprintf(q, sizeof q, "Remove the kept download?");
         else { row_value(R_RESTORE, v, sizeof v); snprintf(q, sizeof q, "Restore the backup %s?", v); }
         const float pw = 960, ph = 320, px = (1920 - pw) / 2, py = (1030 - ph) / 2;
         g_v2_pop_box[0] = px; g_v2_pop_box[1] = py; g_v2_pop_box[2] = pw; g_v2_pop_box[3] = ph;
@@ -801,6 +808,8 @@ static void v2_fit(int w, int h) {
     float k = aw / 1920 < ah / 1080 ? aw / 1920 : ah / 1080;
     g_v2_k = k; g_v2_ox = l + (aw - 1920 * k) / 2; g_v2_oy = t + (ah - 1080 * k) / 2;
     g_v2_lift = (int)(b + .5f);  /* the desktop layout's key line (bp_keys_z) above the inset */
+    static ov_canvas none;
+    bp_view(&none, k, g_v2_ox, g_v2_oy);  /* 12-22: texts are measured (v2_help_fit) before the canvas is set up: with this scale, not the last page's */
 }
 #include "settings_touch.inc"  /* step 9: the touch layout */
 #include "settings_winprev.inc"  /* owner 12-20: the window rows' drawn Preview */
@@ -833,6 +842,7 @@ static void v2_draw(int w, int h) {
         else if (g_host.lang_now ? g_host.lang_now() == -2 : want != g_boot_lang)
             snprintf(note, sizeof note, g_host.lang_now ? "%s: once the battle, message or event ends." : "Restart the game to play in %s.", k_lang_names[settings_lang_index(want)]);
         else if ((g_host.features & SHF_WS_RESTART) && g_settings.widescreen != g_boot_ws) snprintf(note, sizeof note, "Restart the game to apply the widescreen change.");
+        else if (g_v2_cat == V2_PIXEL_CAT && (pk_running() || pk_failed())) keep_note(note, sizeof note);
         else if (g_v2_col == 1 && !v2_has_preview(g_sel) && !row_off(g_sel)) v2_window_note(g_sel, note, sizeof note);  /* no picture yet */
     }
     /* Fable 12-20 (menu fps, owner: 60 -> 30): the page is drawn again only when something it shows changed, else last time's picture is
@@ -1005,7 +1015,7 @@ static void v2_draw(int w, int h) {
         if (test_getenv("FFD_SETTINGS_LOG")) {  /* TEST: every row the hand reaches once (the navigation pass) with its help fit; help that does not fit */
             static int seen[R_COUNT], cutl[R_COUNT];
             int fit = 1;
-            { int c2; char t[6][640]; v2_wrap_n(hs, hz, pv ? BOXX - PX - 48 - 40 : HW - 96, t, 6, &c2); fit = !c2 && hn <= 6; }
+            { int c2; char t[6][640]; v2_wrap_n(hs, hz, pv ? BOXX - PX - 48 - 40 : HW - 96, t, 6, &c2); fit = !c2 && hn <= 6; for (int i = 0; i < hn; i++) if (bp_text_width(hl[i], hz) > (pv ? BOXX - PX - 48 - 40 : HW - 96) + 1) fit = 0; }
             if ((g_nt && g_nt <= g_hb) || (g_nt ? g_nt : g_hb) >= g_wb - 8) fit = 0;  /* overlap / clip: help bottom < note top < window bottom */
             if (g_v2_col == 1 && g_sel >= 0 && g_sel < R_COUNT && !seen[g_sel]++)
                 rt_log("settings: row reached: %s / %s (help %s: size %.0f, %d lines, note %s; help bottom %.0f, note top %.0f, window bottom %.0f)\n",

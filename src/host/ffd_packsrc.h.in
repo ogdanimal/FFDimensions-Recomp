@@ -1,0 +1,7 @@
+/* made by tools/pack/pack-source.cmake from release/pack-source.txt */
+#define FFD_PACK_ON @FFD_PACK_ON@
+#define FFD_PACK_DRIVE "@FFD_PACK_DRIVE@"
+#define FFD_PACK_PAGE "@FFD_PACK_PAGE@"
+#define FFD_PACK_SIZE @FFD_PACK_SIZE@
+#define FFD_PACK_SHA256 "@FFD_PACK_SHA256@"
+#define FFD_PACK_LIST "@FFD_PACK_LIST@"

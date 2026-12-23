@@ -20,8 +20,8 @@ android {
         applicationId "com.ffdimensions.recomp"
         minSdk 29          // Dawn's Vulkan backend needs Vulkan 1.1 (Android 10+)
         targetSdk 35
-        versionCode 707
-        versionName "0.7.7"
+        versionCode 800
+        versionName "0.8.0"
         externalNativeBuild {
             cmake {
                 arguments "-DANDROID_PLATFORM=android-29", "-DANDROID_STL=c++_static",
@@ -125,6 +125,38 @@ gradle.taskGraph.whenReady { graph ->
         throw new GradleException("release build refused: android.injected.testOnly=true (an IDE run?); build from the command line")
     if (android.buildTypes.release.debuggable)
         throw new GradleException("release build refused: buildTypes.release.debuggable is true")
+}
+
+// The internet permission (docs/orch/DOWNLOAD.md section 9): in a release APK exactly when its library was built with an address for the pixel art
+// download. Read from the finished libmain.so (src/host/packsrc.c's marker), not from release/pack-source.txt: CMake is that file's only reader.
+// check-release-apk.sh checks the pair again. Debug builds have it from src/debug/AndroidManifest.xml (tests against 127.0.0.1)
+abstract class DownloadPermission extends DefaultTask {
+    @InputFile abstract RegularFileProperty getManifest()
+    @InputDirectory abstract DirectoryProperty getLibs()
+    @OutputFile abstract RegularFileProperty getOut()
+    @TaskAction void run() {
+        def so = libs.asFileTree.matching { include '**/arm64-v8a/libmain.so' }.files
+        if (so.size() != 1) throw new GradleException("download permission: ${so.size()} libmain.so in ${libs.get().asFile}")
+        def m = (new String(so.first().bytes, 'ISO-8859-1') =~ /pack-download: (off|on [0-9]+ [0-9a-f]{64})/)
+        def said = [] as Set
+        while (m.find()) said << m.group(1)
+        if (said.size() != 1) throw new GradleException("download permission: libmain.so says ${said}")
+        def t = manifest.get().asFile.getText('UTF-8')
+        if (t.contains('android.permission.INTERNET')) throw new GradleException("download permission: the manifest already asks for the internet")
+        boolean on = said.first() != 'off'
+        if (on) t = t.replaceFirst(/(?=<application\b)/, '<uses-permission android:name="android.permission.INTERNET" />\n\n    ')
+        if (on != t.contains('android.permission.INTERNET')) throw new GradleException("download permission: the manifest was not changed")
+        out.get().asFile.setText(t, 'UTF-8')
+        println "pixel art download ${said.first()}: internet permission ${on ? 'added' : 'not in the manifest'}"
+    }
+}
+androidComponents {
+    onVariants(selector().withBuildType('release')) { v ->
+        def t = tasks.register("downloadPermission${v.name.capitalize()}", DownloadPermission) {
+            libs.set(v.artifacts.get(com.android.build.api.artifact.SingleArtifact.MERGED_NATIVE_LIBS.INSTANCE))
+        }
+        v.artifacts.use(t).wiredWithFiles({ it.manifest }, { it.out }).toTransform(com.android.build.api.artifact.SingleArtifact.MERGED_MANIFEST.INSTANCE)
+    }
 }
 
 // THIRD-PARTY.txt for the APK: tools/android/notice/THIRD-PARTY.txt, plus tools/v113/THIRD-PARTY-v113.txt when the 1.1.3 engine is built (the

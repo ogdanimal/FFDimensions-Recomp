@@ -8,6 +8,7 @@ int fr_open(void);               /* 0 = the window is up (also when it already w
 void fr_close(void);
 int fr_active(void);
 int fr_box(const fr_page_t *p);  /* shows the page until a button is chosen: its index; -1 = the window was closed */
-int fr_progress(const char *title, const char *phase, const char *note, int pct, int can_quit);  /* 1 = the player wants to quit (Esc, B, the close button) */
+int fr_progress(const char *title, const char *phase, const char *note, int pct, const char *stop);  /* stop: "Quit" (Esc, B: 1), another word = a button with it
+                                  * (2), NULL = only the window's close button: 1 */
 void fr_idle(void);              /* while the system's folder picker is open: keeps the window painted, takes no input */
 void *fr_window(void);           /* SDL_Window *, the folder picker's parent */

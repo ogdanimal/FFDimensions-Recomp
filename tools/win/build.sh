@@ -32,7 +32,7 @@ else
 fi
 [ -d build/deps/fonts ] || tools/fetch-deps.sh fonts
 mkdir -p "$ROOT/src/build" "$ROOT/deps" "$ROOT/game"
-sync_src src tools CMakeLists.txt "$ROOT/src/"
+sync_src src tools release CMakeLists.txt "$ROOT/src/"
 rm -rf "$ROOT/src/tools/difftest" "$ROOT/src/tools/ghidra"
 sync_src build/gen "$ROOT/src/build/"
 # the 1.1.3 engine (ffd113.dll, src/v113 added by the root CMakeLists when build/third_party/dynarmic exists): dynarmic + Boost headers

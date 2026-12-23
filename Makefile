@@ -21,7 +21,7 @@ all: $(BUILD)/CMakeCache.txt v113engine
 # (tools/v113/fetch-dynarmic.sh); without it build/ffd plays 1.2.0 only (CMake option FFD_WITH_V113 is then OFF).
 V113 = build/v113-hook
 # Linux: the engine library build/v113-hook/libffd113.so, copied next to build/ffd and loaded at run time.
-v113engine:
+v113engine: | $(BUILD)/CMakeCache.txt  # (the configure step makes build/gen, which the engine includes)
 	@if [ "`uname`" = Darwin ] && [ -f build/third_party/dynarmic/CMakeLists.txt ]; then \
 	  test -f $(V113)/CMakeCache.txt || $(CMAKE) -S src/v113 -B $(V113) -G Ninja -DCMAKE_BUILD_TYPE=Release || exit 1; \
 	  $(call hooks_sync,$(V113)) || exit 1; \

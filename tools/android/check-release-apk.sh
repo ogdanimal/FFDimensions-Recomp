@@ -14,6 +14,8 @@
 #     libSDL3.so, libffd113.so; assets/THIRD-PARTY.txt naming dynarmic, mcl, oaknut and Boost (the 1.1.3 engine's notices); the fonts
 #     assets/fonts/NotoSans-Regular.ttf, NotoSans{JP,KR,SC,TC}-Regular.otf, OFL.txt, OFL-CJK.txt;
 #   - libmain.so and libffd113.so were built with the test hooks OFF (Fable R.1: testhooks.h's "ignored" message is in them);
+#   - the pixel art download (docs/orch/DOWNLOAD.md section 9): both libraries say what release/pack-source.txt says (tools/pack/check-marker.sh),
+#     and the APK asks for the internet exactly when they say "on"; no clear text, no network security file;
 #   - every file, not only the .so (Fable 4.4: classes.dex, resources.arsc, AndroidManifest.xml, assets, META-INF), has no build-machine
 #     path or personal name: tools/pathcheck.py on the APK (raw bytes as ASCII / UTF-8 and UTF-16LE, the arsc / binary XML string pools);
 #   - no libffd113spike.so (debug 1.1.3 JIT spike), no coverage build (cov / gen-cov markers in the .so strings), no game file (by name and by
@@ -92,6 +94,15 @@ for so in lib/arm64-v8a/libmain.so lib/arm64-v8a/libffd113.so; do
   [ -f "$TMP/x/$so" ] && ! LC_ALL=C grep -aqF 'this build has no test hooks (FFD_TEST_HOOKS=OFF)' "$TMP/x/$so" &&
     fail "$so was built with the test hooks ON (no FFD_TEST_HOOKS=OFF message): not a release build"
 done
+MARK=$("$ROOT/tools/pack/check-marker.sh" "$TMP/x/lib/arm64-v8a/libmain.so" "$TMP/x/lib/arm64-v8a/libffd113.so" 2>&1) || fail "pixel art download: $(echo "$MARK" | head -1)"
+NET=$("$AAPT2" dump permissions "$APK" 2>/dev/null | grep -c "name='android.permission.INTERNET'")
+case "$MARK" in
+  "pack-download: off") [ "$NET" = 0 ] || fail "asks for the internet, but has no download" ;;
+  "pack-download: on "*) [ "$NET" = 1 ] || fail "has the download, but no internet permission" ;;
+esac
+grep -q 'android:usesCleartextTraffic([^)]*)=false' <<<"$MAN" || fail "android:usesCleartextTraffic is not false"
+grep -q 'android:networkSecurityConfig' <<<"$MAN" && fail "has a network security file (its own certificate rules)"
+NOTES+=("$MARK, internet permission: $([ "$NET" = 0 ] && echo no || echo yes)")
 if [ -f "$TMP/x/assets/THIRD-PARTY.txt" ]; then
   for w in dynarmic mcl oaknut Boost; do grep -q "$w" "$TMP/x/assets/THIRD-PARTY.txt" || fail "assets/THIRD-PARTY.txt does not name $w (the 1.1.3 engine's notices)"; done
 fi

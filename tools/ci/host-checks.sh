@@ -7,7 +7,8 @@
 #   2-4. --rl-import (RecompLauncher's prepare step): no folder / an empty folder / three dummy files named like the Google Play files:
 #      exit 1 and the one-line "wrong-input game ..." the launcher shows
 #   5. the package's recomplauncher.json is the repository's (the launcher-json job checks that one against the schema)
-#   6. unit tests (Linux only: pure C, the same on every platform): tools/win/winfit-test.c, padstate-test.c
+#   6. unit tests (Linux only: pure C, the same on every platform): tools/win/winfit-test.c, padstate-test.c,
+#      tools/ci/dl-rules.c (the download's rules), curl's numbers, tools/pack/test-pack-source.sh (wrong address files stop the build)
 #   7. ARCHIVE given: refuse-game + pathcheck on it (as release.yml does on the draft)
 # Exit 0 = all PASS. Prints one line per check; nothing is uploaded.
 set -u
@@ -61,6 +62,14 @@ if [ "$EXE" = "$PKG/ffd" ]; then
         if "$CC" -O1 -Wall -Werror -o "$T/$t" "$R/tools/win/$t.c" && "$T/$t" > "$T/$t.txt"; then ok "unit $t ($(grep -c '^PASS ' "$T/$t.txt") cases)"
         else no "unit $t" "$(grep FAIL "$T/$t.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
     done
+    # the pixel art download's rules against a made-up network (no socket), with the test hooks' 127.0.0.1 off, as in a release
+    mkdir -p "$T/cfg"; echo '#define FFD_TEST_HOOKS 0' > "$T/cfg/ffd_testhooks.h"; { echo '#define FFD_PACK_ON 1'; echo '#define FFD_PACK_SIZE 0'; } > "$T/cfg/ffd_packsrc.h"
+    if "$CC" -std=gnu11 -O1 -Wall -o "$T/dl-rules" -I"$T/cfg" -I"$R/src/runtime" "$R/tools/ci/dl-rules.c" "$R/src/host/packdl.c" "$R/src/runtime/sha256.c" && "$T/dl-rules" > "$T/dl.txt"; then ok "unit dl-rules ($(tail -n 1 "$T/dl.txt"))"
+    else no "unit dl-rules" "$(grep FAILED "$T/dl.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
+    if echo '#include <curl/curl.h>' | "$CC" -E - > /dev/null 2>&1; then
+        if "$CC" -w -fsyntax-only "$R/tools/ci/curl-opts.c"; then ok "curl's numbers"; else no "curl's numbers" "src/host/net_curl_opts.h differs from curl's own header"; fi
+    else echo "SKIP curl's numbers (no curl/curl.h here: libcurl4-openssl-dev)"; fi
+    if bash "$R/tools/pack/test-pack-source.sh" > "$T/ps.txt" 2>&1; then ok "pack-source.txt ($(tail -n 1 "$T/ps.txt"))"; else no "pack-source.txt" "$(grep FAILED "$T/ps.txt" | head -3 | tr '\n' ' ')"; fi
 fi
 
 if [ -n "$ARC" ]; then

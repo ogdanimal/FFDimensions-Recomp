@@ -1419,7 +1419,11 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         }
     }
     case 0x3b0328: {  /* FieldClass::SceneDraw(field, gfx): the field opts in to the wide frame */
-        if (pixpack_on()) { uint64_t gc = game_class(); pixpack_scene(gc ? (int)rd32(gc + 0x19fe0) : -1, (int)rd32(c->x[0] + 0xdc10)); }  /* W41: the map's rule */
+        if (pixpack_on()) {  /* W41: the map's rule (LoadChipImage 0x3bb5e0 keeps chipset and palette at +0xdab0 / +0xdab4 + 16 slot) */
+            uint64_t gc = game_class(), f = c->x[0];
+            const int set[2] = {(int)rd32(f + 0xdab0), (int)rd32(f + 0xdac0)}, pal[2] = {(int)rd32(f + 0xdab4), (int)rd32(f + 0xdac4)};
+            pixpack_scene(gc ? (int)rd32(gc + 0x19fe0) : -1, (int)rd32(f + 0xdc10), set, pal);
+        }
         gl1_tint_map((int)rd32(c->x[0] + 0xdc10));  /* TEST FFD_TINT_LOG: the map id */
         {   /* B68 walk-ins (entrance.h): the camera = the scroll of the first layer without an auto-scroll rate (+0x10 / +0x14; a sky or
              * snow layer drifts on its own) */
@@ -1521,6 +1525,32 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         }
         if (g_ws_frame || zoom != 1.0f) set_wide(prev);
         if (g_ws_frame_h || zoom != 1.0f) set_wide_y(prev_y);
+        return 1;
+    }
+    /* motion smoothing of the menus (B153 part 2, interp_more.h interp_more_small): the scroll x / y of a list, not while a finger drags it; the page
+     * slide (160 a step; state 2 = under the finger) and the item window's scroll of a menu page or a shop */
+    case 0x3f4980: case 0x3f6124: {
+        static int in_list[2];
+        const int j = off == 0x3f4980 ? 0 : 1;
+        if (in_list[j] || !g_interp_smooth || !c->x[0]) return 0;
+        uint8_t *l = (uint8_t *)(uintptr_t)c->x[0];
+        const float thr = (j ? l[0xb8] && l[0xba] : l[0xe4] && l[0xe6]) ? 0 : 64;
+        const im_val_t v[2] = {{l + 0x50, IM_F32, 0, thr}, {l + 0x54, IM_F32, 0, thr}};
+        im_undo_t u;
+        if (!interp_more_small((uintptr_t)l, v, 2, &u)) return 0;
+        call_body(c, off, &in_list[j]);
+        interp_more_small_end(&u);
+        return 1;
+    }
+    case 0x409c50: case 0x407ca8: {
+        static int in_page;
+        if (in_page || !g_interp_smooth || !c->x[0]) return 0;
+        uint8_t *m = (uint8_t *)(uintptr_t)c->x[0];
+        const im_val_t v[2] = {{m + 0xbd4, IM_I32, 0, m[0xbd0] == 2 ? 0 : 200}, {m + 0xbe4, IM_I32, 0, interp_more_itemscroll_thr((uint32_t)rd32(c->x[0] + 0xc00), m[0xbcc], rdf(c->x[0] + 0xc08))}};
+        im_undo_t u;
+        if (!interp_more_small((uintptr_t)m + 0xbd4, v, 2, &u)) return 0;
+        call_body(c, off, &in_page);
+        interp_more_small_end(&u);
         return 1;
     }
     case 0x376a58:    /* MtxObjCtrl::Draw(obj, gfx) */
@@ -1998,9 +2028,42 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         g_in_money = 0;
         return 1;
     }
+    case 0x3776b8: {  /* MtxParticleManager::Draw(manager, gfx): the particles' x / y (B153 part 4) */
+        static int in_pt;
+        if (in_pt || !g_interp_smooth || !c->x[0]) return 0;
+        int n = 0;
+        for (uint64_t p = rd64(c->x[0]); p && n < 4096; p = rd64(p + 8), n++)
+            if (rd32(p + 0x1c) == 1 && rd32(p + 0x20) > 0)
+                interp_more_particle((uintptr_t)p, (uint8_t *)(uintptr_t)(p + 0x24), (uint8_t *)(uintptr_t)(p + 0x3c), rd32(p + 0x20), rd64(p + 0x1a8));
+        if (!n) return 0;
+        call_body(c, off, &in_pt);
+        interp_more_particles_end();
+        return 1;
+    }
+    case 0x3c9fdc: {  /* FieldClass::DrawBGLayerAnime(field, gfx): the drifting layer's x / y (B153 part 3); it wraps at the map's size: a snap */
+        static int in_bg;
+        if (in_bg || !g_interp_smooth) return 0;
+        uint8_t *f = (uint8_t *)(uintptr_t)c->x[0];
+        const im_val_t v[2] = {{f + 0xdb80, IM_I32, 0, 64}, {f + 0xdb84, IM_I32, 0, 64}};
+        im_undo_t u;
+        if (!f || !interp_more_small((uintptr_t)f + 0xdb80, v, 2, &u)) return 0;
+        call_body(c, off, &in_bg);
+        interp_more_small_end(&u);
+        return 1;
+    }
     case 0x3c97dc: {  /* FieldClass::DrawFar(field, gfx): the far background fills the whole wide / tall view, centred (wsaxis.h ws_far_cell) */
-        static int in_far;
+        static int in_far, in_farsm;
         uint64_t field = c->x[0], gfx = c->x[1];
+        if (!in_farsm && !in_far && g_interp_smooth && field) {  /* motion smoothing (B153 part 3): the two front layers, once around all the copies */
+            uint8_t *f = (uint8_t *)(uintptr_t)field;
+            const im_val_t v[4] = {{f + 0xdb34, IM_I32, 0, 64}, {f + 0xdb38, IM_I32, 0, 64}, {f + 0xdb40, IM_I32, 0, 64}, {f + 0xdb44, IM_I32, 0, 64}};
+            im_undo_t u;
+            if (interp_more_small((uintptr_t)f + 0xdb34, v, 4, &u)) {
+                call_body(c, off, &in_farsm);
+                interp_more_small_end(&u);
+                return 1;
+            }
+        }
         float W = rdf(field + 0xc), H = rdf(field + 0x10);
         /* field zoom: the backdrop is drawn at unit scale about the view's top-left (DrawFar places it at -fc14 = -W/2, -H/2), so the sky
          * meets the 3D ground's fog as at zoom off (zoomed, a band of clear colour showed between them); the copies below still cover W x H */

@@ -1,0 +1,5 @@
+drive=https://drive.usercontent.google.com/download?id=1FMAtmAsoQB1zjP7AGch04clTyMCgiWHp&export=download&confirm=t
+page=https://www.mediafire.com/file/6pzhlsr5zbfnpfl/FFLegends_assets-Complete_2026_12_22.zip/file
+size=39617289
+sha256=a3a3d3d60e75916bd1e890b1321fcda962ac161d6b70534af8b74b1eb143214e
+list=eadc5360be29268ada16e77e84a2fd45cbf2d91c7d08a800af82ee124ec38cdf

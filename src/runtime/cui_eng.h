@@ -304,7 +304,9 @@ static inline const char *cui_cstr(uint64_t a) { return CUI_KNOWN(a) ? (const ch
 static inline int cui_regidx(int i) { return i < 32 && g_cui_regmap[i] > 0 ? g_cui_regmap[i] - 1 : i; }
 static inline uint64_t cui_hook_reg(cui_hook_t c, int i) { i = cui_regidx(i); return i < 16 ? c->r[i] : i >= 32 && i < 96 ? gld32(c->r[13] + 4u * (uint32_t)(i - 32)) : i >= 96 && i < 100 ? g_cui_vreg[i - 96] : 0; }
 static inline void cui_hook_set_reg(cui_hook_t c, int i, uint64_t v) { i = cui_regidx(i); if (i < 16) c->r[i] = (uint32_t)v; else if (i >= 32 && i < 96) gst32(c->r[13] + 4u * (uint32_t)(i - 32), (uint32_t)v); else if (i >= 96 && i < 100) g_cui_vreg[i - 96] = (uint32_t)v; }
-static inline void cui_hook_set_lr(cui_hook_t c, uint64_t v) { c->r[14] = (uint32_t)v | 1u; }  /* the guest code of these sites is Thumb: keep the T bit (cui_hook_lr clears it) */
+/* the guest code of these sites is Thumb: the T bit is set (cui_hook_lr clears it). An lr that is already this address stays as it is: a body called by
+ * the host (call_body, g32_call) returns to an ARM stub, and the T bit on that ran the stub as Thumb code, for ever */
+static inline void cui_hook_set_lr(cui_hook_t c, uint64_t v) { if ((c->r[14] & ~1u) != (uint32_t)v) c->r[14] = (uint32_t)v | 1u; }
 static inline float cui_hook_argf(cui_hook_t c, int i) { uint32_t u = (uint32_t)cui_hook_arg(c, i); float f; memcpy(&f, &u, 4); return f; }
 static inline void cui_hook_set_argf(cui_hook_t c, int i, float v) { uint32_t u; memcpy(&u, &v, 4); cui_hook_set_arg(c, i, u); }
 static inline uint64_t cui_hook_sp(cui_hook_t c) { return c->r[13]; }

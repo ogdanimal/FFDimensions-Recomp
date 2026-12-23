@@ -177,6 +177,10 @@ ENHANCE_HOOKS = {
     0x3beb1c,  # FieldClass::DrawMapField(gfx, zoom): the field pass, drawn through a widened viewport at view width W
     0x3be308,  # FieldClass::GetUpdateChipIDOfPosition(layer, col, row): map edges outdoors, the cell clamped to the map (mapedge.h)
     0x3bfed0,  # FieldClass::DrawChara(gfx, chara, matrix): on those maps an actor parked outside the map is not drawn (mapedge.h)
+    0x3f4980, 0x3f6124,  # JobsMenuListControl::Draw, JobsMenuItemListControl::Draw: motion smoothing of their scroll (B153 part 2, 12-22)
+    0x409c50, 0x407ca8,  # MenuClass::DrawMenu, DrawShop: the page slide and the item window's scroll
+    0x3776b8,  # MtxParticleManager::Draw: motion smoothing of the particles (part 4); CTRLUI_HOOKS has it too (inside)
+    0x3c9fdc,  # FieldClass::DrawBGLayerAnime: motion smoothing of the drifting layer (part 3)
     0x376a58,  # MtxObjCtrl::Draw(gfx): field zoom-out: screen-coordinate event effects (title cards) drawn at unit scale
     0x36cd44,  # MtxEfcCtrl::Draw(gfx, matrix): the same effects' visuals (DrawMapAll)
     0x372c4c,  # MtxGraphics3D::FillRect(x, y, w, h): the full-screen fades/flashes/wipes cover the wide picture
@@ -409,7 +413,7 @@ CTRLUI_PRE = {
     0x3f4db0, 0x3f5018, 0x387c00, 0x387c7c, 0x387cb8,  # v0.1.5 (owner 12-14): band list header label noted + the hand moved next to it; help windows at the band width; no MP line for items
     0x3e9d60,  # #11 P3: DrawBorderWindow's mode test: mode 0 (frame only), no highlight slab under the hand
     0x387f48, 0x387ffc, 0x388648, 0x38778c, 0x3877dc, 0x387898, 0x387bbc, 0x38869c, 0x3886a0, 0x388700, 0x388724,  # fix 5 step 1: the battle bottom band (party / enemy windows, ctrlui_hooks.c)
-    0x394034, 0x3940c4, 0x3971e8, 0x3f4980, 0x37f984, 0x38555c, 0x3f50b8, 0x3f5118, 0x388368, 0x3884e4, 0x388520, 0x3885bc, 0x388614, 0x388048, 0x38804c, 0x387b30, 0x387b34,  # (the last four: the party rows' status icons) fix 5 step 3: enemy window in target select, arrows, gauge pad; step 2: dock the command / target list into band slot 3 (ctrlui_hooks.c dock_list), list frame no bleed, touch rects
+    0x394034, 0x3940c4, 0x3971e8, 0x3f4980, 0x37f984, 0x38555c, 0x3f50b8, 0x3f5118, 0x388368, 0x3884e4, 0x388520, 0x3885bc, 0x388614, 0x388048, 0x38804c, 0x387b30, 0x387b34, 0x38781c, 0x387820,  # (the last six: the party rows' status icons) fix 5 step 3: enemy window in target select, arrows, gauge pad; step 2: dock the command / target list into band slot 3 (ctrlui_hooks.c dock_list), list frame no bleed, touch rects
     # step 4b: frameless list rows (Item, Ability, Magic, Equip, Help) + the Item mode pill frames / hand moved off screen
     0x40c51c, 0x40bb5c, 0x40d208, 0x40d7f0, 0x40dda0, 0x40e6ac, 0x405c4c, 0x405cb0, 0x3ae07c, 0x4103e0, 0x4105a8, 0x40c268, 0x40c2f8, 0x40c390, 0x40c1b4, 0x40c1cc,
     0x3ac854, 0x3ae9f0, 0x417278,  # step 4b: the row hand of the config page (JobsMenuButton / row container / widget DrawCursor), hidden there
