@@ -972,6 +972,13 @@ static int g_flip_last = -1, g_cmd_stale, g_tgt_stale;
  * for the old dx (the band slots follow the canvas), so they are rebuilt the same way as on a look flip */
 void ctrlui_battle_relayout(void) { if (ctrlui_active()) g_cmd_stale = g_tgt_stale = 1; }
 void ws_enemy_resync(void);  /* enhance.c / enhance113.c */
+/* the controller look's battle list (commands, skills, items, equipment) is on screen: a layout change builds the command list again, its rows
+ * grey and closed to input for five frames, so the hidden frames in other layouts wait for its end (savedpics.c win_frames) */
+int ctrlui_battle_list_open(void) {
+    uint64_t f = ctrlui_active() ? field_class() : 0;
+    if (!f || cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) != 4) return 0;
+    return (int32_t)cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_BATTLE) + O(CUI_BATTLE_6E18)) > 0;
+}
 static void battle_flip_rebuild(cui_hook_t c) {
     int a = ctrlui_active();
     if (g_flip_last >= 0 && a != g_flip_last) { g_cmd_stale = g_tgt_stale = 1; ws_enemy_resync(); }  /* (a back attack's enemies take the look's k) */
@@ -1166,6 +1173,22 @@ int ctrlui_freed(uint64_t p, size_t n) {
 static int party_k(void);
 /* owner 12-14 / B c64e3c5: the auto look flipped mid-battle: move the party by the difference while nobody moves (every object's moving byte
  * 0); home int, the object's home, current, move start and target x (floats) all get d, so a member standing forward stays forward */
+/* 12-23: a hidden frame in another window layout (savedpics.c win_frames): that layout's place of the party is for this one picture. Left in, the next
+ * logic step drew the party there and the one after moved it back: a jump of about five shown frames at a battle's first turn. So the frame moves
+ * the drawn x (written once per step) too, and every value is put back right after it, before the game runs on */
+static struct { uint64_t w, o; uint32_t home, x[5]; } g_hl[6];
+static int g_hl_on, g_hl_n, g_hl_k;
+static const int k_party_x[5] = {CUI_OBJ_HX, CUI_OBJ_CX, CUI_OBJ_MS, CUI_OBJ_MT, CUI_OBJ_DX};
+void ctrlui_hidden_layout(int on) {
+    if (!on && g_hl_n) {
+        for (int i = 0; i < g_hl_n; i++) {
+            cui_wr32(g_hl[i].w + O(CUI_WHO_HOME), (int32_t)g_hl[i].home);
+            for (int k = 0; k < 5; k++) cui_wr32(g_hl[i].o + O(k_party_x[k]), (int32_t)g_hl[i].x[k]);
+        }
+        g_party_k = g_hl_k;
+    }
+    g_hl_on = on; g_hl_n = 0;
+}
 static void party_flip(void) {
     int want = ctrlui_active() ? party_k() : 0, d = want - g_party_k;
     if (!d || !g_party_n) return;
@@ -1173,11 +1196,17 @@ static void party_flip(void) {
         uint64_t o = cui_rd_ptr(g_party_who[i] + O(CUI_WHO_OBJ));
         if (!o || cui_rd8(o + O(CUI_OBJ_MOV))) return;
     }
+    if (g_hl_on && g_hl_n) return;  /* (moved for this hidden frame already) */
+    if (g_hl_on) g_hl_k = g_party_k;
     for (int i = 0; i < g_party_n; i++) {
         uint64_t w = g_party_who[i], o = cui_rd_ptr(w + O(CUI_WHO_OBJ));
+        if (g_hl_on) {
+            g_hl[g_hl_n].w = w; g_hl[g_hl_n].o = o; g_hl[g_hl_n].home = cui_rd32(w + O(CUI_WHO_HOME));
+            for (int k = 0; k < 5; k++) g_hl[g_hl_n].x[k] = cui_rd32(o + O(k_party_x[k]));
+            g_hl_n++;
+        }
         cui_wr32(w + O(CUI_WHO_HOME), (int32_t)cui_rd32(w + O(CUI_WHO_HOME)) + d);
-        static const int f[4] = {CUI_OBJ_HX, CUI_OBJ_CX, CUI_OBJ_MS, CUI_OBJ_MT};
-        for (int k = 0; k < 4; k++) cui_wrf(o + O(f[k]), cui_rdf(o + O(f[k])) + (float)d);
+        for (int k = 0; k < (g_hl_on ? 5 : 4); k++) cui_wrf(o + O(k_party_x[k]), cui_rdf(o + O(k_party_x[k])) + (float)d);
     }
     g_party_k = want;
 }

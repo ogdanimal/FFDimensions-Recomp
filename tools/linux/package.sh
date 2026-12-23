@@ -22,6 +22,7 @@ if [ "$(printf '%s\n' "$need" GLIBC_2.34 | sort -V | tail -1)" != GLIBC_2.34 ]; 
     objdump -T build/ffd $ENGINE | grep -E 'GLIBC_2\.(3[5-9]|[4-9][0-9])' >&2
     exit 1
 fi
+tools/linux/check-cpu.sh build/ffd $ENGINE  # every x86-64 processor (before stripping: it goes by function names)
 cp build/ffd "$STAGE/"
 strip "$STAGE/ffd"
 if [ -n "$ENGINE" ]; then cp "$ENGINE" "$STAGE/"; strip --strip-unneeded "$STAGE/libffd113.so"; fi

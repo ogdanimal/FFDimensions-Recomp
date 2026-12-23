@@ -111,12 +111,14 @@ static int g_scene = -1, g_frames, g_battle_done, g_field_done, g_msg_frames, g_
  * read them each frame; the open message's latched box: rt_dlg_preview_box). Saved as bwin-<c> / dwin-<c>.png, the .txt beside it =
  * "w h <settings_win_key>" (look, Picture size, Widescreen): the Preview uses a picture only while all of these match */
 void rt_dlg_preview_box(int on);
+int ctrlui_battle_list_open(void);   /* ctrlui_hooks.c */
+void ctrlui_hidden_layout(int on);
 static struct { int kind, next; } g_wq;  /* 1 battle, 2 dialog (0 none); the next combination */
 static void win_frames(int scene, int (*battle_state)(void), int msg, int (*redraw)(void)) {
     if (!g_wq.kind) return;
     if (g_wq.kind == 1 ? scene != 4 : scene != 3 || !msg) { g_wq.kind = 0; return; }  /* the battle / message ended */
     if (g_wq.next < 0) { g_wq.next = 0; return; }
-    if (g_wq.kind == 1 && battle_state() == 0) return;  /* a battle message is up: wait */
+    if (g_wq.kind == 1 && (battle_state() == 0 || ctrlui_battle_list_open())) return;  /* a battle message or a command list is up: wait */
     int dw = 0, dh = 0;
     gl1_window_size(&dw, &dh);
     const int battle = g_wq.kind == 1;
@@ -129,7 +131,9 @@ static void win_frames(int scene, int (*battle_state)(void), int msg, int (*redr
     g_ask_key_set = 1;
     settings_win_values(battle, g_wq.next);
     if (!battle) rt_dlg_preview_box(1);
+    ctrlui_hidden_layout(1);  /* what this layout moves in the battle itself is put back after the picture */
     hidden_frame(nm, redraw);
+    ctrlui_hidden_layout(0);
     if (!battle) rt_dlg_preview_box(0);
     settings_win_values(battle, -1);  /* the settings' own values back */
     g_ask_key_set = 0;

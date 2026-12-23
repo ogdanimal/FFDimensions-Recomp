@@ -319,6 +319,11 @@ jobs:
             libwayland-dev wayland-protocols libdecor-0-dev libegl-dev libgles-dev libgl-dev libdrm-dev libgbm-dev libvulkan-dev \
             libasound2-dev libpulse-dev libsndio-dev libdbus-1-dev libudev-dev libibus-1.0-dev libcurl4-openssl-dev > /dev/null
 
+      # Ubuntu's x86-64-v3 packages would go into our programs, which then refuse to start on older processors (tools/linux/check-cpu.sh,
+      # which package.sh runs: a wrong build stops there)
+      - name: Plain x86-64 start files and C++ library
+        run: tools/linux/plain-toolchain.sh
+
       - name: Dawn, SDL3, fonts, dynarmic
         run: |
           tools/fetch-deps.sh
@@ -338,6 +343,19 @@ jobs:
           docker run --rm -v "$PWD/$D:/p:ro" "$GLIBC_234_IMAGE" bash -c \
             'ldd --version | head -1; for f in /p/ffd /p/libffd113.so; do [ -f "$f" ] || continue; out=$(ldd "$f" 2>&1); echo "$out";
              if grep -q "not found" <<< "$out"; then echo "::error::$(basename "$f") does not load with glibc 2.34"; exit 1; fi; done'
+
+      # the package itself: what it holds, and a start of both engines on an emulated processor of 2008 (Nehalem, no AVX), in the container above (its
+      # C library runs there, this machine's may not)
+      - name: Every x86-64 processor
+        run: |
+          tools/linux/check-cpu.sh t/*/ffd t/*/libffd113.so
+          sudo apt-get install -y -qq qemu-user > /dev/null
+          D=$(ls -d t/*/)
+          old() { docker run --rm -e FFD_NO_DIALOGS=1 -e FFD_DATA_DIR=/tmp/d -v "$PWD/$D:/p:ro" -v "$(readlink -f "$(command -v qemu-x86_64)"):/q:ro" \
+            "$GLIBC_234_IMAGE" /q -cpu Nehalem /p/ffd "$@" 2>&1 || true; }
+          out=$(old --mute --frames 2); grep -q 'It does not include the game' <<< "$out" || { echo "$out"; echo "::error::ffd does not start on an old processor"; exit 1; }
+          out=$(old --v113-headless); grep -q 'main.113.obb' <<< "$out" || { echo "$out"; echo "::error::the 1.1.3 engine does not load on an old processor"; exit 1; }
+          echo "both engines start on an old processor"
 
       # BACKLOG #12 option A (docs/orch/CI-SMOKE-PLAN.md): the package without game data (no display needed): boot to the first-run text,
       # --rl-import refusals on dummy files, the packaged recomplauncher.json, the unit tests, refuse-game + pathcheck

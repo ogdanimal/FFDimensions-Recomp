@@ -207,6 +207,7 @@
     X(CUI_WHO_OBJ, 0x648, 0x5f8)  /* BTLACT sprite object pointer (B61) */ \
     X(CUI_OBJ_HX, 0x1c, 0x10)  /* object home x, float */ \
     X(CUI_OBJ_CX, 0x28, 0x1c)  /* object current x, float */ \
+    X(CUI_OBJ_DX, 0xb8, 0x98)  /* object drawn x (current + hit shake, written once per logic step), float */ \
     X(CUI_OBJ_MOV, 0x178, 0x12c)  /* object moving byte */ \
     X(CUI_OBJ_MS, 0x184, 0x138)  /* object move start x, float */ \
     X(CUI_OBJ_MT, 0x190, 0x144)  /* object move target x, float */ \

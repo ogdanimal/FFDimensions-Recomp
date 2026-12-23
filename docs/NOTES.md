@@ -2383,3 +2383,14 @@ with `NetFetch.java`) makes one request per call and decides nothing.
   a server on this machine. `tools/smoke/netwatch.c` (Linux): every connection and network library of a run, from its system calls; `tools/smoke/pack-import.sh`: the pack through
   the Windows and the Linux package.
 - ThreadSanitizer (`tools/memcheck`): if its symbolizer crashes on the program, the run ends with exit code 141 and no report. Use `TSAN_OPTIONS=symbolize=0` and `addr2line`.
+
+## A jump at a battle's first turn (2026-12-23, both versions)
+
+- **Seen:** the party stood beside its place for about five shown frames when the first command menu came up, once per battle. In the controller look, with Settings opened once
+  in the run or no saved pictures yet, where the window layouts differ (Pixel-perfect with a margin, for example 1920x1080; wide windows). With smoothing off: four frames.
+- **Cause:** `savedpics.c` draws hidden frames in the other battle window layouts for the Settings Preview. `party_flip` (ctrlui_hooks.c) took the other layout's place of the
+  party over into the battle itself; the next logic step drew it there, the one after moved it back. Motion smoothing only spread it over more frames.
+- **Also:** with a command list open, every such frame built the list again: rows grey and closed for five frames.
+- **Fix:** `ctrlui_hidden_layout(1 / 0)` around the hidden frame: the party moves for that picture only (its drawn x too, so the Preview shows the right place) and every value is put
+  back at once. The hidden layouts wait while a battle list is open (`ctrlui_battle_list_open`).
+- **Rule:** a hidden frame changes nothing a later frame shows. Test: the same run with and without `FFD_NO_SAVEDPICS=1`, fixed clock: every shown frame equal.

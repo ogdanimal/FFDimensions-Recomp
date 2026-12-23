@@ -37,6 +37,11 @@ set(FFD_DEPS_DIR "${CMAKE_SOURCE_DIR}/build/deps" CACHE PATH "dependencies: dawn
 if(NOT MSVC)
   add_compile_options("-fmacro-prefix-map=${FFD_DEPS_DIR}/=deps/" "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 endif()
+# Linux: every x86-64 processor, whatever the compiler's own default is (Ubuntu's x86-64-v3 packages), and no fused multiply-adds in our C++
+# either (tools/linux/check-cpu.sh)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+  add_compile_options(-march=x86-64 -mtune=generic -ffp-contract=off)
+endif()
 # Coverage build (docs/COVERAGE.md): the generator runs with FFD_COVERAGE=1 into build/gen-cov (counters per function and
 # per branch-target block, cov.c table), and the runtime dumps them (src/runtime/cov.c). Default OFF: build/gen and the
 # normal executables are untouched. Use a separate build dir (make cov: build/obj-cov, executables build/ffd*-cov).
@@ -353,7 +358,7 @@ if(WIN32)
     if(EXISTS "${FFD_WIN_RES}/version.txt")
       file(STRINGS "${FFD_WIN_RES}/version.txt" FFD_VERSION LIMIT_COUNT 1)
     endif()
-    set(FFD_RELEASE_VERSION "0.8.0")  # owner 12-11: the first public release was 0.1.0; 0.1.1 = 12-13 fixes; 0.1.2 = 12-13 features; 0.1.3 = 12-13 hotfix; 0.1.4 = 12-14 controller look; 0.5.0 = 12-15 frame rates, pacing, look hold; 0.5.1 = 12-16 walk-in / smoothing fix, launcher follow-ups, review nits; 0.6.0 = pixel mode; 0.6.1 = Pixel-perfect input fixes, issue #14; 0.7.0 = one pixel assets import, custom art, menu styles, Coins / slot fixes; 0.7.5 = the new settings menu (touch + controller layouts), menu portraits, Colours for your art; 0.7.6 = hotfix: 1.1.3 exit crash, import one folder deeper, women's job sprites (#19), Pixel art order; 0.8.0 = pixel art download, several art sets, whole maps in pixel art (Android versionName / macOS bundle use the same number)
+    set(FFD_RELEASE_VERSION "0.8.1")  # owner 12-11: the first public release was 0.1.0; 0.1.1 = 12-13 fixes; 0.1.2 = 12-13 features; 0.1.3 = 12-13 hotfix; 0.1.4 = 12-14 controller look; 0.5.0 = 12-15 frame rates, pacing, look hold; 0.5.1 = 12-16 walk-in / smoothing fix, launcher follow-ups, review nits; 0.6.0 = pixel mode; 0.6.1 = Pixel-perfect input fixes, issue #14; 0.7.0 = one pixel assets import, custom art, menu styles, Coins / slot fixes; 0.7.5 = the new settings menu (touch + controller layouts), menu portraits, Colours for your art; 0.7.6 = hotfix: 1.1.3 exit crash, import one folder deeper, women's job sprites (#19), Pixel art order; 0.8.0 = pixel art download, several art sets, whole maps in pixel art; 0.8.1 = hotfix: the party jumped at a first turn, Linux on older processors (Android versionName / macOS bundle use the same number)
     string(REPLACE "." "," FFD_VER_NUM "${FFD_RELEASE_VERSION},0")
     set_property(SOURCE "${CMAKE_SOURCE_DIR}/src/host/winlog.c" APPEND PROPERTY COMPILE_DEFINITIONS  # the log file's first line (owner 12-21)
                  "FFD_LOG_RELEASE=\"${FFD_RELEASE_VERSION}\"" "FFD_LOG_BUILD=\"${FFD_VERSION}\"")

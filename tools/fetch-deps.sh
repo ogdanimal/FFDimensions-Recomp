@@ -93,6 +93,7 @@ fi
 # macOS: SDL3 is built for the same oldest macOS as the Makefile's MACOS_MIN; a library built for another
 # target is rebuilt (the target is recorded next to it)
 SDL_CMAKE_EXTRA=()
+if [ "$(uname -sm)" = "Linux x86_64" ]; then SDL_CMAKE_EXTRA=(-DCMAKE_C_FLAGS=-march=x86-64); fi  # every processor (tools/linux/check-cpu.sh)
 if [ "$(uname -s)" = Darwin ]; then
     MACOS_MIN=13.0
     SDL_CMAKE_EXTRA=(-DCMAKE_OSX_DEPLOYMENT_TARGET=$MACOS_MIN)
