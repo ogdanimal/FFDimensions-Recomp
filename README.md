@@ -5,12 +5,14 @@ A native port of **Final Fantasy Dimensions** for **Windows, Linux, macOS and An
 - Plays both Android versions: **1.2.0** (current) and **1.1.3** (older)
 - One save and every feature in both
 
+![The title screen with the classic menu and Dimensional Rifts](docs/images/rifts-title.jpg)
+
 <a href="https://recomplauncher.com/game/ffdimensions-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 ## Bring your own copy
 
 **No game files are included.**
-- [Buy Final Fantasy Dimensions on Google Play](https://play.google.com/store/apps/details?id=com.square_enix.android_googleplay.ffl_gp), **currently on sales for $5.99!** (US, as of 2025-12-20)
+- [Buy Final Fantasy Dimensions on Google Play](https://play.google.com/store/apps/details?id=com.square_enix.android_googleplay.ffl_gp), **currently on sale for $5.99!** (US, as of 2026-12-24)
 - It's a great game, worth far more than its price; this project only enhances the experience
 - Buying it supports the people who made it, and tells Square Enix that players want more retro pixel-art Final Fantasy like FFD
 
@@ -97,6 +99,7 @@ New ways to play, right from the title menu. Every run has its own saves, so you
 - **Encounter rate:** Off, or 0.5x to 4x (story battles always happen)
 - **Battle speed:** up to 4x
 - **Fast-forward:** hold or toggle
+- **Always run:** walk twice as fast in towns, dungeons and on the world map without holding a button *(default Off)*
 - **Difficulty:** Easy, Normal, Hard
 - **Enemies follow your level:** enemies get stronger or weaker with your party *(default Off)*
 - **Level cap:** 99 *(default)*, 150 or 255
@@ -120,6 +123,7 @@ New ways to play, right from the title menu. Every run has its own saves, so you
 - One save for both versions
 - Export and import from Settings > Saves & Data
 - An automatic backup at every start (the last 10)
+- **Data folder:** move your saves, settings and game files to another place, in Settings > Saves & Data
 - **Android:** export before uninstalling, since uninstalling deletes the save and your Dimensional Rifts runs
 
 ## Default controls
