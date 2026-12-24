@@ -53,26 +53,16 @@ Get your platform's package from [Releases](../../releases). Each one has a READ
 Settings: **F1** · gamepad **Back / View** · Android **Back** or a two-finger hold.
 
 #### Pixel mode
-- **Where it started:** Final Fantasy Dimensions began in 2010 as **Final Fantasy Legends: Warriors of Light and Darkness**, a Japanese i-mode phone game
-- **The original look:** 16-bit pixel art, in the style of the Super Nintendo Final Fantasy games; the 2012 smartphone release redrew everything in a smoother, higher-resolution style
-- **What Pixel Mode does:** brings the original look back, across the whole game
-- **The whole world in 16-bit:** towns, dungeons, the world map, characters and monsters, drawn sharp at whole-pixel sizes
-- **16-bit battle backgrounds:** the originals, extended at the sides and bottom to fill a wide screen, and lined up with your party
-- **Menus and battles to match:** the classic windows, icons, status symbols and damage digits
-  - **Menu style:** HD Redrawn, i-mode thin or i-mode thick (Settings > Pixel Mode)
-  - Switches to i-mode thin by itself when you add the pixel art for the first time
-- **A pixel font:**
-  - Replaces the smooth smartphone lettering to match the art
-  - Switches on by itself when you import the pack
-  - Settings > Pixel Mode > **Font** switches between Game and Custom
-  - Any letter the font lacks falls back to the game's own
-- **What survived:**
-  - Only some i-mode chapter downloads were found and preserved: Chapters 1, 3, 4 and 5 and the Gladiators' Hall
-  - Shared art still covers most maps, characters, monsters and battle backgrounds
-  - The missing pieces were filled in with Astra 6.3, piece by piece, in the same 16-bit style, so the whole game matches
-- **Switch any time:** Settings > Pixel Mode > **Pixel mode** On / Off; your import stays
-- **Get the pixel art:** Settings > Pixel Mode > **Add pixel art.** The game can download it and set it up for you (optional, hosted outside this project), or you import your own files
-- **Two art sets:** the FFLegends pack by ogdanimal, and one by [Jorsall1](https://github.com/Jorsall1/Final-Fantasy-Dimensions-Pixel-Remaster). Use a mix of both, or pick one in Settings > Pixel Mode > **Art**
+Final Fantasy Dimensions began in 2010 as **Final Fantasy Legends: Warriors of Light and Darkness**, a Japanese i-mode phone game with 16-bit pixel art. The 2012 smartphone version redrew it all. Pixel mode brings the original look back.
+- **The whole game in 16-bit:** towns, dungeons, the world map, characters, monsters and battle backgrounds, sharp and in widescreen
+- **Menus and font to match:** classic windows, icons and damage numbers, and a pixel font. They switch on by themselves the first time you add the art
+- **Two art sets:** both start from the original phone art and differ in how the missing pictures were made
+  - **FFLegends pack** by ogdanimal: covers the most, with chapter titles, magic effects and icons too
+  - **[Jorsall1](https://github.com/Jorsall1/Final-Fantasy-Dimensions-Pixel-Remaster)'s set:** their own take on the maps, characters, monsters and battle backgrounds
+  - **Mixed** *(default)*: the FFLegends pack, with some of Jorsall1's pictures picked by hand
+- **Filling the gaps:** only part of the phone game was preserved (Chapters 1, 3, 4 and 5 and the Gladiators' Hall). The FFLegends pack fills in the rest in the same style, with new art made with Astra 6.3
+- **Get the pixel art:** Settings > Pixel Mode > **Add pixel art.** The game can download it for you (optional, hosted outside this project), or you import your own files
+- **Switch any time** between pixel art and HD. Your art stays
 
 #### Classic Final Fantasy menus
 - Console-style menus with a gamepad or keyboard, instead of the touch UI
