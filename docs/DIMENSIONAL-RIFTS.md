@@ -97,7 +97,7 @@ Go to an option in the **Run options** and press **X** (C on the keyboard). With
 You decide which jobs there are in your run, how many, and who can use them. It's inspired by the Four Job Fiesta, but not part of that event.
 
 **If you change nothing, it works like this:**
-- The **Warriors of Light** and the **Warriors of Darkness** each get four random jobs
+- The **Warriors of Light** and the **Warriors of Darkness** each get four random jobs from their own side
 - The first one comes in the Prologue, and one more with each of the next three chapters
 - Each side has its own jobs, and every hero of that side can use all of them
 - In the final part, Light and Dark come together. Then they can also use each other's jobs from the Prologue, like Monk or White Mage
@@ -108,21 +108,21 @@ You can change all of this in the job options.
 
 ![The job options](images/rifts-job-options.jpg)
 
-| Option | What it does | Standard |
-|---|---|---|
-| **Job draw** | On: random jobs. Own choice: you pick them yourself. Off: every job is allowed | On |
-| **Jobs from both sides** | Each side can also get the other's jobs. Sol can become a Ninja, and Alba a Paladin | Off |
-| **Number of jobs** | One to six for each side, or Jobless only | 4 |
-| **Job set** | All jobs, only the classic ones, only magic, or no magic | All jobs |
-| **Same job twice** | A job can be drawn again, so you have fewer different ones | Off |
-| **One draw for both sides** | Light and Dark get the same jobs | Off |
-| **Late jobs** | You can draw a job from a later chapter, and have to wait for it | Off |
-| **Show all jobs at the start** | No surprises: you see your jobs right away, but still get them one by one | Off |
-| **Jobless always allowed** | You can go back to Jobless at any time | Off |
-| **Party rule** | Any mix, every job used, one fixed job per hero, or everybody on the newest job | Any mix |
-| **Forbidden job in the final part** | One job of each side is crossed out for the final part | Off |
-| **Jobs in the final part** | Keep all of them, choose five, or get five at random | All |
-| **Share jobs in the final part** | Once Light and Dark join, each side can use the other's jobs from the Prologue too, like Monk or White Mage. The later ones only with Jobs from both sides | On |
+| Option | Your choices | Example |
+|:---|:---|:---|
+| **Job draw** | • **On** (standard): Luck picks a few jobs, and you can only use those<br>• **Own choice:** You pick them yourself<br>• **Off:** Like in the normal game: you can use every job the story gives you | On could give you Thief, Monk, Bard and Dragoon |
+| **Jobs from both sides** | • **Off** (standard): Each side has its own jobs<br>• **On:** They can get each other's jobs too | Sol is a Light hero. With On, he can become a Ranger |
+| **Number of jobs** | • **1 to 6:** The first one comes in the Prologue, and one more with each chapter. Standard: 4<br>• **Jobless only:** You never get a job | With 4, you get your last job in Chapter 3 |
+| **Job set** | • **All jobs** (standard): Every job<br>• **Classic:** The six oldest ones, like Warrior and Thief<br>• **Magic:** Only jobs with magic or songs<br>• **No magic:** Only the other jobs | With Magic, you could get White Mage and Bard |
+| **Same job twice** | • **Off** (standard): Every job is a different one<br>• **On:** A job can come again. That's harder! | Thief, Monk, Thief: only two different jobs |
+| **One draw for both sides** | • **Off** (standard): Luck picks for each side on its own<br>• **On:** Luck picks once, and both sides get the same jobs. They always come from the Prologue, unless Jobs from both sides is on | Light gets a Monk. With On, Dark gets a Monk too |
+| **Late jobs** | • **Off** (standard): You can use every new job right away<br>• **On:** Luck can also pick a job that comes later in the story, and you have to wait for it | You get Paladin in Chapter 1, but can't use it until Chapter 4. Until then, you play with the jobs you have, or Jobless |
+| **Show all jobs at the start** | • **Off** (standard): Every new job is a surprise<br>• **On:** You see all of them right away, but still get them one by one | With On, you know that a Bard comes later |
+| **Jobless always allowed** | • **Off** (standard): Heroes keep a job<br>• **On:** They can go back to Jobless at any time | A Jobless hero can wear every weapon and armor |
+| **Party rule** | • **Any mix** (standard): Everybody takes what they like<br>• **Every job used:** The game reminds you to use them all<br>• **Fixed per hero:** One hero, one job, forever<br>• **All on the newest:** Everybody takes your newest job | Your newest job is Black Mage. With All on the newest, everybody is a Black Mage! |
+| **Forbidden job in the final part** | • **Off** (standard): You keep all your jobs<br>• **On:** Each side loses one. Luck picks which | No more White Mage in the final part. How will you heal? |
+| **Jobs in the final part** | • **All** (standard): You keep all your jobs<br>• **Choose five:** You pick five of them<br>• **Random five:** Luck picks five | You have eight jobs and keep your best five |
+| **Share jobs in the final part** | • **On** (standard): Light and Dark can use each other's jobs from the Prologue. The later ones only with Jobs from both sides<br>• **Off:** Each side keeps its own | Dark has a Monk. With On, Sarah can be one too |
 
 **Any job for any hero:** 40 combinations of heroes and jobs don't exist in the original game, so they have new looks. The pixel art ones are by [Jorsall1](https://github.com/Jorsall1), who also had the idea. The HD ones are made the same way.
 
@@ -154,28 +154,30 @@ With **Own mix,** you set every row yourself.
 
 ### World
 
-| Option | What it does |
-|---|---|
-| **Chests** | Chests and hidden items trade their contents with others of the same chapter |
-| **Collectibles** | Fangs and Mog coins can hide in ordinary chests of the same area |
-| **Monster chests** | Shuffled: they trade places. Any chest: a fight can wait in ordinary chests too (needs Chests on Shuffled) |
-| **Weapon and armor shops** | Shops trade their goods with others of the same chapter |
-| **Spell shops** | Spell shops trade their spells with others of the same chapter |
-| **Prices** | Random: 50% to 150% of the normal price. Wild: 20% to 400% |
+On **Standard,** everything is the same as always. The other choices:
+
+| Option | Your choices | Example |
+|:---|:---|:---|
+| **Chests** | • **Shuffled:** Chests and hidden items of the same chapter swap what's inside | There was a Potion in it. Now it's a sword! |
+| **Collectibles** | • **Shuffled:** Fangs and Mog coins hide in other chests of the same area. None of them get lost | Open every chest. One could have a Mog coin! |
+| **Monster chests** | • **Shuffled:** Chests with a monster inside swap places in the same chapter<br>• **Any chest:** Normal chests can have a monster too. Only works with Chests on Shuffled | A small chest in a cave, and a monster jumps out! |
+| **Weapon and armor shops** | • **Shuffled:** Shops of the same chapter swap what they sell | A sword isn't in its old shop. Look in the next one! |
+| **Spell shops** | • **Shuffled:** Spell shops of the same chapter swap their spells | Sleep isn't in its old shop. Look in the next one! |
+| **Prices** | • **Random:** 50% to 150% of the normal price<br>• **Wild:** 20% to 400% | A sword costs 100 Gil. On Wild, it can cost 20 or 400! |
 
 ### Jobs and monsters
 
-| Option | What it does |
-|---|---|
-| **Order of the jobs** | The story gives you the later jobs in another order |
-| **Abilities of the jobs** | Shuffled: learned at other job levels. Wild: also from other jobs |
-| **Stats of the jobs** | Shuffled: similar jobs trade their stats. Wild: very different ones too |
-| **Equipment of the jobs** | Shuffled: similar jobs trade weapon types. Wild: any jobs do, and armor types too |
-| **Random encounters** | Shuffled: other monsters of the same chapter, about as strong. Wild: weaker and stronger ones too |
-| **Easier start** | With encounters on Wild: no much stronger groups until you have your first jobs |
-| **Bosses** | Shuffled: bosses of similar level trade places, the ending's four only with each other. Wide: the ending's four mix with the others too. Wild: the summons too |
-| **Items from monsters** | Monsters of similar level trade what they leave behind |
-| **Items to steal** | Monsters of similar level trade what you can steal |
+| Option | Your choices | Example |
+|:---|:---|:---|
+| **Order of the jobs** | • **Shuffled:** The story gives you the later jobs in a new order. The first seven stay the same | The Dragoon normally comes first. Now it could be the Memorist |
+| **Abilities of the jobs** | • **Shuffled:** Jobs learn the same things, but earlier or later<br>• **Wild:** Also things from other jobs | On Wild, a Monk could learn a Thief's trick |
+| **Stats of the jobs** | • **Shuffled:** Jobs that are alike swap their stats<br>• **Wild:** Very different jobs swap too | On Wild, a White Mage could hit like a Warrior! |
+| **Equipment of the jobs** | • **Shuffled:** Jobs that are alike swap weapon types<br>• **Wild:** All jobs swap weapon and armor types | On Wild, a Black Mage could fight with an axe! |
+| **Random encounters** | • **Shuffled:** Other monsters of the same chapter, about as strong<br>• **Wild:** Much weaker and stronger ones too | On Wild, a really strong one can come early. Run! |
+| **Easier start** | • **On:** No super strong monsters before you have your first jobs<br>• **Off:** They can come right away<br>• *Only works with Random encounters on Wild* | Your first time on Wild? Leave it on |
+| **Bosses** | • **Shuffled:** Bosses of about the same level swap places, the ending's four only with each other<br>• **Wide:** The ending's four mix with the others too<br>• **Wild:** The summons join in too | You look for Shiva, but a Weresoldier is there! |
+| **Items from monsters** | • **Shuffled:** Monsters of about the same level swap what they leave behind. Bosses don't | A Goblin leaves something you've never seen on it |
+| **Items to steal** | • **Shuffled:** Monsters of about the same level swap what you can steal. Bosses don't | Try to steal from everybody again! |
 
 **Swapped bosses fit their new place.** They get its level, HP and reward, and hit about as hard as the boss who was there. Not every boss moves: some have no good match and stay where they are. If another boss guards a summon, you still learn that summon when you win.
 
