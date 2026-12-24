@@ -61,7 +61,7 @@ Final Fantasy Dimensions began in 2010 as **Final Fantasy Legends: Warriors of L
   - **[Jorsall1](https://github.com/Jorsall1/Final-Fantasy-Dimensions-Pixel-Remaster)'s set:** their own take on the maps, characters, monsters and battle backgrounds
   - **Mixed** *(default)*: the FFLegends pack, with some of Jorsall1's pictures picked by hand
 - **Filling the gaps:** only part of the phone game was preserved (Chapters 1, 3, 4 and 5 and the Gladiators' Hall). The FFLegends pack fills in the rest in the same style, with new art made with Astra 6.3
-- **Get the pixel art:** Settings > Pixel Mode > **Add pixel art.** The game can download it for you (optional, hosted outside this project), or you import your own files
+- **Get the pixel art:** Settings > Pixel Mode > **Add pixel art.** The game can securely download it from Google Drive and set it up for you (optional), or you import your own files
 - **Switch any time** between pixel art and HD. Your art stays
 
 #### Classic Final Fantasy menus
