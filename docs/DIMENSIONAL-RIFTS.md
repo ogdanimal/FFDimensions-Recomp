@@ -6,8 +6,6 @@ A playthrough in Dimensional Rifts is called a **run.** Every run has its own sa
 
 **Play in HD or in Pixel Mode.** Every mode works with both, and you can switch at any time.
 
-**There's more to come, and we'd love your feedback!** What do you like, and what would you add? [Tell us here](https://github.com/ogdanimal/FFDimensions-Recomp/issues)
-
 ![The title menu with Dimensional Rifts](images/rifts-title.jpg)
 
 **On this page**
@@ -238,5 +236,6 @@ Your progress comes along. If you already have a run with the same code, the gam
 
 **A scene talks about another boss than the one I'm fighting. Is that a mistake?** No. The texts of the story don't change when bosses trade places.
 
-
 **Found a problem?** [Open an issue](https://github.com/ogdanimal/FFDimensions-Recomp/issues) and add the code of your run, so we can play the same one.
+
+**There's more to come, and we'd love your feedback!** What do you like, and what would you add? [Tell us here](https://github.com/ogdanimal/FFDimensions-Recomp/issues)
