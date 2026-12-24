@@ -16,6 +16,7 @@ uint64_t game_init(void);
 void game_render(void);
 int game_redraw(void);
 int game_scene(void);
+int game_se_level(void);       /* the game's Config: sound effects, 0..100 */
 int game_bgm(void);            /* the game's current BGM id (1 = the Prelude) */
 int game_chiptune(void);       /* the chiptune music setting */
 void game_sound_update(void);  /* SoundCtrlClass::Update: refills the music stream (the Prelude at the title, menu open) */        /* GameClass scene: 3 field, 4 battle; -1 before init */

@@ -20,6 +20,8 @@ extern int g_reward_pct[3];  /* exp, gil, jp in percent */
 int rewards_active(void);    /* any rate != 100 */
 /* the game's percentage p scaled by our rate q (percent): p * q / 100, at least 1 when p > 0 */
 int rewards_scale_pct(int p, int q);
+int menu_se_off(int id, int from_script);  /* 1 = Menu sounds is off and this is one of them */
+int howto_skip(int op, int scenario, int map, int event, int line);  /* 1 = "How to Play" would open by itself here: leave it out (owner 12-23) */
 int rewards_below_increase(int d, int q);  /* rates < 100: the total's increase d scaled, >= 1 when d > 0 */
 
 /* Encounter rate (owner 12-11): 100 (default, the original), 50, 25, 0 = no random battles. The map's encounter ratio
@@ -52,6 +54,14 @@ void difficulty_set(int d);
 int difficulty_hp_pct(void);              /* 75 / 100 / 150 */
 int difficulty_scale_hp(int hp);          /* >= 1 when hp > 0 */
 int difficulty_scale_hit(int d);          /* d < 0 = damage: scaled, at least -1, at most -9999 */
+/* Enemies follow your level (owner 12-23): Off (standard) or On, multiplied with Difficulty, on the same hooks. One factor a battle, set at its first
+ * hit: the average level of the fighting heroes (KO'd and guests too) against the highest level among the enemies. Nothing changes while they are at
+ * most 4 levels and a tenth of the enemies' level apart; beyond that 5 % for each level, from 75 % to 150 %. EXP, Gil, AP and loot stay */
+void follow_set(int on);
+int follow_on(void);
+int follow_pct(int party, int enemy);
+int follow_battle(int party_sum, int heroes, int enemy);  /* a battle's first hit; gives its factor */
+int fight_scaled(void);                   /* Difficulty is not Normal, or this is On: the hooks have something to do */
 
 /* owner 12-12 cheats for the F1 rows (settings_host_t.game_helper, HELPER_* of settings_ui.h): 1 done, 0 not now (only on the field with no event,
  * menu or battle running), -1 failed. 1.2.0: rewards.c; 1.1.3: rewards113_helper (src/v113/rewards113.c). */
@@ -63,6 +73,10 @@ int rewards_helper(int kind);
 enum { RUN_KEY = 1, RUN_TRIGGER = 2, RUN_SCRIPT = 4 };
 void run_hold(int src, int on);
 void run_always_set(int on);
+int run_always(void);
+/* the two cheats below: 0 = refused (a Dimensional Job Fiesta run that does not allow them) */
+extern int g_cheat_refill, g_cheat_gil;
+void cheats_set(int refill, int gil);
 int run_active(void);
 int run_scale_frames(int frames);  /* halved (odd counts alternate down / up), at least 1 */
 

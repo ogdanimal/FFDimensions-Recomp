@@ -13,6 +13,7 @@
  * and datadir_migrate(), D1/D4 = datadir_last() (default version), saves = the one shared folder (12-10). */
 #pragma once
 #include <stddef.h>
+#include "../runtime/fourjob.h"
 
 typedef enum { FFD_V120 = 0, FFD_V113 = 1, FFD_NVER } ffd_ver_t;
 
@@ -27,6 +28,7 @@ typedef struct {
 
 /* Resolve the root (Android: the app files dir; desktop: FFD_DATA_DIR, else SDL_GetPrefPath), create it, and move an old 1.2.0
  * layout into v120/ (when migration is on, see datadir.c). 0 ok, nonzero = no data folder (message on stderr). */
+void datadir_env_clean(void);  /* first thing in main: what an outer game told its own 1.1.3 engine (datadir_open) is not for this program */
 int datadir_open(void);
 long long datadir_free_bytes(const char *path);  /* free space on its drive; -1 = unknown */
 const char *datadir_root(void);
@@ -99,3 +101,31 @@ int datadir_backup_restore(const char *name);
  * <root>/import/save.bin; the next start makes it the save and keeps the current one as save.bin.before-import. 0 ok, -1 (msg = why). */
 int datadir_save_stage(const unsigned char *b, size_t n, char *msg, size_t mn);
 const char *datadir_save_path(void);  /* <root>/saves/files/save.bin (Export save) */
+
+/* Dimensional Job Fiesta (docs/decomp/FIESTA-SPEC-B151.md): a run has its own saves in <root>/runs/<id>, never the normal ones. The run a process plays
+ * is fixed in datadir_open; start, continue and leave change only what the next start plays. Backups, Restore and Export act on the folder being
+ * played; Import save refuses in a run. */
+enum { DATADIR_RUN_OK, DATADIR_RUN_UNREADABLE, DATADIR_RUN_DAMAGED, DATADIR_RUN_NEWER };
+typedef struct { char id[24], code[FJ_CODE_SIZE], created[32], imported[32]; fj_settings_t set; int state, final; uint32_t five; uint64_t shuffle; } datadir_run_t;  /* final: the final part was reached; five: the jobs chosen for it (bit = id);
+                                                                       * shuffle: ov_digest of its first start, 0 = none yet */
+const char *datadir_run(void);                 /* the run being played; "" = the normal game */
+const datadir_run_t *datadir_run_info(void);   /* NULL = the normal game */
+int datadir_run_choose_five(uint32_t jobs);   /* the run being played, once: 0 ok, -1 = refused or not written */
+const char *datadir_run_trouble(const fj_settings_t *s, uint64_t shuffle);  /* NULL = this run can be played with the game files that play next, else why not.
+                                                                                * shuffle: the run's (datadir_run_t), 0 = a new one */
+void datadir_run_starting(void);                /* the run being played, just before the engine starts: noted in its folder until datadir_run_started */
+void datadir_run_started(void);                 /* the title is there, or the program ends in order: the note goes (any time, any number of times) */
+void datadir_run_shuffled(uint64_t digest);    /* the run being played, once the engine has started: ov_digest(), kept in its run.txt */
+void datadir_run_reached_final(void);          /* the run being played: kept in its run.txt for good */
+void datadir_run_aside(void);                   /* before a host starts: the run this process opened is not played after all; the normal game, from now on */
+int datadir_run_pending(char *id, size_t n);   /* what the next start plays; 1 = a run */
+int datadir_run_set_active(const char *id);    /* NULL = the normal game; 0 ok */
+int datadir_run_create(const char *code, char *id, size_t idn);  /* 0 ok, -1 = not written, -2 = not a code this version plays, -3 = datadir_run_trouble */
+int datadir_run_list(datadir_run_t *out, int max);  /* newest first */
+int datadir_run_plays(const fj_settings_t *s);  /* 1 = this version can play these settings */
+int datadir_run_played(const char *id);        /* the play time in its save, seconds; -1 = no save */
+int datadir_run_delete(const char *id);        /* 0 ok, -1 = refused or failed */
+/* one run as a file (runfile.h). pack: out has RUNFILE_MAX bytes, *saved = 0: the run has no save yet; 0 ok. unpack: 0 ok, a new run beside the others;
+ * 1 = twice was 0 and a run with this code is there (nothing done); -1. msg = what to tell the player */
+int datadir_run_pack(const char *id, unsigned char *out, size_t *n, int *saved, char *msg, size_t mn);
+int datadir_run_unpack(const unsigned char *b, size_t n, int twice, char *msg, size_t mn);

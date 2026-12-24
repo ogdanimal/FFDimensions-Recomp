@@ -47,6 +47,7 @@ static uint64_t cui_gcall(g32 *c, int fn, int nargs, const uint64_t *args) {
                   fn == CUI_FN_SET_COLOR ? 0x105c2d : fn == CUI_FN_DRAW_LAYOUT ? 0x1060fd : fn == CUI_FN_JOB_MASTER ? 0x10637d :
                   /* #16 (B, BATTLEMENU-B.md 4): StartSelectCommand 0x8bcb4, SetSelectTarget 0x8efe0, EndBattleMenu 0x82eac */
                   fn == CUI_FN_START_SELECT_COMMAND ? 0x8bcb5 : fn == CUI_FN_SET_SELECT_TARGET ? 0x8efe1 : fn == CUI_FN_END_BATTLE_MENU ? 0x82ead :
+                  fn == CUI_FN_CREATE_JOB_LIST ? 0xd3731 : fn == CUI_FN_CHANGE_JOB ? 0xc24f5 : fn == CUI_FN_EQUIP_FITS_BAG ? 0xdca11 :  /* anyjob.c */
                   fn == CUI_FN_CHECK_BTL_CMD ? 0x8a34d /* CheckBattleMenuCommand 0x8a34c (its hook runs: k_look) */ : 0;  /* GameClass::drawString(gc, str, x, y) 0x9ecd4 / MtxGraphics3D::GetFontSize(gfx) 0x72448 (Thumb, symbols) */  /* RESERVE_SE: SoundCtrlClass::ReserveSE(int) 0xeeef9 (V, hookmap) */  /* V: SetViewEnableItemID(list, cell), hookmap 0xd0995 (b1) */
     if (fn == CUI_FN_RESERVE_SE && nargs >= 2 && getenv("FFD_PADUI_LOG")) g32_log("cui: ReserveSE(this %#llx, id %d)\n", (unsigned long long)args[0], (int)args[1]);
     if (!fa) { g32_log("cui: guest fn %d not known on 1.1.3 (a2b-2)\n", fn); return 0; }
@@ -321,8 +322,8 @@ static int fix_scrollbar(g32 *c) {
 static int fix_shoptab(g32 *c) { uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_rd_ptr(c->r[13] + 0x44)));
     g_cui_vreg[0] = (uint32_t)cui_rd_ptr(gc + cui_off(CUI_GAME_4DE00)); return g_cui_vreg[0] != 0; }  /* 0 = table not loaded: row skipped */
 static int hk_pre(g32 *c, gaddr pc, void *user) {
-    if (!g_on) return G32_HOOK_CONTINUE;
     uint32_t pc113 = (uint32_t)(uintptr_t)user;
+    if (!g_on && pc113 != 0xc2344) return G32_HOOK_CONTINUE;  /* (the title menu's entries: in every look, as 1.2.0's TITLE_PRE) */
     int jump = 0;
     for (unsigned i = 0; i < sizeof k_pre / sizeof k_pre[0]; i++) {
         const pre_site_t *s = &k_pre[i];
@@ -397,7 +398,7 @@ static void install_hooks(void) {
     for (unsigned i = 0; i < sizeof k_pre / sizeof k_pre[0]; i++) {
         unsigned j = 0;
         while (j < i && k_pre[j].pc113 != k_pre[i].pc113) j++;
-        if (j < i || k_pre[i].pc113 == 0xd062a || k_pre[i].pc113 == 0xcff30 || (k_pre[i].pc113 == 0xe66cc && g_enh113_wmpanel) || (k_pre[i].pc113 == 0xe4770 && g_fit113_magic) || (k_pre[i].pc113 == 0x7be7e && g_enh113_touchrect)) continue;  /* rows sharing a pc: one hook; 0xd062a is hk_listhand's, 0x7be7e enhance113's hk_touchrect */
+        if (j < i || k_pre[i].pc113 == 0xc2344 || k_pre[i].pc113 == 0xd062a || k_pre[i].pc113 == 0xcff30 || (k_pre[i].pc113 == 0xe66cc && g_enh113_wmpanel) || (k_pre[i].pc113 == 0xe4770 && g_fit113_magic) || (k_pre[i].pc113 == 0x7be7e && g_enh113_touchrect)) continue;  /* rows sharing a pc: one hook; 0xd062a is hk_listhand's, 0x7be7e enhance113's hk_touchrect */
         g32_hook_call(IMG32(k_pre[i].pc113 | 1u), hk_pre, (void *)(uintptr_t)k_pre[i].pc113, "ctrlui look (mid-function site)");
         g32_invalidate(IMG32(k_pre[i].pc113) & ~1u, 4);
     }
@@ -410,6 +411,7 @@ void cui113_install(void) {
     padui_touch = proto_touch_padui;  /* padui's 640x384 -> surface px conversion (to_surface) feeds it; F1 Large: no second mapping */
     g_on = g_settings.controller_ui != CTRLUI_OFF;
     if (g_on) install_hooks();
+    g32_hook_call(IMG32(0xc2345), hk_pre, (void *)(uintptr_t)0xc2344, "SetTitleSceneSelectMode: the title menu's entries");  /* in every look: "Dimensional Rifts" */
 }
 /* every host frame (main thread, not inside a guest call): follow the live setting */
 int ctrlui_off_pad_on(void);

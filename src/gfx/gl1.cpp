@@ -1491,7 +1491,7 @@ extern "C" int gl1_gpu_window_serial(void) { return g_win_serial.load(); }
 extern "C" void gl1_gpu_window_use(int serial) { g_win_ours = serial; }
 namespace {
 #else
-struct WindowUse { bool ok = true; void end() {} };  // other systems: the window lives as long as the surface
+struct WindowUse { bool ok = true; void end() { ok = false; } };  // other systems: the window lives as long as the surface (end: no present, a hidden frame)
 #endif
 
 void configure_surface() {
@@ -1561,6 +1561,7 @@ static int g_cap_ticket;
 extern "C" void gl1_capture_request(void) { if (g_cap_ticket) gl1_capture_async_release(g_cap_ticket); g_cap_ticket = gl1_capture_async(); }
 extern "C" void gl1_capture_cancel(void) { g_cap_want = false; if (g_cap_ticket) { gl1_capture_async_release(g_cap_ticket); g_cap_ticket = 0; } }
 static bool g_hidden;  // gl1_hidden_next: this frame is not presented (savedpics.c)
+static int g_n_hidden, g_n_shown, g_n_wrong;  // counted for the log
 extern "C" void gl1_hidden_next(void) { g_hidden = true; }
 // W 12-20 (ORCH: no hitch in battles): an asynchronous copy of the game picture. The frame copies G.out into a buffer of its own and asks
 // for the mapping without waiting; gl1_capture_async_get finds it done a frame or more later (instance.ProcessEvents runs the callback)
@@ -1845,37 +1846,58 @@ static void overlay_mark(void) {
     if (g_game_draws == SIZE_MAX) g_game_draws = g_draws.size();
 }
 
-static void overlay_rgba_named(const uint8_t *rgba, int w, int h, int x, int y, uint32_t kName, bool upload) {
+static void overlay_upload(const uint8_t *rgba, int w, int h, uint32_t kName) {  // (S is the caller's: saved and put back there)
+    gl1_bind_texture(GL_TEXTURE_2D, kName);
+    gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    g_host_upload = true;  // known before the upload: host images are never upscaled
+    gl1_tex_image_2d(GL_TEXTURE_2D, 0, GL_RGBA, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    g_host_upload = false;
+}
+static void overlay_quad(uint32_t kName, float x, float y, float w, float h, float u0, float v0, float u1, float v1, float alpha) {
     State saved = S;
     S = State{};
     S.next_name = saved.next_name;
     gl1_bind_texture(GL_TEXTURE_2D, kName);
-    if (upload) {
-        gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        g_host_upload = true;  // known before the upload: host images are never upscaled
-        gl1_tex_image_2d(GL_TEXTURE_2D, 0, GL_RGBA, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-        g_host_upload = false;
-    }
     if (!g_tex[kName].host) { g_tex[kName].host = true; g_tex[kName].bg = nullptr; }
     S.enabled_tex2d = 1;
     S.blend = 1;
     S.blend_src = GL_SRC_ALPHA;
     S.blend_dst = GL_ONE_MINUS_SRC_ALPHA;
-    S.env_mode = GL_REPLACE;
+    S.env_mode = alpha < 1 ? GL_MODULATE : GL_REPLACE;
+    S.color[0] = S.color[1] = S.color[2] = 1; S.color[3] = alpha;
     S.vp = {0, 0, g_tw, g_th};
     Mat4 ortho{};  // target pixels, top-left origin -> clip
     ortho.m[0] = 2.0f / g_tw; ortho.m[5] = -2.0f / g_th; ortho.m[10] = 1; ortho.m[15] = 1;
     ortho.m[12] = -1; ortho.m[13] = 1;
     S.proj.cur() = ortho;
-    float xy[8] = {(float)x, (float)y, (float)(x + w), (float)y, (float)x, (float)(y + h), (float)(x + w), (float)(y + h)};
-    float uv[8] = {0, 0, 1, 0, 0, 1, 1, 1};
+    float xy[8] = {x, y, x + w, y, x, y + h, x + w, y + h};
+    float uv[8] = {u0, v0, u1, v0, u0, v1, u1, v1};
     S.vtx = {2, GL_FLOAT, 0, (const uint8_t *)xy, true};
     S.tc = {2, GL_FLOAT, 0, (const uint8_t *)uv, true};
     record(GL_TRIANGLE_STRIP, 4, nullptr, nullptr, nullptr, 0);
     S = saved;
+}
+static void overlay_put(const uint8_t *rgba, int w, int h, uint32_t kName) {
+    State saved = S;
+    S = State{};
+    S.next_name = saved.next_name;
+    overlay_upload(rgba, w, h, kName);
+    S = saved;
+}
+static void overlay_rgba_named(const uint8_t *rgba, int w, int h, int x, int y, uint32_t kName, bool upload) {
+    if (upload) overlay_put(rgba, w, h, kName);
+    overlay_quad(kName, (float)x, (float)y, (float)w, (float)h, 0, 0, 1, 1, 1);
+}
+static uint32_t layer_name(int slot) { return 0xfffffd00u - (uint32_t)slot % GL1_LAYERS; }  // below the kept overlays' names
+int gl1_overlay_layer_has(int slot, int w, int h) { auto it = g_tex.find(layer_name(slot)); return it != g_tex.end() && it->second.tex && (int)it->second.w == w && (int)it->second.h == h; }
+void gl1_overlay_layer_put(int slot, const uint8_t *rgba, int w, int h) { if (w > 0 && h > 0 && rgba) overlay_put(rgba, w, h, layer_name(slot)); }
+void gl1_overlay_layer_draw(int slot, float x, float y, float w, float h, float u0, float v0, float u1, float v1, float alpha) {
+    if (w <= 0 || h <= 0 || alpha <= 0) return;
+    overlay_mark();
+    overlay_quad(layer_name(slot), x, y, w, h, u0, v0, u1, v1, alpha);
 }
 void gl1_overlay_rgba(const uint8_t *rgba, int w, int h, int x, int y) {
     if (w <= 0 || h <= 0) return;
@@ -2733,6 +2755,9 @@ void gl1_gpu_end_frame(void) {
     }
 #endif
     if (present) G.surface.Present();
+    if (g_hidden) g_n_hidden++;
+    if (present) g_n_shown++;
+    if (present && g_hidden && !g_n_wrong++) log_msg("FAULT: a hidden frame was shown\n");  // (screenshots copy the frame before the window gets it: they cannot see this)
     use.end();
     if (!G.surface) {  // offscreen: don't let hundreds of frames queue up (a screenshot map waits for all of them)
         static int n;
@@ -2817,6 +2842,7 @@ void gl1_gpu_end_frame(void) {
 }
 
 void gl1_gpu_shutdown(void) {
+    if (g_n_hidden) log_msg("%d frames shown, %d hidden, %d of the hidden ones shown\n", g_n_shown, g_n_hidden, g_n_wrong);
     upscale::worker_shutdown();
     g_up_inflight.clear();
     if (g_upscale_log && !g_stats_done) { g_stats_done = true; log_upscale_stats(); }

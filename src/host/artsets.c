@@ -51,7 +51,6 @@ int artset_read(const char *file, artset_t *s) {
 
 static artset_t g_sets[ARTSETS_MAX];
 static int g_n, g_gen = -1, g_mixed;
-static char g_base[PXSET_ID];
 static int exists(const char *p) { return SDL_GetPathInfo(p, NULL); }
 const char *artset_dir(const char *id, char *out, size_t n) {
     if (!strcmp(id, PXSET_FIRST)) snprintf(out, n, "%s", custom_dir());
@@ -97,14 +96,12 @@ static void scan(void) {
     if (t) {
         for (char *l = t; l && *l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) if (sscanf(l, " default = %23[a-z0-9-]", def) == 1) break;
         g_mixed = has(def);
-        snprintf(g_base, sizeof g_base, "%s", def);
         SDL_free(t);
     }
 }
 int artsets(const artset_t **list) { scan(); if (list) *list = g_sets; return g_n; }
 int artsets_choice(void) { int n = 0; scan(); for (int i = 0; i < g_n; i++) n += !g_sets[i].hidden; return n > 1; }
 int artset_mixed(void) { scan(); return g_mixed; }
-const char *artset_base(void) { scan(); return g_mixed ? g_base : ""; }
 const char *artset_name(const char *id) {
     scan();
     if (!strcmp(id, PXSET_MIXED)) return "Mixed";

@@ -13,5 +13,6 @@ int launcher_cli(int argc, char **argv);
 ffd_ver_t launcher_choose(void);
 
 /* App mode: when launcher_choose() picks 1.1.3, run its window host with the data folder's v113/ paths (saves v113/files, the shared
- * settings.ini) and the given options passed through; returns its exit code. -1 = play 1.2.0 in this process. */
+ * settings.ini) and the given options passed through; returns its exit code. -1 = play 1.2.0 in this process. When the engine cannot be loaded the
+ * player is asked: quit (1), or 1.2.0 (-1; in a run its normal game, datadir_run_aside). */
 int launcher_app(int argc, char **argv);

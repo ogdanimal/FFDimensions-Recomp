@@ -125,8 +125,17 @@ static int hk_battle_init(g32 *c, gaddr pc, void *u) { (void)c; (void)pc; (void)
 static void diff_battle_start(gaddr b) {
     if (g_diff_done) return;
     g_diff_done = 1;
+    follow_battle(0, 0, 0);
     if (gld32(b + 0x737c) & 2) { g32_log("difficulty: not in this battle (losing continues the story)\n"); return; }
-    int n = 0;
+    int n = 0, sum = 0, heroes = 0, top = 0;
+    for (int i = 0; i < 13; i++) {  /* +0x24 = the level */
+        gaddr e = b + 0x180u + 0x780u * (uint32_t)i;
+        if (!gld8(e) || (int)gld32(e + 0x28) <= 0) continue;
+        if (gld32(e + 0x10) == 1) top = (int)gld32(e + 0x24) > top ? (int)gld32(e + 0x24) : top;
+        else if (gld32(e + 0x10) == 0) sum += (int)gld32(e + 0x24), heroes++;
+    }
+    const int pct = follow_battle(sum, heroes, top);
+    if (follow_on()) g32_log("enemies follow your level: %d heroes, levels %d together, enemies %d: %d%%\n", heroes, sum, top, pct);
     for (int i = 0; i < 13; i++) {
         gaddr e = b + 0x180u + 0x780u * (uint32_t)i;
         if (gld32(e + 0x10) != 1 || (int)gld32(e + 0x28) <= 0) continue;
@@ -134,7 +143,7 @@ static void diff_battle_start(gaddr b) {
         gst32(e + 0x2c, (uint32_t)difficulty_scale_hp((int)gld32(e + 0x2c)));
         n++;
     }
-    g32_log("difficulty: %s, %d enemies' HP x%d%%\n", g_difficulty ? "hard" : "easy", n, difficulty_hp_pct());
+    g32_log("difficulty: %s, %d enemies' HP x%d%%\n", g_difficulty == 1 ? "normal" : g_difficulty ? "hard" : "easy", n, difficulty_hp_pct());
 }
 /* Fable N20 (B57; 1.2.0 rewards.c setparam_hook): BattleClass::BSC_SetParamValue(battle, param, value) 0x9cb5d. After the first hit, a
  * battle script's max HP (param 3) for an enemy is scaled like the start (Tobikage, s9 f179); HP (param 5) never. Target battler
@@ -145,7 +154,7 @@ static int hk_setparam(g32 *c, gaddr pc, void *u) {
     if (tlog < 0) { const char *e = getenv("FFD_DIFF_LOG"); tlog = e && *e == '1'; }
     if (tlog && ((int32_t)c->r[1] == 3 || (int32_t)c->r[1] == 5))  /* tests: every script write of a max HP / HP */
         g32_log("bsc: param %d = %d for battler %u (scaled %d)\n", (int32_t)c->r[1], (int32_t)c->r[2], gld32(c->r[0] + 0x7630u + gld32(c->r[0] + 0x7614u) * 0x2cu), g_diff_done);
-    if (g_difficulty == 1 || !g_diff_done || (int32_t)c->r[1] != 3) return G32_HOOK_CONTINUE;
+    if (!fight_scaled() || !g_diff_done || (int32_t)c->r[1] != 3) return G32_HOOK_CONTINUE;
     gaddr b = c->r[0];
     if (gld32(b + 0x737c) & 2) return G32_HOOK_CONTINUE;
     uint32_t i = gld32(b + 0x7630u + gld32(b + 0x7614u) * 0x2cu);
@@ -159,7 +168,7 @@ static int hk_hit(g32 *c, gaddr pc, void *u) {
     static int tlog = -1;
     (void)u;
     if (tlog < 0) { const char *e = getenv("FFD_DIFF_LOG"); tlog = e && *e == '1'; }
-    if (g_difficulty == 1 || g_hit_depth) return G32_HOOK_CONTINUE;
+    if (!fight_scaled() || g_hit_depth) return G32_HOOK_CONTINUE;
     gaddr b = c->r[0], a = c->r[1], t = c->r[2];
     diff_battle_start(b);
     int t0 = (int)gld32(t + 0xc4), a0 = (int)gld32(a + 0xc4);
@@ -281,11 +290,18 @@ static gaddr chara_of_event113(gaddr fc, int id) {
     for (int i = 0; i < 64; i++) if ((int)gld32(fc + 0xbc4u + 0xc8u * (uint32_t)i) == id) return fc + 0xbc4u + 0xc8u * (uint32_t)i;
     return 0;
 }
+static int hk_menu_se(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    const gaddr lr = c->r[14] & ~1u;
+    return menu_se_off((int)c->r[1], lr >= IMG32(0xb74e8) && lr < IMG32(0xb90d6)) ? G32_HOOK_RETURN : G32_HOOK_CONTINUE;
+}
 static int hk_guard_script(g32 *c, gaddr pc, void *u) {
     static int told;
     (void)pc; (void)u;
     gaddr fc = c->r[0], op = c->r[1];
     uint32_t code = op ? gld8(op) : 0;
+    if (op && test_getenv("FFD_LOG_OPS")) g32_log("op %02x %02x %02x %02x: scenario %d map %d event %d line %d\n", code, gld8(op + 1), gld8(op + 2), gld8(op + 3), (int)gld32(fc + 0xc34cu), (int)gld32(fc + 0xbf00u), (int)gld32(c->r[2] + 8), (int)gld32(c->r[2] + 12));
+    if ((code == 0x76 || code == 0x36) && c->r[2] && howto_skip((int)code, (int)gld32(fc + 0xc34cu), (int)gld32(fc + 0xbf00u), (int)gld32(c->r[2] + 8), (int)gld32(c->r[2] + 12))) return G32_HOOK_RETURN;
     if (code != 0x5a && code != 0x20) return G32_HOOK_CONTINUE;
     int id, id2 = 0, two = 0;
     if (code == 0x20) { uint32_t m = gld8(op + 2), a = gld8(op + 3); id = m & 1 ? (int)gld32(fc + 0xc894u + 4u * a) : (int)a; }  /* CHARA_POSITION */
@@ -322,12 +338,22 @@ static int hk_guard_mapinfo(g32 *c, gaddr pc, void *u) {  /* LoadMapInfo(this, d
 }
 
 /* ---- owner 12-12 cheats (F1 Gameplay rows; rewards.c rewards_helper): only on the field with nothing running (1.1.3 offsets of padui's CX_FIELD). */
+static int field_idle113(gaddr gc) {
+    gaddr fc = gc + 0x32c08u;
+    return gld32(gc + 0x166dc) == 3 && !gld8(gc + 0x3204c) && !gld8(gc + 0x48938) && !gld8(gc + 0x48544) && !gld8(gc + 0x48a58) &&
+           (int)gld32(fc + 0xc350) <= 0 && (int)gld32(fc + 0xc354) <= 0;
+}
+int rt_field_shown(void) {  /* runtime.h: field_idle113 without the script's locks */
+    gaddr gc = game_class();
+    if (!gc || gld32(gc + 0x166dc) != 3 || gld8(gc + 0x3204c) || gld8(gc + 0x48938) || gld8(gc + 0x48544) || gld8(gc + 0x48a58)) return 0;
+    return gld32(gc + 0x32c08u + 0x308) ? 2 : 1;
+}
+int rt_field_idle(void) { gaddr gc = game_class(); return gc && field_idle113(gc); }  /* anyjob.c */
 int rewards113_helper(int kind) {
+    if (!(kind == 0 ? g_cheat_refill : g_cheat_gil)) { g32_log("cheat: not allowed in this run\n"); return 0; }
     gaddr gc = game_class();
     if (!gc) return -1;
-    gaddr fc = gc + 0x32c08u;
-    if (gld32(gc + 0x166dc) != 3 || gld8(gc + 0x3204c) || gld8(gc + 0x48938) || gld8(gc + 0x48544) || gld8(gc + 0x48a58) ||
-        (int)gld32(fc + 0xc350) > 0 || (int)gld32(fc + 0xc354) > 0) {
+    if (!field_idle113(gc)) {
         g32_log("cheat: not now (only on the field with nothing running)\n");
         return 0;
     }
@@ -476,6 +502,7 @@ void rewards113_install(void) {
     g32_hook_call(IMG32(0x9cb5d), hk_setparam, NULL, "BattleClass::BSC_SetParamValue(difficulty, Fable N20)");
     g32_hook_call(IMG32(0xa5ab9), hk_run_ctrl, NULL, "FieldClass::MoveCharaControl(run)");
     g32_hook_call(IMG32(0xa7d29), hk_guard_mapinfo, NULL, "FieldClass::LoadMapInfo(guard)");
+    g32_hook_call(IMG32(0xeeef9), hk_menu_se, NULL, "SoundCtrlClass::ReserveSE(menu sounds)");
     g32_hook_call(IMG32(0xb74e9), hk_guard_script, NULL, "FieldClass::MoveScript(guard)");
     g32_hook_call(IMG32(0xa7451), hk_run_speed, NULL, "FieldClass::CalcCharaAnimeSpeed(run)");
     g32_hook_call(IMG32(0xa6561), hk_stale_step, NULL, "FieldClass::MoveCharaActionOfWalk(issue #8)");

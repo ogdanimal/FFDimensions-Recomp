@@ -15,3 +15,8 @@ Scale(s, s); RotateRad(z, pi/2); Translate(12, 0); the original at (0, 0) withou
 Checked (Mac, 1920x1080): both engines draw it at the same place; job-battle party (Warrior / White Mage / Black Mage) with R switching
 the active member; Side = pixel-identical to before (standard smoke, both engines). The party stands close together, so above the lower
 members the marker touches the member above (owner's sheet: turnmarker-compare.png, sent 12-13).
+
+12-23 (M, a find of the owner's): the marker stood 12 units left of the head and 16 too high with Battle windows > Position: Lower, and 15 / 20 with
+"Above head" in the touch look. The controller look draws the battlefield higher (`band_up`: 20, Lower 4, touch look 0) through a translate at the same
+function (`0x3f3a04` / `0xcf104`), which runs inside the marker's scaled and turned frame: s * up to the right instead of up. The offsets above had been
+measured with 20. `ctrlui_battlefield_up` now gives the missing part for the others (TM_UP); with 20 nothing changes (pictures identical).

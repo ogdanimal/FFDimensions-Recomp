@@ -16,6 +16,7 @@ void ov_begin(ov_canvas *c, int w, int h, uint32_t bg);              /* resize +
  * y0 <= y < y1 while on (each pixel's result depends only on that pixel, so a clipped redraw gives the full redraw's pixels there) */
 typedef struct { int on, x0, y0, x1, y1; } ov_clip_t;
 extern ov_clip_t ov_clip;
+extern int ov_over;  /* 1: texts and glyphs keep a see-through canvas right (straight alpha), so it can be laid over another picture later */
 static inline int ov_clip_misses(int x0, int y0, int x1, int y1) { return ov_clip.on && (x1 <= ov_clip.x0 || y1 <= ov_clip.y0 || x0 >= ov_clip.x1 || y0 >= ov_clip.y1); }  /* a box wholly outside */
 static inline int ov_clipped(int x, int y) { return ov_clip.on && (x < ov_clip.x0 || y < ov_clip.y0 || x >= ov_clip.x1 || y >= ov_clip.y1); }
 void ov_fill(ov_canvas *c, int x, int y, int w, int h, uint32_t rgba);

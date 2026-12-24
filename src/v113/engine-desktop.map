@@ -1,1 +1,1 @@
-{ global: ffd113_main; ffd113_proto_main; ffd113_set_import; ffd113_set_saveio; local: *; };
+{ global: ffd113_main; ffd113_proto_main; ffd113_set_import; ffd113_set_saveio; ffd113_set_runio; local: *; };

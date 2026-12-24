@@ -31,6 +31,18 @@ int main(void) {
     padstate_stick(33, 1, 0.0f, &x, &y);
     padstate_stick(31, 0, 0.0f, &x, &y);
     check("4 pads, pad 30's stick still its own", (int)(x * 100 + 0.5f), 90);
+    {   /* the stick in the menus: one direction, with some hold (v: up, down, left, right) */
+#define STICK(x, y, cur) padstate_dpad((const float[4]){-(y), (y), -(x), (x)}, cur, .6f, .35f)
+        check("stick at rest", STICK(0.f, 0.f, -1), -1);
+        check("stick down", STICK(0.f, .9f, -1), 1);
+        check("down and a little right: down", STICK(.65f, .8f, -1), 1);
+        check("right and a little down: right", STICK(.8f, .65f, -1), 3);
+        check("held down, turning to the diagonal: still down", STICK(.75f, .7f, 1), 1);
+        check("held down, clearly right now: right", STICK(.9f, .5f, 1), 3);
+        check("held down, back to half: still down", STICK(0.f, .4f, 1), 1);
+        check("held down, let go", STICK(.1f, .2f, 1), -1);
+        check("a weak diagonal: nothing", STICK(.5f, .5f, -1), -1);
+    }
     printf("%s: %d failed\n", fails ? "FAIL" : "PASS", fails);
     return fails != 0;
 }

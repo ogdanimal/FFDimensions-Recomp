@@ -4,10 +4,13 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "../runtime/fourjob.h"  /* folly_state_t */
 /* owner 12-20 (A): the window rows' saved pictures (savedpics.c win_frames, settings_winprev.inc) */
 int settings_win_canon(int battle, int combo, int dw, int dh);  /* the first combination that looks the same as combo here */
 void settings_win_values(int battle, int combo);                 /* the engines' values for combo (-1: the settings' own) */
 void settings_win_key(char *out, size_t n);
+void settings_ui_from_pad(void);  /* the pad opens the menu now: in the controller look (before settings_ui_open) */
+void settings_ui_menu_button(uint64_t ms);  /* Select / F1 while the menu is open: closes it; on the Remap page one level back */
 void settings_ui_back(uint64_t ms);  /* Android Back / the menu handle: one level up (the menu's B), then close */                      /* look, Picture size, Widescreen */
 #include <stddef.h>
 #include <stdint.h>
@@ -32,12 +35,14 @@ typedef struct {
     /* "Remove <other version> game files" (pressed twice; never the playing version, never saves) */
     int (*save_import)(char *msg, size_t mn);  /* v0.1.2 (#4) "Import save...": picker, checks, staged for the next start (import.c) */
     int (*save_export)(char *msg, size_t mn);  /* "Export save...": a save dialog, the current save.bin written there */
+    int (*run_file)(int write, const char *name, unsigned char *b, size_t *n, char *msg, size_t mn);  /* a run as a file: the picker and the bytes (import.c run_file_io) */
     int (*display_rates)(int out[], int max);  /* v0.5.0 Frame rate row: the rates this display can run (Hz); NULL = no row */
     float (*display_hz)(void);        /* the display's current refresh (Hz), 0 unknown */
     float (*pixel_density)(void);     /* the window's drawable pixels per window unit (2 on a Retina display), 0 unknown */
     int (*game_helper)(int kind);     /* owner 12-12 cheats (HELPER_*): 1 done, 0 not now (only on the field, nothing else running), -1 failed */
     void (*lang_live)(int code);      /* W 12-20: the language live (applied at the next quiet moment on the field); NULL = restart */
     int (*lang_now)(void);            /* the language in the game now; -2 = a change waits for a quiet moment */
+    int (*folly_state)(folly_state_t *st);  /* 1 = filled */
 } settings_host_t;
 enum { HELPER_REFILL, HELPER_ADD_GIL };
 enum {
@@ -47,6 +52,8 @@ enum {
 
 void settings_ui_init(const settings_host_t *host, int boot_language);
 void settings_ui_open(void);
+void settings_ui_rifts(void);  /* right after settings_ui_open: the pages of Dimensional Rifts; closing the first one closes the menu (rifts_title.h) */
+const char *settings_ui_run_mode(const fj_settings_t *s);  /* "Dimensional Job Fiesta", ... */
 void settings_ui_close(void);  /* saves the file */
 int settings_ui_active(void);
 int settings_ui_opened(void);  /* the menu was opened in this run (savedpics: the Preview pictures are taken then) */
@@ -56,9 +63,11 @@ int settings_ui_take_redraw(void);  /* the new menu: a value that changes the ga
 void settings_ui_poll(void);   /* once per frame, also while it is closed */
 void settings_ui_button(int pb, int down, uint64_t ms);  /* PB_* from a pad; directions auto-repeat */
 void settings_ui_key(int pb, int down, uint64_t ms);     /* the same from the keyboard: the pages then show its keys */
+int settings_ui_type_key(int key, int mod, int repeat);  /* SDL key-down, offered before the menu's own keys: 1 = taken by the menu's text box (a run code) */
 void settings_ui_update(uint64_t ms);                    /* once per frame: repeats */
 void settings_ui_pointer(float x, float y, int click);  /* window pixels; click = left button released */
 void settings_ui_pointer_press(float x, float y, int down);  /* left button / finger down or up (before settings_ui_pointer) */
+void settings_ui_wheel(float x, float y, float dy, uint64_t ms);  /* the mouse wheel / a trackpad at (x, y), dy as SDL's (> 0 up) */
 void settings_ui_pointer_reset(void);                    /* the window changed size: next pointer event only notes */
 void settings_ui_draw(int win_w, int win_h);
 /* the "Remap buttons" page waits for a press (owner 12-12): the hosts offer it every pad button / key-down first; 1 = taken */

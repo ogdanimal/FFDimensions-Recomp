@@ -1,0 +1,480 @@
+/* fjoptions.h: Dimensional Job Fiesta's run options as a list. */
+#include "fjoptions.h"
+#include <stdio.h>
+#include <string.h>
+
+typedef struct { const char *name; int n; const char *value[9]; const char *help; } opt_t;
+#define ONOFF 2, {"Off", "On"}
+#define ALLOW 2, {"Not allowed", "Allowed"}
+#define RATES 9, {"Off", "0.5x", "1x", "1.5x", "2x", "2.5x", "3x", "3.5x", "4x"}
+static const opt_t k_opt[FO_COUNT] = {
+    [FO_DRAW] = {"Job draw", 3, {"On", "Off", "Own choice"}, NULL},
+    [FO_CROSS] = {"Jobs from both sides", ONOFF, "Light and Dark can draw each other's jobs."},
+    [FO_NJOBS] = {"Number of jobs", 7, {"Jobless only", "1", "2", "3", "4", "5", "6"}, NULL},
+    [FO_SET] = {"Job set", 4, {"All jobs", "Classic", "Magic", "No magic"}, NULL},
+    [FO_DUP] = {"Same job twice", ONOFF, "On: you can get the same job again. That's harder."},
+    [FO_SHARED] = {"One draw for both sides", ONOFF, "On: Light and Dark get the same jobs."},
+    [FO_LATE] = {"Late jobs", ONOFF, "On: some jobs come later in the story. Until then, you wait."},
+    [FO_REVEAL] = {"Show all jobs at the start", ONOFF, "On: you see all your jobs early, but get them one by one."},
+    [FO_JOBLESS] = {"Jobless always allowed", ONOFF, "On: you can go back to Jobless at any time."},
+    [FO_RULE] = {"Party rule", 4, {"Every job used", "Any mix", "Fixed per hero", "All on the newest"}, NULL},
+    [FO_FORBIDDEN] = {"Forbidden job in the final part", ONOFF, "On: you can't use one of your jobs in the final part."},
+    [FO_LAST] = {"Jobs in the final part", 3, {"All", "Choose five", "Random five"}, NULL},
+    [FO_SHARE] = {"Share jobs in the final part", 2, {"On", "Off"}, NULL},
+    [FO_PRESET] = {"Preset", 4, {"Own mix", "Light", "Balanced", "Chaos"}, NULL},
+    [FO_CHESTS] = {"Chests", 2, {"Standard", "Shuffled"}, "Shuffled: chests and hidden finds of a chapter swap items."},
+    [FO_COLLECT] = {"Collectibles", 2, {"Standard", "Shuffled"}, "Shuffled: fangs and Mog coins in other chests of their area."},
+    [FO_BOXES] = {"Monster chests", 3, {"Standard", "Shuffled", "Any chest"}, NULL},
+    [FO_SHOPS] = {"Weapon and armor shops", 2, {"Standard", "Shuffled"}, "Shuffled: shops of the same chapter trade their goods."},
+    [FO_SPELLS] = {"Spell shops", 2, {"Standard", "Shuffled"}, "Shuffled: spell shops of the same chapter trade their spells."},
+    [FO_PRICES] = {"Prices", 3, {"Standard", "Random", "Wild"}, "Random: 50% to 150% of the normal price. Wild: 20% to 400%."},
+    [FO_ORDER] = {"Order of the jobs", 2, {"Standard", "Shuffled"}, "Shuffled: the story gives the jobs in another order."},
+    [FO_ABILITIES] = {"Abilities of the jobs", 3, {"Standard", "Shuffled", "Wild"}, "Shuffled: at other job levels. Wild: also from other jobs."},
+    [FO_GROWTH] = {"Stats of the jobs", 3, {"Standard", "Shuffled", "Wild"}, "Shuffled: similar jobs trade their stats. Wild: any jobs do."},
+    [FO_GEAR] = {"Equipment of the jobs", 3, {"Standard", "Shuffled", "Wild"}, "Shuffled: jobs trade weapon types. Wild: armor types too."},
+    [FO_FOES] = {"Random encounters", 3, {"Standard", "Shuffled", "Wild"}, NULL},
+    [FO_EASYSTART] = {"Easier start", 2, {"On", "Off"}, NULL},
+    [FO_BOSSES] = {"Bosses", 4, {"Standard", "Shuffled", "Wide", "Wild"}, NULL},
+    [FO_DROPS] = {"Items from monsters", 2, {"Standard", "Shuffled"}, "Shuffled: monsters of similar level swap what they drop."},
+    [FO_STEALS] = {"Items to steal", 2, {"Standard", "Shuffled"}, "Shuffled: monsters of similar level swap what you can steal."},
+    [FO_EXP] = {"EXP", RATES, "Experience points from battles."},
+    [FO_GIL] = {"Gil", RATES, "Gil from battles."},
+    [FO_AP] = {"AP", RATES, "Ability points from battles."},
+    [FO_ENCOUNTERS] = {"Encounters", RATES, "How often monsters attack on the way."},
+    [FO_SPEED] = {"Battle speed", 7, {"1x", "1.5x", "2x", "2.5x", "3x", "3.5x", "4x"}, "How fast battles run."},
+    [FO_DIFFICULTY] = {"Difficulty", 3, {"Easy", "Normal", "Hard"}, "How strong the monsters are."},
+    [FO_FOLLOW] = {"Enemies follow your level", ONOFF, "On: enemies get stronger or weaker with your party's level."},
+    [FO_LEVELCAP] = {"Level cap", 3, {"99", "150", "255"}, "The highest level a hero can reach."},
+    [FO_RUN] = {"Always run", ONOFF, "On: heroes run without a button."},
+    [FO_INVINCIBLE] = {"Invincible", ONOFF, "On: the heroes take no damage."},
+    [FO_REFILL] = {"Refill", ALLOW, "The cheat that fills up HP and MP."},
+    [FO_ADDGIL] = {"Add Gil", ALLOW, "The cheat that adds Gil."},
+};
+static const uint32_t k_set[4] = {FJ_ALL_JOBS, FJ_CLASSIC, FJ_MAGIC, FJ_NO_MAGIC};
+static const char *const k_set_help[4] = {"Every job of the side can be drawn.", "Warrior, Monk, Thief, White Mage, Black Mage and Red Mage.",
+                                          "White, Black, Red Mage, Summoner, Bard, Memorist, Seer, Magus.", "Every job except those of the magic set."};
+static const char *const k_rule_help[4] = {"Use every job before you take one twice. Only a reminder.", "The heroes can take any of the drawn jobs.",
+                                           "Each hero gets one job of the draw and keeps it.", "All heroes take the newest job of the draw."};
+
+int fo_page(int o) { return o < FO_PRESET ? FOP_JOBS : o < FO_EXP ? FOP_RANDOM : FOP_RULES; }
+const char *fo_name(int o) { return k_opt[o].name; }
+int fo_picks(const fj_settings_t *s, int o) { return o == FO_SET && s->nodraw == FJ_OWN_CHOICE; }
+
+static uint32_t *field(fj_settings_t *s, int o) {
+    switch (o) {
+    case FO_DRAW: return &s->nodraw;
+    case FO_CROSS: return &s->cross;
+    case FO_NJOBS: return &s->njobs;
+    case FO_SET: return &s->jobs;
+    case FO_DUP: return &s->dup;
+    case FO_SHARED: return &s->shared;
+    case FO_LATE: return &s->late;
+    case FO_REVEAL: return &s->reveal;
+    case FO_JOBLESS: return &s->freelancer;
+    case FO_RULE: return &s->rule;
+    case FO_FORBIDDEN: return &s->forbidden;
+    case FO_LAST: return &s->last;
+    case FO_SHARE: return &s->split;
+    case FO_PRESET: return &s->preset;
+    case FO_ORDER: return &s->order;
+    case FO_ABILITIES: return &s->abils;
+    case FO_GROWTH: return &s->growth;
+    case FO_GEAR: return &s->gear;
+    case FO_FOES: return &s->foes;
+    case FO_EASYSTART: return &s->hardstart;
+    case FO_BOSSES: return &s->bosses;
+    case FO_DROPS: return &s->drops;
+    case FO_STEALS: return &s->steals;
+    case FO_CHESTS: return &s->chests;
+    case FO_COLLECT: return &s->collect;
+    case FO_BOXES: return &s->boxes;
+    case FO_SHOPS: return &s->shops;
+    case FO_SPELLS: return &s->spells;
+    case FO_PRICES: return &s->prices;
+    case FO_EXP: return &s->exp;
+    case FO_GIL: return &s->gil;
+    case FO_AP: return &s->ap;
+    case FO_ENCOUNTERS: return &s->encounters;
+    case FO_SPEED: return &s->speed;
+    case FO_DIFFICULTY: return &s->difficulty;
+    case FO_FOLLOW: return &s->follow;
+    case FO_LEVELCAP: return &s->levelcap;
+    case FO_RUN: return &s->run;
+    case FO_INVINCIBLE: return &s->invincible;
+    case FO_REFILL: return &s->refill;
+    default: return &s->addgil;
+    }
+}
+static int get(const fj_settings_t *s, int o) {  /* the value's index in the list */
+    uint32_t v = *field((fj_settings_t *)s, o);
+    if (o == FO_SET) { for (int i = 0; i < 4; i++) if (k_set[i] == v) return i; return 0; }
+    return (int)v;
+}
+static void set(fj_settings_t *s, int o, int i) { 
+    if (o == FO_DRAW) {  /* own choice begins with the classic jobs; the draw's job set starts over after it */
+        if (i == FJ_OWN_CHOICE && s->nodraw != FJ_OWN_CHOICE) s->jobs = FJ_CLASSIC;
+        if (i != FJ_OWN_CHOICE && s->nodraw == FJ_OWN_CHOICE) s->jobs = FJ_ALL_JOBS;
+    }
+    *field(s, o) = o == FO_SET ? k_set[i] : (uint32_t)i;
+ }
+
+const char *fo_value(const fj_settings_t *s, int o) {
+    fj_settings_t n = *s;
+    fj_normal(&n);
+    if (o == FO_SET && n.nodraw == FJ_OWN_CHOICE) {
+        static char t[24];
+        snprintf(t, sizeof t, "%d picked", fj_jobs_count(n.jobs));
+        return t;
+    }
+    if (o > FO_PRESET && fo_page(o) == FOP_RANDOM) fj_shuffle(s, &n);  /* under a preset: what it does */
+    int i = get(&n, o);
+    return i >= 0 && i < k_opt[o].n ? k_opt[o].value[i] : "?";
+}
+const char *fo_grey(const fj_settings_t *s, int o) {
+    if (o == FO_ORDER && !s->nodraw) return "Not with a job draw: there the code gives the jobs.";
+    if (o > FO_PRESET && fo_page(o) == FOP_RANDOM && s->preset) return "The preset sets this. \"Own mix\" lets you choose.";
+    if (o == FO_EASYSTART && s->foes != 2) return "Only with Random encounters on Wild.";
+    if (o >= FO_ABILITIES && o <= FO_GEAR && !s->nodraw && !s->njobs) return "Nobody gets a job: number of jobs is \"Jobless only\".";
+    if (o == FO_COLLECT && !s->chests) return "Needs Chests on Shuffled.";
+    if (s->nodraw == FJ_OWN_CHOICE ? o > FO_CROSS && o <= FO_SHARE && o != FO_SET && o != FO_JOBLESS && o != FO_RULE : s->nodraw && o > FO_CROSS && o <= FO_SHARE) return "Needs the job draw.";
+    if (!s->nodraw && !s->njobs && o <= FO_SHARE && o != FO_DRAW && o != FO_NJOBS) return "Nobody gets a job: number of jobs is \"Jobless only\".";
+    if (o == FO_FORBIDDEN) {
+        fj_settings_t n = *s;
+        fj_normal(&n);
+        if (n.njobs == 1) return "Needs two jobs or more: the only job would be forbidden.";
+        if (n.rule == FJ_RULE_NEWEST) return "Not with \"All on the newest\": that job could be forbidden.";
+    }
+    if (o == FO_LAST || o == FO_SHARE) {
+        fj_settings_t n = *s;
+        fj_normal(&n);
+        if (n.rule == FJ_RULE_FIXED || n.rule == FJ_RULE_NEWEST) return "The party rule already says which job a hero takes.";
+        if (o == FO_SHARE) return n.shared ? "Both sides have the same jobs already: one draw for both." : NULL;
+        if (n.njobs < 3) return "Needs three jobs or more for each side.";
+        if (n.shared && n.njobs < 6) return "There are only five jobs, so all of them count.";
+    }
+    return NULL;
+}
+const char *fo_note(const fj_settings_t *s, int o) {
+    fj_settings_t n = *s;
+    fj_normal(&n);
+    if (o == FO_BOXES && !n.preset && !n.chests) return "\"Any chest\" needs Chests on Shuffled.";
+    if (o == FO_RULE && !n.nodraw && n.njobs > 4) return "Some rules need four jobs or fewer.";
+    if (o == FO_RULE && !n.nodraw && n.njobs < 4 && n.rule == FJ_RULE_ANY) return "\"Fixed per hero\" needs four jobs.";
+    return NULL;
+}
+const char *fo_help(const fj_settings_t *s, int o) {
+    fj_settings_t n = *s;
+    fj_normal(&n);
+    if (o == FO_PRESET) return n.preset == 1 ? "Light: chests, shops and spells. Good for a first run." : n.preset == 2 ? "Balanced: a bit of everything, but not bosses or equipment." :
+                               n.preset ? "Chaos: everything at its wildest, bosses too. Very hard!" : "Own mix: choose what is shuffled.";
+    if (o > FO_PRESET && fo_page(o) == FOP_RANDOM) fj_shuffle(s, &n);  /* under a preset: what it does */
+    if (o == FO_EASYSTART) return n.hardstart ? "Off: strong groups can show up right at the start." : "On: no super strong monsters before your first jobs.";
+    if (o == FO_BOXES) return n.boxes == 1 ? "Monster chests of the same chapter trade places." : n.boxes ? "A monster can wait in normal chests too." : "Monster chests are where they always are.";
+    if (o == FO_FOES) return n.foes == 1 ? "Other monsters of the same chapter, about as strong." : n.foes ? "Other monsters of the same chapter, weaker or stronger." : "You meet the same monsters as always.";
+    if (o == FO_BOSSES) return n.bosses == 1 ? "Shuffled: bosses of about the same level trade places." : n.bosses == 2 ? "Wide: the ending's bosses trade too." :
+                               n.bosses ? "Wild: all of them trade places, the summons too." : "Every boss is where the story has it.";
+    if (o == FO_LAST) return n.last == FJ_LAST_CHOOSE ? "When Light and Dark join, you choose five jobs." : n.last == FJ_LAST_RANDOM ? "When Light and Dark join, the code picks five jobs." :
+                                 "Every job of the run, also once Light and Dark join.";
+    if (o == FO_SHARE) return n.split ? "Off: each side keeps its own jobs, even when they join." : "On: when they join, each side can use the other's jobs too.";
+    if (o == FO_DRAW) return n.nodraw == FJ_OWN_CHOICE ? "Own choice: pick the jobs yourself, one or more (Job set)." : n.nodraw ? "Off: play any job. The other options still count." : "On: the code draws the jobs.";
+    if (o == FO_NJOBS) return n.njobs ? "Each side: one in the Prologue, one more with each chapter." : "Everyone stays Jobless for the whole game.";
+    if (fo_picks(&n, o)) return "Open this to pick them. The story gives you each one later.";
+    if (o == FO_SET) return k_set_help[get(&n, o)];
+    if (o == FO_RULE && n.nodraw == FJ_ANY_JOB) return "Any mix: each hero takes any job.";
+    if (o == FO_RULE) return k_rule_help[get(&n, o)];
+    if (o == FO_LATE && n.cross && n.late) return "A slot can stay without a job for long.";
+    if (o == FO_EXP && !n.exp) return "No levels from battles.";
+    return k_opt[o].help;
+}
+
+/* the text of "More info": one short line, a bullet for each value, one example. Easy words (the owner's rule); fourjob-test checks the form */
+static const char *const k_more[FO_COUNT] = {
+    [FO_DRAW] = "Who picks your jobs?\n"
+        "• On: luck picks them\n"
+        "• Own choice: you pick them\n"
+        "• Off: you can use every job\n"
+        "Example: On could give you Thief, Monk, Bard and Dragoon.",
+    [FO_CROSS] = "Light and Dark heroes normally have different late jobs.\n"
+        "• Off: each side has its own jobs\n"
+        "• On: they can get each other's jobs too\n"
+        "Example: Sol is a Light hero. With On, he can be a Ninja.",
+    [FO_NJOBS] = "How many jobs does each side get?\n"
+        "• The first one comes in the Prologue\n"
+        "• You get one more in every chapter\n"
+        "• Jobless only: you never get a job\n"
+        "Example: with 4, you get your last job in Chapter 3.",
+    [FO_SET] = "Which jobs can you get?\n"
+        "• All jobs: every job\n"
+        "• Classic: the six oldest ones, like Warrior and Thief\n"
+        "• Magic: only jobs with magic or songs\n"
+        "• No magic: only the other jobs\n"
+        "Example: with Magic, you could get White Mage and Bard.",
+    [FO_DUP] = "Can you get the same job again?\n"
+        "• Off: every job is a different one\n"
+        "• On: you can get one two times. That's harder!\n"
+        "Example: Thief, Monk, Thief. That's only two different jobs.",
+    [FO_SHARED] = "Do Light and Dark get the same jobs?\n"
+        "• Off: each side gets its own\n"
+        "• On: both get the same ones\n"
+        "Example: Light gets a Monk. Then Dark gets a Monk too.",
+    [FO_LATE] = "Can you get a job that's too early for the story?\n"
+        "• Off: you can use every new job right away\n"
+        "• On: some jobs make you wait\n"
+        "Example: you get Paladin in Chapter 1, but have to wait for it until Chapter 4.",
+    [FO_REVEAL] = "Do you want to know your jobs early?\n"
+        "• Off: every new job is a surprise\n"
+        "• On: you see all of them right away\n"
+        "• You still get them one by one\n"
+        "Example: with On, you know that a Bard comes later.",
+    [FO_JOBLESS] = "Can heroes go back to having no job?\n"
+        "• Off: no, they keep a job\n"
+        "• On: yes, any time\n"
+        "Example: a Jobless hero can wear every weapon and armor.",
+    [FO_RULE] = "Who can take which job?\n"
+        "• Any mix: everybody takes what they like\n"
+        "• Every job used: the game reminds you to use them all\n"
+        "• Fixed per hero: one hero, one job, forever\n"
+        "• All on the newest: everybody takes your newest job\n"
+        "Example: your newest job is Black Mage. Now all four are Black Mages!",
+    [FO_FORBIDDEN] = "Do you lose a job near the end?\n"
+        "• Off: you keep all your jobs\n"
+        "• On: each side loses one. Luck picks which\n"
+        "Example: no more White Mage in the final part. How will you heal?",
+    [FO_LAST] = "Near the end, Light and Dark fight together.\n"
+        "• All: you keep all your jobs\n"
+        "• Choose five: you pick five of them\n"
+        "• Random five: luck picks five\n"
+        "Example: you have eight jobs and keep your best five.",
+    [FO_SHARE] = "Near the end, Light and Dark fight together.\n"
+        "• On: they can use each other's jobs\n"
+        "• Off: each side keeps its own\n"
+        "• Late jobs need \"Jobs from both sides\" too\n"
+        "Example: Dark has a Monk. With On, Sarah can be one too.",
+    [FO_PRESET] = "Ready-made mixes. Just pick one!\n"
+        "• Light: a few things change. Good for the first time\n"
+        "• Balanced: a lot changes, but not the bosses\n"
+        "• Chaos: everything changes. Very hard!\n"
+        "• Own mix: you choose everything\n"
+        "Example: play Light first, and Chaos later.",
+    [FO_CHESTS] = "What's in the treasure chests?\n"
+        "• Standard: the same as always\n"
+        "• Shuffled: chests swap what's inside\n"
+        "• Only with chests of the same chapter\n"
+        "Example: there was a Potion in it. Now it's a sword!",
+    [FO_COLLECT] = "Where are the fangs and Mog coins?\n"
+        "• Standard: where they always are\n"
+        "• Shuffled: in other chests of the same area\n"
+        "• None of them get lost\n"
+        "Example: open every chest. One could have a Mog coin!",
+    [FO_BOXES] = "Some chests have a monster inside.\n"
+        "• Standard: they are where they always are\n"
+        "• Shuffled: they swap places\n"
+        "• Any chest: normal chests can have a monster too\n"
+        "• Any chest only works when Chests is on Shuffled\n"
+        "• Only in the same chapter\n"
+        "Example: a small chest in a cave, and a monster jumps out!",
+    [FO_SHOPS] = "What can you buy?\n"
+        "• Standard: the same as always\n"
+        "• Shuffled: shops swap what they sell\n"
+        "• Only with shops of the same chapter\n"
+        "Example: the first town has no axe. Look in the next one!",
+    [FO_SPELLS] = "Which spells can you buy?\n"
+        "• Standard: the same as always\n"
+        "• Shuffled: shops swap their spells\n"
+        "• Only with shops of the same chapter\n"
+        "Example: Cure isn't in the first town. Look in the next one!",
+    [FO_PRICES] = "How much do things cost?\n"
+        "• Standard: the same as always\n"
+        "• Random: a bit more or a bit less\n"
+        "• Wild: super cheap or super expensive\n"
+        "Example: a sword costs 100 Gil. On Wild, it can cost 20 or 400!",
+    [FO_ORDER] = "When does the story give you new jobs?\n"
+        "• Standard: in the normal order\n"
+        "• Shuffled: in a new order\n"
+        "• The first seven jobs stay the same\n"
+        "Example: the Dragoon comes first. Now it could be the Memorist.",
+    [FO_ABILITIES] = "What can a job learn?\n"
+        "• Standard: the same as always\n"
+        "• Shuffled: the same things, but earlier or later\n"
+        "• Wild: also things from other jobs\n"
+        "Example: on Wild, a Monk could learn a Thief's trick.",
+    [FO_GROWTH] = "How strong or fast is a job?\n"
+        "• Standard: the same as always\n"
+        "• Shuffled: jobs that are alike swap\n"
+        "• Wild: very different jobs swap too\n"
+        "Example: on Wild, a White Mage could hit like a Warrior!",
+    [FO_GEAR] = "What can a job wear?\n"
+        "• Standard: the same as always\n"
+        "• Shuffled: jobs that are alike swap weapons\n"
+        "• Wild: all jobs swap weapons and armor\n"
+        "Example: on Wild, a Black Mage could fight with an axe!",
+    [FO_FOES] = "Which monsters do you meet?\n"
+        "• Standard: the same as always\n"
+        "• Shuffled: others that are just as strong\n"
+        "• Wild: also much weaker or stronger ones\n"
+        "• Only monsters of the same chapter\n"
+        "Example: on Wild, a really strong one can come early. Run!",
+    [FO_EASYSTART] = "Helps you at the beginning.\n"
+        "• On: no super strong monsters before your first jobs\n"
+        "• Off: they can come right away\n"
+        "• Only works with Random encounters on Wild\n"
+        "• The preset Chaos turns it off\n"
+        "Example: your first time on Wild? Leave it on.",
+    [FO_BOSSES] = "Do bosses swap places?\n"
+        "• Standard: no\n"
+        "• Shuffled: yes, with bosses of about the same level\n"
+        "• Wide: the four bosses of the ending join in too\n"
+        "• Wild: the summons too, like Shiva\n"
+        "• They get as strong as the old boss\n"
+        "Example: you look for Shiva, but a Weresoldier is there!",
+    [FO_DROPS] = "What do monsters leave behind?\n"
+        "• Standard: the same as always\n"
+        "• Shuffled: monsters swap their items\n"
+        "• Bosses don't\n"
+        "Example: a Goblin leaves something you've never seen on it.",
+    [FO_STEALS] = "What can you steal from monsters?\n"
+        "• Standard: the same as always\n"
+        "• Shuffled: monsters swap their items\n"
+        "• Bosses don't\n"
+        "Example: try to steal from everybody again!",
+    [FO_EXP] = "You need EXP to level up.\n"
+        "• 1x: the same as always\n"
+        "• More: you level up faster\n"
+        "• Less: you level up slower\n"
+        "• Off: you never level up in battles\n"
+        "Example: 2x gives you 200 EXP and not 100.",
+    [FO_GIL] = "Gil is your money.\n"
+        "• 1x: the same as always\n"
+        "• More: you get rich faster\n"
+        "• Less: you have to save up\n"
+        "• Off: no Gil from battles\n"
+        "Example: 2x gives you 200 Gil and not 100.",
+    [FO_AP] = "Jobs need AP to learn new things.\n"
+        "• 1x: the same as always\n"
+        "• More: jobs learn faster\n"
+        "• Less: jobs learn slower\n"
+        "• Off: jobs learn nothing in battles\n"
+        "Example: 2x gives you 20 AP and not 10.",
+    [FO_ENCOUNTERS] = "How often do monsters attack you?\n"
+        "• 1x: the same as always\n"
+        "• More: more fights\n"
+        "• Less: fewer fights, but also less EXP\n"
+        "• Off: no monsters attack you on the way\n"
+        "Example: with 0.5x, you only get about half the fights.",
+    [FO_SPEED] = "How fast are the battles?\n"
+        "• 1x: the same as always\n"
+        "• More: everything is faster, the monsters too\n"
+        "Example: with 2x, a battle takes half as long.",
+    [FO_DIFFICULTY] = "How strong are the monsters?\n"
+        "• Easy: they are weaker\n"
+        "• Normal: the same as always\n"
+        "• Hard: they are stronger\n"
+        "Example: on Hard, a boss has more HP and hits harder.",
+    [FO_FOLLOW] = "Do monsters get stronger with you?\n"
+        "• Off: no, they stay the same\n"
+        "• On: yes, and weaker if you're weak\n"
+        "Example: you trained a lot. The next boss did too!",
+    [FO_LEVELCAP] = "How high can your level get?\n"
+        "• 99: the same as always\n"
+        "• 150 or 255: you can go higher\n"
+        "Example: with 255, you still get stronger after level 99.",
+    [FO_RUN] = "Do your heroes run all the time?\n"
+        "• Off: only when you hold the button\n"
+        "• On: always\n"
+        "Example: with On, big towns are quicker to cross.",
+    [FO_INVINCIBLE] = "Can monsters hurt you?\n"
+        "• Off: yes\n"
+        "• On: no, you never lose HP in battles\n"
+        "• You still lose the few fights the story wants you to lose\n"
+        "Example: turn it on if you just want to look around.",
+    [FO_REFILL] = "A cheat that fills up your HP and MP.\n"
+        "• Not allowed: you can't use it\n"
+        "• Allowed: it's in the settings, under Cheats\n"
+        "Example: fill up before a big boss.",
+    [FO_ADDGIL] = "A cheat that gives you money.\n"
+        "• Not allowed: you can't use it\n"
+        "• Allowed: it's in the settings, under Cheats\n"
+        "Example: you get 10,000 Gil every time.",
+};
+const char *fo_more(int o) { return k_more[o]; }
+
+int fo_shown(int o, fo_plays_fn plays) {
+    for (int i = 0; i < k_opt[o].n; i++) {
+        fj_settings_t s, d;
+        fj_defaults(&d);
+        if (o == FO_ORDER) d.nodraw = FJ_ANY_JOB;  /* (counts only without a draw) */
+        if (o == FO_EASYSTART) d.foes = 2;         /* (only then) */
+        s = d;
+        set(&s, o, i);
+        if (!fj_same(&s, &d) && plays(&s)) return 1;
+    }
+    return 0;
+}
+int fo_step(fj_settings_t *s, int o, int d, fo_plays_fn plays) {
+    if (fo_grey(s, o) || fo_picks(s, o)) return 0;
+    const int n = k_opt[o].n;
+    fj_settings_t now = *s;
+    fj_normal(&now);
+    int at = get(&now, o);
+    for (int k = 1; k < n; k++) {
+        fj_settings_t t = *s, w;
+        set(&t, o, (at + (d < 0 ? n - k : k)) % n);
+        w = t;
+        fj_normal(&w);
+        if (get(&w, o) != get(&t, o) || !plays(&w)) continue;  /* (another option takes it back) */
+        *s = t;
+        return 1;
+    }
+    return 0;
+}
+
+static void add(char *o, size_t n, const char *t) {
+    size_t l = strlen(o);
+    if (l < n) snprintf(o + l, n - l, "%s%s", l ? ", " : "", t);
+}
+void fo_text(const fj_settings_t *in, char *o, size_t n) {
+    static const char *const set_text[4] = {"", "classic jobs only", "magic jobs only", "no magic jobs"}, *const rule_text[4] = {"every job used", "", "one fixed job per hero", "all on the newest job"};
+    fj_settings_t s = *in;
+    char t[24];
+    fj_normal(&s);
+    o[0] = 0;
+    if (s.nodraw == FJ_ANY_JOB && !fj_shuffles(&s)) add(o, n, "any job for any hero");
+    if (s.nodraw == FJ_OWN_CHOICE) { snprintf(t, sizeof t, "%d job%s picked", fj_jobs_count(s.jobs), fj_jobs_count(s.jobs) == 1 ? "" : "s"); add(o, n, t); }
+    if (!s.njobs) add(o, n, "Jobless only");
+    if (s.cross) add(o, n, "jobs from both sides");
+    if (s.njobs != 4 && s.njobs) { snprintf(t, sizeof t, "%d job%s", (int)s.njobs, s.njobs == 1 ? "" : "s"); add(o, n, t); }
+    if (!s.nodraw && get(&s, FO_SET)) add(o, n, set_text[get(&s, FO_SET)]);
+    if (s.dup) add(o, n, "same job twice");
+    if (s.shared) add(o, n, "one draw for both sides");
+    if (s.late) add(o, n, "late jobs");
+    if (s.reveal) add(o, n, "all jobs shown");
+    if (s.freelancer) add(o, n, "Jobless always allowed");
+    if (s.rule != FJ_RULE_ANY) add(o, n, rule_text[s.rule]);
+    if (s.forbidden) add(o, n, "a forbidden job in the final part");
+    if (s.last) add(o, n, s.last == FJ_LAST_CHOOSE ? "five chosen jobs in the final part" : "five random jobs in the final part");
+    if (s.split) add(o, n, "jobs not shared in the final part");
+}
+void fo_shuffle_text(const fj_settings_t *in, char *o, size_t n) {
+    static const char *const what[] = {[FO_CHESTS] = "chests", [FO_COLLECT] = "fangs and Mog coins", [FO_BOXES] = "monster chests", [FO_SHOPS] = "weapon and armor shops", [FO_SPELLS] = "spell shops", [FO_PRICES] = "prices", [FO_ORDER] = "order of the jobs",
+                                       [FO_ABILITIES] = "abilities", [FO_GROWTH] = "stats", [FO_GEAR] = "equipment", [FO_FOES] = "random encounters", [FO_EASYSTART] = "easier start off", [FO_BOSSES] = "bosses", [FO_DROPS] = "monster items", [FO_STEALS] = "items to steal"};
+    fj_settings_t s = *in;
+    fj_normal(&s);
+    o[0] = 0;
+    if (s.preset) { snprintf(o, n, "%s preset", k_opt[FO_PRESET].value[s.preset]); return; }
+    for (int f = FO_CHESTS; f <= FO_STEALS; f++) {
+        char t[48];
+        if (!get(&s, f)) continue;
+        snprintf(t, sizeof t, "%s%s", what[f], f == FO_BOSSES ? (get(&s, f) == 1 ? "" : get(&s, f) == 2 ? " (wide)" : " (wild)") : get(&s, f) != 2 ? "" : f == FO_BOXES ? " (any chest)" : " (wild)");
+        add(o, n, t);
+    }
+}
+int fo_no_healer(const fj_settings_t *s) {
+    fj_draw_t d;
+    if (!fj_has_draw(s) || fj_draw(s, &d)) return 0;
+    for (int side = 0; side < 2; side++) {
+        int ok = 0;
+        for (int k = 0; k < d.n; k++) ok |= d.job[side][k] == 5 || d.job[side][k] == 8;
+        if (!ok) return 1;
+    }
+    return 0;
+}

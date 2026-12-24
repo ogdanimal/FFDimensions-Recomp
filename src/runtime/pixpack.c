@@ -8,7 +8,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "jobart.h"
 #include "pixpack.h"
+#include "wsaxis.h"
 #include "sha256.h"
 #include "../third_party/stb/stb_image.h"
 
@@ -143,9 +145,10 @@ int pixpack_style_path(char *out, size_t n, const char *file) {  /* the started 
     if (f) fclose(f);
     return f != NULL;
 }
+static int style_want(void) { return g_custom_on && g_cdir[0] ? g_style_req : 0; }  /* (no custom folder while Pixel mode is off) */
 static void style_latch(void) {
     if (g_style >= 0) return;
-    g_style = g_custom_on && g_cdir[0] ? g_style_req : 0;
+    g_style = style_want();
     char p[1300];
     FILE *f = g_style > 0 && pixpack_style_path(p, sizeof p, "Bands.csv") ? fopen(p, "rb") : NULL;
     int n = 0;
@@ -224,6 +227,7 @@ void pixpack_setting(int on) {
     if (on && g_custom_on && cd && *cd) snprintf(g_cdir, sizeof g_cdir, "%s", cd); else g_cdir[0] = 0;
     if (on && g_custom_on && sd && *sd) snprintf(g_sdir, sizeof g_sdir, "%s", sd); else g_sdir[0] = 0;
     pixpack_set(on && d && *d ? d : NULL);
+    if (g_style >= 0 && g_style != style_want()) g_style_refresh = 1;  /* Pixel mode off / on: the windows' bands and the UI sheet go with it at once */
 }
 
 static char g_seen[64];  /* the last image file name the loader opened, Pixel mode on or off (pixpack_note) */
@@ -570,6 +574,89 @@ uint32_t pixpack_haze(uint32_t argb) {
     return argb == 0xffffae88u && g_dusk_imode && pixpack_on() && pixpack_use(PIX_OTHER | PXC_TILES << 4, 0) ? 0xfffdcadfu : argb;  /* 253, 202, 223 */
 }
 /* the image for the tagged upload (w x h = the texture the game uploads), malloc'd RGBA; NULL = the game's own pixels. Clears the tag */
+/* A job worn by a hero of the other side (jobart.c): the player's own picture of that pair when a chosen set has one, else made here from the
+ * sheets this mode shows. Colours HD Redrawn: made from the i-mode sheets, then recoloured by the importer's rules after the made HD sheet */
+static int (*g_recolour)(const char *name, uint8_t *px, const uint8_t *hd, int w, int h);
+void pixpack_recolour(int (*fn)(const char *, uint8_t *, const uint8_t *, int, int)) { g_recolour = fn; }
+static int same_file(const char *a, const char *b) {
+    FILE *f = fopen(a, "rb"), *g = fopen(b, "rb");
+    int same = f && g, x = 0;
+    while (same && x != EOF) { x = getc(f); same = x == getc(g); }
+    if (f) fclose(f);
+    if (g) fclose(g);
+    return same;
+}
+static int pair_own(int cat, const char *name, int job, int hero, int strip) {
+    cand_t cand[2];
+    const int nc = set_cands(cat, name, cand);
+    for (int i = 0; i < nc; i++) {
+        const char *art = set_art(cand[i].id);
+        char p[1300], q[1300];
+        if (!art) continue;
+        snprintf(p, sizeof p, "%s/%s.png", art, name);
+        snprintf(q, sizeof q, "%s/fldchr%d_4%s.png", art, job, strip ? "_1" : "");
+        FILE *f = fopen(p, "rb");
+        if (!f) continue;
+        fclose(f);
+        if (hero == 0 && same_file(p, q)) continue;  /* 41_0 .. 49_0 of the game are copies of Nacht's */
+        return 1;
+    }
+    return 0;
+}
+static int g_pair_kind, g_pair_auto;
+static uint8_t *pair_rd(void *u, int job, int hero, int strip, int *w, int *h) {
+    (void)u;
+    int kind = 0, aut = 0;
+    *w = strip ? 256 : JOBART_SHEET; *h = strip ? 64 : JOBART_SHEET;
+    snprintf(g_tag, sizeof g_tag, "fldchr%d_%d%s", job, hero, strip ? "_1" : "");
+    uint8_t *px = pixpack_take(*w, *h, &kind, &aut);
+    if (job >= 40) { g_pair_kind = kind; g_pair_auto = aut; }
+    return px;
+}
+static uint8_t *pair_take(const char *name, int job, int hero, int strip, int w, int h, int *kind, int *is_auto) {
+    const int c120 = g_c120, src = hero == 3 || hero == 5 || hero == 6 ? (job % 2 ? 5 : 3) : job % 2 ? 4 : 0, size = strip ? 256 : JOBART_SHEET;
+    int a, b;
+    if (w != size || h != (strip ? 64 : JOBART_SHEET)) return NULL;
+    char sheet[32];
+    snprintf(sheet, sizeof sheet, "fldchr%d_%d", job, hero);
+    const int own = strip && pair_own(PXC_FIELDCHR, sheet, job, hero, 0);  /* the player's own sheet, no strip: cut from it, as the importer does */
+    const int blue = c120 && job == 49 && src == 4;  /* in 1.2.0 every man's Magus robe is the same blue, only the hair differs, and the hat hides it here: Nacht's */
+    const int asis = own || blue || (job == 49 && hero == 3);  /* Sarah's Magus: the small robe under 1.2.0's big hair gives patches; as Alba's, it stays i-mode */
+    g_c120 = own || blue ? c120 : 0;
+    uint8_t *made = own ? pair_rd(NULL, job, hero, 0, &a, &b) : blue ? pair_rd(NULL, job, src, 0, &a, &b) : jobart_make_pixel(pair_rd, NULL, job, hero), *s = NULL;
+    const int own_auto = g_pair_auto;
+    g_c120 = 0;
+    if (made && strip) {
+        uint8_t *from = pair_rd(NULL, job, src, 0, &a, &b);
+        s = pair_rd(NULL, job, src, 1, &a, &b);
+        if (c120 && g_recolour && !asis) {
+            uint8_t *hd = jobart_make_hd(job, hero);
+            if (hd) g_recolour("", made, hd, JOBART_SHEET, JOBART_SHEET);
+            free(hd);
+        }
+        if (from && s) jobart_strip(from, made, s, a, b); else { free(s); s = NULL; }
+        free(from); free(made);
+        made = s;
+    } else if (made && c120 && g_recolour && !asis) {
+        uint8_t *hd = jobart_make_hd(job, hero);
+        if (hd) g_recolour("", made, hd, w, h);
+        free(hd);
+    }
+    g_c120 = c120;
+    g_tag[0] = 0;
+    g_ovw = g_ovh = 0;
+    *kind = (g_pair_kind & 15) | pixpack_cat_of(name) << 4;
+    *is_auto = own ? own_auto : g_pair_auto;
+    if (g_log > 0) rt_log("pixpack: %s %s\n", name, made ? "made from the other side's sheet" : "can't be made: 1.2.0's art");
+    return made;
+}
+/* Owner 12-23: a battle background's rows PIXBG_MAIN .. 471 are unused and clear. With Picture size Fit the bottom strip's first row (472) was
+ * blended with the clear row above it: a thin dark line across the screen (y 877 at 1080p). The unused rows repeat their neighbours instead
+ * (in memory only: the files stay as they are) */
+static void btlbg_gutter(uint8_t *px) {
+    const int strip = PIXBG_H - PIXBG_STRIP, mid = (PIXBG_MAIN + strip) / 2;
+    for (int y = PIXBG_MAIN; y < strip; y++) memcpy(px + (size_t)y * PIXBG_W * 4, px + (size_t)(y < mid ? PIXBG_MAIN - 1 : strip) * PIXBG_W * 4, (size_t)PIXBG_W * 4);
+}
 uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
     if (!g_tag[0] || !any_art()) return NULL;
     char name[64], path[1200];
@@ -579,7 +666,8 @@ uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
     if (dot && !strcmp(dot, ".dat")) *dot = 0;
     for (const char *p = name; *p; p++)  /* a plain file name only */
         if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_')) return NULL;
-    int cat = pixpack_cat_of(name);
+    int cat = pixpack_cat_of(name), pj, pk, ps;
+    if (jobart_pair(name, &pj, &pk, &ps) && !pair_own(cat, name, pj, pk, ps)) return pair_take(name, pj, pk, ps, w, h, kind, is_auto);
     if (!strcmp(name, "feimg3_2")) g_dusk_imode = 0;  /* (set below when the conversion's is used) */
     if (g_log < 0) { const char *e = getenv("FFD_PIXPACK_LOG"); g_log = e && *e && *e != '0'; }
     /* The order (docs/orch/MIX-AND-MATCH.md): the chosen art set (Mixed: up to two), the i-mode conversion, the 1.2.0 art (no file). 1.2.0 for a
@@ -666,6 +754,7 @@ uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
     else if (out) memcpy(out, px, (size_t)w * h * 4);
     stbi_image_free(px);
     if (out && t == fixat) sheet_chips(out, w, h, fix, name);
+    if (out && cat == PXC_BTLBG && w == PIXBG_W && h == PIXBG_H) btlbg_gutter(out);
     *kind = (!strncmp(name, "mc", 2) ? PIX_TILE : !strncmp(name, "fldchr", 6) ? PIX_CHARA : !strncmp(name, "mon", 3) ? PIX_MON : PIX_OTHER) | cat << 4;
     snprintf(key.name, sizeof key.name, "%.23s", name);
     r = g_src ? bsearch(&key, g_src, (size_t)g_nsrc, sizeof *g_src, cmp_src) : NULL;

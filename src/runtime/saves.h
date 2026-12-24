@@ -12,6 +12,8 @@ extern void (*rt_error_hook)(const char *title, const char *msg);       /* a win
  * message for the player (rt_fatal_hook, src/host/hostfatal.c) and _exit(1). Without a hook or with FFD_NO_DIALOGS: abort(), as before
  * (tests, debuggers). A second FATAL while the first is on screen waits (another thread) or aborts (inside the message). */
 extern void (*rt_fatal_hook)(const char *detail);
+/* a message that ends nothing (a damaged save was hidden): the host shows a box with OK. Not set: the log only */
+extern void (*saves_notice_hook)(const char *title, const char *msg);
 void rt_fatal_end(const char *detail) __attribute__((noreturn));
 /* FFD_NO_DIALOGS=1 (or the older FFD_NO_ERROR_BOX=1): no system dialog at all, for tests and gates on every platform and in both engines.
  * The text goes to stderr instead; a message box acts as OK (one button) or as its Escape default (two buttons), a file / folder picker as

@@ -15,12 +15,13 @@
 #define TITLE "Final Fantasy Dimensions"
 static SDL_Window *g_parent;
 
-static void box(const char *title, const char *msg, SDL_Window *parent) {
+static void box_as(SDL_MessageBoxFlags kind, const char *title, const char *msg, SDL_Window *parent) {
     if (rt_no_boxes()) { fprintf(stderr, "dialog (FFD_NO_DIALOGS): %s: %s\n", title, msg); return; }
     rt_log("error box shown\n");
-    if (!SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title, msg, parent)) rt_log("error box: %s\n", SDL_GetError());
+    if (!SDL_ShowSimpleMessageBox(kind, title, msg, parent)) rt_log("error box: %s\n", SDL_GetError());
     else rt_log("error box closed\n");
 }
+static void box(const char *title, const char *msg, SDL_Window *parent) { box_as(SDL_MESSAGEBOX_ERROR, title, msg, parent); }
 /* text, then the detail and where the log file is (Android: the folder is private, so the way to the settings row instead) */
 static void compose(char *out, size_t n, const char *text, const char *detail) {
     char dir[1200];
@@ -34,6 +35,7 @@ static void compose(char *out, size_t n, const char *text, const char *detail) {
 #endif
 }
 static void error_hook(const char *title, const char *msg) { box(title, msg, g_parent); }
+static void notice_hook(const char *title, const char *msg) { box_as(SDL_MESSAGEBOX_WARNING, title, msg, g_parent); }  /* a damaged save was hidden: the game goes on after OK */
 
 /* a FATAL (rt_fatal, g32_fatal) on a thread of the game: handed to the main loop; when that does not come by (it may be waiting for this
  * very thread) the box is shown from here without a parent (not on macOS: its boxes always run on the main thread and would wait for ever) */
@@ -66,7 +68,7 @@ void host_fatal_poll(void) {
     if (rt_no_boxes()) abort();  /* as rt_fatal_end */
     _exit(1);
 }
-void host_errors_init(void) { rt_error_hook = error_hook; rt_fatal_hook = fatal_hook; }
+void host_errors_init(void) { rt_error_hook = error_hook; rt_fatal_hook = fatal_hook; saves_notice_hook = notice_hook; }
 void host_errors_window(SDL_Window *win) { g_parent = win; }
 int host_start_failed(const char *text, const char *detail) {
     char m[2600];

@@ -12,7 +12,9 @@ static int g_game_down;     /* the game got a press (0) and no release (2) yet *
 static float g_off;         /* BACKLOG #9 offset of the press the game holds (Fable N4: latched at the press, so a menu page that moves
                              * mid-gesture cannot split one press into two y frames) */
 
+int (*touchq_filter)(int action, float x, float y);  /* 1 = taken by a host button on the game's page: the game never sees it */
 void touchq_push(int action, float x, float y) {
+    if (touchq_filter && touchq_filter(action, x, y)) return;
     if (action == 0) ctrlui_hide_pad(0);  /* a new press: the game's pad again (touchq_cancel) */
     if (g_qn < 256) g_q[g_qn++] = (touch_ev_t){action, x, y};
 }

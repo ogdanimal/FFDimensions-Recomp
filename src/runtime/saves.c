@@ -14,12 +14,13 @@
  * JNI function) turns it into a Java exception, and MainActivity shows an "Error" dialog with "Error Code N" whose OK
  * ends the app. Neither engine can unwind guest frames, so the host checks the read first (saves_load_check) and shows
  * that dialog itself. After a good read of save.bin (saves_after_load), slots whose checksum fails are marked as not
- * valid in the copy the game gets (never on disk): the game lists a valid-status slot without checking its checksum,
- * and drawing a damaged slot's summary can crash it (bad UTF-8 overflows GetUTF8Char's buffer, wild table indexes);
+ * valid in the copy the game gets (never on disk), and so are slots the game cannot play (savecheck.h): it lists a slot without looking.
+ * save.bin is copied to save.bin.damaged first, and the player is told (saves_notice_hook);
  * and a save.bin the title is about to wipe (system byte 5 != 3 with used slots) is first copied to save.bin.bak. */
 #define _GNU_SOURCE
 #include "win32.h"
 #include "saves.h"
+#include "savecheck.h"
 
 #include <stdatomic.h>
 
@@ -43,6 +44,7 @@
 
 void (*rt_error_hook)(const char *title, const char *msg);
 void (*rt_fatal_hook)(const char *detail);
+void (*saves_notice_hook)(const char *title, const char *msg);
 
 static int env_on(const char *name) { const char *v = getenv(name); return v && *v && strcmp(v, "0"); }
 static int test_env_on(const char *name) { const char *v = test_getenv(name); return v && *v && strcmp(v, "0"); }  /* testhooks.h */
@@ -310,19 +312,51 @@ int saves_check_dir(const char *dir, char *err, size_t en) {
 #define SLOT0 0x80
 #define SLOT_SIZE 0x3b5c
 
-static void hide_damaged_slots(uint8_t *b) {
+static int same_file(const char *path, const uint8_t *b) {
+    static uint8_t t[SAVE_SIZE + 1];
+    FILE *f = fopen(path, "rb");
+    const size_t n = f ? fread(t, 1, sizeof t, f) : 0;
+    if (f) fclose(f);
+    return n == SAVE_SIZE && !memcmp(t, b, SAVE_SIZE);
+}
+/* a slot that would end the game is hidden from it: a wrong checksum, or contents it cannot play (savecheck.h, SAVE_LENIENT). The file is kept beside save.bin
+ * first, because the game takes the slot for a free one; the backup of this start has it too */
+static void hide_damaged_slots(const char *path, uint8_t *b) {
     static unsigned reported;
-    for (int n = 0; n < 16; n++) {
-        uint8_t *s = b + SLOT0 + n * SLOT_SIZE;
-        if (s[0] != 3) continue;
-        unsigned sum = 0;
-        for (int i = 0; i < SLOT_SIZE - 1; i++) sum += s[i];
-        if ((sum & 0xff) == s[SLOT_SIZE - 1]) continue;
-        s[0] = 0xfe;  /* neither empty (0) nor valid (3): the slot list skips it, as for any other status */
-        if (!(reported & (1u << n))) {
+    static int kept;
+    char names[120] = "";
+    int files = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (int n = 0; n < SAVE_SLOTS; n++) {
+            uint8_t *s = b + SLOT0 + n * SLOT_SIZE;
+            if (s[0] != 3) continue;
+            const char *why = !save_slot_whole(s) ? "checksum" : save_slot_wrong(s, SAVE_LENIENT);
+            if (!why) continue;
+            if (!pass) {
+                if (kept) break;
+                kept = 1;
+                char to[1330];
+                for (int k = 1; k < 10; k++) {
+                    if (k == 1) snprintf(to, sizeof to, "%s.damaged", path); else snprintf(to, sizeof to, "%s.damaged.%d", path, k);
+                    struct stat st;
+                    if (stat(to, &st) == 0) { if (same_file(to, b)) break; continue; }
+                    if (copy_file(path, to) == 0) rt_log("[save] save.bin has a damaged slot: the file is kept as %s\n", to);
+                    break;
+                }
+                break;
+            }
+            s[0] = 0xfe;  /* neither empty (0) nor valid (3): the slot list skips it, as for any other status */
+            if (reported & (1u << n)) continue;
             reported |= 1u << n;
-            rt_log("[save] save.bin %s %d is damaged (checksum): hidden from the game\n", n == 15 ? "suspend slot" : "slot", n);
+            rt_log("[save] save.bin %s %d is damaged (%s): hidden from the game\n", n == 15 ? "suspend slot" : "slot", n, why);
+            if (n == 15) snprintf(names + strlen(names), sizeof names - strlen(names), "%sThe Quick Save", names[0] ? ", " : "");
+            else snprintf(names + strlen(names), sizeof names - strlen(names), "%sFile %d", names[0] ? ", " : "", n + 1);
+            files++;
         }
+    if (files && saves_notice_hook) {
+        char msg[300];
+        snprintf(msg, sizeof msg, "%s %s damaged.\n\nYour backups are in Settings > Saves & Data.", names, files > 1 ? "are" : "is");
+        saves_notice_hook("Damaged save", msg);
     }
 }
 
@@ -356,5 +390,5 @@ void saves_after_load(const char *name, const char *path, uint8_t *b, uint32_t s
         backed_up = copy_file(path, bak) == 0;
         if (backed_up) rt_log("[save] save.bin is not marked initialised: the game clears its slots; the old file is kept as %s\n", bak);
     }
-    hide_damaged_slots(b);
+    hide_damaged_slots(path, b);
 }

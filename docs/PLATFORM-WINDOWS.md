@@ -79,7 +79,7 @@ desktop): `tools/win/run.ps1` starts the program with `Start-Process -NoNewWindo
 G='<build root>\game'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File '<build root>\src\tools\win\run.ps1' \
   -Exe '<build root>\out\ffd-headless.exe' -WorkDir '<build root>\run\h2' -TimeoutSec 150 \
-  -ArgLine "$G\\libjniproxy.so $G\\main.obb $G\\raw 1500 --shot 599:title.png --tap 700:640:400 --shot 760:menu.png --tap 820:1010:486 --tap 880:1010:486 --shot 1499:story.png --wav title.wav"
+  -ArgLine "$G\\libjniproxy.so $G\\main.obb $G\\raw 1500 --shot 599:title.png --tap 700:640:400 --shot 760:menu.png --tap 820:1010:396 --tap 880:1010:396 --shot 1499:story.png --wav title.wav"
 ```
 The game's arguments go in one `-ArgLine` string (PowerShell would take `--shot` as one of its own parameters);
 environment variables go in `-SetEnv 'FFD_HOOKS=pad;FFD_VIRTUAL_PAD=1'`. The window host takes the same script with

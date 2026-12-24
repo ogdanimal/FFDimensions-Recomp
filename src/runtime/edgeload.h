@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 void edge_start(const char *obb_path);  /* once, after the engine knows its obb; TEST FFD_NO_EDGEFILL=1: never built */
+const char *edge_obb(void);             /* that archive (jobart.c) */
 
 /* a cell outside the map (col / row in cells) on layer `layer` (the layer record index), map W x H cells, set0 / set1 = the tile sets of
  * the map's two chip sheets (-1 = none). B83 (every edge; replaces the B65 clamp): 1 = draw *cell (slot << 8 | index; 0 = empty),
@@ -16,4 +17,5 @@ int edge_cell(int scen, int map, int layer, int w, int h, int col, int row, int 
 void *ffobb_open(const char *path);
 int ffobb_whole(const char *path);  /* it opens and is not cut off */
 uint8_t *ffobb_read(void *h, const char *name, size_t *len);
+int ffobb_find(void *h, const char *name, int64_t *at, size_t *len);  /* where the file starts in the archive (its bytes are stored scrambled there); 0 = found */
 void ffobb_close(void *h);

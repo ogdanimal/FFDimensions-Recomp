@@ -35,3 +35,4 @@ void import_more(int running);
 /* F1 "Import save..." / "Export save..." (v0.1.2, #4): a file picker / save dialog; 0 done, -1 not (msg says why, or what was done) */
 int import_save_file(char *msg, size_t mn);
 int export_save_file(char *msg, size_t mn);
+int run_file_io(int write, const char *name, unsigned char *b, size_t *n, char *msg, size_t mn);  /* one run of Dimensional Rifts as a file (import.c) */

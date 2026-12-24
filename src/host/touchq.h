@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 void touchq_push(int action, float x, float y);  /* 0 down, 1 move, 2 up; window pixels */
+extern int (*touchq_filter)(int action, float x, float y);  /* NULL = none (promptbar.c sets it) */
 /* Hand the queued events to deliver() in order, up to an up that is still too early (kept for the next call). Once per frame, before render. */
 void touchq_flush(uint64_t now_ms, void (*deliver)(int action, float x, float y));
 void touchq_clear(void);  /* drop what came in while the game was paused */

@@ -6,8 +6,10 @@
 #endif
 #include "../runtime/win32.h"  /* Windows: setenv (nothing elsewhere); before runtime.h */
 #include "../runtime/runtime.h"  /* rt_log: logcat on Android */
+#include "../runtime/testhooks.h"
 #ifdef FFD_WITH_V113
 #include "import.h"
+#include <SDL3/SDL.h>
 #include "pix2010.h"
 #include "custom_assets.h"
 #ifdef __ANDROID__
@@ -30,6 +32,8 @@ static int (*p_main)(int, char **) = ffd113_main;
 static int (*p_proto_main)(int, char **) = ffd113_proto_main;
 static void (*p_set_import)(void (*)(int)) = ffd113_set_import;
 static void (*p_set_saveio)(int (*)(char *, size_t), int (*)(char *, size_t)) = ffd113_set_saveio;
+void ffd113_set_runio(int (*io)(int, const char *, unsigned char *, size_t *, char *, size_t));
+static void (*p_set_runio)(int (*)(int, const char *, unsigned char *, size_t *, char *, size_t)) = ffd113_set_runio;
 static int engine_load(void) { return 0; }
 #elif defined(FFD_WITH_V113)
 /* Android: libffd113.so next to libmain.so in the APK (src/v113 target ffd113, built by the app's CMake), found by its name.
@@ -39,6 +43,7 @@ static int (*p_main)(int, char **);
 static int (*p_proto_main)(int, char **);
 static void (*p_set_import)(void (*)(int));
 static void (*p_set_saveio)(int (*)(char *, size_t), int (*)(char *, size_t));  /* optional: an older module lacks it (rows hidden) */
+static void (*p_set_runio)(int (*)(int, const char *, unsigned char *, size_t *, char *, size_t));  /* the same */
 #ifdef __ANDROID__
 static int (*p_touch_info)(int), (*p_window_gone)(int);
 #endif
@@ -50,12 +55,17 @@ static int engine_load(void) {
     char *slash = n ? strrchr(path, '\\') : NULL;
     if (!slash) return -1;
     strcpy(slash + 1, "ffd113.dll");
+    DWORD mode = 0;  /* a damaged file: Windows would first show a box of its own ("Bad Image") and wait; ours says what to do (engine_dialog) */
+    SetThreadErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX, &mode);
     HMODULE h = LoadLibraryExA(path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
-    if (!h) { rt_log("launcher: cannot load %s (error %lu)\n", path, (unsigned long)GetLastError()); return -1; }
+    const DWORD err = GetLastError();
+    SetThreadErrorMode(mode, NULL);
+    if (!h) { rt_log("launcher: cannot load %s (error %lu)\n", path, (unsigned long)err); return -1; }
     p_main = (int (*)(int, char **))(void *)GetProcAddress(h, "ffd113_main");
     p_proto_main = (int (*)(int, char **))(void *)GetProcAddress(h, "ffd113_proto_main");
     p_set_import = (void (*)(void (*)(int)))(void *)GetProcAddress(h, "ffd113_set_import");
     p_set_saveio = (void (*)(int (*)(char *, size_t), int (*)(char *, size_t)))(void *)GetProcAddress(h, "ffd113_set_saveio");
+    p_set_runio = (void (*)(int (*)(int, const char *, unsigned char *, size_t *, char *, size_t)))(void *)GetProcAddress(h, "ffd113_set_runio");
     if (!p_main || !p_set_import) { rt_log("launcher: %s lacks its entries\n", path); p_main = NULL; return -1; }
     return 0;
 }
@@ -81,6 +91,7 @@ static int engine_load(void) {
     p_proto_main = (int (*)(int, char **))dlsym(h, "ffd113_proto_main");
     p_set_import = (void (*)(void (*)(int)))dlsym(h, "ffd113_set_import");
     p_set_saveio = (void (*)(int (*)(char *, size_t), int (*)(char *, size_t)))dlsym(h, "ffd113_set_saveio");
+    p_set_runio = (void (*)(int (*)(int, const char *, unsigned char *, size_t *, char *, size_t)))dlsym(h, "ffd113_set_runio");
 #ifdef __ANDROID__
     p_touch_info = (int (*)(int))dlsym(h, "ffd113_touch_info");  /* optional, like ffd113_set_saveio */
     p_window_gone = (int (*)(int))dlsym(h, "ffd113_window_gone");
@@ -116,6 +127,37 @@ int launcher_cli(int argc, char **argv) {
 int launcher_cli(int argc, char **argv) { (void)argc; (void)argv; return -1; }
 #endif
 
+#ifdef FFD_WITH_V113
+#ifdef _WIN32
+#define ENGINE_FILE "ffd113.dll"
+#else
+#define ENGINE_FILE "libffd113.so"
+#endif
+/* 12-23: 1.1.3 was chosen and its engine cannot be loaded. It used to play 1.2.0 with only a line in the log; now the player is asked. A run keeps its save
+ * to itself: "Play 1.2.0" then is the normal game. 0 = play 1.2.0, 1 = quit */
+static int engine_dialog(void) {
+    const int can = datadir_ready(FFD_V120), run = datadir_run()[0] != 0;
+#ifdef __ANDROID__
+    const char *fix = "Installing FFDimensions again usually helps.";
+#else
+    const char *fix = "Unpacking the FFDimensions download again usually helps.";
+#endif
+    char text[600];
+    snprintf(text, sizeof text, "Version 1.1.3 could not be started.\n\nIts file " ENGINE_FILE " is missing or damaged.\n%s\nYour saves are not affected.%s", fix,  /* (short lines: the box on Linux does not wrap) */
+             !run ? "" : can ? "\n\nYour run is kept. You find it under Continue a run.\n\"Play 1.2.0\" plays your normal game." : "\n\nYour run is kept.");
+    rt_log("launcher: version 1.1.3 could not be started%s\n", can ? "" : " and 1.2.0 is not imported");
+    const char *t = test_getenv("FFD_TEST_VERSION_DIALOG");  /* TEST: the button, 0 or 1 */
+    if (t) { fprintf(stderr, "dialog (test, button %s): %s\n", t, text); return !can || atoi(t) != 0; }
+    if (rt_no_dialogs()) { fprintf(stderr, "dialog (FFD_NO_DIALOGS): version 1.1.3 could not be started -> quit\n"); return 1; }  /* a test must not go on with the other version */
+    const SDL_MessageBoxButtonData two[2] = {{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 1, "Quit"}, {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Play 1.2.0"}};
+    const SDL_MessageBoxButtonData one = {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT | SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Quit"};
+    SDL_MessageBoxData d = {SDL_MESSAGEBOX_WARNING, NULL, "Final Fantasy Dimensions", text, can ? 2 : 1, can ? two : &one, NULL};
+    int id = 1;
+    if (!SDL_ShowMessageBox(&d, &id)) return !can || run;  /* nobody could be asked: never the other version on a run */
+    return id != 0;
+}
+#endif
+
 ffd_ver_t launcher_choose(void) {
     const char *f = getenv("FFD_GAME_VERSION");
     if (f && *f)
@@ -149,12 +191,15 @@ int launcher_app(int argc, char **argv) {
     setenv("FFD_SETTINGS", datadir_settings_path(), 0);  /* D6a: the one settings.ini (FFD_SETTINGS from the caller still wins) */
     if (!had_settings) setenv("FFD_SETTINGS_LAUNCHER", "1", 1);  /* Fable 1.3: ours, not the caller's: a data folder move may redirect it */
     setenv("FFD_LOG_GAME", "1.1.3", 1);  /* the crash report's game line (win32.c) */
-    if (engine_load() != 0) {  /* plays 1.2.0 instead (Android: the engine library is missing), with the environment it had */
+    if (engine_load() != 0) {  /* the engine is missing or damaged: quit, or 1.2.0 with the environment it had */
         if (!had_data) unsetenv("FFD113_DATA");
         unsetenv("FFD113_JITDIR");
         if (!had_launcher) unsetenv("FFD_LAUNCHER");
         if (!had_settings) { unsetenv("FFD_SETTINGS"); unsetenv("FFD_SETTINGS_LAUNCHER"); }
         unsetenv("FFD_LOG_GAME");
+        datadir_run_started();  /* (its note goes while the run is still known: this start did not fail because of the run) */
+        if (engine_dialog()) return 1;
+        datadir_run_aside();
         return -1;
     }
     datadir_set_last(FFD_V113);
@@ -173,6 +218,7 @@ int launcher_app(int argc, char **argv) {
     touch_set_info(p_touch_info);  /* the on-screen gamepad (touch_android.c) asks 1.1.3's settings and F1 while it plays */
 #endif
     if (p_set_saveio) p_set_saveio(import_save_file, export_save_file);
+    if (p_set_runio) p_set_runio(run_file_io);
     int rc = p_main(n, av);
 #ifdef __ANDROID__
     touch_set_info(NULL);

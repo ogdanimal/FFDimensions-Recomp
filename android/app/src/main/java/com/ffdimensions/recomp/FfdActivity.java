@@ -95,6 +95,7 @@ public class FfdActivity extends SDLActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        front = true;
         if (touchOverlay != null) touchOverlay.onResume();
         hideSystemBars();
         watchSystemBars();
@@ -156,10 +157,43 @@ public class FfdActivity extends SDLActivity {
         }
     }
 
+    /** src/host/reopen_android.c: 1 = the game can close and open again by itself here. */
+    public int reopenPossible() {
+        try {
+            return getPackageManager().getActivityInfo(new android.content.ComponentName(this, ReopenActivity.class), 0).enabled ? 1 : 0;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /**
+     * The game has closed (main() is about to end, on SDL's thread): the black page (ReopenActivity) ends this process and starts the game again.
+     * Returns only when that did not happen: 1, or 0 when the player has left the app meanwhile (the next start plays what was chosen).
+     */
+    public int reopen(boolean run) {
+        if (!hasWindowFocus() && !front) return 0;
+        startActivity(new Intent(this, ReopenActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                .putExtra(ReopenActivity.PID, android.os.Process.myPid()).putExtra(ReopenActivity.RUN, run)
+                .putExtra(ReopenActivity.AT, android.os.SystemClock.elapsedRealtime()).putExtra("reopened", getIntent().getIntExtra("reopened", 0) + 1),
+                android.app.ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle());
+        try {
+            Thread.sleep(4000);
+        } catch (InterruptedException e) { /* tell the player */ }
+        return front ? 1 : 0;
+    }
+
+    private volatile boolean front;
+
+    /** How often in a row the game was opened again by itself (tests: FFD_TEST_REOPEN). */
+    public int reopened() {
+        return getIntent().getIntExtra("reopened", 0);
+    }
+
     @Override
     protected void onPause() {
         // before super: anything held on the overlay is released while the native side still listens
         if (touchOverlay != null) touchOverlay.onPause();
+        front = false;
         super.onPause();
     }
 
@@ -202,6 +236,19 @@ public class FfdActivity extends SDLActivity {
         } catch (Throwable t) {
             t.printStackTrace();
             super.messageboxCreateAndShow(args);
+        }
+    }
+
+    /** The selected button in the orange Android marks a focused one with, the others as they were. */
+    private static void markSelected(Button[] row, int sel, int plain) {
+        for (int i = 0; i < row.length; i++) {
+            Drawable d = row[i].getBackground();
+            if (d == null) continue;
+            d = d.mutate();
+            if (i == sel) d.setColorFilter(0xfff57c0a, PorterDuff.Mode.MULTIPLY);
+            else if (plain != Color.TRANSPARENT) d.setColorFilter(plain, PorterDuff.Mode.MULTIPLY);
+            else d.clearColorFilter();
+            row[i].invalidate();
         }
     }
 
@@ -250,11 +297,13 @@ public class FfdActivity extends SDLActivity {
         int[] buttonIds = args.getIntArray("buttonIds");
         String[] buttonTexts = args.getStringArray("buttonTexts");
         final SparseArray<Button> mapping = new SparseArray<Button>();
+        final Button[] row = new Button[buttonTexts.length];
         LinearLayout buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         buttons.setGravity(Gravity.CENTER);
         for (int i = 0; i < buttonTexts.length; ++i) {
-            Button button = new Button(this);
+            Button button = row[i] = new Button(this);
+            button.setFocusable(false);  // the selection is ours (below)
             final int id = buttonIds[i];
             button.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -299,15 +348,25 @@ public class FfdActivity extends SDLActivity {
 
         dialog.setView(content);
         final long shown = android.os.SystemClock.uptimeMillis();
+        /* the selected button, visible from the start (M 12-23): Android shows no focus while the last input was a touch, and a player with a gamepad could not see
+         * which button A would press. The default one first; left / right move it. A finger taps the buttons as before */
+        final int[] sel = {0};
+        for (int i = 0; i < row.length; i++) if (row[i] == mapping.get(KeyEvent.KEYCODE_ENTER)) sel[0] = i;
+        final int plain = buttonBackgroundColor;
+        markSelected(row, sel[0], plain);
         dialog.setOnKeyListener(new Dialog.OnKeyListener() {
             private int padDown;
 
             @Override
             public boolean onKey(DialogInterface d, int keyCode, KeyEvent event) {
-                Button button = mapping.get(keyCode);
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    int to = sel[0] + (keyCode == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+                    if (event.getAction() == KeyEvent.ACTION_DOWN && to >= 0 && to < row.length) markSelected(row, sel[0] = to, plain);
+                    return true;
+                }
+                Button button = keyCode == KeyEvent.KEYCODE_ENTER && row.length > 0 ? row[sel[0]] : mapping.get(keyCode);
                 if (keyCode == KeyEvent.KEYCODE_BUTTON_A || keyCode == KeyEvent.KEYCODE_BUTTON_B) {
-                    /* a gamepad (M 12-22): A = the button the d-pad is on, else the default one; before, A did nothing until the d-pad had
-                     * been used. B = the cancel button. Only a press that began here, and not in the first moment: the player may be
+                    /* a gamepad (M 12-22): A = the selected button, B = the cancel button. Only a press that began here, and not in the first moment: the player may be
                      * pressing A in the game when the box comes up */
                     if (event.getAction() == KeyEvent.ACTION_DOWN) {
                         if (event.getRepeatCount() == 0 && event.getEventTime() - shown > 700) padDown = keyCode;
@@ -315,9 +374,7 @@ public class FfdActivity extends SDLActivity {
                     }
                     if (event.getAction() != KeyEvent.ACTION_UP || padDown != keyCode) return true;
                     padDown = 0;
-                    View f = dialog.getCurrentFocus();
-                    button = keyCode == KeyEvent.KEYCODE_BUTTON_B ? mapping.get(KeyEvent.KEYCODE_ESCAPE)
-                            : f instanceof Button ? (Button) f : mapping.get(KeyEvent.KEYCODE_ENTER);
+                    button = keyCode == KeyEvent.KEYCODE_BUTTON_B ? mapping.get(KeyEvent.KEYCODE_ESCAPE) : row.length > 0 ? row[sel[0]] : null;
                     if (button != null) button.performClick();
                     return true;
                 }
@@ -827,11 +884,17 @@ public class FfdActivity extends SDLActivity {
     /**
      * Export save (src/host/import.c export_save_file): SDL's save dialog starts the system "create document" screen without a file
      * name. Suggest one, so the user only has to tap Save. The other one: Save log file (src/host/poslog.c), a text file.
+     * android_save_name (custom_android.c) gives another name for the next save screen, once.
      */
+    private volatile String saveName;
+    public void saveName(String name) { saveName = name; }
     @Override
     public void startActivityForResult(Intent intent, int requestCode) {
-        if (intent != null && Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction()) && !intent.hasExtra(Intent.EXTRA_TITLE))
-            intent.putExtra(Intent.EXTRA_TITLE, "text/plain".equals(intent.getType()) ? "ffd-log.txt" : "ffd-save.bin");
+        if (intent != null && Intent.ACTION_CREATE_DOCUMENT.equals(intent.getAction()) && !intent.hasExtra(Intent.EXTRA_TITLE)) {
+            String n = saveName;
+            saveName = null;
+            intent.putExtra(Intent.EXTRA_TITLE, n != null ? n : "text/plain".equals(intent.getType()) ? "ffd-log.txt" : "ffd-save.bin");
+        }
         super.startActivityForResult(intent, requestCode);
     }
 }

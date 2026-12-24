@@ -51,6 +51,7 @@ Where things live
     v120/game/       version 1.2.0's files, unpacked from your APKs
     v113/game/       version 1.1.3's files
     saves/           your save (and its backups), shared by both versions
+    runs/            your Dimensional Rifts runs, each with its own save
     v113/jit-warm.blocks  a list of code the 1.1.3 engine has already met
                      (it translates it ahead next time; safe to delete)
     settings.ini     the settings (shared by both versions)
@@ -64,12 +65,12 @@ Where things live
   next to it as save.bin.from-1.1.3 or save.bin.from-1.2.0).
   Save backups: every start keeps a copy of the save in saves/backups/
   (the last 10, named by date and time). To go back to one: F1, Saves & Data,
-  "Restore a save backup", pick it with Left / Right and press A twice;
+  "Restore a backup": pick one with Left / Right, press A and choose Yes;
   it becomes the save at the next start (the save it replaces is kept as
   saves/files/save.bin.before-import). By hand: copy a backup to
   import/save.bin in the data folder and start the game.
-  Reset: quit the game and delete that folder (copy saves/ first to keep your
-  save). The next launch asks for your files again.
+  Reset: quit the game and delete that folder (copy saves/ and runs/ first
+  to keep your save and your runs). The next launch asks for your files again.
 
 Reporting a problem
   F1, Saves & Data, "Show log folder" opens the folder with the logs:
@@ -83,19 +84,21 @@ Reporting a problem
   Folder). The logs hold no save data; your home folder is written as ~.
 
 Settings
-  The settings have nine categories, in a list at the side: Game (version,
-  language), Saves & Data (save backups, import or export a save, import or
-  remove game files, data folder), Display (window, frame rate, VSync,
-  widescreen, picture size, field zoom), Graphics (filters, supersampling,
-  art upscaler, motion smoothing), Pixel Mode (the Final Fantasy Legends
-  pixel art, menu style, font), Interface (controller look, button icons,
-  menu colour, battle and dialog windows), Gameplay (difficulty, level cap,
-  encounter rate, battle speed, EXP / Gil / AP rates, Invincible, cheats),
-  Controls (remap buttons, stick dead zone, fast-forward) and Sound (volume,
-  music after battles, pausing in the background). Q / E, a gamepad's
-  LB / RB or a click on a category switch categories; Back and Quit the game
-  are under the list. The Data folder row moves all saves, settings and game
-  files to a folder you pick (copied, checked, then removed from the old place).
+  The settings have eight categories, in a list at the side: Game (version,
+  language, Dimensional Rifts, difficulty, level cap, encounter rate, battle
+  speed, EXP / Gil / AP rates, Invincible, cheats), Saves & Data (save
+  backups, import or export a save, import or remove game files, data
+  folder), Display (window, frame rate, VSync, widescreen, picture size,
+  field zoom), Graphics (filters, supersampling, art upscaler, motion
+  smoothing), Pixel Mode (the Final Fantasy Legends pixel art, menu style,
+  font), Interface (controller look, button icons, menu colour, battle and
+  dialog windows), Controls (remap buttons, stick dead zone, fast-forward)
+  and Sound (volume, music after battles, menu sounds, pausing in the
+  background). The mouse wheel moves through the rows. Q / E,
+  a gamepad's LB / RB or a click on a category switch categories; Back and
+  Quit the game are under the list. The Data folder row moves all saves,
+  settings and game files to a folder you pick (copied, checked, then
+  removed from the old place).
   F1 (or a gamepad's Back / View button) opens the settings over the paused
   game: language, window or fullscreen, window size, VSync, master volume,
   pausing in the background. Alt+Enter or Cmd+Ctrl+F switches between window
@@ -105,9 +108,32 @@ Settings
   version), Remove the other
   version's game files (never the save). The
   language defaults to your system's (Japanese, English, French, Spanish (translation by joseas), Chinese
-  simplified or traditional, Korean; else English) and changes after a
-  restart. Music and sound effect volumes are in the game's own Config menu.
+  simplified or traditional, Korean; else English) and changes at
+  once. Music and sound effect volumes are in the game's own Config menu.
   Saved in settings.ini (above).
+
+Dimensional Rifts (in the title menu)
+  New ways to play. Every run has its own saves; your normal game is never
+  touched.
+    Dimensional Job Fiesta   make your own rules for jobs
+    Dimensional Shuffle      chests, shops, spells, monsters, bosses and more
+                             change places
+    Job Fiesta and Shuffle   both at once
+  Start     pick a mode, then "Start this run" and "Open the rift". The game
+            closes for a moment and opens again in your run.
+  Leave     F1, Game, "Dimensional Rifts...", "Leave the rift". Save first:
+            anything since your last save is lost. The run is kept.
+  Go on     Dimensional Rifts, "Continue a run".
+  Updates   you can go on with your runs after every update.
+  Codes     every run has a code. "Copy code", send it to a friend, and they
+            get the same run with "Paste a code" or "Type a code". They need
+            the same version of this program or a newer one.
+  Options   "Run options". X on the gamepad, C on the keyboard or the small
+            "i" explains each one with an example.
+  The run's code stands small in the corner while you play. Off: F1, Game,
+            "Show the run's code".
+  Take a run to another device: "Export this run" writes a file
+            (FFD-run-...ffdrun). There: "Continue a run", "Import a run".
 
 Picture and play options (F1; saved in settings.ini)
   Widescreen        Fit window (default): the game fills the window at any
@@ -139,6 +165,10 @@ Picture and play options (F1; saved in settings.ini)
                     about you or your game. Needs version 1.2.0's files;
                     works in both versions. Maps the art does not cover keep
                     the usual art.
+                    The first import also switches the menus to the i-mode
+                    look (F1, Pixel Mode, "Menu style" changes it back).
+                    Art: Mixed (default, a mix of both sets), the FFLegends
+                    pack, Jorsall1 or the original i-mode art.
                     Pixel mode is only possible thanks to the people
                     preserving Japanese feature-phone games: NaoyaShinota,
                     GoodTofuFriday and Yuuku, who dumped the Final Fantasy
@@ -153,34 +183,37 @@ Picture and play options (F1; saved in settings.ini)
   Pixel filter      Original (the game's), Sharp, Nearest.
   Supersampling, Post-process (CRT-lite scanlines, Sharp pixels): more
                     picture options.
-  EXP / Gil / AP rate  0.5x to 4x (default 1x = the original): the EXP, Gil and
-                    AP each battle gives. Battle rewards only; a change
+  EXP / Gil / AP rate  Off, or 0.5x to 4x (default 1x = the original): the EXP,
+                    Gil and AP each battle gives. Battle rewards only; a change
                     applies from the next battle.
-  Encounter rate    1x (default), 0.5x, 0.25x, Off: how often random battles
+  Encounter rate    Off, or 0.5x to 4x (default 1x): how often random battles
                     happen. Story battles and bosses always happen.
-  Battle speed      1x (default), 1.5x, 2x, 3x, 4x: battles run faster all the
-                    time; the field is unchanged.
+  Battle speed      1x (default) to 4x, in steps of 0.5x: battles run faster all
+                    the time; the field is unchanged.
   Invincible        Off (default) / On: the party takes no HP damage (not in
                     battles where losing continues the story).
   Difficulty        Easy (enemies 0.75x HP, half the damage to the party) /
                     Normal (default, the original) / Hard (1.5x HP, 1.5x
                     damage); from the next battle, not in battles where
                     losing continues the story.
-  Refill HP / MP    cheats (F1, Gameplay, Cheats): full HP and MP for
+  Enemies follow your level  Off (default) / On: enemies get stronger when your
+                    party is above their level, and weaker when it is below.
+                    Works together with Difficulty.
+  Refill HP / MP    cheats (F1, Game, Cheats): full HP and MP for
   Add 10,000 Gil    the party (KO'd members are not revived) / +10,000 Gil
                     up to 9,999,999. Only on the field, not in a battle,
                     event or menu.
   Run               hold Shift or the gamepad's left trigger to walk twice as
                     fast on the field and the world map (not on the chocobo
-                    or the airship); "Always run" (Gameplay) runs without
+                    or the airship); "Always run" (Game) runs without
                     holding anything.
   Remap buttons     F1 > Controls > Remap buttons...: pick an action, the
                     column (gamepad, key 1, key 2) and press A, then the new
                     button or key (5 s; F1 or the gamepad's Back cancels). A
                     button already in use swaps with it. "Reset to defaults"
                     restores them. F1 and the gamepad's Back button always
-                    open the menu; two gamepads can both play. "Stick dead
-                    zone" (10 to 50 %, default 25 %) is on the same page.
+                    open the menu; two gamepads can both play.
+  Stick dead zone   F1 > Controls: 10 to 50 % (default 25 %).
   Fast-forward      hold Tab or the gamepad's right trigger; speed 2x, 3x
                     or 4x (sound muted meanwhile).
 

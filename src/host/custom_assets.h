@@ -6,6 +6,7 @@
 
 const char *custom_dir(void);      /* <data dir>/custom */
 int custom_ready(void);            /* something was imported (custom/import.txt) */
+int custom_styles(void);           /* the imported menu styles: 1 thin | 2 thick */
 int custom_font_file(char *out, size_t n);  /* the imported font's path; 0 = none */
 int custom_recolour(int check);     /* the art sets' recoloured copies made by older rules, again (check: only whether there are any); slow */
 void custom_groups(int force);      /* custom/groups.txt: each picture of the player's art against the i-mode conversion (pixpack.c) */
@@ -21,6 +22,7 @@ typedef struct {
     int nkept, nheld, nunknown, nsize, ndamaged, nmissing, nfonts;  /* skipped: kept originals, held for review, unknown names, wrong sizes, damaged files; fonts found */
     int nvariants;                  /* map-sheet versions for one map (Variants/<set>/Map-assignments.csv) */
     int nstyles;                    /* i-mode menu styles (Menu-styles: thin, thick) */
+    int style1;                     /* the first import with menu styles: the one that goes on with it (owner 12-23), 1 thin, 2 thick; 0 = there were some before, or none came */
     char kept[400], held[400], unknown[400], size[400], damaged[400], missing[400];  /* missing (owner 12-19): listed in Inventory.csv, no file */  /* the first names of each, ", " between them */
     char error[300];                /* when nothing changed: why */
     int nsets, nsetbad, mixed;      /* the art sets of the pack (artsets.h): added (hidden ones not counted), not added; its Mixed list */

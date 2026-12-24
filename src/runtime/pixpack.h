@@ -39,6 +39,7 @@ void pixpack_colours(int c120);   /* owner 12-20: 1 = the importer's 1.2.0-colou
 int pixpack_colours_made(void);   /* 1 if this import made them */
 void pixpack_force_cat(int cat, int mode);  /* savedpics: one category forced to the pixel art (1) or 1.2.0 (0) for a hidden frame; -1 off */  /* the map variants (custom/variants) */     /* the i-mode importer makes this category (tiles, characters, monsters, battle backgrounds) */
 uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto); /* the pack image for the tagged upload, malloc'd RGBA w x h, or NULL; clears the tag */
+void pixpack_recolour(int (*fn)(const char *name, uint8_t *px, const uint8_t *hd, int w, int h));  /* the importer's 1.2.0 colours for one picture in memory (pix2010_colours_px) */
 void pixpack_chip_hint(int scenario, int map, int slot);  /* around LoadChipImage: the map whose sheets load (-1 = none) */
 int pixpack_variant(int scenario, int map, int slot, int chipset, int palette);  /* a custom variant exists for this map's sheet */
 void pixpack_menu_style(int st);          /* owner 12-19: 0 Original 1.2.0, 1 i-mode thin, 2 i-mode thick (custom/styles); live since W 12-20 */

@@ -3,6 +3,8 @@
 #include "g32.h"
 #include "../runtime/ff.h"
 #include "../runtime/testhooks.h"
+#include "../runtime/edgeload.h"  /* edge_obb */
+#include "../runtime/overlay.h"
 void rt_guest_freed(uint64_t p, size_t n, const void *host);  /* src/runtime/freed.c */
 void rt_freed_alloc(void);
 static gaddr guest_alloc(gaddr p) { rt_freed_alloc(); return p; }  /* (before the guest gets the address) */
@@ -158,6 +160,7 @@ FN(vsprintf) {
 #define NFILES 64
 static FILE *g_files[NFILES];
 static gaddr g_file_g[NFILES];
+static uint8_t g_file_obb[NFILES];  /* 1 = the game's main.obb: Dimensional Shuffle (runtime/overlay.h) */
 static pthread_mutex_t g_file_lock = PTHREAD_MUTEX_INITIALIZER;
 static FILE *host_file(gaddr f) {
     if (g_sF && f >= g_sF && f < g_sF + 3 * BIONIC_FILE_SIZE) {
@@ -166,6 +169,12 @@ static FILE *host_file(gaddr f) {
     }
     for (int i = 0; i < NFILES; i++) if (g_file_g[i] == f && g_files[i]) return g_files[i];
     g32_fatal("unknown guest FILE* %#x", f);
+}
+static int is_obb(const char *path) {  /* by name: the engine puts folder and name together itself */
+    const char *a = path, *b = edge_obb();
+    for (const char *p = path; *p; p++) if (*p == '/' || *p == '\\') a = p + 1;
+    for (const char *p = b; *p; p++) if (*p == '/' || *p == '\\') b = p + 1;
+    return *b && !strcmp(a, b);
 }
 FN(fopen) {
     const char *path = gstr(A0), *mode = gstr(A1);
@@ -178,6 +187,7 @@ FN(fopen) {
     if (i == NFILES) g32_fatal("too many open files");
     if (!g_file_g[i]) g_file_g[i] = g_data_alloc(BIONIC_FILE_SIZE, 8);
     g_files[i] = f;
+    g_file_obb[i] = is_obb(path);
     pthread_mutex_unlock(&g_file_lock);
     g32_ret(c, g_file_g[i]);
 }
@@ -191,7 +201,11 @@ FN(fclose) {
     g32_ret(c, (uint32_t)rc);
 }
 FN(fread) {
-    size_t n = fread(G2H(A0), A1, A2, host_file(A3));
+    FILE *f = host_file(A3);
+    int64_t at = -1;
+    if (ov_digest()) for (int i = 0; i < NFILES; i++) if (g_files[i] == f && g_file_obb[i]) at = ftell(f);
+    size_t n = fread(G2H(A0), A1, A2, f);
+    if (at >= 0) ov_apply(at, G2H(A0), n * A1);  /* (whole items only: the game reads single bytes or whole blocks) */
     __atomic_fetch_add(&g32_read_bytes, (uint64_t)n * A1, __ATOMIC_RELAXED);
     g32_ret(c, (uint32_t)n);
 }

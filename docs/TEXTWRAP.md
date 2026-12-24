@@ -60,7 +60,12 @@ Hooks: 1.2.0 `ENHANCE_PRE` 0x3c46a4, 0x3c46f0, 0x3c4718, 0x3c471c, 0x3c4abc, 0x3
 
 ## Known limits
 
-- A window resize while a message is open keeps its layout until the next message (the lines are split when it opens).
+- An open field message is wrapped again at once when its box gets another width (Settings > Dialog windows, a window resize; `fm_relay`,
+  since v0.9.0): the page that holds the first character of the old one stays up, so nothing is skipped (`tw_place`). While a page scrolls it
+  waits a few frames. A battle message keeps its layout until the next one.
+  Also into and out of a window without side margins (the original box, the game's own line breaks), with its Yes / No list.
+- The game's slow typing style (message state 1) is never used: all 7,577 message lines of both versions show the page at once (script byte 3 = 0).
+  Forced, the game itself reads one entry past its line list at the end of the text; left alone.
 - Kinsoku covers line starts with closing marks / small kana / `ー` and line ends with opening brackets, one move per line.
 - W's Spanish strings (English column) go through the same reflow: check with W's pack.
 

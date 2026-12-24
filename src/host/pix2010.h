@@ -14,6 +14,7 @@ void pix2010_coverage(int *n95, int *maps);  /* after a good import: maps drawn 
 void pix2010_set_pack(const char *assets);  /* a Jorsal1-format pack's assets folder (credit u/Jorsal1), "" = none; before the import */
 int pix2010_btlbg(const char *outdir);
 uint8_t *pix2010_sheet(int v113, const char *name, int *w, int *h);  /* a game picture from the player's obb (RGBA, texture size; free()) */  /* tests only: the i-mode battle backgrounds alone into outdir; how many */
+int pix2010_colours_px(const char *name, uint8_t *px, const uint8_t *hd, int w, int h);  /* pixpack_recolour: a picture in memory in 1.2.0's colours */
 void pix2010_topup(void);          /* a pack from before the battle backgrounds: makes them once (before FFD_PIXEL_DIR is set) */
 void pix2010_set_standins(const char *dir);  /* our stand-in pack ("ffd-standin"), "" = none; before the import */
 /* issue #18: the menu / save-list strips fldchr<id>_<k>_1 made from the pixel sheets in dir (any importer's folder); a strip already there

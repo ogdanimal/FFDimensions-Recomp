@@ -114,7 +114,9 @@ static int import_all(const char *pick, const void *zip, size_t len, pa_report_t
     if (sc.sp) r->imode_rc = pix2010_import(src, r->imode_msg, sizeof r->imode_msg);
     if (sc.sp && r->imode_rc == 0) r->kept = (zip ? pk_keep_zip(zip, len) : pk_keep_folder()) == 0;  /* (the folder may be the unpacked large zip) */
     SDL_SetAtomicInt(&g_phase, 1);
+    const int had = custom_styles();
     if (sc.art) r->custom_rc = custom_import_part(src, &r->cu);
+    if (r->custom_rc == 0 && !had) { const int st = custom_styles(); r->cu.style1 = st & 1 ? 1 : st ? 2 : 0; }
     if (unz[0]) custom_rm_tree(unz);
     rt_log("pixel assets: i-mode rc %d, custom rc %d\n", r->imode_rc, r->custom_rc);
     log_details(r);
@@ -143,6 +145,7 @@ static void done_page(bp_page_t *p, const char *btn, const pa_report_t *r) {
         int own = 0;
         for (int i = 1; i < PXC_COUNT; i++) own |= g_settings.pix_src[i] != PXS_AUTO;
         bp_line(p, BP_BODY, own ? "Pixel Mode is on. What you chose there stays." : !sets || !c->mixed ? "Pixel Mode is on." : c->nsets == 2 ? "Pixel Mode is on and shows a mix of both." : "Pixel Mode is on and shows a mix of them.", NULL);
+        if (c->style1) bp_line(p, BP_BODY, "The menus now have the i-mode look too.", NULL);
     }
     bp_line(p, BP_NOTE, sets ? "Choose another: Settings, Pixel Mode." : "You can change this: Settings, Pixel Mode.", NULL);
     if (r->imode && r->imode_rc != 0) { const char *t2; snprintf(l, sizeof l, "The i-mode art was not added: %s.", pix2010_failed(r->imode_rc, &t2)); bp_line(p, BP_MID, l, NULL); }

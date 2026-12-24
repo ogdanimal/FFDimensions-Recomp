@@ -19,6 +19,7 @@
  * we know which widgets were live and which function drove them (table below). A tick is counted when the game
  * calls Java getKeyEvent (once per tick, MainScene::Run), see padui_tick().
  */
+#include "anyjob.h"
 #include "runtime.h"
 #include "testhooks.h"
 #include "wsaxis.h"
@@ -158,9 +159,11 @@ static void row_command_name(void) {
     cui_wr_ptr(r4, row);
     written = row;
 }
+static void pick_sound(void);
 void padui_tick(void) {
     row_command_name();
-    g_touch_battle = padui_scene() == 4 && !ctrlui_active();
+    g_touch_battle = (padui_scene() == 4 || padui_scene() == 1) && !ctrlui_active();  /* the title too (M 12-23): A lay on the "Yes" of Resume and answered No */
+    pick_sound();
     g_tick++;
     g_cur ^= 1;
     g_nobs[g_cur] = 0;
@@ -687,6 +690,9 @@ int padui_scene(void) {
     return g ? cui_rd32(g + cui_off(CUI_GAME_175F8)) : -1;
 }
 
+/* the title's menu (New Game, Resume ..), not its "press start" page: the touch look draws it on white (host/rifts_title.c) */
+int padui_title_menu(void) { return padui_scene() == 1 && g_ctx_kind == CX_FALLBACK && !strncmp(g_fb_names, "TitleScene", 10); }
+
 /* BACKLOG #9 (owner 12-13): the controller look's menu pages (the menu in every mode: items, magic, equipment, status, job, config, shop,
  * world map, name entry; and the save / load page) sit centred above the prompt bar (wsaxis.h ws_menu_off_px). Not battle (no bar) nor
  * the title or the field. Read at draw time (gl1), by the FillRect hooks and by touchq for the touch mapping, so all agree in a frame. */
@@ -825,7 +831,7 @@ static void save_yn_row(uint64_t g, int on) {
         if (on && ctrlui_active()) {
             if ((r[0] == 480 && r[2] == 152) || ours) {
                 r[0] = i ? nx : yx; r[1] = g_svm_r > 0 ? g_svm_r : 165; r[2] = i ? nw : yw;
-                g_syn_zc[i] = (float)r[0] + (float)r[2] * 0.5f;
+                g_syn_zc[i] = (float)(r[0] + r[2] / 2);  /* whole, as the game's own: with a half here the measured offset, and so the row, went back and forth each frame (owner 12-23, 4K) */
                 g_syn_r[i][0] = r[0]; g_syn_r[i][1] = r[1]; g_syn_r[i][2] = r[2];
             }
         } else if (ours) {
@@ -980,6 +986,16 @@ int padui_title_pre(void *hook, int lay_id, int si, int xi, int yi, int ai) {
 }
 void padui_title_post(void) { if (g_tt_on) { g_tt_on = 0; padui_centre_text(0); } }
 static void to_window(float vx, float vy, float *px, float *py);
+int ctrlui_title_menu_box(int r[4]);  /* ctrlui_w.c */
+int padui_title_menu_box(int r[4]) {  /* the title's own menu in window pixels (l, t, r, b); 0 = not open */
+    int u[4];
+    float x0, y0, x1, y1;
+    if (!ctrlui_title_menu_box(u)) return 0;
+    to_window((float)u[0], (float)u[1], &x0, &y0);
+    to_window((float)(u[0] + u[2]), (float)(u[1] + u[3]), &x1, &y1);
+    r[0] = (int)(x0 + .5f); r[1] = (int)(y0 + .5f); r[2] = (int)(x1 + .5f); r[3] = (int)(y1 + .5f);
+    return 1;
+}
 int padui_title_box(int r[4]) {  /* the last frame's title window in window pixels (l, t, r, b): the Help list's host Controls pill goes after it */
     if (g_hook_frame - g_tt_frame > 1) return 0;
     float x0, y0, x1, y1;
@@ -1200,6 +1216,16 @@ static void cursor_se(void) {
     uint64_t g = game_ptr(), a[2] = {g + cui_off(CUI_GAME_SOUND), 1};
     if (g) cui_call(CUI_FN_RESERVE_SE, 2, a);  /* SoundCtrlClass::ReserveSE(cursor) */
 }
+/* the main menu's hero pick (MenuClass mode 0, +0x40 == 1; +0x38 = the hero): the game reads the d-pad there itself, but moves its hand without a sound, the
+ * only list of its menus that does (owner 12-23) */
+static void pick_sound(void) {
+    static int last = -1;
+    const uint64_t g = game_ptr(), m = g ? g + cui_off(CUI_GAME_MENU) : 0;
+    const int pick = m && (padui_scene() == 3) && cui_rd8(m) && cui_rd32(m + cui_off(CUI_MENU_10)) == 0 && cui_rd32(m + cui_off(CUI_MENU_40)) == 1;
+    const int at = pick ? (int)cui_rd32(m + cui_off(CUI_MENU_38)) : -1;
+    if (at >= 0 && last >= 0 && at != last && pad_nav()) cursor_se();
+    last = at;
+}
 
 /* Focus moved onto target i. A list whose first tap only selects (mode 1/2: battle targets, ...) gets its own
  * selection moved too, as the game's swipe code does (+0xf8 = index, SE, SetViewEnableItemID): the game draws its
@@ -1210,7 +1236,10 @@ static void focus_to(int i) {
         cui_wr32(t->item + cui_off(CUI_ITEM_F8), t->cell);
         cursor_se();
         scroll_to(t->item, t->cell);
-    } else if (t->kind == T_CELL && !t->vis) scroll_to(t->item, t->cell);
+    } else {
+        if (i != focus_index()) cursor_se();  /* our focus alone moves here (title, Yes / No, Config, choices, Row, who gets the item): the game was silent (owner 12-23) */
+        if (t->kind == T_CELL && !t->vis) scroll_to(t->item, t->cell);
+    }
 
     set_focus(i);
 }
@@ -2097,6 +2126,7 @@ void padui_frame(void) {
     if (!init) { init = 1; g_log = getenv("FFD_PADUI_LOG") ? atoi(getenv("FFD_PADUI_LOG")) : 0; }
     if (g_tick == g_step_tick) return;  /* our last writes are not consumed yet */
     g_step_tick = g_tick;
+    anyjob_frame();
     worldmap_pan();  /* step 6h */
     worldmap_tab_sync();  /* walk W19 */
 
@@ -2291,6 +2321,7 @@ void padui_frame(void) {
         if (p[PB_Y] && main_menu_grid()) trig |= KB_SOFT2;  /* owner 12-08 night: Y also closes the main menu from its top level (open / close toggle) */
         if (p[PB_B] || p[PB_START]) trig |= KB_SOFT2;
         if (p[PB_X] && main_menu_page() && ctrlui_active()) p[PB_X] = 0;  /* owner v0.1.5: no Change (member display toggle) in the controller look: the rows show every field */
+        if (p[PB_X] && anyjob_page() > 0) { anyjob_ask(); p[PB_X] = 0; }  /* the Job page: the other side's jobs */
         if (p[PB_X]) trig |= KB_SOFT1;
         if (p[PB_L]) trig |= KB_PREV;
         if (p[PB_R]) trig |= KB_NEXT;
@@ -2736,6 +2767,7 @@ int padui_prompts(padui_prompt_t *out, int max) {
         case 1:  /* job: state 2 has Change jobs (A, string 106) and, for a member with several jobs, Change (left / right, 448) */
             ADD(PB_A, zone_by_id(m, 0x189, r) ? 106 : 441); ADD(PB_B, 440);
             if (zone_by_id(m, 0x188, r)) ADD(PB_LEFT, 448);
+            if (anyjob_page() > 0) out[n++] = (padui_prompt_t){PB_X, 0, 0, anyjob_word(3 - anyjob_page())};
             member_lr(out, &n);
             break;
         case 6:  /* status: left / right flips the page (the game's pill: Change 448 or Ability 24). Owner 12-15 ("replace Change with Status"):

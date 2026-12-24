@@ -42,7 +42,7 @@ static wp_lay wp_layout(const settings_t *S, int battle, int dw, int dh, int cui
         }
     } else {  /* enhance.c: the bottom message 292 .. 382, -dx .. 640 + dx when the field is wider than 5:3 (bm_wide_on), else 80 .. 560 */
         int wide = ws_ui_margin_canvas(dxc, fy) > 0, x0 = wide ? -dx : 80, x1 = wide ? 640 + dx : 560;
-        int low = S->dialog_lower ? ws_fm_lower_by(dw, dh, pk, lg ? lf : 0, cui ? ws_hint_need(dh) : 0, 382) : 0;
+        int low = S->dialog_lower ? ws_fm_lower_by(dw, dh, pk, lg ? lf : 0, 382) : 0;
         int yw = 86;  /* the Yes / No window (Yes / No: 82 wide + 4), 70 high, above the message */
         WP_ADD(WPK_YN, cui || !wide ? x1 - yw : 600 - 82 + (wide ? dx : 0), 292 - 70 + low, yw, 70);
         WP_ADD(WPK_MSG, x0, 292 + low, x1 - x0, 90);
@@ -103,10 +103,7 @@ static int wp_large_works(int battle, int dw, int dh) {
     return pk > 0 && fabsf(wp_layout(&a, battle, dw, dh, 1).s - (float)pk) > .001f;
 }
 static const char *v2_pv_note(void) {  /* the line under the Preview's help */
-    if (wp_battle_row(g_sel) || wp_dialog_row(g_sel)) {
-        if (!wp_drawn(g_sel) && (g_sel == R_DWIDTH || g_sel == R_DSIZE)) return "This message keeps its layout; the next one shows the change.";
-        if (!row_off(g_sel) && wp_no_change(g_sel, g_pix_w, g_pix_h, ctrlui_active())) return "On this screen both values look the same.";
-    }
+    if (row_off(g_sel)) return "";  /* greyed: the help says why */
     /* the battle art rows before a battle of this run (no replay): the saved battle as it was drawn then (settings_menu.inc v2_saved_name) */
     if (v2_battle_row(g_sel) && g_sel != R_PXSRC0 + PXC_BTLBG - 1 && padui_scene() != 4 && !savedpics_replay_possible()) {
         static int have = -1, age;  /* the file looked at again at most every 60 calls (the touch layout reads this note every frame) */

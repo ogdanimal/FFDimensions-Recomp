@@ -1,5 +1,6 @@
 /* The blue game window's pages, see bluepage.h. Positions are those of the approved mockups, a 1920x1080 page scaled to the view. */
 #include "bluepage.h"
+#include "remap.h"
 #include "../runtime/runtime.h"
 
 #include <math.h>
@@ -16,6 +17,19 @@ static struct { float x0, y0, x1, y1; } g_hit[sizeof((bp_page_t *)0)->btn / size
 static int g_nhit;
 
 void bp_view(ov_canvas *c, float k, float ox, float oy) { V = c; K = k; OX = ox; OY = oy; }
+
+uint64_t *bp_sig;
+static int sig(char what, const float *f, int n, const char *s, uint32_t a, uint32_t b) {  /* 1 = noted, do not draw */
+    if (!bp_sig) return 0;
+    uint64_t h = *bp_sig;
+#define MIX(p, len) for (size_t i_ = 0; i_ < (size_t)(len); i_++) h = (h ^ ((const uint8_t *)(p))[i_]) * 1099511628211ull
+    MIX(&what, 1); MIX(f, sizeof *f * (size_t)n); MIX(&a, sizeof a); MIX(&b, sizeof b);
+    if (s) MIX(s, strlen(s) + 1);
+#undef MIX
+    *bp_sig = h;
+    return 1;
+}
+#define SIG(what, s, a, b, ...) sig(what, (const float[]){__VA_ARGS__}, (int)(sizeof((const float[]){__VA_ARGS__}) / sizeof(float)), s, a, b)
 
 static void blend(int x, int y, uint32_t col, float a) {
     if (x < 0 || y < 0 || x >= V->w || y >= V->h || a <= 0 || ov_clipped(x, y)) return;
@@ -57,6 +71,7 @@ static void rr_fast_box(float x, float y, float w, float h, float r, int box[4])
 }
 /* a rounded rectangle in page units, colour a at its top to b at its bottom; soft > 0: a shadow that fades over that distance */
 static void rrect(float x, float y, float w, float h, float r, uint32_t a, uint32_t b, float soft, float alpha) {
+    if (SIG('r', NULL, a, b, x, y, w, h, r, soft, alpha)) return;
     x = OX + x * K; y = OY + y * K; w *= K; h *= K; r *= K; soft *= K;
     const float cx = x + w / 2, cy = y + h / 2;
     int colcache = 0;
@@ -179,6 +194,7 @@ static void rrect(float x, float y, float w, float h, float r, uint32_t a, uint3
 /* text with its baseline at y (page units); ax 0 = left, 1 = centre, 2 = right edge at x */
 static int t_width(const char *s, float z) { return ov_text_width(z * K, s); }
 static void text(float x, float y, const char *s, float z, uint32_t c, int ax) {
+    if (SIG('t', s, c, (uint32_t)ax, x, y, z)) return;
     int w = ax ? t_width(s, z) : 0, px = (int)(OX + x * K + .5f) - (ax == 1 ? w / 2 : ax == 2 ? w : 0), py = (int)(OY + y * K - .927734f * z * K + .5f), o = (int)(2 * K + .5f);
     ov_text(V, px + (o ? o : 1), py + (o ? o : 1), z * K, s, C_SHADOW);
     ov_text(V, px, py, z * K, s, c);
@@ -193,6 +209,7 @@ static float hand_dist(float x, float y) {
     return fminf(d, sqrtf((wx - t * vx) * (wx - t * vx) + (wy - t * vy) * (wy - t * vy)) - 5.5f);
 }
 static void hand(float tx, float ty, float k) {
+    if (SIG('h', NULL, 0, 0, tx, ty, k)) return;
     float s = k * K, x0 = OX + tx * K - 105 * s, y0 = OY + ty * K - 22 * s;
     for (int pass = 0; pass < 2; pass++)
         for (int py = (int)(y0 - 8 * s); py < (int)(y0 + 84 * s); py++)
@@ -210,6 +227,7 @@ static void hand(float tx, float ty, float k) {
             }
 }
 static void window_fill(float x, float y, float w, float h, uint32_t top, uint32_t bottom) {
+    if (SIG('w', NULL, top, bottom, x, y, w, h)) return;
     int box[4];
     rr_fast_box(x + 9, y + 9, w - 18, h - 18, 11, box);  /* the last fill's straight-copied pixels: the layers under it skip them */
     g_occ.on = box[0] <= box[2] && box[1] <= box[3]; g_occ.x0 = box[0]; g_occ.y0 = box[1]; g_occ.x1 = box[2]; g_occ.y1 = box[3];
@@ -238,6 +256,7 @@ void bp_text(float x, float y, const char *s, float z, uint32_t c, int ax) { tex
  * offset from the box centre in pixels and whether it overflows the box */
 /* the same vertically, but placed by its pen position horizontally as bp_text (ax 0 left, 1 centre, 2 right): list labels keep their column */
 void bp_text_vc(float x, float by, float bh, const char *s, float z, uint32_t c, int ax) {
+    if (SIG('v', s, c, (uint32_t)ax, x, by, bh, z)) return;
     int x0, y0, x1, y1;
     float size = z * K, base = .927734f * z * K;
     if (!s[0] || !ov_text_ink(size, s, &x0, &y0, &x1, &y1)) return;
@@ -252,6 +271,7 @@ void bp_text_vc(float x, float by, float bh, const char *s, float z, uint32_t c,
     if (lg) fprintf(stderr, "centre: \"%s\" row %.0f %.0f off v %.2f px\n", s, by, bh, py + (y0 + bot + 1) / 2.f - (OY + (by + bh / 2) * K));
 }
 void bp_text_box(float bx, float by, float bw, float bh, const char *s, float z, uint32_t c) {
+    if (SIG('b', s, c, 0, bx, by, bw, bh, z)) return;
     int x0, y0, x1, y1;
     float size = z * K, base = .927734f * z * K;
     if (!s[0] || !ov_text_ink(size, s, &x0, &y0, &x1, &y1)) return;
@@ -271,14 +291,41 @@ void bp_text_box(float bx, float by, float bw, float bh, const char *s, float z,
 }
 float bp_text_width(const char *s, float z) { return (float)t_width(s, z) / K; }
 void bp_hand(float tx, float ty, float k) { hand(tx, ty, k); }
+/* the hand of the part that does not have the focus: the whole hand at BP_HAND_DIM over what is there */
+void bp_hand_dim(float tx, float ty, float k) {
+    if (SIG('d', NULL, 0, 0, tx, ty, k)) return;
+    const float s = k * K;
+    int x0 = (int)(OX + tx * K - 114 * s) - 2, y0 = (int)(OY + ty * K - 31 * s) - 2, x1 = (int)(OX + tx * K + 14 * s) + 3, y1 = (int)(OY + ty * K + 63 * s) + 3;
+    x0 = x0 < 0 ? 0 : x0; y0 = y0 < 0 ? 0 : y0; x1 = x1 > V->w ? V->w : x1; y1 = y1 > V->h ? V->h : y1;
+    const size_t row = x1 > x0 ? (size_t)(x1 - x0) * 4 : 0;
+    uint8_t *under = row && y1 > y0 ? malloc(row * (size_t)(y1 - y0)) : NULL;
+    if (!under) return;
+    for (int y = y0; y < y1; y++) memcpy(under + (size_t)(y - y0) * row, V->px + ((size_t)y * V->w + x0) * 4, row);
+    hand(tx, ty, k);
+    for (int y = y0; y < y1; y++) {
+        uint8_t *d = V->px + ((size_t)y * V->w + x0) * 4;
+        const uint8_t *u = under + (size_t)(y - y0) * row;
+        for (size_t i = 0; i < row; i++) d[i] = (uint8_t)((float)u[i] + ((float)d[i] - (float)u[i]) * BP_HAND_DIM + .5f);
+    }
+    free(under);
+}
 /* the key line, h pixels high at the canvas's bottom edge: what the player used last, keys or their pad's buttons */
 void bp_keys(ov_canvas *c, float k, int style, const int *btn, const char *const *label, int n) { bp_keys_z(c, k, style, btn, label, n, 24); }
 /* the same with text `tz` page units high (the settings menu's key bar: the mockup's 50-unit bar, 30-unit words); an empty label puts the
  * next button right after this one (LB RB Category) */
-int g_bp_keys_lift;  /* W 12-20: the key line above a bottom safe-area inset (pixels) */
+int bp_keys_mapped;  /* 1: the buttons as the player bound them (the settings menu and its pages); the first-start pages take the pad's own buttons */
+int g_bp_keys_lift, g_bp_keys_right;  /* W 12-20: the key line above a bottom safe-area inset, its words left of one on the right (pixels) */
 void bp_keys_z(ov_canvas *c, float k, int style, const int *btn, const char *const *label, int n, float tz) {
+    if (bp_sig) {  /* (a button as it is drawn: the pad button or key bound to it now) */
+        SIG('k', NULL, (uint32_t)style, (uint32_t)n, k, tz, (float)g_bp_keys_lift, (float)g_bp_keys_right);
+        for (int i = 0; i < n; i++) {
+            SIG('g', label[i], (uint32_t)(bp_keys_mapped && style != CTRLUI_KEYBOARD ? remap_glyph_pad(btn[i]) : btn[i]), 0, 0);
+            if (style == CTRLUI_KEYBOARD) SIG('n', remap_glyph_key(btn[i]), 0, 0, 0);
+        }
+        return;
+    }
     float z = tz * k, gh = (tz + 10) * k, barh = (tz <= 24 ? 54 : 50) * k;
-    int y0 = c->h - g_bp_keys_lift - (int)(barh + .5f), x = c->w - (int)(36 * k);
+    int y0 = c->h - g_bp_keys_lift - (int)(barh + .5f), x = c->w - g_bp_keys_right - (int)(36 * k);
     ov_fill(c, 0, y0, c->w, c->h - y0, RGBC(10, 14, 24));
     for (int i = n - 1; i >= 0; i--) {
         if (label[i][0]) {
@@ -287,7 +334,7 @@ void bp_keys_z(ov_canvas *c, float k, int style, const int *btn, const char *con
             x -= (int)(14 * k);
         }
         x -= ov_glyph_width((int)gh, style, btn[i]);
-        ov_glyph_raw(c, x, y0 + (int)((barh - gh) / 2), (int)gh, style, btn[i]);
+        (bp_keys_mapped ? ov_glyph : ov_glyph_raw)(c, x, y0 + (int)((barh - gh) / 2), (int)gh, style, btn[i]);
         x -= (int)((i > 0 && !label[i - 1][0] ? 8 : 34) * k);
     }
 }
@@ -479,4 +526,63 @@ void bp_line(bp_page_t *p, int kind, const char *left, const char *right) {
     p->line[p->n].kind = kind;
     snprintf(p->line[p->n].left, sizeof p->line[p->n].left, "%s", left);
     p->line[p->n++].right = right;
+}
+float bp_para(float x, float y, float w, const char *s, float z, float step, uint32_t c, int draw) {
+    char l[600];
+    snprintf(l, sizeof l, "%s", s);
+    for (char *p = l; *p; y += step) {
+        char *cut = NULL;
+        for (char *q = p;; q++) {
+            if (*q && *q != ' ') continue;
+            const char was = *q;
+            *q = 0;
+            const int fits = bp_text_width(p, z) <= w;
+            *q = was;
+            if (fits || !cut) cut = q;
+            if (!fits || !was) break;
+        }
+        char *next = *cut ? cut + 1 : cut;
+        *cut = 0;
+        if (draw) bp_text(x, y, p, z, c, 0);
+        p = next;
+    }
+    return y;
+}
+static float info_text(float y, const char *why, const char *t, float z, float step, int draw) {
+    const uint32_t bad = 0xff000000u | 120u << 16 | 190u << 8 | 255u, good = 0xff000000u | 170u << 16 | 232u << 8 | 150u;
+    int was = 0;  /* the line before: 1 text, 2 a bullet */
+    if (why) { y = bp_para(480, y, 960, why, z, step, bad, draw); was = 1; }
+    while (*t) {
+        char part[600];
+        const size_t n = strcspn(t, "\n");
+        snprintf(part, sizeof part, "%.*s", (int)(n < sizeof part ? n : sizeof part - 1), t);
+        const int ex = !strncmp(part, "Example", 7), dot = !strncmp(part, "\xe2\x80\xa2 ", 4);
+        if (was && (ex || was != 1 + dot || (why && was == 1))) y += step * .3f;
+        if (dot) {  /* our own dot (not every font has one); its lines under each other; the value's name, up to the colon, brighter */
+            char *w = part + 4, *c = strchr(w, ':');
+            if (draw) bp_rect(488, y - z * .34f - 5, 10, 10, 5, C_WHITE, C_WHITE, 1);
+            const float first = y;
+            y = bp_para(516, y, 924, w, z, step, c ? C_SOFT : C_WHITE, draw);
+            if (draw && c) { *c = 0; if (bp_text_width(w, z) <= 924) bp_text(516, first, w, z, C_WHITE, 0); }
+        } else y = bp_para(480, y, 960, part, z, step, ex ? good : C_WHITE, draw);
+        was = 1 + dot;
+        t += n + (t[n] == '\n');
+    }
+    return y;
+}
+void bp_info(const char *title, const char *why, const char *text) {
+    float z = 32, step = 44, h;
+    for (;; z -= 2, step -= 3) {  /* (a long text in a wide font: smaller, where the font can) */
+        h = 180 + info_text(0, why, text, z, step, 0) + 100;
+        if (h <= 940 || z <= 26) break;
+    }
+    const float y = 532 - h / 2;
+    bp_rect(330, 20, 1260, 1000, 0, 0xff000000u, 0xff000000u, .5f);
+    bp_window(420, y, 1080, h);
+    bp_text(960, y + 84, title, 46, C_WHITE, 1);
+    bp_rect(480, y + 112, 960, 2, 0, 0xffce8678u, 0xffce8678u, 1);
+    info_text(y + 174, why, text, z, step, 1);
+    const float w = bp_text_width("Close", 38);
+    bp_text(960 - w / 2 + 25, y + h - 46, "Close", 38, C_WHITE, 0);
+    bp_hand(960 - w / 2 + 11, y + h - 59, .88f);
 }

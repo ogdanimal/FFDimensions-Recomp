@@ -202,6 +202,7 @@ static int lang_quiet(uint64_t gc) {  /* B's table: rewards.c field_idle + no me
 }
 static uint64_t game_gc(void) { uint64_t app = rd64g(IMG(0x465268)); return app ? rd64g(app) : 0; }
 int game_bgm(void) { uint64_t gc = game_gc(); return gc ? rd32g(gc + 0xb0 + 0x54) : -1; }  /* B: SoundCtrlClass (GameClass+0xb0) +0x54 = the BGM id */
+int game_se_level(void) { uint64_t gc = game_gc(); return gc ? rd32g(gc + 0xb0 + 0x48) : 100; }  /* B 12-23: SoundCtrlClass +0x48 (BGM +0x44) */
 int game_chiptune(void) { uint64_t gc = game_gc(); return gc && rd32g(gc + 0x1a144) == 1; }
 void game_sound_update(void) { uint64_t gc = game_gc(); if (gc) { uint64_t a = gc + 0xb0; guest_call(g_ctx, IMG(0x41a190), 1, &a); } }  /* SoundCtrlClass::Update */
 int game_scene(void) { uint64_t app = rd64g(IMG(0x465268)), gc = app ? rd64g(app) : 0; return gc ? rd32g(gc + 0x175f8) : -1; }  /* 3 field, 4 battle */

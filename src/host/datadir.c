@@ -13,7 +13,9 @@
 #include <sys/stat.h>
 #include <time.h>
 #include "../runtime/sha256.h"
+#include "../runtime/overlay.h"  /* ov_check: Dimensional Shuffle */
 #include "../runtime/saves.h"  /* rt_no_dialogs */
+#include "../runtime/savecheck.h"
 #ifdef _WIN32
 #include "../runtime/win32.h"
 #include <io.h> /* _commit */
@@ -22,6 +24,7 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 #endif
+#include "runfile.h"
 #include "testhooks.h"  /* test_getenv: compiled out of release builds (Fable 6.3) */
 
 /* D8: move old root game/ + ffd-data/ into v120/ at start, on every platform (Android since 12-10, once the device tools learned v120/:
@@ -36,6 +39,7 @@ static const char *const VIMPORT[FFD_NVER] = {"import=ffd-1.2.0", "import=ffd-1.
 #define V113_OBB "main.113.com.square_enix.android_googleplay.ffl_gp.obb"
 
 static char g_root[1024];
+static const char *saves_root(void);  /* <root>/saves, or the Dimensional Job Fiesta run's (datadir_runs.inc) */
 static int g_migrate;  /* D8 on: new 1.2.0 folders go to v120/; off (Android default): to the root as before */
 static char g_settings[1100];
 
@@ -71,10 +75,10 @@ void datadir_paths(ffd_ver_t v, ffd_paths_t *p) {
         snprintf(p->raw, sizeof p->raw, "%s/raw", p->game);
     }
     /* the one shared saves folder; fallback reader: when the move of an old save.bin failed, that version keeps using its old folder */
-    snprintf(p->saves, sizeof p->saves, "%s/saves", g_root);
+    snprintf(p->saves, sizeof p->saves, "%s", saves_root());
     char sb[1400];
     snprintf(sb, sizeof sb, "%s/files/save.bin", p->saves);
-    if (!is_file(sb)) {
+    if (!datadir_run()[0] && !is_file(sb)) {  /* (a run without a save yet is a new game, never an old folder's save) */
         char lf[1300], lb[1400];
         legacy_files(v, lf, sizeof lf);
         snprintf(lb, sizeof lb, "%s/save.bin", lf);
@@ -332,7 +336,14 @@ static int import_valid_slots(const unsigned char *b) {
     }
     return ok;
 }
-static void datadir_import_one(const char *dir) {
+/* a file that a player brings in or takes along: also the contents (savecheck.h). Not for the player's own backups, which must always come back */
+static int outside_save_ok(const unsigned char *b) {
+    const char *why = NULL;
+    if (save_file_ok(b, IMPORT_SAVE_SIZE, &why)) return 1;
+    SDL_Log("datadir: this save cannot be played: %s", why ? why : "?");
+    return 0;
+}
+static void datadir_import_one(const char *dir, const char *sdir) {  /* sdir: the saves folder it goes to */
     char src[1300], rej[1320];
     snprintf(src, sizeof src, "%s/save.bin", dir);
     if (!is_file(src)) return;
@@ -350,8 +361,7 @@ static void datadir_import_one(const char *dir) {
         free(b);
         return;
     }
-    char sdir[1200], sfiles[1300], dst[1400], tmp[1420], keep[1440], bak[1420], keepbak[1460];
-    snprintf(sdir, sizeof sdir, "%s/saves", g_root);
+    char sfiles[1300], dst[1400], tmp[1420], keep[1440], bak[1420], keepbak[1460];
     snprintf(sfiles, sizeof sfiles, "%s/files", sdir);
     mkdir(sdir, 0755);
     mkdir(sfiles, 0755);
@@ -386,12 +396,17 @@ static void datadir_import_one(const char *dir) {
             had ? "; the old one is kept as " : "", had ? keep : "");
 }
 static void datadir_import_save(void) {
-    char d[1100];
+    char d[1200];
+    if (datadir_run()[0]) {  /* a run takes only its own restored backup; the others wait for the next normal start */
+        snprintf(d, sizeof d, "%s/runs/%s/import", g_root, datadir_run());
+        datadir_import_one(d, saves_root());
+        return;
+    }
     snprintf(d, sizeof d, "%s/import", g_root);
-    datadir_import_one(d);
+    datadir_import_one(d, saves_root());
 #ifdef __ANDROID__
     const char *ex = SDL_GetAndroidExternalStoragePath();  /* /storage/emulated/0/Android/data/<pkg>/files: adb push reaches it, no permission needed */
-    if (ex) { snprintf(d, sizeof d, "%s/import", ex); datadir_import_one(d); }
+    if (ex) { snprintf(d, sizeof d, "%s/import", ex); datadir_import_one(d, saves_root()); }
 #endif
 }
 
@@ -1072,7 +1087,11 @@ static int write_crash_safe(const char *dst, const unsigned char *b, size_t n) {
     if (ok) ok = fsync(fileno(o)) == 0;
 #endif
     if (o && fclose(o) != 0) ok = 0;
-    if (ok) { remove(dst); ok = rename(tmp, dst) == 0; }
+#ifdef _WIN32
+    if (ok) ok = win32_replace(tmp, dst) == 0;  /* in one step, as cfg_write: never a moment without the file */
+#else
+    if (ok) ok = rename(tmp, dst) == 0;
+#endif
     if (!ok) remove(tmp);
     return ok;
 }
@@ -1088,8 +1107,8 @@ static int backup_cmp(const void *a, const void *b) {  /* newest first: by modif
 static int backup_names(char (*out)[256], int max) {
     static backup_ent_t e[64];
     if (max > 64) max = 64;
-    char d[1200];
-    snprintf(d, sizeof d, "%s/saves/backups", g_root);
+    char d[1300];
+    snprintf(d, sizeof d, "%s/backups", saves_root());
     names_t l;
     if (list_dir(d, &l) != 0) { free(l.name); return 0; }
     int n = 0;
@@ -1110,13 +1129,13 @@ static int backup_names(char (*out)[256], int max) {
     return n;
 }
 static void datadir_backup_save(void) {
-    char src[1200], dir[1200], dst[1500];
-    snprintf(src, sizeof src, "%s/saves/files/save.bin", g_root);
+    char src[1300], dir[1300], dst[1600];
+    snprintf(src, sizeof src, "%s/files/save.bin", saves_root());
     if (!is_file(src)) return;  /* no save yet: nothing to keep */
     size_t n = 0;
     unsigned char *b = read_all(src, &n);
     if (!b || n == 0 || n > IMPORT_SAVE_SIZE) { SDL_Log("datadir: backup: cannot read %s (%s); no backup this time", src, b ? "size" : strerror(errno)); free(b); return; }
-    snprintf(dir, sizeof dir, "%s/saves/backups", g_root);
+    snprintf(dir, sizeof dir, "%s/backups", saves_root());
     mkdir(dir, 0755);
     static char names[64][256];
     int k = backup_names(names, 64);
@@ -1147,7 +1166,29 @@ static void datadir_backup_save(void) {
         snprintf(dst, sizeof dst, "%s/%s", dir, names[i]);
         if (remove(dst) == 0) pruned++;
     }
-    SDL_Log("datadir: backup: saves/backups/%s (%d kept%s)", name, k - pruned, pruned ? ", the oldest removed" : "");
+    SDL_Log("datadir: backup: %s/backups/%s (%d kept%s)", datadir_run()[0] ? "the run's saves" : "saves", name, k - pruned, pruned ? ", the oldest removed" : "");
+}
+static int run_id_ok(const char *id);  /* datadir_runs.inc */
+static int save_played(const unsigned char *b) {  /* the play time of the slot loaded last (system byte 0x0d; docs/decomp/SAVES.md), else the longest */
+    int last = b[0x0d], best = -1;
+    for (int s = 0; s < 16; s++) {
+        const unsigned char *sl = b + 0x80 + s * 0x3b5c;
+        if (sl[0] != 3) continue;
+        int pt = (sl[3] << 24) | (sl[4] << 16) | (sl[5] << 8) | sl[6];
+        if (s == last) return pt;
+        if (pt > best) best = pt;
+    }
+    return best;
+}
+int datadir_run_played(const char *id) {
+    char p[1300];
+    size_t m = 0;
+    if (!run_id_ok(id)) return -1;
+    snprintf(p, sizeof p, "%s/runs/%s/saves/files/save.bin", g_root, id);
+    unsigned char *b = is_file(p) ? read_all(p, &m) : NULL;
+    const int t = b && m == IMPORT_SAVE_SIZE ? save_played(b) : -1;
+    free(b);
+    return t;
 }
 int datadir_backup_list(datadir_backup_t *out, int max) {
     static char names[64][256];
@@ -1160,30 +1201,21 @@ int datadir_backup_list(datadir_backup_t *out, int max) {
         if (strlen(d) >= 15) snprintf(e->when, sizeof e->when, "%.4s-%.2s-%.2s %.2s:%.2s", d, d + 4, d + 6, d + 9, d + 11);
         else snprintf(e->when, sizeof e->when, "%s", d);
         char p[1500];
-        snprintf(p, sizeof p, "%s/saves/backups/%s", g_root, names[i]);
+        snprintf(p, sizeof p, "%s/backups/%s", saves_root(), names[i]);
         size_t m = 0;
         unsigned char *b = read_all(p, &m);
-        e->play_s = -1;
-        if (b && m == IMPORT_SAVE_SIZE) {  /* the play time of the slot loaded last (system byte 0x0d; docs/decomp/SAVES.md), else the longest */
-            int last = b[0x0d], best = -1;
-            for (int s = 0; s < 16; s++) {
-                const unsigned char *sl = b + 0x80 + s * 0x3b5c;
-                if (sl[0] != 3) continue;
-                int pt = (sl[3] << 24) | (sl[4] << 16) | (sl[5] << 8) | sl[6];
-                if (s == last) { best = pt; break; }
-                if (pt > best) best = pt;
-            }
-            e->play_s = best;
-        }
+        e->play_s = b && m == IMPORT_SAVE_SIZE ? save_played(b) : -1;
         free(b);
         n++;
     }
     return n;
 }
 int datadir_save_stage(const unsigned char *b, size_t n, char *msg, size_t mn) {
+    if (datadir_run()[0]) { snprintf(msg, mn, "Not during a run of Dimensional Rifts. Leave the rift first."); return -1; }
     if (n != IMPORT_SAVE_SIZE) { snprintf(msg, mn, "Not a Final Fantasy Dimensions save: it has %zu bytes, a save has 260000.", n); return -1; }
     int slots = import_valid_slots(b);
     if (!slots) { snprintf(msg, mn, "This save has no readable slot (every slot is empty or damaged)."); return -1; }
+    if (!outside_save_ok(b)) { snprintf(msg, mn, "This file is damaged."); return -1; }
     char dir[1200], dst[1300];
     snprintf(dir, sizeof dir, "%s/import", g_root);
     mkdir(dir, 0755);
@@ -1196,17 +1228,18 @@ int datadir_save_stage(const unsigned char *b, size_t n, char *msg, size_t mn) {
 
 const char *datadir_save_path(void) {
     static char p[1300];
-    snprintf(p, sizeof p, "%s/saves/files/save.bin", g_root);
+    snprintf(p, sizeof p, "%s/files/save.bin", saves_root());
     return p;
 }
 
 int datadir_backup_restore(const char *name) {
     char src[1500], dir[1200], dst[1300];
-    snprintf(src, sizeof src, "%s/saves/backups/%s", g_root, name);
+    snprintf(src, sizeof src, "%s/backups/%s", saves_root(), name);
     size_t n = 0;
     unsigned char *b = read_all(src, &n);
     if (!b || n != IMPORT_SAVE_SIZE) { SDL_Log("datadir: restore: cannot read %s", src); free(b); return -1; }
-    snprintf(dir, sizeof dir, "%s/import", g_root);
+    if (datadir_run()[0]) snprintf(dir, sizeof dir, "%s/runs/%s/import", g_root, datadir_run());
+    else snprintf(dir, sizeof dir, "%s/import", g_root);
     mkdir(dir, 0755);
     snprintf(dst, sizeof dst, "%s/save.bin", dir);
     int ok = write_crash_safe(dst, b, n);
@@ -1215,9 +1248,29 @@ int datadir_backup_restore(const char *name) {
     return ok ? 0 : -1;
 }
 
+#include "datadir_runs.inc"
+static const char *saves_root(void) {
+    if (!g_saves_root[0]) snprintf(g_saves_root, sizeof g_saves_root, "%s/saves", g_root);  /* (before datadir_open has decided) */
+    return g_saves_root;
+}
+
+void datadir_env_clean(void) { unsetenv("FFD_DATADIR_ROOT"); unsetenv("FFD_DATADIR_DEFAULT"); unsetenv("FFD_DATADIR_RUN"); }
+void datadir_run_aside(void) {
+    if (!g_run.id[0]) return;
+    SDL_Log("datadir: the run %s is put aside: the normal game", g_run.id);
+    if (datadir_run_set_active(NULL)) SDL_Log("datadir: that could not be written: the normal game this once");
+    memset(&g_run, 0, sizeof g_run);
+    snprintf(g_saves_root, sizeof g_saves_root, "%s/saves", g_root);
+    setenv("FFD_DATADIR_RUN", "", 1);
+    datadir_migrate_saves();  /* what datadir_open does for a normal start */
+    datadir_import_save();
+    datadir_backup_save();
+}
 int datadir_open(void) {
     static int opened;  /* once per process (launcher_app, then import_prepare) */
+    static int quit;    /* the player chose Quit in a box here: the second caller must not ask again */
     if (opened) return 0;
+    if (quit) return 1;
     {   /* Fable 1.7: a second module (the 1.1.3 engine: on Windows a DLL with its own copy of this file) takes the folders the first open
          * resolved (published below, before engine_load): no second missing-folder dialog, move finish, migration or save import */
         const char *r = getenv("FFD_DATADIR_ROOT"), *d = getenv("FFD_DATADIR_DEFAULT");
@@ -1226,6 +1279,7 @@ int datadir_open(void) {
             snprintf(g_default, sizeof g_default, "%s", d);
             snprintf(g_settings, sizeof g_settings, "%s/settings.ini", g_root);
             g_env_root = env_root() != NULL;
+            runs_latch(1);
             opened = 1;
             return 0;
         }
@@ -1267,7 +1321,7 @@ int datadir_open(void) {
             else {
                 snprintf(g_missing, sizeof g_missing, "%s", to);
                 SDL_Log("datadir: the data folder %s is not available; the pointer is kept", to);
-                if (missing_dialog(to)) { SDL_Log("datadir: quit (data folder missing)"); return 1; }
+                if (missing_dialog(to)) { SDL_Log("datadir: quit (data folder missing)"); return quit = 1; }
                 SDL_Log("datadir: using the default folder %s for this run", g_default);
             }
         }
@@ -1278,7 +1332,8 @@ int datadir_open(void) {
     const char *m = getenv("FFD_DATADIR_MIGRATE");
     g_migrate = m && *m ? atoi(m) != 0 : DATADIR_MIGRATE_DEFAULT;
     if (g_migrate) datadir_migrate();
-    datadir_migrate_saves();
+    if (runs_latch(0)) { SDL_Log("datadir: quit (Dimensional Rifts run)"); return quit = 1; }  /* before anything looks at a save */
+    if (!datadir_run()[0]) datadir_migrate_saves();
     datadir_import_save();  /* after the migration: an imported save replaces the shared one */
     datadir_backup_save();  /* owner 12-12: after the import, so the backup is the save this start plays */
     opened = 1;

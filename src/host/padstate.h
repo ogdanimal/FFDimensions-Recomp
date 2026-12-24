@@ -44,4 +44,13 @@ static int padstate_release(unsigned which) {
     return (before0 && !trig_any(0)) | (before1 && !trig_any(1)) << 1;
 }
 
+/* the stick as a d-pad (the menus): one direction at a time, the stronger one (M 12-23: a push a little aside moved the hand and changed the value of the row it
+ * left). v: up, down, left, right; cur: the one held (0..3) or -1. A held one stays until it falls to `off`, or another is past `onv` and clearly stronger */
+static int padstate_dpad(const float v[4], int cur, float onv, float off) {
+    int best = 0;
+    for (int k = 1; k < 4; k++) if (v[k] > v[best]) best = k;
+    if (cur >= 0 && v[cur] > off && !(best != cur && v[best] > onv && v[best] > v[cur] * 1.3f)) return cur;
+    return v[best] > onv ? best : -1;
+}
+
 #endif

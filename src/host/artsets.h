@@ -11,7 +11,6 @@ int artset_id_ok(const char *id);                 /* small letters, digits, hyph
 int artset_read(const char *file, artset_t *s);   /* a Set.txt; 0 = read, with a usable id and name */
 int artsets(const artset_t **list);               /* the sets installed, by order (hidden ones too); read again after custom_art_changed */
 int artsets_choice(void);                         /* 1 when there is something to choose between: two sets or more, hidden ones not counted */
-const char *artset_base(void);                     /* the set Mixed is based on (its default); "" without Mixed */
 int artset_mixed(void);                           /* Mixed can be used: its list, its default set and one more set are there */
 const char *artset_name(const char *id);          /* "FFLegends pack", "Mixed", "i-mode" */
 const char *artset_dir(const char *id, char *out, size_t n);  /* the set's folder (custom, custom.sets/<id>) */

@@ -3006,22 +3006,9 @@ static int colours_small(const char *name, const uint8_t *O, const uint8_t *R, i
     free(of); free(at); free(ht); free(hl);
     return ok;
 }
-/* one picture: name = the 1.2.0 file's, src = the PNG to recolour, chips = a map sheet's chips to recolour (64 hex digits) or NULL (every
- * chip; with chip_auto, the chips whose pixels differ from 1.2.0's: the player's own art, owner 12-20), out = where the copy goes (NULL:
- * c120/<name> in the pack being made). 1 = a copy was written (*pct, *nd: its share of differing pixels, colours) */
-static int colours_core(void *obb, const char *name, const char *p, const char *chips, int chip_auto, const char *out, int *pct, int *nd) {
+/* the colours of O (w x h) changed in place after R, 1.2.0's picture. 1 = at least 5 % of its pixels changed */
+static int colours_px(const char *name, uint8_t *O, const uint8_t *R, int w, int h, const char *chips, int chip_auto, int *pct, int *nd) {
     int mc = !strncmp(name, "mc", 2);
-    char dat[64];
-    size_t len = 0;
-    void *d = SDL_LoadFile(p, &len);
-    int w = 0, h = 0, nn;
-    uint8_t *O = d ? stbi_load_from_memory(d, (int)len, &w, &h, &nn, 4) : NULL;
-    SDL_free(d);
-    if (!O) return 0;
-    icp_t t;
-    snprintf(dat, sizeof dat, "%s.dat", name);
-    if (icp_read(obb, dat, &t, 1) || t.tw != w || t.th != h) { if (t.rgba) free(t.rgba); stbi_image_free(O); return 0; }  /* another size: keep i-mode */
-    const uint8_t *R = t.rgba;
     uint8_t mask[32];
     memset(mask, 0xff, sizeof mask);
     if (mc && chips && chips[0]) for (int q = 0; q < 32; q++) { unsigned v = 0; sscanf(chips + 2 * q, "%2x", &v); mask[q] = (uint8_t)v; }
@@ -3140,13 +3127,33 @@ static int colours_core(void *obb, const char *name, const char *p, const char *
                 int s = pc_find(tab, CAP, (uint32_t)o[0] << 16 | o[1] << 8 | o[2], &nc);
                 if (s >= 0) { o[0] = (uint8_t)(tab[s].out >> 16); o[1] = (uint8_t)(tab[s].out >> 8); o[2] = (uint8_t)tab[s].out; }
             }
-        char nm[64];
-        snprintf(nm, sizeof nm, "c120/%s", name);
-        if (out ? !as_failed() && as_png(out, w, h, O) >= 0 : write_png(nm, w, h, O) == 0) { *pct = diffpix * 100 / opaque; *nd = ndiff; made = 1; }
+        *pct = diffpix * 100 / opaque; *nd = ndiff; made = 1;
     }
     #undef PC_IN
-    free(bins); free(tab); free(t.rgba); stbi_image_free(O);
+    free(bins); free(tab);
     return made;
+}
+int pix2010_colours_px(const char *name, uint8_t *px, const uint8_t *hd, int w, int h) { int a, b; return colours_px(name, px, hd, w, h, NULL, 0, &a, &b); }
+/* one picture: name = the 1.2.0 file's, src = the PNG to recolour, chips = a map sheet's chips to recolour (64 hex digits) or NULL (every
+ * chip; with chip_auto, the chips whose pixels differ from 1.2.0's: the player's own art, owner 12-20), out = where the copy goes (NULL:
+ * c120/<name> in the pack being made). 1 = a copy was written (*pct, *nd: its share of differing pixels, colours) */
+static int colours_core(void *obb, const char *name, const char *p, const char *chips, int chip_auto, const char *out, int *pct, int *nd) {
+    char dat[64];
+    size_t len = 0;
+    void *d = SDL_LoadFile(p, &len);
+    int w = 0, h = 0, nn;
+    uint8_t *O = d ? stbi_load_from_memory(d, (int)len, &w, &h, &nn, 4) : NULL;
+    SDL_free(d);
+    if (!O) return 0;
+    icp_t t;
+    snprintf(dat, sizeof dat, "%s.dat", name);
+    if (icp_read(obb, dat, &t, 1) || t.tw != w || t.th != h) { if (t.rgba) free(t.rgba); stbi_image_free(O); return 0; }  /* another size: keep i-mode */
+    const int made = colours_px(name, O, t.rgba, w, h, chips, chip_auto, pct, nd);
+    char nm[64];
+    snprintf(nm, sizeof nm, "c120/%s", name);
+    const int put = made && (out ? !as_failed() && as_png(out, w, h, O) >= 0 : write_png(nm, w, h, O) == 0);
+    free(t.rgba); stbi_image_free(O);
+    return put;
 }
 static int colours_one(void *obb, const rec_t *r, SDL_IOStream *mf) {
     int mc = !strncmp(r->name, "mc", 2), chr = !strncmp(r->name, "fldchr", 6), mon = !strncmp(r->name, "mon", 3);

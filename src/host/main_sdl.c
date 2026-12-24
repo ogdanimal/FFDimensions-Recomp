@@ -34,20 +34,26 @@
 #include "../gfx/gl1.h"
 #include "../runtime/audio.h"
 #include "titlemusic.h"
+#include "reopen.h"
+#include "rifts_title.h"
+#include "runmark.h"
 #include "savedpics.h"
 #include "prelude.h"
+#include "menusound.h"
 int rt_msg_shown(void);  /* enhance.c */
 #include "game.h"
 #include "textbox.h"
 #include "promptbar.h"
 #include "controls_page.h"
 #include "import.h"
+#include "runfile.h"
 #include "pix2010.h"
 #include "custom_assets.h"
 #include "hostfatal.h"
 #include "winlog.h"
 #include "pixassets.h"
 #include "datadir.h"
+#include "../runtime/overlay.h"  /* ov_expect, ov_digest: Dimensional Shuffle */
 #include "launcher.h"
 #include "gpu_surface.h"
 #include "longpress.h"
@@ -100,6 +106,7 @@ static int SDLCALL test_fatal_thread(void *u) { (void)u; rt_fatal("test: FATAL o
 static float g_stick_x, g_stick_y;
 static void menu_stick_button(int pb, int down, void *user) { (void)user; settings_ui_button(pb, down, SDL_GetTicks()); }
 static int g_stick_dir[4];  /* settings menu: the stick as d-pad buttons (PB_UP..PB_RIGHT held) */
+static int g_stick_moved;
 
 /* The controller UI picks button glyphs by the pad that was last used (ctrlui.c). Unknown and Android's built-in pad = Xbox. */
 static void note_pad_type(SDL_JoystickID id) {
@@ -286,13 +293,19 @@ static void menu_time_parts(const uint64_t *t) {
     }
 }
 static void settings_toggle(void) {
-    if (settings_ui_active()) { settings_ui_close(); return; }
+    if (settings_ui_active()) { settings_ui_menu_button(SDL_GetTicks()); return; }
     if (textbox_active()) return;  /* the name entry box is modal */
     winopts_note_size();
     memset(g_stick_dir, 0, sizeof g_stick_dir);
     g_ff_src = 0;
     rt_ff_hold(0);  /* owner 12-13: F1 ends fast-forward (a toggled one too) */
     settings_ui_open();
+}
+static int rifts_open(int pb, int down) {  /* the title screen's button (rifts_title.h); 1 = taken */
+    if (!rifts_title_button(pb, down)) return 0;
+    settings_toggle();
+    settings_ui_rifts();
+    return 1;
 }
 
 static Uint32 SDLCALL restore_timer(void *ud, SDL_TimerID id, Uint32 iv) {  /* TEST minimize-MS */
@@ -350,6 +363,15 @@ static int host_key(const char *name, int down) {
         if (down > 0) { SDL_Event e; SDL_zero(e); e.type = SDL_EVENT_WINDOW_MINIMIZED; e.window.windowID = SDL_GetWindowID(g_win); SDL_PushEvent(&e); SDL_AddTimer((Uint32)ms, restore_timer, (void *)(uintptr_t)SDL_GetWindowID(g_win)); }
         return 1;
     }
+    if (sscanf(name, "axis-%d-%d", &ms, &sc) == 2) {  /* TEST axis-X-Y: the left stick at X, Y percent (-100..100), back to the middle at the end */
+        if (down < 0) return 1;
+        for (int a = 0; a < 2; a++) {
+            SDL_Event e; SDL_zero(e);
+            e.type = SDL_EVENT_GAMEPAD_AXIS_MOTION; e.gaxis.axis = a ? SDL_GAMEPAD_AXIS_LEFTY : SDL_GAMEPAD_AXIS_LEFTX; e.gaxis.value = (Sint16)(down ? (a ? sc : ms) * 327 : 0);
+            SDL_PushEvent(&e);
+        }
+        return 1;
+    }
     int cx, cy;  /* click-X-Y: a left click at window pixel (X, Y) through SDL's own event queue (tests the mouse path) */
     if (sscanf(name, "size-%dx%d", &cx, &cy) == 2) {  /* size-WxH: a window resize mid-run (Fable 2.4 tests; the 1.1.3 host has the twin) */
         if (down > 0) SDL_SetWindowSize(g_win, cx, cy);
@@ -367,6 +389,16 @@ static int host_key(const char *name, int down) {
         SDL_zero(e);
         e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP; e.button.windowID = SDL_GetWindowID(g_win);
         e.button.button = SDL_BUTTON_LEFT; e.button.down = down != 0; e.button.x = px / d; e.button.y = py / d;
+        SDL_PushEvent(&e);
+        return 1;
+    }
+    if (sscanf(name, "wheel-%d-%d-%d", &cx, &cy, &dx1) == 3) {  /* wheel-X-Y-N: the mouse wheel over that point, N hundredths of a notch, up; N < 0 down */
+        if (down <= 0) return 1;
+        const float d = SDL_GetWindowPixelDensity(g_win);
+        SDL_Event e;
+        SDL_zero(e);
+        e.type = SDL_EVENT_MOUSE_WHEEL; e.wheel.windowID = SDL_GetWindowID(g_win);
+        e.wheel.y = (float)dx1 / 100; e.wheel.mouse_x = (float)cx / d; e.wheel.mouse_y = (float)cy / d;
         SDL_PushEvent(&e);
         return 1;
     }
@@ -390,6 +422,7 @@ static int host_key(const char *name, int down) {
         SDL_PushEvent(&e);
         return 1;
     }
+    if (down > 0 && !settings_ui_active() && !strcmp(name, "y") && rifts_open(PB_Y, 1)) return 1;
     return vpad_key(name, down);
 }
 
@@ -410,12 +443,12 @@ static void pad_input(int b, int pressed) {
     if (pressed && !g_touch_src && settings_ui_capture_pad(b)) return;
     int a = g_touch_src ? remap_default_action_of_pad(b) : remap_action_of_pad(b);
     if (a == RM_MENU && pressed && g_touch_src) padui_pointer();  /* M's recheck 2: the handle is a touch (as a tap on the game), so F1 opens in the touch layout (item 5 b) */
-    if (a == RM_MENU) { if (pressed) { if (g_touch_src && settings_ui_active()) settings_ui_back(SDL_GetTicks()); else settings_toggle(); } return; }  /* the overlay's handle: one level (owner 12-20) */
+    if (a == RM_MENU) { if (pressed) { if (g_touch_src && settings_ui_active()) settings_ui_back(SDL_GetTicks()); else { if (!g_touch_src && !settings_ui_active()) settings_ui_from_pad(); settings_toggle(); } } return; }  /* the overlay's handle: one level (owner 12-20) */
     if (a == RM_FF) { if (!settings_ui_active() || !pressed) ff_input(FF_TRIGGER, pressed); return; }
     if (a == RM_RUN) { run_hold(RUN_TRIGGER, pressed); return; }
     if (a < 0) return;
     if (settings_ui_active()) settings_ui_button(a, pressed, SDL_GetTicks());
-    else padui_button(KEYS_GAMEPAD, a, pressed);  /* name entry box too (padui_modal) */
+    else if (!rifts_open(a, pressed)) padui_button(KEYS_GAMEPAD, a, pressed);  /* name entry box too (padui_modal) */
 }
 
 /* pause / resume as one step (focus loss, minimise, Android background): guest sound, keys, SDL audio */
@@ -562,9 +595,13 @@ static int ffd_run(int argc, char **argv) {  /* see main() at the end */
     if (test_getenv("FFD_V113_SPIKE")) return v113_spike();  /* debug-only spike (docs/LAUNCHER.md section 6): off unless args.txt sets it */
 #endif
 #else
-
-
+static int app_main(int argc, char **argv);
 int main(int argc, char **argv) {
+    datadir_env_clean();
+    int rc = reopen_begin(argc, argv);  /* "Open the rift" (reopen.h); Windows: this start may be the keeper */
+    return rc >= 0 ? rc : reopen_now(app_main(argc, argv));
+}
+static int app_main(int argc, char **argv) {
     dl_args(argc, argv);
     winlog_start();  /* owner 12-21 (#21): Windows: every line of this run also goes to <data folder>\logs\last-run.txt (winlog.c) */
 #ifdef __ANDROID__
@@ -589,6 +626,35 @@ int main(int argc, char **argv) {
         }
         return import_rl(rl_dir[0], rl_dir[1]);
     }
+#if FFD_TEST_HOOKS
+    if (argc >= 3 && !strcmp(argv[1], "--folly-run")) {  /* tests only (tools/smoke/folly-runs.sh): list | new CODE | active ID or - | delete ID | .. */
+        if (datadir_open() != 0) return 1;
+        const char *a = argc > 3 ? argv[3] : "";
+        char id[128] = "";
+        int r = 0;
+        if (!strcmp(argv[2], "new")) { r = datadir_run_create(a, id, sizeof id); printf("new %d %s\n", r, id); }
+        else if (!strcmp(argv[2], "active")) { r = datadir_run_set_active(strcmp(a, "-") ? a : NULL); printf("active %d\n", r); }
+        else if (!strcmp(argv[2], "delete")) { r = datadir_run_delete(a); printf("delete %d\n", r); }
+        else if (!strcmp(argv[2], "restore")) { datadir_backup_t b[1]; r = datadir_backup_list(b, 1) == 1 ? datadir_backup_restore(*a ? a : b[0].name) : -1; printf("restore %d\n", r); }
+        else if (!strcmp(argv[2], "stage")) { char m[200]; unsigned char *z = calloc(1, 260000); r = z ? datadir_save_stage(z, 260000, m, sizeof m) : -1; free(z); printf("stage %d %s\n", r, m); }
+        else if ((!strcmp(argv[2], "export") || !strcmp(argv[2], "import") || !strcmp(argv[2], "import2")) && argc > 4) {  /* export ID FILE | import - FILE (import2: a second one too) */
+            static unsigned char b[RUNFILE_MAX];
+            char m[300] = "";
+            size_t k = sizeof b;
+            int saved = 0;
+            setenv("FFD_SAVE_PICK", argv[4], 1);
+            if (argv[2][0] == 'e') { r = datadir_run_pack(a, b, &k, &saved, m, sizeof m); if (!r) r = run_file_io(1, "x.ffdrun", b, &k, m, sizeof m); }
+            else { r = run_file_io(0, NULL, b, &k, m, sizeof m); if (!r) r = datadir_run_unpack(b, k, argv[2][6] != 0, m, sizeof m); }
+            printf("%.6s %d %s\n", argv[2], r, m);
+        }
+        static datadir_run_t l[64];
+        int n = datadir_run_list(l, 64);
+        datadir_run_pending(id, sizeof id);
+        printf("playing '%s' next '%s' save %s\n", datadir_run(), id, datadir_save_path());
+        for (int i = 0; i < n; i++) printf("run %s state %d code %s created %s\n", l[i].id, l[i].state, l[i].code, l[i].created);
+        return r ? 3 : 0;
+    }
+#endif
     /* Pixel mode (docs/PIXEL-MODE-ENGINE.md): `ffd --pixel-import FOLDER` converts the player's FF Legends (2010) downloads into the data
      * folder's pixel2010/ (pix2010.c) with no window and exits; the 1.2.0 game files must be imported first */
     if (argc >= 3 && !strcmp(argv[1], "--pixel-btlbg")) {  /* tests only: the i-mode battle backgrounds alone into a folder (pix2010.c) */
@@ -695,6 +761,7 @@ int main(int argc, char **argv) {
             g_settings.pixel_mode = 1;
             if (import_pixel_added() & 2) g_settings.custom_assets = 1;  /* owner 12-19: the one import's art part */
             if (import_pixel_added() & 4) g_settings.font_custom = 1;    /* ... and its font */
+            if (import_pixel_added() >> 4 && !g_settings.menu_style) g_settings.menu_style = import_pixel_added() >> 4;  /* ... and its i-mode menus (owner 12-23) */
             settings_save();
             custom_env();  /* the folders the import just made (FFD_CUSTOM_DIR / FFD_FONT_FILE) */
         }
@@ -703,7 +770,11 @@ int main(int argc, char **argv) {
             SDL_Quit();
             setenv("FFD_GAME_VERSION", "1.1.3", 1);
             int rc = launcher_app(argc, argv);
-            return rc >= 0 ? rc : 1;
+            if (rc >= 0) return rc;
+            datadir_set_last(FFD_V120);  /* its engine cannot be loaded and the player chose 1.2.0: a new start plays it (SDL has ended here) */
+            if (!reopen_possible()) return 1;
+            reopen_request();
+            return 0;
         }
         if (ir != 0) return 1;
         datadir_set_last(FFD_V120);  /* D1: the last played version starts next time */
@@ -739,6 +810,7 @@ int main(int argc, char **argv) {
         sh.remove_version = remove_version;
         sh.save_import = import_save_file;  /* v0.1.2 (#4) */
         sh.save_export = export_save_file;
+        sh.run_file = run_file_io;
 #ifdef FFD_WITH_V113
         sh.import_files = import_files;
 #endif
@@ -746,6 +818,7 @@ int main(int argc, char **argv) {
     sh.display_rates = winopts_display_rates;  /* v0.5.0 Frame rate row */
     sh.display_hz = winopts_display_hz;
     sh.pixel_density = winopts_pixel_density;
+    sh.folly_state = rt_fourjob_state;  /* the Run page of Dimensional Job Fiesta */
     sh.game_helper = rewards_helper;  /* owner 12-12: Refill HP / MP and Add Gil (rewards.c), in app and test mode */
     if (cli_lang < 0 && !getenv("FFD_LANG")) { sh.lang_live = game_lang_request; sh.lang_now = game_lang_now; game_lang_set_boot(boot_lang); }  /* W 12-20 */
     settings_ui_init(&sh, boot_lang);
@@ -768,6 +841,7 @@ int main(int argc, char **argv) {
     host_errors_window(win);
     gameicon_apply(win, FFD_V120);  /* the game's own icon from the player's files, if imported (gameicon.h, owner 12-15) */
     winopts_init(win);
+    reopen_host(win, host_quit);
     SDL_StopTextInput(win);  /* only while the name entry box is open */
     if (g_settings.window_mode != WM_WINDOWED) winopts_apply_window();
     else winopts_fit_window("start");  /* a saved size larger than the usable area (winfit.h) */
@@ -784,12 +858,14 @@ int main(int argc, char **argv) {
     SDL_GetWindowSizeInPixels(win, &pw, &ph);
 
     if (!mute) open_audio(volume);
-    { prelude_host_t ph_ = {pos[1], &g_audio, cur_volume, game_bgm, game_chiptune, game_sound_update}; prelude_init(&ph_, mute); }  /* the settings menu's music */
+    { prelude_host_t ph_ = {pos[1], &g_audio, cur_volume, game_bgm, game_chiptune, game_sound_update}; prelude_init(&ph_, mute);
+      menusound_host_t ms_ = {pos[1], cur_volume, game_se_level}; menusound_init(&ms_, mute); }  /* the settings menu's music */
     rt_cov_init();
     if (game_load(pos[0], pos[1], pos[2]) != 0) return host_start_failed(HOST_BAD_FILES, "");
     jni_edit_open = edit_open;
     game_size(pw, ph);
     uint64_t r = game_init();
+    datadir_run_shuffled(ov_digest());
     touchq_set_reset(game_touch_reset);  /* the two-finger hold / a resume end the game's press with no release (touchq.h) */
     rt_log("init() = %llu\n", (unsigned long long)r);
 
@@ -833,6 +909,7 @@ int main(int argc, char **argv) {
                 else if ((ev.key.key == SDLK_F11 || ((ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) &&
                                                      (ev.key.mod & SDL_KMOD_ALT))) && !ev.key.repeat)
                     winopts_toggle_fullscreen();
+                else if (settings_ui_type_key((int)ev.key.key, ev.key.mod, ev.key.repeat)) {}  /* a run code is being typed in the menu */
                 else if (!ev.key.repeat && settings_ui_capture_key((int)ev.key.scancode)) {}  /* the remap page is waiting for a key */
                 else if (remap_action_of_key((int)ev.key.scancode) == RM_MENU && !ev.key.repeat) {  /* F1 (+ any bound key); Android Back: one level (owner 12-20) */
                     if (ev.key.scancode == SDL_SCANCODE_AC_BACK && settings_ui_active()) settings_ui_back(SDL_GetTicks());
@@ -856,7 +933,8 @@ int main(int argc, char **argv) {
                     if (!textbox_active()) SDL_StopTextInput(win);
                 }
                 else if (stick2_of_scancode(ev.key.scancode) >= 0) padui_stick2_key(stick2_of_scancode(ev.key.scancode), 1);
-                else if (button_of_scancode(ev.key.scancode) >= 0 && !ev.key.repeat) padui_button(KEYS_KEYBOARD, button_of_scancode(ev.key.scancode), 1);
+                else if (button_of_scancode(ev.key.scancode) >= 0 && !ev.key.repeat && !rifts_open(button_of_scancode(ev.key.scancode), 1))
+                    padui_button(KEYS_KEYBOARD, button_of_scancode(ev.key.scancode), 1);
                 break;
             case SDL_EVENT_KEY_UP:
                 if (remap_action_of_key((int)ev.key.scancode) == RM_FF) ff_input(FF_KEY, 0);
@@ -917,10 +995,7 @@ int main(int argc, char **argv) {
                     winopts_pad_stick((unsigned)ev.gaxis.which, ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY, ev.gaxis.value / 32767.0f, &g_stick_x, &g_stick_y);
                 else break;
                 if (getenv("FFD_LOG_PAD")) rt_log("gamepad: stick (%.2f, %.2f)\n", g_stick_x, g_stick_y);
-                if (settings_ui_active()) {  /* the stick as a d-pad, with hysteresis */
-                    winopts_stick_as_dpad(g_stick_x, g_stick_y, g_stick_dir, menu_stick_button, NULL);
-                    break;
-                }
+                if (settings_ui_active()) { g_stick_moved = 1; break; }  /* the stick as a d-pad, with hysteresis (after the events) */
                 note_pad_type(ev.gaxis.which);
                 padui_stick(g_stick_x < -1 ? -1 : g_stick_x, g_stick_y < -1 ? -1 : g_stick_y);
                 break;
@@ -956,6 +1031,9 @@ int main(int argc, char **argv) {
             case SDL_EVENT_FINGER_MOTION:
                 longpress_finger(ev.type == SDL_EVENT_FINGER_DOWN ? 0 : ev.type == SDL_EVENT_FINGER_MOTION ? 1 : 2, (uint64_t)ev.tfinger.fingerID,
                                  ev.tfinger.x * pw, ev.tfinger.y * ph, settings_ui_active() || textbox_active(), SDL_GetTicks());
+                break;
+            case SDL_EVENT_MOUSE_WHEEL:  /* the settings menu's rows (settings_ui.c); the game knows no wheel */
+                if (settings_ui_active()) { const float d = SDL_GetWindowPixelDensity(win); settings_ui_wheel(ev.wheel.mouse_x * d, ev.wheel.mouse_y * d, ev.wheel.y, SDL_GetTicks()); }
                 break;
             case SDL_EVENT_MOUSE_BUTTON_DOWN:
             case SDL_EVENT_MOUSE_BUTTON_UP:
@@ -993,6 +1071,8 @@ int main(int argc, char **argv) {
             }
         }
         winopts_fit_poll();  /* a display / scale fit held back during a drag */
+        if (g_stick_moved && settings_ui_active()) winopts_stick_as_dpad(g_stick_x, g_stick_y, g_stick_dir, menu_stick_button, NULL);  /* both axes of a push are known now */
+        g_stick_moved = 0;
         {
             float lx, ly;
             if (longpress_poll(SDL_GetTicks(), settings_ui_active() || textbox_active(), &lx, &ly) && down) {  /* the game's touch: cancelled (longpress.h) */
@@ -1056,6 +1136,9 @@ int main(int argc, char **argv) {
         textbox_draw(pw, ph, (uint32_t)f);
         promptbar_draw(pw, ph);
         controls_page_draw(pw, ph);
+        rifts_title_draw(pw, ph);
+        runmark_draw(pw, ph);
+        if (rifts_title_chosen()) { settings_toggle(); settings_ui_rifts(); }  /* the title menu's row */
         game_script_after();
         uint64_t t1 = SDL_GetTicksNS();
         gl1_gpu_end_frame();
@@ -1079,6 +1162,7 @@ int main(int argc, char **argv) {
         if (ow != g_settings.width || oh != g_settings.height) settings_save();
     }
     titlemusic_stop(0);
+    datadir_run_started();  /* an orderly end, also before the title */
     if (g_audio) SDL_PauseAudioStreamDevice(g_audio);  /* the device thread stops pulling before the wav closes */
     game_audio_close();
     rt_cov_dump();
@@ -1108,6 +1192,7 @@ static void *ffd_thread(void *arg) {
 }
 
 int main(int argc, char **argv) {
+    datadir_env_clean();
     int rc = 1;
     void *a[3] = {&argc, argv, &rc};
     pthread_attr_t at;
@@ -1116,6 +1201,6 @@ int main(int argc, char **argv) {
     pthread_t t;
     if (pthread_create(&t, &at, ffd_thread, a) != 0) return ffd_run(argc, argv);
     pthread_join(t, NULL);
-    return rc;
+    return reopen_now(rc);  /* here: SDL's Java thread */
 }
 #endif

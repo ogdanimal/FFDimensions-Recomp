@@ -122,6 +122,8 @@ HOST_OVERRIDES = {
 # (x0/x1 set), 0 to let the game's own body run. loadSaveFile's failure path throws a C++ int, which the runtime can't
 # unwind; the host reports it the way the game's only catch (in render) and Java's ErrorDialog do.
 HOST_REPLACE = {
+    0x41a888,  # SoundCtrlClass::ReserveSE(int): the menus' sounds are left out with Menu sounds = Off (src/runtime/rewards_core.c menu_se_off)
+    0x37baf0, 0x37bb6c,  # GetUTF8Size / GetUTF8Char(char const*): what is no letter is drawn as "?" (src/runtime/textsafe.c)
     0x3dd804,  # GameClass::LoadMessageData_UTF8: a language pack's strings replace the English column (src/runtime/langpack.c, saves_rt.c)
     # battle reward rates (src/runtime/rewards.c, owner 12-11): the game's reward percentages scaled for one call, then restored
     0x39c4f8,  # BattleClass::AddEnemyDropData(BTLACT&): EXP, Gil, AP of one defeated enemy
@@ -214,6 +216,19 @@ ENHANCE_HOOKS = {
     0x37eb1c,  # MtxTexture::LoadTextureFromICPFile(tex, name, fm): Pixel mode's upload tag (src/runtime/pixpack.c)
 }
 
+# Dimensional Job Fiesta (src/runtime/fourjob_hook.c): `if (g_fj_on && rt_fourjob(c, off)) return;` at entry, only while a run is played.
+FOURJOB_HOOKS = {
+    0x3f907c,  # MenuClass::CreateJobList(MEMBER_STATUS *)
+    0x3fcc5c,  # MenuClass::JobFunc(): the switch to the other side's jobs
+    0x3e51ac,  # GameClass::CreateMemberMenuCommand(MEMBER_STATUS &): the Magic page
+}
+
+# The pictures of a job worn by a hero of the other side (src/runtime/jobart.c): always on, a save slot can show such a hero with every setting off.
+JOBART_HOOKS = {
+    0x3f3544,  # GameClass::LoadCharaImage(slot, image, palette, strip): which picture is wanted
+    0x37eb1c,  # MtxTexture::LoadTextureFromICPFile(tex, name, fm): after Pixel mode's tag above
+}
+
 # Motion smoothing (src/runtime/interp.c, docs/decomp/ENHANCE.md section 3): `if (g_interp_on) rt_interp(c, off);` at entry, observe only.
 INTERP_HOOKS = {
     0x41b50c,  # Java_..._MainActivity_render: a new render() call
@@ -229,6 +244,7 @@ INTERP_HOOKS = {
 
 # Instruction-level hooks: `if (g_enh_on) rt_enhance_pre(c, addr);` just before the instruction (registers may be edited).
 ENHANCE_PRE = {
+    0x3d5020, 0x3d54dc, 0x3d5804,  # MoveScript EFFECT: a screen position = x + (view width s1 - 640) / 2, y + (view height s3 - 384) / 2: always the original view (chapter cards, 12-23)
     0x3c4af8,  # StartMessageSelect: the list y (s8) for a bottom message: F1 Dialog windows Lower (owner 12-18)
     0x38543c,  # BattleDraw: after BattleScaduleWinDraw: F1 Large's UI span ends (gl1_set_fitbox, owner 12-18)
     0x385170,  # BattleSceneDraw: the pause box after its dark fill: F1 Large (off when BattleSceneDraw returns)
@@ -378,6 +394,8 @@ INTERP_PRE = {
 TITLE_PRE = {
     0x3dbe7c,  # TitleSceneDraw: DrawImage(cloud.png, 572, 4, 64, 64): x (s0) off screen
     0x3daf30,  # GameClass::TitleScene: the icon's tap test 572 < x: the bound (s2) out of reach
+    0x3adb94,  # App::initFont (the window's size changed: a new font), its end: MtxGraphics3D's current font is the freed one until the next SetFont
+    0x3e0ba8,  # SetTitleSceneSelectMode: the entry's JobsMenuButton: "Dimensional Rifts" among them in every look, the rect in the controller look (ctrlui_w.c)
 }
 
 # Controller-UI hooks (src/runtime/ctrlui_hooks.c, docs/NOTES.md "Controller UI step 2a"): gated by g_cui_on (controller_ui != off), not by
@@ -425,7 +443,7 @@ CTRLUI_PRE = {
     0x401d8c,  # step 6i: NameInputFunc state 0, after the touch-active byte load: one fake touch per entry (w8 = 1)
     0x3dbd20,  # TitleSceneDraw: the "TOUCH TO START" drawString y (w3): moved off screen
     # W #11 part 2 (src/runtime/ctrlui_w.c): P7 compact title
-    0x3e0ba8, 0x3e0bbc,  # SetTitleSceneSelectMode: the entry's JobsMenuButton rect; its label colour
+    0x3e0bbc,  # SetTitleSceneSelectMode: the entry's label colour (0x3e0ba8: TITLE_PRE)
     0x3db8f4, 0x3dc000,  # TitleSceneDraw entry / ret: the logo position held centred and lifted
     0x3db9c4,  # TitleSceneDraw: the full-screen fill stays black
     0x3dbd4c,  # TitleSceneDraw: MenuWidget::Draw of the title menu: the window behind it
@@ -761,8 +779,12 @@ class Gen:
                 out.append(f"    rt_enhance(c, {s:#x});")
             else:
                 out.append(f"    if ({cond} && rt_enhance(c, {s:#x})) return;")
+        if s in JOBART_HOOKS:
+            out.append(f"    rt_jobart(c, {s:#x});")
         if s in CTRLUI_HOOKS:
             out.append(f"    if (g_cui_on && rt_ctrlui(c, {s:#x})) return;")
+        if s in FOURJOB_HOOKS:
+            out.append(f"    if (g_fj_on && rt_fourjob(c, {s:#x})) return;")
         if s in HOST_OVERRIDES:  # nothing has run yet, so returning here is a plain guest return
             out.append(f"    if (g_pad_keys && rt_pad_override(c, {s:#x})) return;")
         name = self.symnames.get(s)

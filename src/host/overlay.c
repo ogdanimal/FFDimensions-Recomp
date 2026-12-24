@@ -11,6 +11,15 @@
 int ov_utf8_len(unsigned char c) { return c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1; }
 
 ov_clip_t ov_clip;
+int ov_over;
+static void over_px(uint8_t *d, unsigned r, unsigned g, unsigned b, float a) {  /* a colour over a see-through pixel, straight alpha */
+    const float under = (float)d[3] / 255 * (1 - a), all = a + under;
+    if (all <= 0) return;
+    d[0] = (uint8_t)(((float)r * a + (float)d[0] * under) / all + .5f);
+    d[1] = (uint8_t)(((float)g * a + (float)d[1] * under) / all + .5f);
+    d[2] = (uint8_t)(((float)b * a + (float)d[2] * under) / all + .5f);
+    d[3] = (uint8_t)(all * 255 + .5f);
+}
 void ov_begin(ov_canvas *c, int w, int h, uint32_t bg) {
     if (w < 1) w = 1;
     if (h < 1) h = 1;
@@ -53,6 +62,7 @@ int ov_text(ov_canvas *c, int x, int y, float size, const char *s, uint32_t rgb)
                 int px = x + i, py = y + j;
                 if (!a || px < 0 || py < 0 || px >= c->w || py >= c->h || ov_clipped(px, py)) continue;
                 uint8_t *d = c->px + ((size_t)py * c->w + px) * 4;
+                if (ov_over && d[3] < 255) { over_px(d, r, g, b, (float)a / 255.f); continue; }
                 d[0] = (uint8_t)((r * a + d[0] * (255 - a)) / 255);
                 d[1] = (uint8_t)((g * a + d[1] * (255 - a)) / 255);
                 d[2] = (uint8_t)((b * a + d[2] * (255 - a)) / 255);
@@ -118,6 +128,7 @@ static void ov_blend(ov_canvas *c, int x, int y, uint32_t col, float cov) {
     if (cov > 1) cov = 1;
     float a = cov * (float)(col >> 24) / 255.f;
     uint8_t *d = c->px + ((size_t)y * c->w + x) * 4;
+    if (ov_over && d[3] < 255) { over_px(d, col & 0xff, col >> 8 & 0xff, col >> 16 & 0xff, a); return; }
     d[0] = (uint8_t)(((col) & 0xff) * a + d[0] * (1 - a) + .5f);
     d[1] = (uint8_t)(((col >> 8) & 0xff) * a + d[1] * (1 - a) + .5f);
     d[2] = (uint8_t)(((col >> 16) & 0xff) * a + d[2] * (1 - a) + .5f);

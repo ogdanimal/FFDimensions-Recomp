@@ -4,6 +4,8 @@
  * width (none on the title: its own line reads PRESS (A) TO START, ctrlui_hooks.c title_prompt; in battle no bar, only an Auto / Escape badge at the top right), after the game frame. Hidden unless ctrlui_active(), and while a host box (settings menu, name-entry keyboard) is up. */
 #include <stdio.h>
 #include <string.h>
+#include "../runtime/anyjob.h"
+#include "touchq.h"
 #include "overlay.h"
 #include "promptbar.h"
 #include "textbox.h"
@@ -83,6 +85,83 @@ static int text_outlined(ov_canvas *c, int x, int y, float ts, const char *t, ui
     return ov_text(c, x, y, ts, t, rgb);
 }
 
+/* the Job page's two lists (any job for either side, runtime/anyjob.h): both names on the page's header row, beside its title (the touch look has the members on the right), the shown one lit; a tap on them shows
+ * the other list. Both looks. */
+static int g_side_r[4], g_side_on;  /* window pixels, as the taps */
+static int side_tap(int action, float x, float y) {
+    static int held;
+    if (action == 0) {
+        held = g_side_on && x >= g_side_r[0] && x < g_side_r[2] && y >= g_side_r[1] && y < g_side_r[3];
+        if (held) anyjob_ask();
+        return held;
+    }
+    int h = held;
+    if (action == 2) held = 0;
+    return h;
+}
+static void side_draw(int win_w, int win_h) {
+    static ov_canvas cv;
+    int now = anyjob_page();
+    touchq_filter = side_tap;
+    g_side_on = 0;
+    if (now < 0) return;
+    float oy, s = ws_box(win_w, win_h, NULL, &oy);  /* game units: the page starts at 24 */
+    int th = (int)(22 * s), pad = (int)(9 * s), x = 0, bl, br;
+    float ts = 13 * s;
+    int w[2] = {ov_text_width(ts, anyjob_word(1)) + 2 * pad, ov_text_width(ts, anyjob_word(2)) + 2 * pad};
+    ov_begin(&cv, w[0] + w[1], th, 0xd0100c08u);
+    for (int i = 0; i < 2; i++) {
+        int on = now == i + 1;
+        if (on) ov_fill(&cv, x + 2, 2, w[i] - 4, th - 4, 0xc0d87040u);
+        ov_text(&cv, x + pad, (th - ov_font_height(ts)) / 2, ts, anyjob_word(i + 1), on ? 0xffffff : 0xb0b0b0);
+        x += w[i];
+    }
+    ov_outline(&cv, 0, 0, x, th, 1, 0xff504838u);
+    ui_box(win_w, win_h, &bl, &br);
+    int left = bl + (int)(96 * s), top = (int)(oy + (ctrlui_active() ? 4 : 1) * s);
+    gl1_overlay_rgba(cv.px, cv.w, cv.h, left, top);
+    int more = (int)(6 * s);  /* a little more room for a finger */
+    g_side_r[0] = left - more; g_side_r[1] = top - more; g_side_r[2] = left + x + more; g_side_r[3] = top + th + more;
+    g_side_on = 1;
+}
+/* one line at the top for eight seconds: what anyjob.c has to say (a hero became Jobless, a party rule). It waits while a menu, a scene or a battle is up */
+static void anyjob_note_draw(int win_w, int win_h) {
+    static int left;
+    static ov_canvas cv;
+    static char now[sizeof anyjob_note];
+    if (anyjob_note[0]) { snprintf(now, sizeof now, "%s", anyjob_note); anyjob_note[0] = 0; left = strcmp(now, "-") ? 480 : 0; if (left) rt_log("anyjob: told the player: %s\n", now); }
+    if (left <= 0 || !rt_field_idle()) return;
+    left--;
+    float ts = (float)win_h * 0.03f;
+    if (ts < 13) ts = 13;
+    char l[sizeof now];
+    const char *line[4];
+    int n = 0, wide = 0;
+    snprintf(l, sizeof l, "%s", now);
+    for (char *p = l; *p && n < 4;) {  /* broken at the spaces, 80 % of the window wide at most */
+        char *cut = NULL;
+        for (char *q = p;; q++) {
+            if (*q && *q != ' ') continue;
+            const char was = *q;
+            *q = 0;
+            const int fits = ov_text_width(ts, p) <= win_w * 8 / 10;
+            *q = was;
+            if (fits || !cut) cut = q;
+            if (!fits || !was) break;
+        }
+        char *next = *cut ? cut + 1 : cut;
+        *cut = 0;
+        line[n++] = p;
+        if (ov_text_width(ts, p) > wide) wide = ov_text_width(ts, p);
+        p = next;
+    }
+    int fh = ov_font_height(ts), pad = (int)(ts * 0.6f), w = wide + 2 * pad, h = n * fh + pad;
+    ov_begin(&cv, w, h, 0xe0100c08u);
+    ov_outline(&cv, 0, 0, w, h, 1, 0xff806050u);
+    for (int i = 0; i < n; i++) ov_text(&cv, (w - ov_text_width(ts, line[i])) / 2, pad / 2 + i * fh, ts, line[i], 0xffffff);
+    gl1_overlay_rgba(cv.px, w, h, (win_w - w) / 2, win_h / 20);
+}
+
 /* one line at the top for ten seconds: the player's font was switched off at this start (font.c, the start guard) */
 static void font_note_draw(int win_w, int win_h) {
     static int left;
@@ -102,8 +181,13 @@ static void font_note_draw(int win_w, int win_h) {
     gl1_overlay_rgba(cv.px, w, h, (win_w - w) / 2, win_h / 20);
 }
 
+static int g_hint_x = 1 << 20, g_hint_y;
+int promptbar_corner(int *top) { *top = g_hint_y; return g_hint_x; }
 void promptbar_draw(int win_w, int win_h) {
+    g_hint_x = 1 << 20;
     font_note_draw(win_w, win_h);
+    anyjob_note_draw(win_w, win_h);
+    side_draw(win_w, win_h);
     padui_glyph_width = ov_glyph_width;  /* the title prompt's layout (ctrlui_hooks.c title_prompt) measures the glyph with it */
     if (!ctrlui_active() || padui_modal || textbox_active()) { int r[4]; padui_title_glyph(win_w, win_h, r); return; }  /* (a stale slot never shows later) */
     (void)item_tag_draw;  /* owner 12-14: LB Use / RB Discard are in the hint line now (below) */
@@ -226,5 +310,13 @@ void promptbar_draw(int win_w, int win_h) {
         if (lab[i]) x += gap + (plate ? ov_text : text_outlined)(&g_cv, x + gap, (bh - ov_font_height(ts)) / 2, ts, lab[i], (p[i].flags & PP_ON) ? 0x70e8ff : dim[i] ? 0x909090 : 0xffffff);
         x += between;
     }
-    gl1_overlay_rgba(g_cv.px, g_cv.w, g_cv.h, br - cw - (plate ? 0 : win_w / 100), battle ? bh / 3 : win_h - ws_hint_need(win_h) + (win_h / 100 + 2) / 2);
+    int right = br - (plate ? 0 : win_w / 100), top = battle ? bh / 3 : win_h - ws_hint_need(win_h) + (win_h / 100 + 2) / 2;
+    float mr, mb, mu = battle ? 0.0f : rt_msg_edges(win_w, win_h, &mr, &mb);
+    if (mu > 0.0f && (float)(top + bh * 7 / 8) > mb - 2.0f * mu && (float)(top + bh / 8) < mb) {  /* a question (owner 12-23, Lower): the line would cross the
+                                                                                                * message window's frame, so it goes inside its corner */
+        top = (int)(mb - 4.0f * mu) - bh * 7 / 8;
+        if ((float)right > mr - 4.0f * mu) right = (int)(mr - 4.0f * mu);
+    }
+    if (!battle) { g_hint_x = right - cw; g_hint_y = top; }
+    gl1_overlay_rgba(g_cv.px, g_cv.w, g_cv.h, right - cw, top);
 }

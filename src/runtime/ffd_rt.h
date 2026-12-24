@@ -50,6 +50,9 @@ void rt_observe(ctx_t *c, uint64_t off);     /* generator's HOST_OBSERVE: entry 
 void rt_enhance_pre(ctx_t *c, uint64_t addr);  /* generator's ENHANCE_PRE: just before the instruction at addr */
 extern int g_enh_on;                          /* an enhancement needs the hooks below (enhance.c); 0 = original */
 int rt_enhance(ctx_t *c, uint64_t off);       /* generator's ENHANCE_HOOKS; 1 = the host ran the call itself */
+extern int g_fj_on;                           /* a Dimensional Job Fiesta run is played (fourjob_hook.c) */
+void rt_jobart(ctx_t *c, uint64_t off);       /* generator's JOBART_HOOKS */
+int rt_fourjob(ctx_t *c, uint64_t off);       /* generator's FOURJOB_HOOKS; 1 = the host ran the call itself */
 extern int g_cui_on;                          /* controller_ui != off (ctrlui.c); 0 = the controller-UI hooks never run */
 int rt_ctrlui(ctx_t *c, uint64_t off);        /* generator's CTRLUI_HOOKS; 1 = skip the function (ctrlui_hooks.c) */
 void rt_ctrlui_pre(ctx_t *c, uint64_t addr);  /* generator's CTRLUI_PRE */

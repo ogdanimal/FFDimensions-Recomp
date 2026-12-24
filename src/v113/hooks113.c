@@ -7,7 +7,9 @@
  * Addresses: docs/decomp/v113-hookmap.tsv (1.1.3 vaddr, Thumb bit set). Nothing here changes guest state. */
 #include "g32.h"
 #include "../runtime/saves.h"
+#include "../runtime/textsafe.h"
 #include "../runtime/fixedrand.h"
+#include "../runtime/jobart.h"
 #include "../runtime/pixpack.h"
 
 #include <stdlib.h>
@@ -78,6 +80,8 @@ static int hk_icpfile(g32 *c, gaddr pc, void *user) {
     if (g_in_icp) return G32_HOOK_CONTINUE;  /* W 12-20: on or off (the upload is noted for a live Pixel mode, pixpack_note) */
     uint32_t a[3] = {c->r[0], c->r[1], c->r[2]};
     pixpack_tag(c->r[1] ? (const char *)G2H(c->r[1]) : NULL);
+    char pair[64];
+    if (c->r[1] && jobart_open((char *)G2H(c->r[1]), pair)) pixpack_tag(pair);  /* jobart.h */
     g_in_icp = 1;
     uint32_t r = (uint32_t)g32_call(c, pc | 1u, 3, a);
     g_in_icp = 0;
@@ -188,4 +192,19 @@ static int load_save_file(g32 *c, gaddr pc, void *user) {
     c->r[0] = ret;
     return G32_HOOK_RETURN;
 }
-void saves113_install(void) { g32_hook_call(IMG32(F_LOAD_SAVE_FILE), load_save_file, NULL, "loadSaveFile"); }
+/* the letters of a text (src/runtime/textsafe.h) */
+static int hk_utf8_size(g32 *c, gaddr pc, void *user) {
+    (void)pc; (void)user;
+    c->r[0] = (uint32_t)utf8_size(c->r[0] ? (const uint8_t *)G2H(c->r[0]) : NULL);
+    return G32_HOOK_RETURN;
+}
+static int hk_utf8_char(g32 *c, gaddr pc, void *user) {
+    (void)pc; (void)user;
+    c->r[0] = utf8_char(c->r[0] ? (const uint8_t *)G2H(c->r[0]) : NULL);
+    return G32_HOOK_RETURN;
+}
+void saves113_install(void) {
+    g32_hook_call(IMG32(F_LOAD_SAVE_FILE), load_save_file, NULL, "loadSaveFile");
+    g32_hook_call(IMG32(0x79b19), hk_utf8_size, NULL, "GetUTF8Size");
+    g32_hook_call(IMG32(0x79b71), hk_utf8_char, NULL, "GetUTF8Char");
+}

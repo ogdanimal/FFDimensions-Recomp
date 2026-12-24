@@ -247,3 +247,28 @@ int tw_blank_pages(char *const *line, int n, int per_page, const unsigned char *
     if (run) for (int b = start; b < n && m < cap; b++) map[m++] = b;  /* trailing blanks: as they were */
     return m;
 }
+
+/* the characters that wrapping neither adds nor drops (bytes other than blanks) in lines a .. b - 1 */
+static int tw_solid(char *const *line, int a, int b) {
+    int n = 0;
+    for (int k = a; k < b; k++)
+        for (const char *p = line[k]; p && *p; p++) n += (unsigned char)*p > ' ';
+    return n;
+}
+void tw_place(char *const *old, int from, int nold, char *const *nw, int n, int per_page, int whole, int last, int *page, int *line) {
+    int per = per_page > 0 ? per_page : 3, first = *page * per, done = first + *line, p = 0, k, m;
+    if (from > first) from = first;
+    if (first > nold) first = nold;
+    if (done > nold) done = nold;
+    const int at = tw_solid(old, from, first), typed = tw_solid(old, from, done), pages = n > 0 ? (n + per - 1) / per : 1;
+    if (last) p = pages - 1;
+    else while (p + 1 < pages && tw_solid(nw, 0, (p + 1) * per) <= at) p++;
+    m = n - p * per;
+    if (m > per) m = per;
+    if (whole) k = m;
+    else {
+        for (k = 0; k + 1 < m && tw_solid(nw, 0, p * per + k + 1) <= typed; k++) {}
+    }
+    *page = p;
+    *line = k > 0 ? k : 0;
+}

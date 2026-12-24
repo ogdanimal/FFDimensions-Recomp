@@ -24,6 +24,8 @@ typedef struct {
     int vsync;
     int volume;          /* master volume, percent 0..100 */
     int music_resume;    /* issue #15 (v0.6.1): 1 (default) = after a battle the area's song goes on where it was; 0 = from the top, as the original */
+    int run_code;        /* 1 (default) = during a run its code stands small in the lower left corner (runmark.c, owner 12-23) */
+    int menu_sounds;     /* 1 (default) = a sound for moving, choosing and going back in menus (the game's and ours); 0 = silent (owner 12-23) */
     int pause_unfocused; /* pause the game and its sound while the window is in the background */
     /* enhancements (gen 13; docs/NOTES.md "Image options", "Fast-forward", "Widescreen"); 0 = the original everywhere */
     int filter;          /* GL1_FILTER_*: original (the game's), sharp (sharp-bilinear), nearest */
@@ -50,9 +52,11 @@ typedef struct {
     int pix_preset;      /* owner 12-19 / issue #17: 0 Full (all Auto), 1 Characters (field + party pixel, the rest 1.2.0), 2 Custom */
     int pix_src[11];     /* owner 12-20: per category (pixpack.h PXC_*) PXS_AUTO = Pixel art (your art, else i-mode), PXS_ORIG = 1.2.0 */
     char pix_set[11][24];  /* 12-22: with PXS_SET: the art set's id (artsets.h; "mixed", "imode"), "" else */
-    int pix_missing, pix_smooth, pix_zoom, pix_novariants, pix_c120;  /* pix_c120: Colours "1.2.0 where they differ" (owner 12-20) */  /* owner 12-19 rule rows: map switch rule 0..2, half size, smooth motion (no 2-unit grid), zoom allowed, variants off */
+    int pix_missing, pix_smooth, pix_zoom, pix_novariants, pix_c120;  /* pix_c120: Colours "1.2.0 where they differ" (owner 12-20) */  /* owner 12-19 rule rows: map switch rule 0..2, half size, smooth motion (no 2-unit grid), the field zoom in Pixel mode (FZ_*, owner 12-23: its own, not Display's), variants off */
     int menu_style;      /* owner 12-19: 0 Original 1.2.0, 1 i-mode thin, 2 i-mode thick (custom/styles, from Import custom assets; Pixel mode; next start) */
     int font_custom;     /* owner 12-18: 1 = the game's text in the player's imported font (<data dir>/custom/fonts), from the next start */
+    int enemies_follow;  /* 1 = enemies get stronger or weaker with the party's level (rewards.h follow_*) */
+    int any_job;         /* cheat: 1 = the heroes may take the other side's jobs too (runtime/anyjob.h) */
     int always_run;      /* owner 12-12: 1 = walk at run speed without holding the run button (rewards.h run_*) */
     int field_zoom;      /* FZ_*: field zoom-out off / 1.25x / 1.5x (owner 12-12, docs/FIELD-ZOOM.md) */
     int turn_marker;     /* owner 12-13 (BACKLOG #10): 0 side (the original), 1 above the head, pointing down, 2 auto (default, owner 12-14): above in the controller look, side in the touch look */
@@ -68,6 +72,8 @@ typedef struct {
 enum { FZ_OFF, FZ_125, FZ_150, FZ_COUNT };
 extern const char *const k_fzoom_tags[FZ_COUNT];
 extern const float k_fzoom_factor[FZ_COUNT];
+int settings_pixel_zoom(const settings_t *s);  /* 1 = Pixel mode draws with its art: its own zoom (pix_zoom) counts */
+int settings_field_zoom(const settings_t *s);  /* the zoom that counts, FZ_* */
 enum { UP_OFF, UP_2X, UP_3X, UP_XBR4X, UP_XBRZ3X, UP_XBRZ4X, UP_COUNT };  /* xBRZ: owner 12-12 (GPL-3.0, src/third_party/xbrz) */
 enum { WS_OFF, WS_16_9, WS_21_9, WS_FIT, WS_COUNT };
 enum { SC_FIT, SC_PIXEL, SC_COUNT };

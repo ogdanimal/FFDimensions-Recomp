@@ -5,6 +5,7 @@
 #include "g32.h"
 #include "proto_game.h"
 #include "../runtime/font.h"
+#include "../runtime/jobart.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -163,6 +164,7 @@ static uint32_t load_texture(uint32_t png) {  /* int[] {w, h, ARGB...} as Bitmap
         d[i + 2] = (uint32_t)q[3] << 24 | (uint32_t)q[0] << 16 | (uint32_t)q[1] << 8 | q[2];
     }
     stbi_image_free(px);
+    jobart_pixels(d + 2, w, h);  /* a job worn by a hero of the other side */
     return o;
 }
 

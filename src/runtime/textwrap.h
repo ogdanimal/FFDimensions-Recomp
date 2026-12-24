@@ -22,4 +22,14 @@ int tw_page_pad(char *const *line, int n, int per_page, int *pad);
 int tw_blank_runs(const char *text, int per_page, unsigned char *pad, int cap);
 int tw_blank_pages(char *const *line, int n, int per_page, const unsigned char *pad, int npad, int *map, int cap);
 
+/* Where the reader goes on after an open message was wrapped anew (Settings > Dialog windows with a message open). old = the lines before (the
+ * message's own start at `from`), page / line = the page on screen and its finished lines; nw = the n new lines. page = the new page that
+ * holds the first character of the old one (nothing is skipped), or the last page with `last` (a Yes / No list is open: it belongs there);
+ * line = the finished lines of it: all with `whole`, else up to the line being typed (that one is typed again). */
+void tw_place(char *const *old, int from, int nold, char *const *nw, int n, int per_page, int whole, int last, int *page, int *line);
+
+/* the font's language number for a text of the game: the game counts its texts 0 ja, 1 en (also de, it, es), 2 fr, 3 zh-Hans, 4 zh-Hant, 5 ko, the font as
+ * getLanguage does: 6, 7, 8 for the last three */
+static inline int font_lang_of(int game) { return game >= 3 && game <= 5 ? game + 3 : game == 0 || game == 2 ? game : 1; }
+
 #endif

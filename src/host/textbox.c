@@ -14,6 +14,7 @@
 #include "overlay.h"
 #include "../runtime/runtime.h"
 #include "../runtime/font.h"
+#include "../runtime/fourjob.h"  /* FJ_CODE_SIZE */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +25,7 @@ static int g_open, g_max, g_fresh;  /* fresh: the default is still selected, the
 static int g_page, g_row, g_col, g_fcol;   /* keyboard cursor: rows 0..2 characters, row 3 = function keys (g_fcol) */
 static char g_text[256];
 static int g_px, g_py, g_pw, g_ph;          /* panel in window pixels (last draw) */
+static void (*g_done)(const char *);  /* a run code is typed (textbox_open_code): g_text = its up to 44 characters without the dashes */
 static int g_ok[4], g_cancel[4];            /* button rects x, y, w, h (last draw) */
 
 void textbox_key(int key);
@@ -36,7 +38,28 @@ static int utf16_units(const char *s) {
     return n;
 }
 
+enum { CODE_CHARS = 44 };  /* FJ_CODE_CHARS (runtime/fourjob.h) */
+static void code_show(char *o, size_t n) {  /* g_text as it is drawn and handed over */
+    size_t k = (size_t)snprintf(o, n, "FFD-");
+    for (size_t i = 0; g_text[i] && k + 2 < n; i++) { if (i && i % 4 == 0) o[k++] = '-'; o[k++] = g_text[i]; }
+    o[k] = 0;
+}
+static void code_input(const char *t) {
+    for (; *t; t++) {
+        char ch = *t >= 'a' && *t <= 'z' ? (char)(*t - 32) : *t;
+        if (ch == 'O') ch = '0'; else if (ch == 'I' || ch == 'L') ch = '1';
+        if ((ch == '-' || ch == ' ') && !strcmp(g_text, "FFD")) { g_text[0] = 0; continue; }  /* the beginning typed out */
+        size_t n = strlen(g_text);
+        if (n < CODE_CHARS && ch && strchr("0123456789ABCDEFGHJKMNPQRSTVWXYZ", ch)) { g_text[n] = ch; g_text[n + 1] = 0; }
+    }
+}
+void textbox_open_code(const char *def, void (*done)(const char *)) {
+    g_text[0] = 0; g_fresh = 0; g_max = CODE_CHARS; g_open = 1; g_done = done;
+    g_page = g_row = g_col = 0; g_fcol = 2;
+    if (def) code_input(def);
+}
 void textbox_open(const char *def, int max_len) {
+    g_done = NULL;
     snprintf(g_text, sizeof g_text, "%s", def ? def : "");
     g_max = max_len > 0 ? max_len : 6;
     g_open = 1;
@@ -49,6 +72,7 @@ int textbox_active(void) { return g_open; }
 
 void textbox_input(const char *utf8) {
     if (!g_open) return;
+    if (g_done) { code_input(utf8); return; }
     if (g_fresh && *utf8) { g_text[0] = 0; g_fresh = 0; }
     for (const unsigned char *p = (const unsigned char *)utf8; *p;) {
         int n = utf8_len(*p);
@@ -63,6 +87,14 @@ void textbox_input(const char *utf8) {
 
 static void finish(int ok) {
     g_open = 0;
+    if (g_done) {
+        void (*d)(const char *) = g_done;
+        char t[FJ_CODE_SIZE];
+        code_show(t, sizeof t);
+        g_done = NULL;
+        d(ok ? t : NULL);
+        return;
+    }
     padui_modal = NULL;
     jni_edit_close(ok ? g_text : NULL);
 }
@@ -82,6 +114,7 @@ static const kb_page k_latin[3] = {
     {"abc", 3, {"abcdefghij", "klmnopqrst", "uvwxyz.,-'"}},
     {"123", 3, {"1234567890", "!?&#%+*/=:", "()<>\"~_@;$"}},
 };
+static const kb_page k_code = {"", 4, {"01234567", "89ABCDEF", "GHJKMNPQ", "RSTVWXYZ"}};
 static const kb_page k_kana[2] = {
     {"\u304b\u306a", 5, {"\u3042\u304b\u3055\u305f\u306a\u306f\u307e\u3084\u3089\u308f", "\u3044\u304d\u3057\u3061\u306b\u3072\u307f\u3086\u308a\u3092",
                    "\u3046\u304f\u3059\u3064\u306c\u3075\u3080\u3088\u308b\u3093", "\u3048\u3051\u305b\u3066\u306d\u3078\u3081\u30fc\u308c" KEY_DAKU,
@@ -107,9 +140,11 @@ static const kb_text *kb_txt(void) {
     for (size_t i = 0; i < sizeof k_text / sizeof k_text[0]; i++) if (k_text[i].lang == font_language) return &k_text[i];
     return &k_text[0];
 }
-static int kb_npages(void) { return font_language == 0 ? 5 : 3; }
-static const kb_page *kb_pg(int i) { return font_language == 0 ? (i < 2 ? &k_kana[i] : &k_latin[i - 2]) : &k_latin[i]; }
-static int kb_maxrows(void) { return font_language == 0 ? 5 : 3; }
+static int kb_cols(void) { return g_done ? 8 : KB_COLS; }
+static int kb_fk0(void) { return g_done ? FK_DEL : 0; }  /* a code: no page and space keys */
+static int kb_npages(void) { return g_done ? 1 : font_language == 0 ? 5 : 3; }
+static const kb_page *kb_pg(int i) { return g_done ? &k_code : font_language == 0 ? (i < 2 ? &k_kana[i] : &k_latin[i - 2]) : &k_latin[i]; }
+static int kb_maxrows(void) { return g_done ? 4 : font_language == 0 ? 5 : 3; }
 static int kb_rows(void) { return kb_pg(g_page)->rows; }
 
 /* key (row, col) of the current page as a UTF-8 string */
@@ -191,15 +226,15 @@ void textbox_pad(int b) {
     switch (b) {
     case PB_UP: case PB_DOWN: {
         int n = kb_rows();
-        if (g_row == n) g_col = g_fcol * 2;
+        if (g_row == n) g_col = g_done ? (g_fcol - FK_DEL) * 3 : g_fcol * 2;
         g_row = (g_row + (b == PB_UP ? n : 1)) % (n + 1);
-        if (g_row == n) g_fcol = g_col / 2;
+        if (g_row == n) g_fcol = g_done ? FK_DEL + g_col * 3 / 8 : g_col / 2;
         break;
     }
     case PB_LEFT: case PB_RIGHT: {
         int d = b == PB_LEFT ? -1 : 1;
-        if (g_row == kb_rows()) g_fcol = (g_fcol + d + FK_COUNT) % FK_COUNT;
-        else g_col = (g_col + d + KB_COLS) % KB_COLS;
+        if (g_row == kb_rows()) g_fcol = kb_fk0() + (g_fcol - kb_fk0() + d + FK_COUNT - kb_fk0()) % (FK_COUNT - kb_fk0());
+        else g_col = (g_col + d + kb_cols()) % kb_cols();
         break;
     }
     case PB_A: kb_press(g_row, g_row == kb_rows() ? g_fcol : g_col); break;
@@ -230,7 +265,7 @@ void textbox_click(float x, float y) {
     if (!g_open) return;
     int n = kb_rows();
     for (int r = 0; r <= n; r++)
-        for (int c = 0; c < (r == n ? FK_COUNT : KB_COLS); c++)
+        for (int c = r == n ? kb_fk0() : 0; c < (r == n ? FK_COUNT : kb_cols()); c++)
             if (inside(g_key_rect[r][c], x, y)) {
                 g_row = r;
                 if (r == n) g_fcol = c; else g_col = c;
@@ -282,6 +317,7 @@ static void hint_glyphs(int x, int y, float size) {
         else if (tl == 1 && *p == 'B') g1 = OVG_B;
         else if (tl == 3 && !strncmp(p, "L/R", 3)) { g1 = OVG_L; g2 = OVG_R; }
         else if (tl == 5 && !strncmp(p, "Start", 5)) g1 = OVG_START;
+        if (g2 >= 0 && g_done) { p += n; while (*p == ' ') p++; continue; }  /* one page only */
         if (g1 >= 0) {
             x += ov_glyph(&g_cv, x, y, gh, style, g1) + fh / 6;
             if (g2 >= 0) x += ov_glyph(&g_cv, x, y, gh, style, g2) + fh / 6;
@@ -312,7 +348,9 @@ void textbox_draw(int win_w, int win_h, uint32_t frame) {
     float big = 34 * s, small = 18 * s, keyf = 24 * s;
     int fx = (int)(30 * s), fy = (int)(22 * s), fw = g_pw - (int)(60 * s);
     if (g_fresh) fill(fx, fy, text_width(big, g_text), font_height(big), 0xffb07040u);  /* selected default */
-    int tw = text(fx, fy, big, g_text, 255, 255, 255);
+    char code[64];
+    if (g_done) { code_show(code, sizeof code); while (big > 10 * s && text_width(big, code) > fw) big -= s; }
+    int tw = text(fx, fy, big, g_done ? code : g_text, 255, 255, 255);
     (void)frame;  /* v0.5.0: the caret blinks by the clock (0.5 s), not the frame count (fast at 120-240 Hz) */
     struct timespec now;
     timespec_get(&now, TIME_UTC);
@@ -322,23 +360,25 @@ void textbox_draw(int win_w, int win_h, uint32_t frame) {
     if (ctrlui_active()) hint_glyphs(fx, fy + font_height(big) + (int)(12 * s), small);  /* walk W16b: button glyphs, not letters */
     else {
         snprintf(hint, sizeof hint, "%d/%d   %s", utf16_units(g_text), g_max, kb_txt()->hint);
+        char *lr = strstr(hint, "L/R"), *nx = lr ? strstr(lr, "  ") : NULL;
+        if (g_done && nx) memmove(lr, nx + 2, strlen(nx + 2) + 1);  /* one page only */
         text(fx, fy + font_height(big) + (int)(12 * s), small, hint, 170, 180, 210);
     }
     /* character grid */
-    int gx = fx, gy = (int)(130 * s), kw = (fw - 9 * (int)(6 * s)) / KB_COLS, kh = (int)(56 * s), gap = (int)(6 * s);
+    int gx = fx, gy = (int)(130 * s), kw = (fw - (kb_cols() - 1) * (int)(6 * s)) / kb_cols(), kh = (int)(56 * s), gap = (int)(6 * s);
     int nr = kb_rows();
     memset(g_key_rect, 0, sizeof g_key_rect);
     for (int r = 0; r < nr; r++)
-        for (int c = 0; c < KB_COLS; c++) {
+        for (int c = 0; c < kb_cols(); c++) {
             char ch[8];
             kb_key(r, c, ch);
             key_box(g_key_rect[r][c], gx + c * (kw + gap), gy + r * (kh + gap), kw, kh, keyf, kb_label(ch), g_row == r && g_col == c);
         }
     /* function keys: each two columns wide */
-    int fy2 = gy + kb_maxrows() * (kh + gap) + (int)(8 * s), fkw = 2 * kw + gap;  /* fixed place: pages with fewer rows leave a gap */
-    for (int k = 0; k < FK_COUNT; k++) {
+    int fy2 = gy + kb_maxrows() * (kh + gap) + (int)(8 * s), fkw = g_done ? (fw - 4 * gap) / FK_COUNT : 2 * kw + gap;  /* fixed place: pages with fewer rows leave a gap */
+    for (int k = kb_fk0(); k < FK_COUNT; k++) {
         const char *label = k == FK_PAGE ? kb_pg((g_page + 1) % kb_npages())->name : kb_txt()->fk[k];
-        key_box(g_key_rect[nr][k], gx + k * (fkw + gap), fy2, fkw, kh, keyf, label, g_row == nr && g_fcol == k);
+        key_box(g_key_rect[nr][k], gx + (g_done ? k - 1 : k) * (fkw + gap), fy2, fkw, kh, keyf, label, g_row == nr && g_fcol == k);
     }
     /* the old OK / Cancel buttons are the function keys now */
     memcpy(g_ok, g_key_rect[nr][FK_OK], sizeof g_ok);

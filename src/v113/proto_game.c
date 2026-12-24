@@ -37,7 +37,7 @@ void rt_log(const char *fmt, ...) {
 static g32 *g_c;
 g32 *proto_ctx(void) { return g_c; }
 uint32_t proto_call(gaddr fn, int n, const uint32_t *args) { return (uint32_t)g32_call(g_c, fn, n, args); }
-static gaddr g_env, g_act, s_size, s_init, s_render, s_touch, s_reset_touch, s_pause, s_snd_resume;
+static gaddr g_env, g_act, s_size, s_init, s_render, s_touch, s_reset_touch, s_pause, s_snd_resume, s_snd_suspend;
 
 static gaddr sym(const char *n) {
     gaddr a = g32_image_symbol(n);
@@ -89,6 +89,7 @@ int proto_boot(const char *lib, const char *obb, const char *raw, int w, int h) 
     hooks113_install();
     chip113_install();
     enhance113_install();
+    fourjob113_install();  /* Dimensional Job Fiesta: does nothing without a run */
     interp113_install();
     saves113_install();
     pad113_install();
@@ -109,6 +110,8 @@ int proto_boot(const char *lib, const char *obb, const char *raw, int w, int h) 
     s_snd_resume = g32_image_symbol("_ZN14SoundCtrlClass6ResumeEv");
     if (s_snd_resume != IMG32(0xee8d1)) g32_log("SoundCtrlClass::Resume: symbol %#x, expected %#x\n", (unsigned)s_snd_resume, (unsigned)IMG32(0xee8d1));
     if (!s_snd_resume) s_snd_resume = IMG32(0xee8d1);
+    s_snd_suspend = g32_image_symbol("_ZN14SoundCtrlClass7SuspendEv");
+    if (s_snd_suspend != IMG32(0xee82d)) g32_log("SoundCtrlClass::Suspend: symbol %#x, expected %#x\n", (unsigned)s_snd_suspend, (unsigned)IMG32(0xee82d));
     proto_size(w, h);
     t0 = proto_now_ms();
     uint32_t a[2] = {g_env, g_act};
@@ -126,6 +129,17 @@ void proto_suspend(void) {
     uint32_t a[2] = {g_env, g_act};
     g32_call(g_c, s_pause, 2, a);
     g32_log("suspend (sound paused)\n");
+}
+static gaddr game_class(void);
+/* the settings menu: the sound alone, as 1.2.0 does (game_suspend). The app's pause native would also put a battle into its own PAUSE: its window stood there
+ * after the menu closed, and one more press was needed (M 12-23) */
+void proto_suspend_sound(void) {
+    if (g32_fixed) { g32_log("suspend skipped (fixed clock: the sound thread only runs at frame sync)\n"); return; }
+    const gaddr gc = game_class();
+    if (!gc || !s_snd_suspend) { proto_suspend(); return; }
+    uint32_t a[1] = {gc + 0xa0};
+    g32_call(g_c, s_snd_suspend, 1, a);
+    g32_log("suspend (sound paused, a battle stays as it is)\n");
 }
 static gaddr game_class(void) { gaddr app = gld32(IMG32(0x28c808)); return app ? gld32(app) : 0; }  /* *(*g_myApplet) */
 void proto_resume(void) {
@@ -205,6 +219,7 @@ static int lang_quiet(gaddr gc) {
     return field113_sync_event(f) == 0;  /* rewards.h: also "no" while a battle starts or has just ended (the field's event lists are gone) */
 }
 int proto_bgm(void) { gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0; return gc ? (int)gld32(gc + 0xa0 + 0x54) : -1; }  /* B: SoundCtrlClass = GameClass+0xa0 */
+int proto_se_level(void) { gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0; return gc ? (int)gld32(gc + 0xa0 + 0x48) : 100; }  /* as 1.2.0: SetVolume writes BGM +0x44, SE +0x48, +0x4c */
 int proto_chiptune(void) { gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0; return gc && gld32(gc + 0x191cc) == 1; }
 void proto_sound_update(void) {  /* SoundCtrlClass::Update, by symbol (B: 0xeede8) */
     static gaddr fn;

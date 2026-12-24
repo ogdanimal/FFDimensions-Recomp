@@ -28,7 +28,7 @@ mkdir -p build/run && cd build/run && ../ffd ../../orig/lib/arm64-v8a/libjniprox
 ```
 Headless title → story test (about 33 s, wall-clock paced):
 ```bash
-R=~/Projects/FFDimensions-Recomp; mkdir -p $R/build/m4run && cd $R/build/m4run && $R/build/ffd-headless $R/orig/lib/arm64-v8a/libjniproxy.so $R/orig/assets/main.obb $R/orig/raw 1500 run.log --shot 599:title.png --tap 700:640:400 --shot 760:menu.png --tap 820:1010:486 --tap 880:1010:486 --shot 1499:story.png --wav title.wav
+R=~/Projects/FFDimensions-Recomp; mkdir -p $R/build/m4run && cd $R/build/m4run && $R/build/ffd-headless $R/orig/lib/arm64-v8a/libjniproxy.so $R/orig/assets/main.obb $R/orig/raw 1500 run.log --shot 599:title.png --tap 700:640:400 --shot 760:menu.png --tap 820:1010:396 --tap 880:1010:396 --shot 1499:story.png --wav title.wav
 ```
 The window host takes the same `--shot/--tap/--wav` script plus `--frames N`. macOS has no xdotool. Real mouse
 clicks need a person, or a tool with Accessibility permission to post CGEvents.

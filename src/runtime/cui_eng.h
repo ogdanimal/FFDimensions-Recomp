@@ -94,6 +94,7 @@
     X(CUI_FIELD_3A8, 0x3a8, 0x360)  /* 1 */ \
     X(CUI_FIELD_DC10, 0xdc10, 0xbf00)  /* 1 */ \
     X(CUI_FIELD_E46C, 0xe46c, 0xc354)  /* 1 */ \
+    X(CUI_FIELD_E598, 0xe598, 0xc480)  /* story flags 32..63 of type 1, group 4 (GetFlagValue); bit 23 = flag1[55]: Light and Dark have joined */ \
     X(CUI_FIELD_FBE0, 0xfbe0, 0xd87c)  /* 1 */ \
     X(CUI_FIELD_FBE8, 0xfbe8, 0xd880)  /* 1 */ \
     X(CUI_FIELD_FBF0, 0xfbf0, 0xd884)  /* 1 */ \
@@ -113,6 +114,8 @@
     /* W #11 (ctrlui_w.c): the title */ \
     X(CUI_GAME_169F8, 0x169f8, 0x15da8)  /* the title logo position (x, y floats; 1.1.3 TitleSceneDraw literal pool) */ \
     X(CUI_GAME_17654, 0x17654, 0x16730)  /* the title menu entry count (SetTitleSceneSelectMode) */ \
+    X(CUI_GAME_1766C, 0x1766c, 0x16748)  /* its entries' ids (2 Resume, 1 Load Game, 0 New Game, 6 Help) */ \
+    X(CUI_GAME_17648, 0x17648, 0x16724)  /* the id of the entry chosen last (TitleScene, state 3) */ \
     X(CUI_GFX_4AC, 0x4ac, 0x4a0)  /* MtxGraphics3D: the colour FillRect uses */ \
     X(CUI_TBTN_74, 0x74, 0x68)  /* JobsMenuButton: the label colour */ \
     X(CUI_GAME_17540, 0x17540, 0x16640)  /* 1 */ \
@@ -262,7 +265,8 @@ enum { CUI_FN_HAND_DRAW, CUI_FN_SET_VIEW_ENABLE_ITEM, CUI_FN_RESERVE_SE, CUI_FN_
        CUI_FN_MENU_SCROLL_CURSOR /* W #11 */, CUI_FN_LAYOUT_CURSOR /* W #11 */,
        CUI_FN_SET_COLOR /* W v0.1.5 */, CUI_FN_DRAW_LAYOUT /* W v0.1.5 */, CUI_FN_JOB_MASTER /* W v0.1.5 */,
        CUI_FN_START_SELECT_COMMAND /* #16 */, CUI_FN_SET_SELECT_TARGET /* #16 */, CUI_FN_END_BATTLE_MENU /* #16 */,
-       CUI_FN_CHECK_BTL_CMD /* #16 */, CUI_FN_COUNT };
+       CUI_FN_CHECK_BTL_CMD /* #16 */,
+       CUI_FN_CREATE_JOB_LIST, CUI_FN_CHANGE_JOB, CUI_FN_EQUIP_FITS_BAG /* anyjob.c */, CUI_FN_COUNT };
 #ifdef FFD_V113
 /* ---- 1.1.3 side (guest = flat 32-bit map at g_base, hooks = g32 *; implementations of the non-inline parts: src/v113/cui_eng113.c) */
 /* TD_*: the vtable slot holds the Thumb function address (bit 0 set; hookmap rows, V) */
@@ -371,6 +375,9 @@ static const uint32_t cui_fn120[CUI_FN_COUNT] = {
     0x397a70,  /* #16 (B): BattleClass::SetSelectTarget(B, slot) */
     0x38911c,  /* #16 (B): BattleClass::EndBattleMenu(B, bool) */
     0x3921f8,  /* #16: BattleClass::CheckBattleMenuCommand(B, BTLACT &) (through its hook: ctrlui_hooks.c bcmd_hook) */
+    0x3f907c,  /* MenuClass::CreateJobList(menu, member) */
+    0x3e0f74,  /* GameClass::ChangeJob(gc, member, job): the equipment goes to the bag */
+    0x4035c4,  /* MenuClass::IsEquipTakeOffAll(menu, member id): 1 = the bag has room */
 };
 /* call a guest function on the current guest thread; cui_call_nested from inside a hook: the registers are restored afterwards */
 static inline uint64_t cui_call(int fn, int nargs, const uint64_t *args) { return guest_call(ctx_current(), IMG(cui_fn120[fn]), nargs, args); }

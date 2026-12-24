@@ -11,6 +11,7 @@
 #include "packkeep.h"
 #include "pix2010.h"     /* pix2010_portraits */
 #include "../runtime/edgeload.h"  /* ffobb_* */
+#include "../runtime/jobart.h"    /* jobart_pair */
 #include "../runtime/font.h"      /* font_probe */
 #include "../runtime/sha256.h"
 #include "../runtime/runtime.h"   /* rt_log */
@@ -42,6 +43,13 @@ static SDL_EnumerationResult SDLCALL first_cb(void *u, const char *dir, const ch
     char *out = u;
     if (name[0] != '.') { snprintf(out, 1300, "%s%s%s", dir, dir[0] && dir[strlen(dir) - 1] == '/' ? "" : "/", name); return SDL_ENUM_SUCCESS; }
     return SDL_ENUM_CONTINUE;
+}
+int custom_styles(void) {
+    static const char *const nm[2] = {"thin", "thick"};
+    char p[1400];
+    int st = 0;
+    for (int i = 0; i < 2; i++) { snprintf(p, sizeof p, "%s/styles/%s/sysimg0_0.png", custom_dir(), nm[i]); st |= is_file(p) << i; }
+    return st;
 }
 int custom_font_file(char *out, size_t n) {
     char d[1300], f[1300] = "";
@@ -762,8 +770,11 @@ static int take_picture_as(void *obb, const char *path, const char *name, const 
     const int kind = 2;
     if (as_failed()) return -1;  /* the disk is full: the import ends without a swap */
     if (nset_has(done, name)) return -1;  /* the first of two files with one name */
-    int tw, th;
-    if (!good_name(name) || tex_size(obb, name, &tw, &th)) { add_name(r->unknown, sizeof r->unknown, &r->nunknown, name); return -1; }
+    int tw, th, strip;
+    /* (a job worn by a hero of the other side, fldchr40_4, is not in the game: the player's own picture of it goes before the made one) */
+    const int pair = jobart_pair(name, NULL, NULL, &strip);
+    if (pair) { tw = strip ? 256 : JOBART_SHEET; th = strip ? 64 : JOBART_SHEET; }
+    if (!good_name(name) || (!pair && tex_size(obb, name, &tw, &th))) { add_name(r->unknown, sizeof r->unknown, &r->nunknown, name); return -1; }
     size_t len = 0;
     uint8_t *d = SDL_LoadFile(path, &len);
     int iw, ih, nn;

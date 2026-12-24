@@ -62,22 +62,29 @@ fail:
     obb_close(o);
     return -1;
 }
-/* ef_files.read: a whole file by name, malloc'd */
-static uint8_t *obb_read(void *u, const char *name, size_t *len) {
-    obb_t *o = u;
+static int obb_find(obb_t *o, const char *name, uint32_t *at, uint32_t *len) {  /* 0 = found */
     size_t nl = strlen(name);
     for (uint32_t i = 0; i < o->count; i++) {
         const uint8_t *e = o->table + o->entries + 4 + (size_t)i * 24;
         uint32_t no = o->names + le32(e);
         if (no >= o->tlen || o->table[no] != nl || no + 1 + nl > o->tlen || memcmp(o->table + no + 1, name, nl)) continue;
         uint32_t size = le32(e + 4), pack = le32(e + 12), off = le32(e + 16);
-        if (pack >= o->npacks || size > (256u << 20)) return NULL;
-        uint8_t *d = malloc(size ? size : 1);
-        if (!d || obb_get(o, o->packs[pack] + off, d, size)) { free(d); return NULL; }
+        if (pack >= o->npacks || size > (256u << 20)) return -1;
+        *at = o->packs[pack] + off;
         *len = size;
-        return d;
+        return 0;
     }
-    return NULL;
+    return -1;
+}
+/* ef_files.read: a whole file by name, malloc'd */
+static uint8_t *obb_read(void *u, const char *name, size_t *len) {
+    obb_t *o = u;
+    uint32_t at, size;
+    if (obb_find(o, name, &at, &size)) return NULL;
+    uint8_t *d = malloc(size ? size : 1);
+    if (!d || obb_get(o, at, d, size)) { free(d); return NULL; }
+    *len = size;
+    return d;
 }
 
 /* the same reader for other host users (pix2010.c, the Pixel mode import): open / read a file by name / close */
@@ -96,6 +103,12 @@ int ffobb_whole(const char *path) {
     return ok;
 }
 uint8_t *ffobb_read(void *h, const char *name, size_t *len) { return h ? obb_read(h, name, len) : NULL; }
+int ffobb_find(void *h, const char *name, int64_t *at, size_t *len) {
+    uint32_t a, n;
+    if (!h || obb_find(h, name, &a, &n)) return -1;
+    *at = a; *len = n;
+    return 0;
+}
 void ffobb_close(void *h) { if (h) { obb_close(h); free(h); } }
 
 static _Atomic(ef_tables *) g_ef;
@@ -122,11 +135,13 @@ static void *build_main(void *arg) {
     return NULL;
 }
 
+const char *edge_obb(void) { return g_obb; }
 void edge_start(const char *obb_path) {
     static int started;
-    if (started || !obb_path || !*obb_path || test_getenv("FFD_NO_EDGEFILL")) return;
+    if (started || !obb_path || !*obb_path) return;
     started = 1;
     snprintf(g_obb, sizeof g_obb, "%s", obb_path);
+    if (test_getenv("FFD_NO_EDGEFILL")) return;
     pthread_t th;
     if (pthread_create(&th, NULL, build_main, NULL) != 0) rt_log("edgefill: no thread, map edges as before\n");
 }

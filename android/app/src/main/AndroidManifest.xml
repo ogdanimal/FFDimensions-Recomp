@@ -35,5 +35,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- closing the game and opening it again by itself (Dimensional Rifts): a black page in a process of its own; not an app of its own in the
+             list of recent apps, and nobody else can start it -->
+        <activity android:name="com.ffdimensions.recomp.ReopenActivity"
+            android:exported="false"
+            android:process=":reopen"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
     </application>
 </manifest>

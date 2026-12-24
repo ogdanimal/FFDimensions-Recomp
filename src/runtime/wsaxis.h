@@ -186,22 +186,34 @@ static inline int ws_large_beats(int dw, int dh, int k, float f) {
 static inline int ws_large_in_use(int large, int dw, int dh, int pk, int dxc, float fx, float fy, int m) {
     return large && ws_large_beats(dw, dh, pk, ws_large_f(dw, dh, ws_ui_margin(dxc, fx, fy), ws_fit_dy(dw, dh), m));
 }
-/* Lower: the message window's shift down (game units) so its bottom (bottom, units) sits 6 units above the screen's bottom edge, or above
- * the controller look's hint line (hint, window pixels); lf = the Large factor in use (0 = not Large). M 12-19: exactly to the target, up
- * too (1280x720 Pixel-perfect falls back to Fit's scale, where the standard window ends 2 px above the edge; Large at 16:9 the same) */
-static inline int ws_fm_lower_by(int dw, int dh, int k, float lf, int hint, int bottom) {
+/* Lower: the message window's shift down (game units) so its bottom (bottom, units) sits 6 units above the screen's bottom edge; lf = the
+ * Large factor in use (0 = not Large). Never up (owner 12-23, "raises it": it was up to 45 px higher at 1280x720): 0 where the standard
+ * window is that low already. The controller look's hint line is not counted (it was, M 12-18): a plain message has none, only a question
+ * (Yes / No), and there the line is drawn at the right end over the window, as with Standard at Fit */
+static inline int ws_fm_lower_by(int dw, int dh, int k, float lf, int bottom) {
     if (dw <= 0 || dh <= 0) return 0;
     float fs = fminf((float)dw / 640.0f, (float)dh / 384.0f), sc = k > 0 ? (float)k : fs;
     if (lf > 0.0f) sc = fs * lf;
-    float top = (float)dh * 0.5f - 192.0f * sc, target = (float)dh - 6.0f * sc - (float)hint;
-    return (int)floorf((target - top) / sc - (float)bottom);
+    float top = (float)dh * 0.5f - 192.0f * sc, target = (float)dh - 6.0f * sc;
+    int by = (int)floorf((target - top) / sc - (float)bottom);
+    return by > 0 ? by : 0;
 }
-/* the controller look's battle band (owner 12-13 night, FF6 Pixel Remaster layout): [command][enemy][party] across 624 + 2 dx units,
+/* the message window's right and bottom edge in window pixels (dx its margin beside the 640 box, bottom in units with Lower), and one unit:
+ * the hint line of a question goes inside its corner where it would cross the frame (host/promptbar.c) */
+static inline float ws_fm_edges(int dw, int dh, int k, float lf, int dx, int bottom, float *right, float *low) {
+    float fs = fminf((float)dw / 640.0f, (float)dh / 384.0f), sc = lf > 0.0f ? fs * lf : k > 0 ? (float)k : fs;
+    *right = (float)dw * 0.5f + (320.0f + (float)dx) * sc;
+    *low = (float)dh * 0.5f + ((float)bottom - 192.0f) * sc;
+    return sc;
+}
+/* the controller look's battle band (owner 12-13 night, FF6 Pixel Remaster layout): [command][enemy][party] across the canvas less
+ * WS_BAND_IN each side (owner 12-23 "fix the window spacing": it was 624 + 2 dx from -dx + 4, so 4 units free on the left, 12 on the right),
  * the command slot WS_BAND_CMD_W at the band's left, the party window 396 .. 440, the enemy window the rest */
-enum { WS_BAND_CMD_W = 124, WS_BAND_ENEMY_W = 140 };
+enum { WS_BAND_CMD_W = 124, WS_BAND_ENEMY_W = 140, WS_BAND_IN = 4 };
+static inline int ws_band_w(int dx) { return 640 + 2 * dx - 2 * WS_BAND_IN; }
 static inline void ws_band_rects(int dx, int *el, int *ew, int *pl, int *pw) {
-    int avail = 624 + 2 * dx;
-    *el = -dx + 4 + WS_BAND_CMD_W + 4;
+    int avail = ws_band_w(dx);
+    *el = -dx + WS_BAND_IN + WS_BAND_CMD_W + 4;
     *pw = avail - WS_BAND_CMD_W - 4 - WS_BAND_ENEMY_W - 4;
     if (*pw < 396) *pw = 396;  /* 4:3: the columns need ~340 + gaps; the enemy window gets ~96 there */
     if (*pw > 440) *pw = 440;

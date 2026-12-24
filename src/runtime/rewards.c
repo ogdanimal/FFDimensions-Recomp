@@ -94,10 +94,19 @@ static int slow_hook(ctx_t *c) {
 static int g_diff_done, g_hit_depth;
 static int lose_bit(uint64_t b) { return (rd32(b + 0x7dd4) & 2) != 0; }
 static void diff_battle_start(uint64_t b) {  /* once per battle, before its first hit: enemy max / current HP */
-    if (g_diff_done || g_difficulty == 1) return;
+    if (g_diff_done || !fight_scaled()) return;
     g_diff_done = 1;
+    follow_battle(0, 0, 0);
     if (lose_bit(b)) { rt_log("difficulty: not in this battle (losing continues the story)\n"); return; }
-    int n = 0;
+    int n = 0, sum = 0, heroes = 0, top = 0;
+    for (int i = 0; i < BT_SLOTS; i++) {  /* +0x28 = the level */
+        uint64_t e = b + BT_PARTY0 + (uint64_t)i * BT_STRIDE;
+        if (!*(uint8_t *)(uintptr_t)e || rd32(e + 0x2c) <= 0) continue;
+        if (rd32(e + 0x14) == 1) top = rd32(e + 0x28) > top ? rd32(e + 0x28) : top;
+        else if (rd32(e + 0x14) == 0) sum += rd32(e + 0x28), heroes++;
+    }
+    const int pct = follow_battle(sum, heroes, top);
+    if (follow_on()) rt_log("enemies follow your level: %d heroes, levels %d together, enemies %d: %d%%\n", heroes, sum, top, pct);
     for (int i = 0; i < BT_SLOTS; i++) {
         uint64_t e = b + BT_PARTY0 + (uint64_t)i * BT_STRIDE;
         if (rd32(e + 0x14) != 1 || rd32(e + 0x2c) <= 0) continue;  /* enemies only, with HP */
@@ -105,7 +114,7 @@ static void diff_battle_start(uint64_t b) {  /* once per battle, before its firs
         wr32(e + 0x30, difficulty_scale_hp(rd32(e + 0x30)));
         n++;
     }
-    rt_log("difficulty: %s, %d enemies' HP x%d%%\n", g_difficulty ? "hard" : "easy", n, difficulty_hp_pct());
+    rt_log("difficulty: %s, %d enemies' HP x%d%%\n", g_difficulty == 1 ? "normal" : g_difficulty ? "hard" : "easy", n, difficulty_hp_pct());
 }
 /* Fable N20 (B57, docs/decomp/MIDBATTLE-B57.md): BattleClass::BSC_SetParamValue(battle, param, value) 0x3ab008, a battle script writing a
  * parameter of its battler. After the battle's HP were scaled (first hit), a max HP (param 3) written to an enemy is scaled the same way:
@@ -117,7 +126,7 @@ static int setparam_hook(ctx_t *c) {
     if (tlog && ((int32_t)c->x[1] == 3 || (int32_t)c->x[1] == 5))  /* tests: every script write of a max HP / HP */
         rt_log("bsc: param %d = %d for battler %d (scaled %d)\n", (int32_t)c->x[1], (int32_t)c->x[2],
                rd32(c->x[0] + 0x81dc + (uint64_t)(uint32_t)rd32(c->x[0] + 0x81c0) * 0x2c), g_diff_done);
-    if (g_difficulty == 1 || !g_diff_done || (int32_t)c->x[1] != 3) return 0;
+    if (!fight_scaled() || !g_diff_done || (int32_t)c->x[1] != 3) return 0;
     uint64_t b = c->x[0];
     if (lose_bit(b)) return 0;
     uint32_t i = (uint32_t)rd32(b + 0x81dc + (uint64_t)(uint32_t)rd32(b + 0x81c0) * 0x2c);
@@ -133,7 +142,7 @@ static int hit_hook(ctx_t *c, uint64_t off) {
     if (off == 0x399ac8) { g_diff_done = 0; return 0; }  /* InitBtlStatus: a new battle; the body runs */
     if (tlog && !g_hit_depth)  /* tests: which damage path hit whom (physical 0x39f1fc, magic 0x39fd44, ability / item 0x3a1314) */
         rt_log("hit: %s on +%#llx\n", off == 0x39f1fc ? "physical" : off == 0x39fd44 ? "magic" : "ability", (unsigned long long)(c->x[2] - c->x[0]));
-    if (g_difficulty == 1 || g_hit_depth) return 0;  /* off, or nested in an outer hit (that one measures) */
+    if (!fight_scaled() || g_hit_depth) return 0;  /* off, or nested in an outer hit (that one measures) */
     uint64_t b = c->x[0], a = c->x[1], t = c->x[2];
     diff_battle_start(b);
     int t0 = rd32(t + 0xc8), a0 = rd32(a + 0xc8);
@@ -281,6 +290,8 @@ static int guard_hook(ctx_t *c, uint64_t off) {
     uint64_t fc = c->x[0];
     if (off == 0x3d292c) {  /* MoveScript(this, char *op, int *) */
         const uint8_t *op = (const uint8_t *)(uintptr_t)c->x[1];
+        if (op && test_getenv("FFD_LOG_OPS")) rt_log("op %02x %02x %02x %02x: scenario %d map %d event %d line %d\n", op[0], op[1], op[2], op[3], rd32(fc + 0xe464), rd32(fc + 0xdc10), rd32(c->x[2] + 8), rd32(c->x[2] + 0xc));
+        if (op && c->x[2] && howto_skip(op[0], rd32(fc + 0xe464), rd32(fc + 0xdc10), rd32(c->x[2] + 8), rd32(c->x[2] + 0xc))) return 1;
         if (!op || (op[0] != 0x5a && op[0] != 0x20)) return 0;
         int id, id2 = 0, two = 0;
         if (op[0] == 0x20) id = op[2] & 1 ? rd32(fc + 0xe9ac + 4u * op[3]) : op[3];  /* CHARA_POSITION: mask byte 2, event id byte 3 */
@@ -412,8 +423,16 @@ static int field_idle(uint64_t gc) {
     memcpy(&shop, (void *)(uintptr_t)(gc + 0x4d968), 1); memcpy(&save, (void *)(uintptr_t)(gc + 0x4e0c8), 1);
     return rd32(gc + 0x175f8) == 3 && !menu && !dialog && !shop && !save && rd32(gc + 0x350d0 + 0xe468) <= 0 && rd32(gc + 0x350d0 + 0xe46c) <= 0;
 }
+int rt_field_shown(void) {  /* runtime.h: field_idle without the script's locks */
+    uint64_t gc = game_class();
+    const uint8_t *g = (const uint8_t *)(uintptr_t)gc;
+    if (!gc || rd32(gc + 0x175f8) != 3 || g[0x34460] || g[0x4def0] || g[0x4d968] || g[0x4e0c8]) return 0;
+    return rd32(gc + 0x350d0 + 0x340) ? 2 : 1;
+}
+int rt_field_idle(void) { uint64_t gc = game_class(); return gc && field_idle(gc); }  /* anyjob.c */
 int rewards_helper(int kind) {  /* 0 = HELPER_REFILL, 1 = HELPER_ADD_GIL (settings_ui.h) */
     uint64_t gc = game_class();
+    if (!(kind == 0 ? g_cheat_refill : g_cheat_gil)) { rt_log("cheat: not allowed in this run\n"); return 0; }
     if (!gc) return -1;
     if (!field_idle(gc)) { rt_log("cheat: not now (only on the field with nothing running)\n"); return 0; }
     if (kind == 0) {  /* the party list GC+0x21428 + 0x20 * [GC+0x21424]: member ids, -1 ends; records GC+0x1a180 + id * 0x4c4 */

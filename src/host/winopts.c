@@ -1,5 +1,6 @@
 /* Window options shared by the window hosts, see winopts.h (moved out of main_sdl.c so 1.1.3's main_win.c uses the same code). */
 #include "winopts.h"
+#include "reopen.h"
 #include "winfit.h"
 #include "remap.h"
 #include "settings.h"
@@ -20,6 +21,7 @@ void winopts_init(SDL_Window *win) {
     g_win = win;
     gl1_set_before_present(fp_before_present);  /* v0.5.0 even presents (below) */
     if (g_settings.window_mode != WM_WINDOWED) g_last_fs = g_settings.window_mode;
+    reopen_window(win);  /* opened again by itself: where it was, before it is shown and before fullscreen takes its display */
 }
 
 void winopts_apply_window(void) {
@@ -122,6 +124,9 @@ static int cmp_size(const void *a, const void *b) {
 
 /* every frame: a fit held back by a mouse button runs once the button is up */
 void winopts_fit_poll(void) {
+#if FFD_TEST_HOOKS
+    reopen_frame(g_win);
+#endif
     if (g_fit_pending && !(SDL_GetGlobalMouseState(NULL, NULL) & (SDL_BUTTON_LMASK | SDL_BUTTON_RMASK))) winopts_fit_window(g_fit_pending);
 }
 
@@ -265,10 +270,12 @@ int winopts_quit_chord(uint64_t ms, int repeat) {
 void winopts_stick_as_dpad(float x, float y, int on[4], void (*button)(int pb, int down, void *user), void *user) {
     float v[4] = {-y, y, -x, x}, dz = keys_deadzone();  /* the dead zone row: off below dz + 0.1, on above max(0.6, dz + 0.25) (25 %: 0.35 / 0.6) */
     float off = dz + 0.1f, onv = dz + 0.25f > 0.6f ? dz + 0.25f : 0.6f;
-    for (int k = 0; k < 4; k++) {
-        int n = on[k] ? v[k] > off : v[k] > onv;
-        if (n != on[k]) button(PB_UP + k, on[k] = n, user);
-    }
+    int cur = -1;
+    for (int k = 0; k < 4; k++) if (on[k]) cur = k;
+    const int now = padstate_dpad(v, cur, onv, off);
+    if (now == cur) return;
+    if (cur >= 0) button(PB_UP + cur, on[cur] = 0, user);
+    if (now >= 0) button(PB_UP + now, on[now] = 1, user);
 }
 
 int winopts_button_of_name(const char *name) {  /* script key names (up down left right a/confirm b x l r start y), as game.c's --key */

@@ -107,7 +107,7 @@ static float eqh_L0(int h) {  /* the label's left (header-local) for hand h */
 }
 float ctrlui_eq_pill_right(int h) { return -(float)cui_ws_dx() + eqh_L0(h) - 8.0f; }  /* game x of hand h's pill right end (padui) */
 int ctrlui_eq_swap(void) { return ctrlui_active(); }
-static int band_left(void) { return -cui_ws_dx() + 4; }
+static int band_left(void) { return -cui_ws_dx() + WS_BAND_IN; }
 int ctrlui_band_dx(void) { return cui_ws_dx(); }  /* #16: the band window's extra width each side (textfit113.c's header) */
 static void band_rects(int *el, int *ew, int *pl, int *pw) { ws_band_rects(cui_ws_dx(), el, ew, pl, pw); }  /* (wsaxis.h, shared with the settings Preview) */
 static int cmd_w(void) { return CMD_W; }
@@ -200,6 +200,7 @@ int ctrlui_btl_hidden(uint64_t item) { return btl_hidden_pill(item); }
 /* owner 12-14 (the turn marker at Aigis's gap over every head; B: anim rects are 48x48 at (-24, -24), sprites differ by transparent rows):
  * the acting member's head top relative to its anim point = min over the parts of frame 0 of its current anim of (part y + the first opaque
  * row of the part's rect in the paletted sheet). 0 = not found (the caller keeps its fixed offset). */
+int ctrlui_battlefield_up(void) { return ctrlui_active() ? band_up() : 0; }  /* how far the 0x37ba38 group below draws the battlefield higher */
 int ctrlui_actor_head_top(int *top) {
     uint64_t f = field_class();
     if (!f) return 0;
@@ -286,7 +287,7 @@ static int help_one_line(cui_hook_t c) {
     uint64_t sp = cui_hook_sp(c), buf = (sp - len - 0x20) & ~(uint64_t)15;
     for (size_t i = 0; i <= len; i++) cui_wr8(buf + i, (uint8_t)line[i]);
     cui_hook_set_sp(c, buf - 0x40);
-    int w = cui_str_width(c, buf), room = 624 + 2 * cui_ws_dx() - 28 - 14;
+    int w = cui_str_width(c, buf), room = ws_band_w(cui_ws_dx()) - 28 - 14;
     if (w > room) { float f = (float)room / (float)w; gl1_text_fit(f, f >= 0.75f ? f : 0.75f, 0); }
     uint64_t a[4] = {gc, buf, 28, (uint64_t)(uint32_t)(300 + (HELP_H - 18) / 2)};
     cui_call_nested(c, CUI_FN_DRAW_STRING, 4, a);
@@ -1094,7 +1095,7 @@ static void bl_to_band(uint64_t l) {
     const float *o = g_bl[i].v;
     int el, ew, pl, pw, dx = cui_ws_dx();
     band_rects(&el, &ew, &pl, &pw);
-    float w = (float)(624 + 2 * dx), cols = o[BL_D0] > 1.0f ? (float)(int)(o[BL_W] / o[BL_D0] + 0.5f) : 2.0f, p = o[BL_D4] * 0.5f;
+    float w = (float)ws_band_w(dx), cols = o[BL_D0] > 1.0f ? (float)(int)(o[BL_W] / o[BL_D0] + 0.5f) : 2.0f, p = o[BL_D4] * 0.5f;
     if (cols < 1.0f) cols = 1.0f;
     (void)w; (void)cols;  /* the game's own x / width / cell width stay (wider cells pushed the text away from the hand) */
     /* #16 (owner via ORCH 12-14): the rows start from the band window's own left (band_left = 4 - dx), as at 4:3, so the text sits 32 in at
@@ -1277,7 +1278,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
             /* BAND_Y, not BAND_YI: BattleMenuDraw runs inside BattleDraw's dy translate (order B), so dy is added there; BAND_YI (+dy) put the
              * window dy below its rows on screens taller than 16:9 (owner 12-14, v0.1.4: the rows above an empty window) */
             cui_hook_set_arg(c, 2, (uint32_t)band_left()); cui_hook_set_arg(c, 3, (uint32_t)BAND_Y);
-            cui_hook_set_arg(c, 4, (uint32_t)(624 + 2 * cui_ws_dx())); cui_hook_set_arg(c, 5, 109);
+            cui_hook_set_arg(c, 4, (uint32_t)ws_band_w(cui_ws_dx())); cui_hook_set_arg(c, 5, 109);
             g_band_nobleed = 1; g_bl_nobleed = 1;  /* owner 12-14 (W, 20:9): no fill past the frame; back on after the list's rows (0x3f4f8c) */
         }
         return;
@@ -1309,7 +1310,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
     }
     if (addr == 0x387c00 || addr == 0x387c7c || addr == 0x387cb8) {
         if (!g_info_pushed) return;
-        if (addr == 0x387c00) { cui_hook_set_arg(c, 4, (uint32_t)(624 + 2 * cui_ws_dx())); return; }
+        if (addr == 0x387c00) { cui_hook_set_arg(c, 4, (uint32_t)ws_band_w(cui_ws_dx())); return; }
         uint64_t f = field_class();
         if (f && cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_BATTLE) + O(CUI_BATTLE_6E18)) != 2) cui_hook_set_arg(c, 3, (uint32_t)-2000);
         return;
@@ -1340,7 +1341,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
      * its skill-name line (DrawString y 308 at 0x387ef8) goes (the name is in the list), the description (tail call at 0x387f30, y w4 336) moves up */
     if (addr == 0x387ec0 || addr == 0x387ef8 || addr == 0x387f30) {
         if (!g_info_pushed) return;
-        if (addr == 0x387ec0) { cui_hook_set_arg(c, 5, HELP_H); cui_hook_set_arg(c, 4, (uint32_t)(624 + 2 * cui_ws_dx())); }  /* v0.1.5: the band list's width */
+        if (addr == 0x387ec0) { cui_hook_set_arg(c, 5, HELP_H); cui_hook_set_arg(c, 4, (uint32_t)ws_band_w(cui_ws_dx())); }  /* v0.1.5: the band list's width */
         else if (addr == 0x387ef8) cui_hook_set_arg(c, 3, (uint32_t)-2000);
         else if (!help_one_line(c)) cui_hook_set_arg(c, 4, 300 + (HELP_H - 18) / 2);
         return;

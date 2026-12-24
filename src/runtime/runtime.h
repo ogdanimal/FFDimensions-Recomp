@@ -158,6 +158,7 @@ int ctrlui_docked_cell(float w);
 int ctrlui_band_list(uint64_t l);
 void ctrlui_head_note(int cx, int tw, int left);
 int ctrlui_head_hand_dx(int row, int col);                /* ctrlui_hooks.c: a list moved into the battle band (v0.1.5) */
+int ctrlui_battlefield_up(void);  /* units the controller look draws the battlefield higher (20, Lower 4), 0 in the touch look */
 int ctrlui_actor_head_top(int *top);  /* ctrlui_hooks.c: the acting member's sprite top relative to its anim point (turn marker) */  /* ctrlui_hooks.c: a battle list cell of a docked list (command / target): labels left-aligned after the hand */                     /* ctrlui_hooks.c: battle Back / group-swipe pill not drawn in controller mode (hit rect kept) */
 extern uint64_t g_draw_widget;
 int padui_frameless_button(uint64_t item);
@@ -172,6 +173,7 @@ void padui_select_apply(uint64_t widget);               /* controller UI step 2d
 const char *padui_char_word(void);
 int padui_title_pre(void *hook, int lay_id, int si, int xi, int yi, int ai);  /* padui.c finding 14: a sub-menu title draw (arg indices: str, x, y, anchor) */
 void padui_title_post(void);
+int padui_title_menu_box(int r[4]);  /* the title's own menu in window pixels, 0 = not open */
 int padui_title_box(int r[4]);   /* the title window in window pixels, 0 = none this frame */
 int padui_title_fill(int x, int y, int w, int h);                      /* padui.c: "Character" (the LB / RB pair's word) in the game's language */
 const char *padui_sysmsg(int id);                        /* the game's own string in the running language, or NULL */
@@ -180,6 +182,8 @@ void langpack_set(int on);
 int langpack_active(void);
 uint8_t *langpack_patch(const uint8_t *t, size_t limit, int per, int nlang, int lang, size_t *out_len);
 int padui_scene(void);                        /* GameClass+0x175f8: 1 title, 3 field, 4 battle; -1 before init */
+int padui_title_menu(void);                   /* 1 = the title's menu is up (not "press start") */
+int padui_title_rifts(void);                  /* 1, once = its "Dimensional Rifts" was chosen (ctrlui_w.c) */
 int padui_menu_page(void);                    /* #9: controller look on a menu / save page (not battle): the box moves down (wsaxis.h) */
 int padui_menu_off_px(int win_w, int win_h);  /* #9: that move in window pixels (0 elsewhere) */
 int padui_menu_off_touch(void);               /* #9: the move at the game's surface size (touchq: a touch moves back up by it) */
@@ -237,6 +241,8 @@ void rt_enhance_frame_begin(void);     /* before each render() */
 int rt_ws_dx(void);                    /* the margin on each side of the 640 box (0 = not wide) */
 int rt_ws_full_dx(void);               /* the same to the picture's real edge (rt_ws_dx: a menu's margin, at most 16:9) */
 int rt_msg_shown(void);                 /* a field message is on screen (enhance.c, enhance113.c) */
+int rt_field_shown(void);  /* the field or the world map, no menu page, shop or save screen over it; 2 = a message is up (rewards.c, rewards113.c) */
+float rt_msg_edges(int dw, int dh, float *right, float *bottom);  /* a bottom message's edges in window pixels (its unit in pixels, 0 = none) */
 int rt_ui_pushed(void);                /* enhance.c: how much lower BattleDraw's window block is being drawn right now (order B; 0 = not in it) */
 int rt_ws_dy(void);                    /* order B: the margin above / below the 384 box (0 = 5:3 and wider, or off) */
 int rt_ws_capped(void);                /* owner 12-11: 1 = wider than 16:9, the UI sits in a centred 16:9 box (rt_ws_dx is its margin) */

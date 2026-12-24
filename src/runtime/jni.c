@@ -15,6 +15,8 @@
 #define STBI_ONLY_PNG
 #define STBI_NO_STDIO
 #include "../third_party/stb/stb_image.h"
+#include "jobart.h"
+#include "overlay.h"
 #include "testhooks.h"  /* test_getenv: compiled out of release builds (Fable 6.3) */
 
 /* ------------------------------------------------------------------ Java objects */
@@ -102,7 +104,7 @@ static char g_res_dir[1024] = "./orig/raw";
 static char g_obb_path[1024] = "./orig/assets/main.obb";
 static int g_language = 1;  /* 0 ja, 1 en, 2 fr, ... (MainActivity.language) */
 
-void jni_set_obb(const char *obb) { snprintf(g_obb_path, sizeof g_obb_path, "%s", obb); }
+void jni_set_obb(const char *obb) { snprintf(g_obb_path, sizeof g_obb_path, "%s", obb); ov_boot(obb); }
 
 /* MainActivity.loadAsset(offset, size): raw bytes of assets/main.obb */
 static jobj *load_asset(int64_t off, int64_t size) {
@@ -112,6 +114,7 @@ static jobj *load_asset(int64_t off, int64_t size) {
     fseek(f, (long)off, SEEK_SET);
     size_t got = fread(o->data, 1, (size_t)size, f);
     fclose(f);
+    ov_apply(off, o->data, got);  /* a run with Dimensional Shuffle */
     if (got != (size_t)size) rt_log("[java] loadAsset(%lld, %lld): short read %zu\n", (long long)off, (long long)size, got);
     return o;
 }
@@ -165,6 +168,7 @@ static jobj *load_texture(jobj *png) {
         d[i + 2] = (uint32_t)p[3] << 24 | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
     }
     stbi_image_free(px);
+    jobart_pixels(d + 2, w, h);  /* a job worn by a hero of the other side */
     return o;
 }
 

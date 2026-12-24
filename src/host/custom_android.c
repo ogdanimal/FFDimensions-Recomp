@@ -3,7 +3,9 @@
  * the choice into <data folder>/cu-src (datadir_cu_*). The copy stays until the flow is done with it: "Import anyway" reads it again. */
 #ifdef __ANDROID__
 #include <SDL3/SDL.h>
+#include <jni.h>
 #include <stdio.h>
+#include <string.h>
 #include "custom_android.h"
 #include "custom_assets.h"
 #include "pixassets.h"
@@ -49,5 +51,18 @@ void custom_android_tidy(void) {
     if (SDL_GetPathInfo(p, &pi)) { datadir_cu_clean(p); rt_log("custom: the copy of the chosen files removed\n"); }
     snprintf(p, sizeof p, "%s/custom.pixel-unzip", datadir_root());
     if (SDL_GetPathInfo(p, &pi)) { custom_rm_tree(p); rt_log("custom: the unpacked .zip of an import that did not end removed\n"); }
+}
+void android_save_name(const char *name) {  /* FfdActivity.saveName; startActivityForResult there uses it once */
+    char b[128];
+    size_t n = 0;
+    for (const char *c = name ? name : ""; *c && n < sizeof b - 1; c++) b[n++] = *c < 32 || *c > 126 || strchr("\\/:*?\"<>|", *c) ? '_' : *c;
+    b[n] = 0;
+    JNIEnv *e = SDL_GetAndroidJNIEnv();
+    if (!e || (*e)->PushLocalFrame(e, 8) != 0) return;
+    jobject a = SDL_GetAndroidActivity();
+    jmethodID m = a ? (*e)->GetMethodID(e, (*e)->GetObjectClass(e, a), "saveName", "(Ljava/lang/String;)V") : NULL;
+    if (m) (*e)->CallVoidMethod(e, a, m, n ? (*e)->NewStringUTF(e, b) : NULL);
+    if ((*e)->ExceptionCheck(e)) (*e)->ExceptionClear(e);
+    (*e)->PopLocalFrame(e, NULL);
 }
 #endif

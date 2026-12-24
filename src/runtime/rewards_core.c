@@ -1,6 +1,8 @@
 /* Battle reward rates: the state shared by both engines (rewards.h). The engine hooks: rewards.c (1.2.0), src/v113/rewards113.c. */
 #include "rewards.h"
 #include "testhooks.h"
+#include "runtime.h"
+#include "../host/settings.h"
 
 #include <string.h>
 
@@ -48,20 +50,35 @@ void invincible_set(int on) { g_invincible = on != 0; }
 int g_difficulty = 1;
 void difficulty_set(int d) { g_difficulty = d == 0 || d == 2 ? d : 1; }
 int difficulty_hp_pct(void) { return g_difficulty == 0 ? 75 : g_difficulty == 2 ? 150 : 100; }
+/* Enemies follow your level (owner 12-23): one factor a battle, from the levels at its first hit */
+static int g_follow, g_follow_pct = 100;
+void follow_set(int on) { g_follow = on != 0; if (!g_follow) g_follow_pct = 100; }
+int follow_on(void) { return g_follow; }
+int follow_pct(int party, int enemy) {
+    const int band = 4 + enemy / 10, d = party - enemy;  /* a party that fights what comes along ends a dungeon of the Prologue about 4 to 5 levels above it (estimate from the groups' EXP) */
+    const int p = d > band ? 100 + (d - band) * 5 : d < -band ? 100 + (d + band) * 5 : 100;
+    return party < 1 || enemy < 1 ? 100 : p > 150 ? 150 : p < 75 ? 75 : p;
+}
+int follow_battle(int party_sum, int heroes, int enemy) { return g_follow_pct = g_follow && heroes > 0 ? follow_pct((party_sum + heroes / 2) / heroes, enemy) : 100; }
+int fight_scaled(void) { return g_difficulty != 1 || g_follow; }
 int difficulty_scale_hp(int hp) {
-    if (hp <= 0 || g_difficulty == 1) return hp;
-    long long v = (long long)hp * difficulty_hp_pct() / 100;
+    if (hp <= 0 || !fight_scaled()) return hp;
+    long long v = (long long)hp * difficulty_hp_pct() * g_follow_pct / 10000;
     return v < 1 ? 1 : v > 999999 ? 999999 : (int)v;
 }
 int difficulty_scale_hit(int d) {
-    if (d >= 0 || g_difficulty == 1) return d;
-    long long v = (long long)d * (g_difficulty == 0 ? 50 : 150) / 100;
+    if (d >= 0 || !fight_scaled()) return d;
+    long long v = (long long)d * (g_difficulty == 0 ? 50 : g_difficulty == 2 ? 150 : 100) * g_follow_pct / 10000;
     return v > -1 ? -1 : v < -9999 ? -9999 : (int)v;
 }
 
 static int g_run_src, g_run_always;
 void run_hold(int src, int on) { g_run_src = on ? g_run_src | src : g_run_src & ~src; }
 void run_always_set(int on) { g_run_always = on != 0; }
+int run_always(void) { return g_run_always; }
+
+int g_cheat_refill = 1, g_cheat_gil = 1;
+void cheats_set(int refill, int gil) { g_cheat_refill = refill != 0; g_cheat_gil = gil != 0; }
 int run_active(void) { return g_run_src != 0 || g_run_always; }
 int run_scale_frames(int frames) {  /* half; an odd count alternates the rounding (5 -> 2, 3, 2, ...: 2.5 a tile = exactly 2x) */
     static int odd;
@@ -130,4 +147,27 @@ void levelcap_extend(uint8_t *dst, const uint8_t *src) {
         int64_t d = dB + (dB - dA) * k / (B - A), prev = be32(r - 2);
         put32(r + 7, (uint32_t)(prev + d > 0x7fffffff ? 0x7fffffff : prev + d));
     }
+}
+
+/* Settings > Sound > Menu sounds = Off (owner 12-23): the game's cursor sound (1) and its "not possible" (3) are not reserved. The scripts play both as well, in
+ * scenes, all from inside FieldClass::MoveScript: those stay (from_script). "It worked" (2), buying and selling (4) and the battle's own effects
+ * (ReserveSE2) are other sounds (B 12-23) */
+int menu_se_off(int id, int from_script) {
+    static int log = -1;
+    const int off = !g_settings.menu_sounds && (id == 1 || id == 3) && !from_script;
+    if (log < 0) log = test_getenv("FFD_LOG_MENU") != NULL;
+    if (log) rt_log("game sound: %d%s%s\n", id, from_script ? " (a script)" : "", off ? " left out" : "");
+    return off;
+}
+
+/* owner 12-23: "How to Play" no longer opens by itself: after the opening (scenario 0, map 301, event 1, line 2) and before the next chapter's first map
+ * change (scenario 1, map 200, event 1, line 104). The line before each is the sound that announces the page: it goes too. MoveEventScript has already set
+ * "go on with the next line", so leaving an opcode out is as if the page had been closed at once. Every other Help page that a script opens stays, and so
+ * does Help in the title and the main menu (B's HELP-SCREENS-B.md; the map files are the same in 1.1.3). TEST FFD_TEST_HOWTO=1: the page as before */
+int howto_skip(int op, int scenario, int map, int event, int line) {
+    if (op != 0x76 && op != 0x36) return 0;
+    const int at = event != 1 ? -1 : scenario == 0 && map == 301 ? 2 : scenario == 1 && map == 200 ? 104 : -1;
+    const int skip = line == (op == 0x76 ? at : at - 1) && at >= 0 && !test_getenv("FFD_TEST_HOWTO");
+    if (op == 0x76) rt_log("help: a script opens Help (scenario %d, map %d, event %d, line %d)%s\n", scenario, map, event, line, skip ? ": How to Play, left out" : "");
+    return skip;
 }

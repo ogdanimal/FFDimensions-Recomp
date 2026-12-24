@@ -156,6 +156,21 @@ int winlog_drain(int ms) {
     return ok;
 }
 static void at_exit(void) { winlog_drain(1000); }
+void winlog_end(void **out) {
+    static const DWORD which[2] = {STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
+    out[0] = out[1] = NULL;
+    if (g_on) {
+        winlog_drain(1000);
+        EnterCriticalSection(&g_cs);
+        if (g_file != INVALID_HANDLE_VALUE) { CloseHandle(g_file); g_file = INVALID_HANDLE_VALUE; }
+        LeaveCriticalSection(&g_cs);
+    }
+    for (int k = 0; k < 2; k++) {
+        HANDLE h = g_on ? g_st[k].tee : GetStdHandle(which[k]), d = NULL;
+        if (h && h != INVALID_HANDLE_VALUE && DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &d, 0, TRUE, DUPLICATE_SAME_ACCESS)) out[k] = d;
+        SetStdHandle(which[k], d);
+    }
+}
 static void SDLCALL sdl_log_out(void *u, int cat, SDL_LogPriority pri, const char *msg) {  /* Fable A2: SDL writes to stderr only with a console */
     (void)u; (void)cat;
     if (pri >= SDL_LOG_PRIORITY_WARN) fprintf(stderr, "%s: %s\n", pri >= SDL_LOG_PRIORITY_ERROR ? "ERROR" : "WARN", msg);
@@ -172,6 +187,7 @@ static void home_forms(void) {
 }
 
 void winlog_start(void) {
+    if (getenv("FFD_NO_DIALOGS")) SetErrorMode(SetErrorMode(0) | SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);  /* test runs: no box of Windows' own either */
     if (g_on) return;
     const char *off = getenv("FFD_NO_LOGFILE");
     if (off && *off && *off != '0') return;
@@ -281,6 +297,7 @@ int winlog_open_folder(const char *root) {  /* Explorer on the plain path (Fable
 #elif !defined(__APPLE__) && !defined(__ANDROID__)  /* macOS and Android: poslog.c */
 void winlog_start(void) {}
 void winlog_dir(const char *root) { (void)root; }
+void winlog_end(void **out) { out[0] = out[1] = NULL; }
 int winlog_drain(int ms) { (void)ms; return 1; }
 int winlog_folder(char *out, size_t n, const char *root) { (void)out; (void)n; (void)root; return 0; }
 int winlog_open_folder(const char *root) { (void)root; return 0; }

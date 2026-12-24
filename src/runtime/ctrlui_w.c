@@ -7,6 +7,8 @@
 #include "runtime.h"
 #include "cui_eng.h"
 #include "cmdlay.h"
+#include "fourjob.h"
+#include "testhooks.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -23,7 +25,7 @@
  * In the controller look: the entries become rows of TITLE_ROW units in a window under the logo (TITLE_WIN_*), white labels, the
  * background stays black, the logo stays centred and moves up TITLE_LIFT units to leave room (logo 48..292 -> 18..262; the copyright
  * plate keeps 358..382). The items' rects are the touch and pad targets, so taps and the hand follow the rows. */
-enum { TITLE_ROW = 22, TITLE_LIFT = 30, TITLE_WIN_Y = 268, TITLE_WIN_W = 168, TITLE_PAD = 6, TITLE_ITEM_W = 120, TITLE_WIN_END = 354 };
+enum { TITLE_ROW = 22, TITLE_LIFT = 30, TITLE_WIN_Y = 268, TITLE_WIN_W = 188, TITLE_PAD = 6, TITLE_ITEM_W = 164, TITLE_WIN_END = 354 };
 static int g_title_n;        /* the entries of the compact menu built last (0 = the game's own layout) */
 static int g_mem_both, g_mem_dx, g_mem_dy;  /* v0.1.5 member rows: this DrawMemberInfo draws both blocks (0x3ef4c0 -> 0x3ef6b8) */
 static uint64_t g_mem_member;
@@ -32,11 +34,41 @@ static int g_title_saved;    /* TitleSceneDraw is running with the logo position
 static float g_title_pos[2];
 static uint64_t g_title_p;   /* GameClass+0x169f8 while replaced */
 
-static int title_win_h(int n) { return n * TITLE_ROW + 2 * TITLE_PAD; }
+/* "Dimensional Rifts" (owner 12-23) is an entry of the game's own kind between New Game and Help, in both looks: SetTitleSceneSelectMode has its list of ids ready
+ * before it builds the first button and reads the list and its length again for every one, so the id goes in at the first. 3 is not used by the game (its
+ * switch does nothing for it, both versions) */
+enum { TITLE_ID_RIFTS = 3 };
+static int title_row(int n) { return n > 4 ? 18 : TITLE_ROW; }
+/* the 2 more at the bottom: the same room above the first row as below the last by the ink of the letters, the "p" of Help included (both fonts) */
+static int title_win_h(int n) { return n * title_row(n) + 2 * TITLE_PAD + 2; }
 /* the window's top: 268, or higher when n rows would reach the copyright plate (358..382; 4 entries = Resume / Load Game / New Game /
  * Help: top 254); the logo lifts by as much more (TITLE_LIFT + 268 - top) */
 static int title_win_y(int n) { int y = TITLE_WIN_END - title_win_h(n); return y < TITLE_WIN_Y ? y : TITLE_WIN_Y; }
+/* the touch look: the game's own column, its rule for the pitch, the last entry's end stays */
+static int title_pitch(int n) { return 28 + 20 / (n / 2 > 1 ? n / 2 : 1); }
+/* the touch look in a run with a save: "Resume Quick Save" and "Continue your run" reach the hand, which stands at the entry's left end. The entries are this
+ * much wider to the right: the labels, centred in them, move away from it by half, the hand stays clear of the logo */
+enum { TITLE_RUN_WIDER = 28 };
+static int g_title_wider;
 static int title_lift(int n) { return TITLE_LIFT + TITLE_WIN_Y - title_win_y(n); }
+
+/* the menu of the title as it is built now, in game units (x, y, w, h): the window of the compact rows, or the touch look's column; its rows, 0 = no menu */
+int ctrlui_title_menu_box(int r[4]) {
+    const uint64_t app = cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)), gc = app ? cui_rd_ptr(app) : 0;
+    if (!gc || g_title_built < 0 || cui_rd32(gc + O(CUI_GAME_175F8)) != 1 || cui_rd32(gc + O(CUI_GAME_17634)) != 3 || !cui_rd_ptr(gc + O(CUI_GAME_169E8))) return 0;
+    const int n = g_title_built ? g_title_n : (int)cui_rd32(gc + O(CUI_GAME_17654));
+    if (n < 1 || n > 5) return 0;
+    if (g_title_built) { r[0] = 320 - TITLE_WIN_W / 2; r[1] = title_win_y(n); r[2] = TITLE_WIN_W; r[3] = title_win_h(n); }
+    else { r[0] = 448 + g_title_wider / 2; r[1] = 336 - n * title_pitch(n); r[2] = 144; r[3] = n * title_pitch(n); }
+    return n;
+}
+
+int padui_title_rifts(void) {  /* the host asks after each frame of the title */
+    const uint64_t app = cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)), gc = app ? cui_rd_ptr(app) : 0;
+    if (!gc || cui_rd32(gc + O(CUI_GAME_175F8)) != 1 || cui_rd32(gc + O(CUI_GAME_17634)) != 3 || cui_rd32(gc + O(CUI_GAME_17648)) != TITLE_ID_RIFTS) return 0;
+    cui_wr32(gc + O(CUI_GAME_17648), 0);
+    return 1;
+}
 
 /* ---- P2 classic density on the menu lists (owner 12-13: shorter rows, ~62 px at 1080p = ~22 units). B58: one global,
  * s_ListRowCountAdj g (0 in the game), sets the row pitch of the menu pages' lists: (window h - 4) / (g + 5), the Item page
@@ -276,21 +308,49 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
     /* SetTitleSceneSelectMode: JobsMenuButton ctor (this, 4, id, -1, label, x w5, y w6, w w7, h [sp]); y = 0x150 - n * 48 + k * 48 */
     case 0x3e0ba8: {
         g_title_built = ctrlui_active();
-        if (!g_title_built) { g_title_n = 0; return 1; }
-        /* the entry count: GameClass+0x17654 (g_myApplet); k from the game's y */
-        uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)));
-        int y = (int)(int32_t)cui_hook_arg(c, 6), n = gc ? (int)cui_rd32(gc + O(CUI_GAME_17654)) : 0, k;
-        if (n < 1 || n > 4) return 1;
-        k = (y - (336 - 48 * n)) / 48;
-        if (k < 0 || k >= n) return 1;
+        g_title_n = 0;
+        uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET))), ids = gc + O(CUI_GAME_1766C);
+        const int id = (int)(int32_t)cui_hook_arg(c, 2);
+        int n = gc ? (int)cui_rd32(gc + O(CUI_GAME_17654)) : 0, k, have = 0;
+        if (n < 1 || n > 5) return 1;
+        for (k = 0; k < n; k++) have |= (int)cui_rd32(ids + 4u * (uint32_t)k) == TITLE_ID_RIFTS;
+        if (!have && n < 5 && (int)cui_rd32(ids + 4u * (uint32_t)(n - 1)) == 6 && !(test_getenv("FFD_TEST_TITLE_ROW") && *test_getenv("FFD_TEST_TITLE_ROW") == '0')) {
+            cui_wr32(ids + 4u * (uint32_t)n, 6);
+            cui_wr32(ids + 4u * (uint32_t)(n - 1), TITLE_ID_RIFTS);
+            cui_wr32(gc + O(CUI_GAME_17654), ++n);
+        }
+        for (k = 0; k < n && (int)cui_rd32(ids + 4u * (uint32_t)k) != id; k++) {}
+        if (k == n) return 1;
+        /* in a run, "New Game" (id 0) begins the run: "Enter the rift", with a save of the run in the list "Start over"; "Load Game"
+         * (id 1) reads "Continue your run", "Resume" (id 2) names what it resumes (owner 12-23). The same actions */
+        int saved = 0;
+        for (int j = 0; j < n; j++) { const int e = (int)cui_rd32(ids + 4u * (uint32_t)j); saved |= e == 1 || e == 2; }  /* Load Game, Resume */
+        const int own = id == TITLE_ID_RIFTS ? 0 : !fj_lock_on() ? -1 : id == 0 ? 1 + saved : id == 1 ? 3 : id == 2 ? 4 : -1;
+        if (own >= 0) {
+            static const char *const name[5] = {"Dimensional Rifts", "Enter the rift", "Start over", "Continue your run", "Resume Quick Save"};  /* (the button copies it) */
+#ifdef FFD_V113
+            static gaddr label[5];
+            const unsigned len = (unsigned)strlen(name[own]) + 1;
+            if (!label[own] && (label[own] = g_data_alloc(len, 4)) != 0) for (unsigned i = 0; i < len; i++) gst8(label[own] + i, (uint8_t)name[own][i]);
+            if (label[own]) cui_hook_set_arg(c, 4, label[own]);
+#else
+            cui_hook_set_arg(c, 4, (uint64_t)(uintptr_t)name[own]);
+#endif
+        }
+        g_title_wider = !g_title_built && saved && fj_lock_on() ? TITLE_RUN_WIDER : 0;
+        if (!g_title_built) {
+            if (g_title_wider) cui_hook_set_arg(c, 7, (uint32_t)(144 + g_title_wider));
+            cui_hook_set_arg(c, 6, (uint32_t)(336 - (n - k) * title_pitch(n)));
+            return 1;
+        }
         g_title_n = n;
         cui_hook_set_arg(c, 5, (uint32_t)(320 - TITLE_ITEM_W / 2));
-        cui_hook_set_arg(c, 6, (uint32_t)(title_win_y(n) + TITLE_PAD + k * TITLE_ROW));
+        cui_hook_set_arg(c, 6, (uint32_t)(title_win_y(n) + TITLE_PAD + k * title_row(n)));
         cui_hook_set_arg(c, 7, (uint32_t)TITLE_ITEM_W);
 #ifdef FFD_V113
-        cui_hook_set_arg(c, 8, (uint32_t)TITLE_ROW);
+        cui_hook_set_arg(c, 8, (uint32_t)title_row(n));
 #else
-        cui_wr32(cui_hook_sp(c), TITLE_ROW);  /* h: the 9th argument, [sp] */
+        cui_wr32(cui_hook_sp(c), title_row(n));  /* h: the 9th argument, [sp] */
 #endif
         return 1;
     }

@@ -8,7 +8,7 @@
 #include "../gfx/gl1.h"
 #include "../runtime/interp_core.h"
 #include "../runtime/rewards.h"
-#include "../runtime/battle_speed.h"
+#include "../runtime/gamerules.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,7 +26,7 @@
 
 /* designated: a field added to settings_t in the middle can no longer shift the later defaults (12-11: the scaling field did) */
 settings_t g_settings = {.custom_assets = 1, .language = -1, .window_mode = WM_WINDOWED, .width = 1280, .height = 720, .vsync = 1, .volume = 100,
-                         .pause_unfocused = 1, .music_resume = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
+                         .pause_unfocused = 1, .music_resume = 1, .menu_sounds = 1, .run_code = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
                          .ff_speed = 2, .controller_ui = 0, .button_glyphs = BG_AUTO, .window_color = WINDOW_COLOR_DEFAULT, .upscale = UP_OFF,
                          .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT, .frame_rate = 60};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
 
@@ -240,6 +240,8 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "battle_speed")) { int p = parse_rate(v); s->battle_speed = p >= 100 && p <= 400 && p % 50 == 0 ? p : 100; }
         else if (!strcmp(k, "invincible")) s->invincible = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "music_resume")) s->music_resume = tag_index(v, k_onoff_tags, 2, 1);
+        else if (!strcmp(k, "run_code")) s->run_code = tag_index(v, k_onoff_tags, 2, 1);
+        else if (!strcmp(k, "menu_sounds")) s->menu_sounds = tag_index(v, k_onoff_tags, 2, 1);
         else if (!strcmp(k, "battle_windows")) s->battle_full = tag_index(v, k_bwidth_tags, 2, 0);
         else if (!strcmp(k, "battle_position")) s->battle_lower = tag_index(v, k_bpos_tags, 2, 0);
         else if (!strcmp(k, "battle_size")) s->battle_large = tag_index(v, k_bsize_tags, 2, 0);
@@ -252,7 +254,7 @@ void settings_load(const char *path) {
         /* pixel_map_rule (complete / always): owner 12-20, the row is gone; 95 % covered is fixed, an old value is ignored and not written */
         else if (!strcmp(k, "pixel_missing_art")) s->pix_missing = !ci_cmp(v, "half");
         else if (!strcmp(k, "pixel_grid")) s->pix_smooth = !ci_cmp(v, "smooth");
-        else if (!strcmp(k, "pixel_field_zoom")) s->pix_zoom = !ci_cmp(v, "allowed");
+        else if (!strcmp(k, "pixel_field_zoom")) s->pix_zoom = !ci_cmp(v, "allowed") ? -1 : tag_index(v, k_fzoom_tags, FZ_COUNT, FZ_OFF);  /* (until v0.8.1: locked, or allowed = as field_zoom) */
         else if (!strcmp(k, "pixel_map_variants")) s->pix_novariants = !ci_cmp(v, "off");
         else if (!strcmp(k, "pixel_colours")) s->pix_c120 = !ci_cmp(v, "1.2.0");
         else if (!strcmp(k, "pixel_preset")) s->pix_preset = tag_index(v, k_pxpreset_tags, 3, 0);
@@ -261,6 +263,8 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "encounter_rate")) s->encounter_rate = !ci_cmp(v, "off") ? 0 : parse_rate_any(v);
         else if (!strcmp(k, "difficulty")) s->difficulty = tag_index(v, k_difficulty_tags, 3, 1);
         else if (!strcmp(k, "level_cap")) { int p = atoi(v); s->level_cap = p == 150 || p == 255 ? p : 99; }
+        else if (!strcmp(k, "enemies_follow")) s->enemies_follow = tag_index(v, k_onoff_tags, 2, 0);
+        else if (!strcmp(k, "any_job")) s->any_job = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "always_run")) s->always_run = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "pixel_mode")) s->pixel_mode = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "field_zoom")) s->field_zoom = tag_index(v, k_fzoom_tags, FZ_COUNT, FZ_OFF);
@@ -276,6 +280,7 @@ void settings_load(const char *path) {
     /* owner 12-20 (issue #18): ONE Characters choice for the field, the battle, the menus and the save list (fieldchr, battlechr, portraits);
      * an older file with different values takes the field characters' */
     settings_pix_characters(&g_settings);
+    if (g_settings.pix_zoom < 0) g_settings.pix_zoom = g_settings.field_zoom;  /* "allowed" */
     g_settings.pix_preset = settings_pix_preset_of(&g_settings);  /* ORCH 12-20: the Preset follows the rows (an older or hand-edited file) */
     if (ver < 3 && g_settings.turn_marker == 0) {  /* owner 12-14: the old default side becomes auto (above the head in the controller look); a Side chosen later is kept */
         g_settings.turn_marker = 2;
@@ -359,7 +364,7 @@ int settings_save(void) {
                "controller_ui=%s\n"
                "# button_glyphs: auto (the last used device), xbox, playstation, nintendo, keyboard\n"
                "button_glyphs=%s\n"
-               "# window_color: the controller look's menu colour (Settings > Gameplay > Menu colour), R,G,B from 0 to 31 each (default 7,10,25, the classic blue)\n"
+               "# window_color: the controller look's menu colour (Settings > Interface > Menu colour), R,G,B from 0 to 31 each (default 7,10,25, the classic blue)\n"
                "window_color=%d,%d,%d\n"
                "# upscale: off, scale2x, scale3x, xbr4x (pixel-art smoothing of the sprites, icons, map tiles and the title art; not text, panels or painted backgrounds)\n"
                "upscale=%s\n"
@@ -378,6 +383,8 @@ int settings_save(void) {
             k_scaling_tags[s->scaling], s->ff_speed, k_onoff_tags[s->motion_smoothing], k_cui_tags[s->controller_ui], k_glyph_tags[s->button_glyphs],
             s->window_color >> 10 & 31, s->window_color >> 5 & 31, s->window_color & 31, k_upscale_tags[s->upscale],
             rt_exp, rt_gil, rt_jp, rt_enc, rt_bs, k_onoff_tags[s->invincible]);
+    fprintf(f, "# enemies_follow: off (default), on (enemies get stronger or weaker with your party's level: HP and damage, from 75%% to 150%%)\nenemies_follow=%s\n", k_onoff_tags[s->enemies_follow]);
+    fprintf(f, "# any_job: off (default), on (cheat: the heroes may take the other side's jobs too; off again = they become Jobless)\nany_job=%s\n", k_onoff_tags[s->any_job]);
     fprintf(f, "# battle_windows: compact (default: the battle windows keep Fit's layout with Pixel-perfect), full (spread to the screen edges)\n"
                "battle_windows=%s\n# battle_position: standard (default), lower (closer to the bottom edge)\nbattle_position=%s\n"
                "# battle_size: standard (default), large (with Pixel-perfect: the battle windows as big as with Fit)\nbattle_size=%s\n",
@@ -388,6 +395,8 @@ int settings_save(void) {
             k_bwidth_tags[s->dialog_full != 0], k_bpos_tags[s->dialog_lower != 0], k_bsize_tags[s->dialog_large != 0]);
     fprintf(f, "# music_resume: on (default: after a battle the area's music goes on from where it was), off (it starts over, as the original)\n"
                "music_resume=%s\n", k_onoff_tags[s->music_resume != 0]);
+    fprintf(f, "# run_code: on (default: during a run of Dimensional Rifts its code stands small in the lower left corner), off\nrun_code=%s\n", k_onoff_tags[s->run_code != 0]);
+    fprintf(f, "# menu_sounds: on (default: a sound when you move, choose or go back in a menu), off (silent)\nmenu_sounds=%s\n", k_onoff_tags[s->menu_sounds != 0]);
     fprintf(f, "# difficulty: easy (enemy HP x0.75, damage to the party x0.5), normal (default, the original), hard (x1.5 / x1.5);\n"
                "# not in battles that are meant to be lost\n"
                "difficulty=%s\n"
@@ -419,7 +428,7 @@ int settings_save(void) {
                "pixel_mode=%s\n", k_onoff_tags[s->pixel_mode]);
     fprintf(f, "# font: game (default), custom (the game's text in the font you imported; characters it lacks use the game's font; from the next start)\n"
                "font=%s\n"
-               "# menu_style: original (default), imode-thin, imode-thick (the i-mode menu styles in the pixel art you imported, with Pixel mode)\n"
+               "# menu_style: original, imode-thin, imode-thick (the i-mode menu styles in the pixel art you imported, with Pixel mode; the first import with them sets imode-thin)\n"
                "menu_style=%s\n", s->font_custom ? "custom" : "game", k_mstyle_tags[s->menu_style >= 0 && s->menu_style <= 2 ? s->menu_style : 0]);
     fprintf(f, "# pixel_preset: written for older versions (full, characters, custom); the Art row follows the pixel_source lines\n"
                "pixel_preset=%s\n# pixel_source_<category>: pixel (your art where you have it, else the i-mode art, then the HD Redrawn art), set:<id> (one art set, set:mixed or set:imode), original (the HD Redrawn art)\n"
@@ -430,10 +439,10 @@ int settings_save(void) {
                     s->pix_src[c] == PXS_ORIG ? "original" : s->pix_src[c] == PXS_SET ? "set:" : "pixel", s->pix_src[c] == PXS_SET ? s->pix_set[c] : "");
     fprintf(f, "# pixel_missing_art: original (default: the HD Redrawn art as it is), half (half-size HD Redrawn stand-ins)\npixel_missing_art=%s\n"
                "# pixel_grid: sharp (default: moves in whole pixel-art pixels), smooth\npixel_grid=%s\n"
-               "# pixel_field_zoom: locked (default: 1x in Pixel mode), allowed\npixel_field_zoom=%s\n"
+               "# pixel_field_zoom: off (default), 1.25, 1.5 (the field zoom while Pixel mode is on; field_zoom is not used then)\npixel_field_zoom=%s\n"
                "# pixel_map_variants: on (default), off\npixel_map_variants=%s\n"
                "# pixel_colours: imode (default: the 2010 colours), 1.2.0 (the HD Redrawn art's colours where they differ; made by the pixel art import)\npixel_colours=%s\n",
-            s->pix_missing ? "half" : "original", s->pix_smooth ? "smooth" : "sharp", s->pix_zoom ? "allowed" : "locked", s->pix_novariants ? "off" : "on",
+            s->pix_missing ? "half" : "original", s->pix_smooth ? "smooth" : "sharp", k_fzoom_tags[s->pix_zoom], s->pix_novariants ? "off" : "on",
             s->pix_c120 ? "1.2.0" : "imode");
     remap_write(f);
     if (fflush(f) != 0) { fclose(f); remove(tmp); return -1; }
@@ -453,16 +462,22 @@ int settings_save(void) {
 }
 
 
+/* W41: a zoom makes the pixels of the 2010 art (2 units each) uneven, so Pixel mode has a zoom of its own, standard Off. B 12-19: with your own art only
+ * (no i-mode art) too, the condition of the settings' rows (settings_ui.c pix_available) */
+int settings_pixel_zoom(const settings_t *s) {
+    const char *pd = getenv("FFD_PIXEL_DIR"), *cd = getenv("FFD_CUSTOM_DIR"), *sd = getenv("FFD_SETS_DIR");
+    return s->pixel_mode && ((pd && *pd) || (((cd && *cd) || (sd && *sd)) && s->custom_assets));
+}
+int settings_field_zoom(const settings_t *s) {
+    const int z = settings_pixel_zoom(s) ? s->pix_zoom : s->field_zoom;
+    return z > 0 && z < FZ_COUNT ? z : FZ_OFF;
+}
 void settings_apply_enhancements(void) {
     const settings_t *s = &g_settings;
     gl1_set_image_options(s->filter, s->supersample, s->post);
     gl1_set_upscale(s->upscale);
     static const float aspect[WS_COUNT] = {0, 16.0f / 9, 21.0f / 9, -1};  /* -1 = the window's */
-    {   /* W41: pixel mode keeps the field at 1x (a 2010 pixel = 2 units; a zoom would make them uneven). B 12-19: with your own art only
-         * (no i-mode art) too, the condition of the settings' "Off (pixel mode)" (settings_ui.c pix_available) */
-        const char *pd = getenv("FFD_PIXEL_DIR"), *cd = getenv("FFD_CUSTOM_DIR"), *sd = getenv("FFD_SETS_DIR");
-        int pix = (pd && *pd) || (((cd && *cd) || (sd && *sd)) && s->custom_assets);
-        gl1_set_field_zoom(s->pixel_mode && pix && !s->pix_zoom ? 1.0f : k_fzoom_factor[s->field_zoom]); }  /* pix_zoom: owner 12-19 "allowed" */
+    gl1_set_field_zoom(k_fzoom_factor[settings_field_zoom(s)]);
     gl1_set_low_latency(s->low_latency);  /* before the aspect too: the zoom needs the hooks with widescreen off */
     rt_turnmark_set(s->turn_marker);  /* before the aspect: rt_widescreen_set turns the hooks on for it too */
     gl1_set_pixel(s->scaling == SC_PIXEL);  /* before the aspect: rt_widescreen_set turns the hooks on for pixel too */
@@ -479,17 +494,11 @@ void settings_apply_enhancements(void) {
     rt_widescreen_set(aspect[s->widescreen]);
     rt_ff_set_speed(s->ff_speed);
     rt_ff_set_mode(s->ff_mode);
-    rewards_set(s->exp_rate, s->gil_rate, s->jp_rate);
-    encounter_set(s->encounter_rate);
-    invincible_set(s->invincible);
+    game_rules_apply();  /* EXP .. always run, battle speed: the settings, or the rules of a run */
     bgmres_enable(s->music_resume);
     g_bui_full = s->battle_full != 0; g_bui_lower = s->battle_lower != 0; g_bui_large = s->battle_large != 0;
     g_dlg_full = s->dialog_full != 0; g_dlg_lower = s->dialog_lower != 0; g_dlg_large = s->dialog_large != 0;
-    difficulty_set(s->difficulty);
-    levelcap_set(s->level_cap);
-    run_always_set(s->always_run);
     keys_set_deadzone(remap_deadzone_pct / 100.0f);
-    rt_battle_speed_set(s->battle_speed);
     ctrlui_configure(s->controller_ui, s->button_glyphs);
     ctrlui_window_color(s->window_color);
 }

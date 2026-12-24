@@ -7,6 +7,7 @@ void proto_render(void);
 int proto_redraw(void);
 int proto_scene(void);
 int proto_bgm(void);
+int proto_se_level(void);  /* the game's Config: sound effects, 0..100 */
 int proto_chiptune(void);
 void proto_sound_update(void);        /* GameClass scene: 3 field, 4 battle */
 int proto_field_quiet(void);
@@ -23,8 +24,10 @@ uint32_t proto_call(gaddr fn, int n, const uint32_t *args);  /* a guest call on 
 int script113_option(const char *opt, const char *val);    /* script113.c: --map / --battle / --flag / --var / --mode (TEST) */
 void script113_frame(int f);                               /* run the script events of frame f (before its render) */
 void proto_suspend(void);                                  /* SoundCtrlClass::Suspend / Resume (window focus) */
+void proto_suspend_sound(void);                            /* the sound alone: the settings menu */
 void proto_resume(void);
 void audio32_mix(int16_t *out, int frames);       /* shims_sl.c */
+void fourjob113_install(void);     /* fourjob113.c: the Job list of a Dimensional Job Fiesta run (fj_lock_set before proto_boot) */
 void interp113_install(void);      /* interp113.c: motion smoothing hooks (src/runtime/interp_core.c) */
 void enhance113_install(void);      /* enhance113.c: FFD113_WIDESCREEN hooks (none when off) */
 void enhance113_frame_begin(void);  /* before each render() */

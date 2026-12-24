@@ -53,6 +53,15 @@ Settings: **F1** · gamepad **Back / View** · Android **Back** or a two-finger 
 - Menu colour sliders
 - **Controller look:** Auto *(default)*, On or Off
 
+#### Dimensional Rifts
+New ways to play, right from the title menu. Every run has its own saves, so your normal game is never touched.
+- **Dimensional Job Fiesta:** make your own rules for jobs. Pick them yourself or leave it to luck
+- **Dimensional Shuffle:** a randomizer. Chests, shops, spells, monsters, bosses and more change places
+- **Job Fiesta and Shuffle:** both at once
+- **Run codes:** send your code to a friend, and they get exactly the same run
+- **Export and import:** take a run to another device
+- **More:** [all modes and options](docs/DIMENSIONAL-RIFTS.md)
+
 #### Pixel mode
 - **Where it started:** Final Fantasy Dimensions began in 2010 as **Final Fantasy Legends: Warriors of Light and Darkness**, a Japanese i-mode phone game
 - **The original look:** 16-bit pixel art, in the style of the Super Nintendo Final Fantasy games; the 2012 smartphone release redrew everything in a smoother, higher-resolution style
@@ -60,7 +69,8 @@ Settings: **F1** · gamepad **Back / View** · Android **Back** or a two-finger 
 - **The whole world in 16-bit:** towns, dungeons, the world map, characters and monsters, drawn sharp at whole-pixel sizes
 - **16-bit battle backgrounds:** the originals, extended at the sides and bottom to fill a wide screen, and lined up with your party
 - **Menus and battles to match:** the classic windows, icons, status symbols and damage digits
-  - **Menu style:** Original, i-mode thin or i-mode thick (Settings > Pixel Mode)
+  - **Menu style:** HD Redrawn, i-mode thin or i-mode thick (Settings > Pixel Mode)
+  - Switches to i-mode thin by itself when you add the pixel art for the first time
 - **A pixel font:**
   - Replaces the smooth smartphone lettering to match the art
   - Switches on by itself when you import the pack
@@ -71,12 +81,8 @@ Settings: **F1** · gamepad **Back / View** · Android **Back** or a two-finger 
   - Shared art still covers most maps, characters, monsters and battle backgrounds
   - The missing pieces were filled in with Astra 6.3, piece by piece, in the same 16-bit style, so the whole game matches
 - **Switch any time:** Settings > Pixel Mode > **Pixel mode** On / Off; your import stays
-- **Two art sets:** the FFLegends pack by ogdanimal and [Jorsall1's](https://github.com/Jorsall1/Final-Fantasy-Dimensions-Pixel-Remaster) pixel art. **Mixed** shows the best of both
-- **Add the art in the game,** at the first start or in Settings > Pixel Mode > **Add pixel art**. It's optional:
-  - **Download and import for me:** 40 MB from Google Drive, and the game does the rest. It goes online only when you press this
-  - **Open in your browser:** download the zip yourself from [MediaFire](https://www.mediafire.com/file/6pzhlsr5zbfnpfl/FFLegends_assets-Complete_2026_12_22.zip/file), then choose **Import pixel art**
-  - **Your own files:** a folder or .zip with your Final Fantasy Legends downloads, art or font
-- **What's in the download:** fan art, a font and the original i-mode game files. It is hosted outside this project, and works best with v0.8.0 and up
+- **Get the pixel art:** Settings > Pixel Mode > **Add pixel art.** The game can download it and set it up for you (optional, hosted outside this project), or you import your own files
+- **Two art sets:** the FFLegends pack by ogdanimal, and one by [Jorsall1](https://github.com/Jorsall1/Final-Fantasy-Dimensions-Pixel-Remaster). Use a mix of both, or pick one in Settings > Pixel Mode > **Art**
 
 #### Picture
 - **Widescreen** at any window shape, without border art *(default)*
@@ -88,15 +94,17 @@ Settings: **F1** · gamepad **Back / View** · Android **Back** or a two-finger 
 
 #### Gameplay
 - **EXP / Gil / AP rates:** off to 4x
-- **Encounter rate:** down to off (story battles always happen)
+- **Encounter rate:** Off, or 0.5x to 4x (story battles always happen)
 - **Battle speed:** up to 4x
 - **Fast-forward:** hold or toggle
 - **Difficulty:** Easy, Normal, Hard
+- **Enemies follow your level:** enemies get stronger or weaker with your party *(default Off)*
 - **Level cap:** 99 *(default)*, 150 or 255
 - **Invincible mode** and cheats
 
 #### Sound
 - **Music after battles:** Continue *(default)* or Restart
+- **Menu sounds:** On *(default)* or Off
 
 #### Language
 - **English, Japanese, French, Simplified Chinese, Traditional Chinese and Korean:** the game's own languages
@@ -112,7 +120,7 @@ Settings: **F1** · gamepad **Back / View** · Android **Back** or a two-finger 
 - One save for both versions
 - Export and import from Settings > Saves & Data
 - An automatic backup at every start (the last 10)
-- **Android:** export before uninstalling, since uninstalling deletes the save
+- **Android:** export before uninstalling, since uninstalling deletes the save and your Dimensional Rifts runs
 
 ## Default controls
 
@@ -144,6 +152,7 @@ See [BUILDING.md](BUILDING.md). A build needs your own game files.
 - your platform
 - the game version (1.2.0 or 1.1.3)
 - what happened
+- for a Dimensional Rifts run: its code
 - the log:
   - Windows and macOS: Settings > Saves & Data > **Show log folder**. Send `last-crash.txt` if it's there, and `last-run.txt`
   - Android: Settings > Saves & Data > **Save log file**
@@ -161,7 +170,7 @@ See [BUILDING.md](BUILDING.md). A build needs your own game files.
 - RockmanCosmo, Kahvibreak and Keitai World
 
 **Also thanks to:**
-- [Jorsall1](https://github.com/Jorsall1/Final-Fantasy-Dimensions-Pixel-Remaster), for the new art set and for permission to use it; their pixel remaster also shaped pixel mode
+- [Jorsall1](https://github.com/Jorsall1/Final-Fantasy-Dimensions-Pixel-Remaster), for the second art set, for the idea of giving any job to any hero and the sprites that go with it, and for permission to use them; their pixel remaster also shaped pixel mode
 - joseas, for the Spanish translation ([#3](https://github.com/ogdanimal/FFDimensions-Recomp/issues/3))
 - [@epic-ship-it](https://github.com/epic-ship-it), for the on-screen controls ([#25](https://github.com/ogdanimal/Goemon64Recomp-Android/pull/25))
 - FFD-Vita (Rinnegatamante) and the FFD Switch port, which showed the way
