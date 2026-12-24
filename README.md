@@ -52,21 +52,6 @@ Get your platform's package from [Releases](../../releases). Each one has a READ
 
 Settings: **F1** · gamepad **Back / View** · Android **Back** or a two-finger hold.
 
-#### Classic Final Fantasy menus
-- Console-style menus with a gamepad or keyboard, instead of the touch UI
-- One cursor, button prompts, no touch buttons
-- Menu colour sliders
-- **Controller look:** Auto *(default)*, On or Off
-
-#### Dimensional Rifts
-New ways to play, right from the title menu. Every run has its own saves, so your normal game is never touched.
-- **Dimensional Job Fiesta:** make your own rules for jobs. Pick them yourself or leave it to luck
-- **Dimensional Shuffle:** a randomizer. Chests, shops, spells, monsters, bosses and more change places
-- **Job Fiesta and Shuffle:** both at once
-- **Run codes:** send your code to a friend, and they get exactly the same run
-- **Export and import:** take a run to another device
-- **More:** [all modes and options](docs/DIMENSIONAL-RIFTS.md)
-
 #### Pixel mode
 - **Where it started:** Final Fantasy Dimensions began in 2010 as **Final Fantasy Legends: Warriors of Light and Darkness**, a Japanese i-mode phone game
 - **The original look:** 16-bit pixel art, in the style of the Super Nintendo Final Fantasy games; the 2012 smartphone release redrew everything in a smoother, higher-resolution style
@@ -88,6 +73,21 @@ New ways to play, right from the title menu. Every run has its own saves, so you
 - **Switch any time:** Settings > Pixel Mode > **Pixel mode** On / Off; your import stays
 - **Get the pixel art:** Settings > Pixel Mode > **Add pixel art.** The game can download it and set it up for you (optional, hosted outside this project), or you import your own files
 - **Two art sets:** the FFLegends pack by ogdanimal, and one by [Jorsall1](https://github.com/Jorsall1/Final-Fantasy-Dimensions-Pixel-Remaster). Use a mix of both, or pick one in Settings > Pixel Mode > **Art**
+
+#### Classic Final Fantasy menus
+- Console-style menus with a gamepad or keyboard, instead of the touch UI
+- One cursor, button prompts, no touch buttons
+- Menu colour sliders
+- **Controller look:** Auto *(default)*, On or Off
+
+#### Dimensional Rifts
+New ways to play, right from the title menu. Every run has its own saves, so your normal game is never touched.
+- **Dimensional Job Fiesta:** make your own rules for jobs. Pick them yourself or leave it to luck
+- **Dimensional Shuffle:** a randomizer. Chests, shops, spells, monsters, bosses and more change places
+- **Job Fiesta and Shuffle:** both at once
+- **Run codes:** send your code to a friend, and they get exactly the same run
+- **Export and import:** take a run to another device
+- **More:** [all modes and options](docs/DIMENSIONAL-RIFTS.md)
 
 #### Picture
 - **Widescreen** at any window shape, without border art *(default)*
