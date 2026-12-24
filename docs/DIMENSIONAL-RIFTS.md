@@ -4,6 +4,8 @@ New ways to play Final Fantasy Dimensions, for when you know the game and want s
 
 A playthrough in Dimensional Rifts is called a **run.** Every run has its own saves, so your normal game is never touched.
 
+**Play in HD or in Pixel Mode.** Every mode works with both, and you can switch at any time.
+
 ![The title menu with Dimensional Rifts](images/rifts-title.jpg)
 
 **On this page**
