@@ -12,7 +12,7 @@ A playthrough in Dimensional Rifts is called a **run.** Every run has its own sa
 - [Run codes: play the same run as a friend](#run-codes-play-the-same-run-as-a-friend)
 - [What does an option do?](#what-does-an-option-do)
 - [Job Fiesta: how it works and all options](#job-fiesta-how-it-works-and-all-options)
-- [Shuffle: presets and all options](#shuffle-presets-and-all-options)
+- [Shuffle: all options and presets](#shuffle-all-options-and-presets)
 - [Rules of a run](#rules-of-a-run)
 - [Take a run to another device](#take-a-run-to-another-device)
 - [Questions and answers](#questions-and-answers)
@@ -128,33 +128,17 @@ You can change all of this in the job options.
 
 ![Sol as a Ranger, Sarah as a Ninja and more](images/rifts-any-job.jpg)
 
-## Shuffle: presets and all options
+## Shuffle: all options and presets
 
 A randomizer. The story stays the same, but what you find, buy and fight on the way changes.
 
-### Presets
+First, here is everything you can shuffle. Don't want to choose it all yourself? The [presets](#presets) below do it for you.
 
 ![The Shuffle options with the preset Chaos](images/rifts-shuffle-options.jpg)
 
-| | Light | Balanced | Chaos |
-|---|---|---|---|
-| Chests, shops, spells | Shuffled | Shuffled | Shuffled |
-| Collectibles | | Shuffled | Shuffled |
-| Monster chests | | Shuffled | **Any chest** |
-| Prices | | Random | **Wild** |
-| Abilities and stats of the jobs | | Shuffled | **Wild** |
-| Equipment of the jobs | | | **Wild** |
-| Random encounters | | Shuffled | **Wild** |
-| Easier start | | | **Off** |
-| Items from monsters, items to steal | | Shuffled | Shuffled |
-| Bosses | | | **Wild** |
-| Order of the jobs | | | Shuffled, without a job draw |
-
-With **Own mix,** you set every row yourself.
-
 ### World
 
-On **Standard,** everything is the same as always. The other choices:
+**Standard** means nothing changes, just like in the normal game. These are the other choices:
 
 | Option | Your choices | Example |
 |:---|:---|:---|
@@ -166,6 +150,8 @@ On **Standard,** everything is the same as always. The other choices:
 | **Prices** | • **Random:** 50% to 150% of the normal price<br>• **Wild:** 20% to 400% | A sword costs 100 Gil. On Wild, it can cost 20 or 400! |
 
 ### Jobs and monsters
+
+**Standard** means nothing changes, just like in the normal game. These are the other choices:
 
 | Option | Your choices | Example |
 |:---|:---|:---|
@@ -184,6 +170,37 @@ On **Standard,** everything is the same as always. The other choices:
 ![A Weresoldier in the place of Shiva](images/rifts-swapped-boss.jpg)
 
 **What never changes:** the story, and everything the story needs. Chests, shops and spells only trade places within their chapter, so nothing you need gets lost or comes too late. Bosses can come from another chapter, but only from one of similar level. Fights with several bosses at once, and some special ones, stay as they are.
+
+### Presets
+
+A preset sets all the options above for you, with one choice. You find it in the first row of the Shuffle options.
+
+| Preset | What it's like | Good for |
+|:---|:---|:---|
+| **Light** | Only chests, shops and spells swap places. Monsters, bosses and jobs stay as you know them | Your first run |
+| **Balanced** (standard) | A bit of everything: also collectibles, prices, normal monsters, and what jobs can learn and how strong they are. Bosses and the equipment of the jobs stay the same | A new adventure that isn't too wild |
+| **Chaos** | Everything at its wildest, bosses too. Really strong monsters can come early | Players who want a big challenge. It can be very hard! |
+| **Own mix** | You set every option yourself | When you know what you like |
+
+**What each preset does:**
+
+| Option | Light | Balanced | Chaos |
+|:---|:---|:---|:---|
+| Chests | Shuffled | Shuffled | Shuffled |
+| Weapon and armor shops | Shuffled | Shuffled | Shuffled |
+| Spell shops | Shuffled | Shuffled | Shuffled |
+| Collectibles | Standard | Shuffled | Shuffled |
+| Monster chests | Standard | Shuffled | **Any chest** |
+| Prices | Standard | Random | **Wild** |
+| Order of the jobs | Standard | Standard | Shuffled, unless luck draws your jobs |
+| Abilities of the jobs | Standard | Shuffled | **Wild** |
+| Stats of the jobs | Standard | Shuffled | **Wild** |
+| Equipment of the jobs | Standard | Standard | **Wild** |
+| Random encounters | Standard | Shuffled | **Wild** |
+| Easier start | Not needed | Not needed | **Off** |
+| Bosses | Standard | Standard | **Wild** |
+| Items from monsters | Standard | Shuffled | Shuffled |
+| Items to steal | Standard | Shuffled | Shuffled |
 
 ## Rules of a run
 
