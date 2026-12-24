@@ -32,18 +32,21 @@ Get your platform's package from [Releases](../../releases). Each one has a READ
 ## Getting your game files
 
 **Which files:**
-- **1.2.0:** `base.apk`, `split_config.arm64_v8a.apk` and `split_asset_pack.apk`. A single APK won't work
+- **1.2.0**, one of these:
+  - **One .apks file** from a backup app. It has all the parts inside
+  - **The three parts:** `base.apk`, `split_config.arm64_v8a.apk` and `split_asset_pack.apk`
 - **1.1.3** (optional): the game APK and its `.obb`
 
+`base.apk` alone isn't enough, because the game's data is in the other parts.
+
 **Getting them off your Android device:**
-- **Same Android device as the game:** tap **Import from the installed game** (1.2.0). Nothing to copy
-- **APK backup app:** one that saves split APKs (all the parts)
+- **Same Android device as the game:** tap **Import from the installed game** (1.2.0). The app finds your installed game and sets everything up by itself
+- **Backup app:** export the game as an **.apks** file, for example with SAI
 - **adb:** `adb shell pm path com.square_enix.android_googleplay.ffl_gp`, then `adb pull` each path
 
 **Importing:**
-- **Desktop:** put the files in one folder and choose it
-- **Android:** select all the files
-- **1.2.0 from a backup app:** its one **.apks** file is enough
+- **Desktop:** choose the .apks file, or the folder with your files
+- **Android:** choose the .apks file, or select all the files at once
 
 ## Features
 
