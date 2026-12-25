@@ -16,11 +16,19 @@ printf 'Dir::Etc::Parts "%s/none";\nDir::Etc::Main "%s/main.conf";\nDir::State::
 chmod -R a+rwX "$D"
 export APT_CONFIG="$D/plain.conf"
 apt-get update -qq
-(cd "$D" && for p in libc6-dev "libstdc++-$N-dev" "libgcc-$N-dev"; do apt-get download -qq "$p=$(dpkg-query -W -f '${Version}' "$p" | head -1)"; done)
-if ls "$D"/*amd64v3*.deb > /dev/null 2>&1; then echo "apt still gives the v3 packages" >&2; exit 1; fi
-for p in "$D"/*.deb; do dpkg -x "$p" "$D/x"; done
+P=(libc6-dev "libstdc++-$N-dev" "libgcc-$N-dev")
+plain() { mkdir -p "$1" && chmod a+rwX "$1" && (cd "$1" && for p in "${P[@]}"; do apt-get download -qq "$p=$(dpkg-query -W -f '${Version}' "$p" | head -1)" || exit 1; done); }
+DEB=$D/deb
+if ! plain "$DEB"; then  # Ubuntu has put out an update since this machine was made, and the archive keeps only the newest: take the update, then its plain ones
+  echo "the archive no longer has this machine's version: updating ${P[*]}"
+  sudo env -u APT_CONFIG apt-get update -qq
+  sudo env -u APT_CONFIG DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --only-upgrade "${P[@]}" > /dev/null
+  DEB=$D/deb2; plain "$DEB"
+fi
+if ls "$DEB"/*amd64v3*.deb > /dev/null 2>&1; then echo "apt still gives the v3 packages" >&2; exit 1; fi
+for p in "$DEB"/*.deb; do dpkg -x "$p" "$D/x"; done
 [ "$(level "$(find "$D/x" -name crt1.o)")" = x86-64-baseline ] || { echo "the archive's plain crt1.o is not plain" >&2; exit 1; }
 [ "${PLAIN_TEST:-0}" = 1 ] && { echo "test: the plain packages are there, nothing installed"; exit 0; }
-sudo dpkg -i "$D"/*.deb > /dev/null
+sudo dpkg -i "$DEB"/*.deb > /dev/null
 echo "now: start file: $(level "$crt"); wide instructions in libstdc++.a: $(v3lib)"
 [ "$(level "$crt")" = x86-64-baseline ] && [ "$(v3lib)" = 0 ]
