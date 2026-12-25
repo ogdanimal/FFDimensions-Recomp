@@ -7,6 +7,7 @@
  * Addresses: docs/decomp/v113-hookmap.tsv (1.1.3 vaddr, Thumb bit set). Nothing here changes guest state. */
 #include "g32.h"
 #include "../runtime/saves.h"
+#include "../runtime/savelimit.h"
 #include "../runtime/textsafe.h"
 #include "../runtime/fixedrand.h"
 #include "../runtime/jobart.h"
@@ -173,6 +174,82 @@ void hooks113_install(void) {
  * {buffer, size} struct through the hidden pointer in r0 (AAPCS: an 8-byte struct is returned in memory); r1 = name. A call hook that replaces
  * the function: the shared read check, the game's own body, then the shared post-load rules on the game's buffer. */
 #define F_LOAD_SAVE_FILE 0x7cf4du
+/* limited saving in a run: 1.2.0 twin saves_rt.c limit_hook (savelimit.h, saves.h). GameClass: FieldClass +0x32c08 (scenario loaded +0xc34c, map +0xbf00),
+ * MenuClass +0x3204c, chapter +0x190c0, save screen's mode +0x48a60 */
+static int g_limit_in;
+static gaddr limit_gc(void) { gaddr app = gld32(IMG32(0x28c808)); return app ? gld32(app) : 0; }
+static uint32_t limit_again(g32 *c, gaddr pc, int n) {
+    const uint32_t a[3] = {c->r[0], c->r[1], c->r[2]};
+    g_limit_in = 1;
+    const uint32_t ret = g32_call(c, pc | 1u, n, a);
+    g_limit_in = 0;
+    return ret;
+}
+#define LIMIT_IN() do { (void)pc; (void)u; if (g_limit_in || !sl_on()) return G32_HOOK_CONTINUE; } while (0)
+static int limit_suspend(g32 *c, gaddr pc, void *u) {  /* SaveSuspendData: from MenuClass::SuspendFunc = Quick Save, else FieldClass::MoveMainProcess = the map's own */
+    LIMIT_IN();
+    const uint32_t lr = c->r[14] & ~1u;
+    const int quick = lr >= IMG32(0xdb0f0) && lr < IMG32(0xdb2a4);
+    saves_suspend(quick);
+    c->r[0] = limit_again(c, pc, 1);
+    saves_suspended(quick, c->r[0] & 1);
+    return G32_HOOK_RETURN;
+}
+static int limit_slot(g32 *c, gaddr pc, void *u) {  /* SaveGameData(slot) */
+    LIMIT_IN();
+    const gaddr gc = c->r[0];
+    const int scn = (int)gld32(gc + 0x190c0), who = sl_who((int)gld32(gc + 0x48a60), (int)gld32(gc + 0x32c08 + 0xc34c), (int)gld32(gc + 0x32c08 + 0xbf00));
+    if (!sl_may_save(who, scn)) { c->r[0] = 0; return G32_HOOK_RETURN; }
+    const uint32_t ok = limit_again(c, pc, 2) & 1;
+    if (ok) { saves_test_kill(6); sl_saved(who, scn); saves_test_kill(7); }
+    g32_log("[save] limited: slot %s, who %d chapter %d, saves left: %d\n", ok ? "written" : "NOT WRITTEN", who, scn, sl_saves_left(scn));
+    c->r[0] = ok;
+    return G32_HOOK_RETURN;
+}
+static int limit_load(g32 *c, gaddr pc, void *u) {  /* LoadSuspendData */
+    LIMIT_IN();
+    saves_resume_load();
+    c->r[0] = limit_again(c, pc, 1);
+    saves_resume_loaded(c->r[0] & 1);
+    return G32_HOOK_RETURN;
+}
+static int limit_resume(g32 *c, gaddr pc, void *u) { LIMIT_IN(); return (int)c->r[1] == 3 && saves_resume_ask() ? G32_HOOK_RETURN : G32_HOOK_CONTINUE; }  /* StartSaveScene(3) */
+static int limit_lose(g32 *c, gaddr pc, void *u) {  /* BattleScaduleLose, step 0. Bit 1 = a loss goes on: the script sets it before the battle (SAVES.md) */
+    LIMIT_IN();
+    if (!gld32(c->r[0] + 0x63dc)) { if (gld32(c->r[0] + 0x737c) >> 1 & 1) saves_test_kill(10); else saves_over(SAVES_FALLEN); }
+    return G32_HOOK_CONTINUE;
+}
+static int limit_field(g32 *c, gaddr pc, void *u) {  /* IsSaveMenuEnabled / Visible: the field's own Save */
+    LIMIT_IN();
+    const gaddr gc = limit_gc();
+    if (sl_may_save(SL_MENU, gc ? (int)gld32(gc + 0x190c0) : -1)) return G32_HOOK_CONTINUE;
+    c->r[0] = 0;
+    return G32_HOOK_RETURN;
+}
+uint32_t limit113_grey(gaddr menu) {  /* Quick Save (bit 9) and Save (bit 10) out of the menu's word; which: for limit113_ungrey */
+    if (!sl_on()) return 0;
+    const gaddr gc = limit_gc();
+    const uint32_t off = (sl_may_quick() ? 0 : 1u << 9) | (sl_may_save(SL_MENU, gc ? (int)gld32(gc + 0x190c0) : -1) ? 0 : 1u << 10), had = gld32(menu + 0x1c) & off;
+    if (had) gst32(menu + 0x1c, gld32(menu + 0x1c) & ~off);
+    return had;
+}
+void limit113_ungrey(gaddr menu, uint32_t had) { if (had) gst32(menu + 0x1c, gld32(menu + 0x1c) | had); }
+static int limit_menu(g32 *c, gaddr pc, void *u) {  /* MenuSelectFunc: grey for as long as this call; DrawMainMenu: enhance113.c hk_dmm */
+    LIMIT_IN();
+    const gaddr m = c->r[0];
+    const uint32_t had = limit113_grey(m);
+    if (!had) return G32_HOOK_CONTINUE;
+    c->r[0] = limit_again(c, pc, 1);
+    limit113_ungrey(m, had);
+    return G32_HOOK_RETURN;
+}
+void limit113_tick(g32 *c) {  /* proto_game.c, before each frame, on the game's thread (the sound's Update runs on its
+    own one: loading there frees the save's buffer twice). The window's answer is there: slot 16 is read again, the title's Resume page opens */
+    const gaddr gc = saves_resume_go() ? limit_gc() : 0;
+    if (!gc) return;
+    g32_call(c, IMG32(0xcdfad), 2, (const uint32_t[]){gc, 15});
+    g32_call(c, IMG32(0xc2935), 2, (const uint32_t[]){gc, 3});
+}
 static int load_save_file(g32 *c, gaddr pc, void *user) {
     static int inside;
     (void)user;
@@ -205,6 +282,14 @@ static int hk_utf8_char(g32 *c, gaddr pc, void *user) {
 }
 void saves113_install(void) {
     g32_hook_call(IMG32(F_LOAD_SAVE_FILE), load_save_file, NULL, "loadSaveFile");
+    g32_hook_call(IMG32(0xcdec1), limit_suspend, NULL, "GameClass::SaveSuspendData");
+    g32_hook_call(IMG32(0xcb661), limit_slot, NULL, "GameClass::SaveGameData");
+    g32_hook_call(IMG32(0xcb8cd), limit_load, NULL, "GameClass::LoadSuspendData");
+    g32_hook_call(IMG32(0xc2935), limit_resume, NULL, "GameClass::StartSaveScene");
+    g32_hook_call(IMG32(0x89519), limit_lose, NULL, "BattleClass::BattleScaduleLose");
+    g32_hook_call(IMG32(0xb6041), limit_field, NULL, "FieldClass::IsSaveMenuEnabled");
+    g32_hook_call(IMG32(0xb606d), limit_field, NULL, "FieldClass::IsSaveMenuVisible");
+    g32_hook_call(IMG32(0xd612d), limit_menu, NULL, "MenuClass::MenuSelectFunc");
     g32_hook_call(IMG32(0x79b19), hk_utf8_size, NULL, "GetUTF8Size");
     g32_hook_call(IMG32(0x79b71), hk_utf8_char, NULL, "GetUTF8Char");
 }

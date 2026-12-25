@@ -32,7 +32,7 @@ static const int k_def_key[RM_COUNT][2] = DEF_KEY;
 _Static_assert(RM_UP == PB_UP && RM_A == PB_A && RM_Y == PB_Y && RM_START == PB_START && RM_MENU == PB_COUNT, "RM_* follow PB_*");
 static const char *const k_id[RM_COUNT] = {"up", "down", "left", "right", "a", "b", "x", "l", "r", "start", "y", "menu", "ff", "run"};
 static const char *const k_label[RM_COUNT] = {"Up", "Down", "Left", "Right", "A (OK)", "B (Back)", "X", "L", "R (Map)", "Start (Pause)",
-                                              "Y", "Menu (F1)", "Fast-forward (hold)", "Run (hold)"};
+                                              "Y", "Menu (F1)", "Fast-forward (hold)", "Sprint (hold)"};
 
 void remap_defaults(void) {  /* buttons and keys; the dead zone is its own row (remap_deadzone_pct is reset by settings_load only) */
     memcpy(remap_pad, k_def_pad, sizeof remap_pad);

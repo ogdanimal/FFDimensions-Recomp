@@ -15,7 +15,7 @@ apply; this file covers what is different in FFD.
 | `FfdActivity` | Attaches the overlay over SDL's surface in `onCreate`; `onResume` / `onPause`, focus loss releases every button; `dispatchKeyEvent` / `dispatchGenericMotionEvent` tell it a gamepad was used (Auto mode). |
 | `src/host/touch_android.c` (libmain) | The JNI: each change of the pad state becomes **SDL gamepad events** (`SDL_PushEvent`, thread-safe) with their own joystick id. Mode, size and "F1 open" come from the engine that is running. |
 | `src/v113/main_win.c` `ffd113_touch_info` | The same answers from libffd113 while 1.1.3 plays; `launcher.c` hands it to touch_android.c (`touch_set_info`) around `ffd113_main`. |
-| Settings (`settings.ini`) | `touch_controls=off|auto|on` (default auto), `touch_size=70|85|100|115|130|150` (default 100), `touch_movement=stick|dpad` (default stick, v0.3.0); F1 > Controls rows "Touch controls" / "Touch controls size" / "Touch movement" (Android only). |
+| Settings (`settings.ini`) | `touch_controls=off|auto|on` (default auto), `touch_size=70|85|100|115|130|150` (default 100), `touch_movement=stick|dpad` (default stick, v0.3.0), `touch_battle=auto|all` (default auto); F1 > Controls rows "Touch controls" / "Touch controls size" / "Touch movement" / "Buttons in battle" (Android only). |
 
 ## What is different from the N64 version
 
@@ -39,11 +39,28 @@ apply; this file covers what is different in FFD.
   the original's default (FFD's stick dead zone setting still applies).
 - **F1.** While F1 is open the pad hides and lets every touch through (F1 is touch-driven); the handle opens F1 by sending Back.
 
-- **Touch-look battles (v0.1.5, BACKLOG #14).** In a battle in the touch look the game's own right-hand column (commands, then the
-  target list) sits where A/B/X/Y are at 16:9, so the overlay hides A/B/X/Y there (not drawn, not hit; a held one is released). The
-  stick, shoulders, menu, FF and Back stay, so a stick / shoulder press still flips auto to the controller look, where they come back.
-  Native flag: padui_touch_battle() (scene 4 and not ctrlui_active, set each tick on the game thread) via TOUCH_INFO_FACEHIDE /
-  NativeTouch.isFaceHidden(), polled with the menu flag. The layout editor always shows them.
+- **Touch-look battles (v0.1.5, BACKLOG #14; owner 12-24 "Buttons in battle").** In a battle in the touch look the game's own right-hand
+  column (commands, then the target list) sits where A/B/X/Y are at 16:9, and its Back / name button where FF and R are: "Back" could
+  hardly be tapped. `touch_battle=auto`: the overlay leaves out (not drawn, not hit; a held one is released) A/B/X/Y, Sprint, START and R
+  there, and the stick while an item, magic / ability or equipment list is open under it. FF goes from its normal place to START's
+  (`TouchLayout.battleFf`; a held FF moves when it is let go). The stick, L, FF and the menu button stay.
+  - In Controller look Auto the stick and L switch to the controller look, where every button comes back; FF does not switch. With such
+    a list open only L is left for that, and it closes the list.
+  - What the left out ones do in a touch-look battle: START = Back in a list, R and Sprint nothing. By tap: Back, the arrow at the lower
+    right (Auto, Pause, Escape), the member's name (next character), the arrows and the bar beside a list.
+  - **The game's own buttons win**: a finger that lands on Back / the name or on the target list's small buttons goes to the game, also when a
+    control lies there (an own layout, or the stick at 150 %). `padui_game_button_at` has their real places (`TOUCH_INFO_GAMEBTN`).
+    The same on the name entry page in the touch look: "Reset to default", "Accept" and the name line, where the stick and Y lie; with its
+    text box open the letters and buttons of the box (`textbox_key_at`).
+  - **A button that does nothing on the page lets the tap through** (`padui_idle_button`): X in the main menu and its member list in the
+    controller look, where it lies on "Equipment" and "Status".
+  - An own layout stays as it is. An FF that is still at its normal place (moving any control stores all places) counts as not moved.
+  - Wider than 16:9 the controls are beside the picture: the same ones are left out, FF stays.
+  - `touch_battle=all`: every battle has the controller look, also with Controller look Off (`ctrlui_battle_all`, from the first to the last
+    tick of the battle scene), so every button stays and none lies on a command. Turned off inside a battle it lasts until the battle ends.
+  - Native: `padui_touch_battle()` 0 nothing, 1 the title (only A/B/X/Y), 2 a battle, 3 a battle with a list open, via TOUCH_INFO_FACEHIDE /
+    `NativeTouch.battle()`, polled with the menu flag. The layout editor always shows every control. `FFD_TEST_TOUCH_ROWS=1` shows the
+    Android rows in a desktop build and lets `touch_battle=all` work there.
 
 - **D-pad (v0.3.0, issue #7, asbel12).** F1 > Controls > Touch movement = D-pad draws a d-pad in the stick's place (same position,
   edit layout and size): a cross in the buttons' style (dark body, light outline, an arrow per arm, the held arms lit). It sends

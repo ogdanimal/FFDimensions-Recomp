@@ -897,4 +897,17 @@ public class FfdActivity extends SDLActivity {
         }
         super.startActivityForResult(intent, requestCode);
     }
+
+    /** Share a run's picture (src/host/shareout.c, on the game's thread): Android's share window. false: it could not be opened. */
+    public boolean sharePicture(String path) {
+        try {
+            final Intent i = path == null ? null : SharedPicture.share(this, new java.io.File(path));
+            if (i == null) return false;
+            startActivity(i);
+            return true;
+        } catch (java.io.IOException | RuntimeException e) {
+            android.util.Log.w("ffd", "share: " + e.getClass().getSimpleName());
+            return false;
+        }
+    }
 }

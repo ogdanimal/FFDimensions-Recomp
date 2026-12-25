@@ -200,7 +200,22 @@ void promptbar_draw(int win_w, int win_h) {
             gl1_overlay_rgba(g_cv.px, g_cv.w, g_cv.h, r[0] + (r[2] - gw) / 2, r[1]);
         }
     }
-    {  /* finding 10 (v0.1.5): LB / RB beside the battle equipment change's R-Hand / L-Hand tabs (the hand switch), dim for the current side */
+    {  /* issue #24: the item marked in the battle's equipment change */
+        float u[4];
+        const int msg = padui_equip_use(u);
+        const char *word = msg > 0 ? padui_sysmsg(msg) : "";  /* the game's words "Use", "Equip" */
+        if (msg && word) {
+            static ov_canvas cv;
+            const int st = ctrlui_glyph_style(), hh = (int)u[2], b = ovg_of_pb(PB_A), gw = ov_glyph_width(hh, st, b), gap = *word ? hh / 3 : 0;
+            const float ts = (float)hh * .8f;
+            ov_begin(&cv, gw + gap + ov_text_width(ts, word) + 2, hh, 0);
+            ov_glyph(&cv, 0, 0, hh, st, b);
+            if (*word) ov_text(&cv, gw + gap, (hh - ov_font_height(ts)) / 2, ts, word, 0xffffff);
+            if (u[0] + (float)cv.w > u[3]) { ov_begin(&cv, gw, hh, 0); ov_glyph(&cv, 0, 0, hh, st, b); }  /* a long name: no room for the word */
+            gl1_overlay_rgba(cv.px, cv.w, cv.h, (int)u[0], (int)u[1] - hh / 2);
+        }
+    }
+    {  /* LB / RB at the ends of the world-map viewer's tab window, dim for the current side */
         float g[2][3]; int cur;
         if (padui_equip_glyphs(g, &cur) && g[0][2] > 4) {
             int st = ctrlui_glyph_style(), h = (int)g[0][2];

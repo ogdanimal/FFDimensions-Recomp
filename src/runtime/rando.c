@@ -699,6 +699,99 @@ done:
     free(lot); free(id); free(have);
     return rc;
 }
+/* ---- shops on Wild: goods also trade with the chapters one step before and after on the same side. The demo's chapter (1) and 14, 15 have no neighbour */
+static const uint8_t k_steps[][2] = {{0, 2}, {2, 4}, {4, 6}, {6, 8}, {8, 10}, {0, 3}, {3, 5}, {5, 7}, {7, 9}, {9, 10}, {10, 11}, {11, 12}};  /* Prologue, Light, Dark, Dusk, the Finale */
+enum { FINALE = 11, NKIND = 25 };
+static const uint16_t k_first_spells[] = {7, 31, 32, 33};  /* Cura, Fira, Blizzara, Thundara: they stay where they are sold first (chapters 2 and 3) */
+/* the kind of a thing for the shops' rules, in placing (may_sell, place_wild) and in checking (wild_wrong): spells have one, an item its category, one past the known ones counts as kind 0 */
+static int kind_of(const rando_world *w, int type, int id) { return type ? 0 : w->item[id].cat < NKIND ? w->item[id].cat : 0; }
+typedef struct { uint32_t cheapest[NGROUP][NKIND]; int cross; } stock_t;  /* price + 1, 0 = that kind is not sold there; cross: jobs from both sides */
+/* every rule about where a thing may go is in here: may chapter `to` sell a thing that chapter `home` sells normally? */
+static int may_sell(const rando_world *w, const stock_t *k, int type, int id, int home, int to) {
+    int near = 0;
+    if (home == to) return 1;
+    for (size_t i = 0; i < sizeof k_steps / sizeof *k_steps; i++) near |= (k_steps[i][0] == home && k_steps[i][1] == to) || (k_steps[i][1] == home && k_steps[i][0] == to);
+    if (!near) return 0;
+    if (!type && !k->cross) {  /* only the Paladin (Light) has holy swords, only the Dark Knight dark ones; every other kind has a job on each side. By kind, also where "Equipment of the jobs" gives the kinds to other jobs */
+        const int cat = w->item[id].cat, light = to == 2 || to == 4 || to == 6 || to == 8, dark = to == 3 || to == 5 || to == 7 || to == 9;
+        if ((cat == 3 && dark) || (cat == 4 && light)) return 0;
+    }
+    if (type && (home == 2 || home == 3)) for (size_t i = 0; i < sizeof k_first_spells / sizeof *k_first_spells; i++) if (k_first_spells[i] == id) return 0;
+    if (home == FINALE) {  /* it still sells the oldest things: nothing weaker (cheaper) than what the other one sells of that kind */
+        const uint32_t least = k->cheapest[to][kind_of(w, type, id)];
+        if (!least || (type ? w->magic : w->item)[id].price + 1 < least) return 0;
+    }
+    return 1;
+}
+typedef struct { uint16_t id, now, shop; uint8_t home, at; } good_t;  /* id: what stands there normally; now: what the run sells there, from chapter home */
+static int place_wild(out_t *o, uint64_t seed, int type, int cross) {
+    const rando_world *w = o->w;
+    int rc = -1, shops = 0;
+    int *lot = malloc((size_t)(w->nshop + 1) * 2 * sizeof *lot), *first = lot ? lot + w->nshop + 1 : NULL;
+    good_t *g = malloc(MAX_DEAL * sizeof *g);
+    stock_t *k = calloc(1, sizeof *k);
+    uint8_t *have = NULL;
+    if (!lot || !g || !k) goto done;
+    k->cross = cross;
+    for (int c = 0; c < w->nshop; c++) {
+        const shop_t *s = &w->shop[c];
+        lot[c] = -1;
+        if (s->type != type) continue;
+        int f = 0;  /* same stock in one chapter = one shop */
+        while (f < shops && (w->shop[first[f]].scn != s->scn || w->shop[first[f]].n != s->n || memcmp(w->shop[first[f]].id, s->id, s->n * sizeof s->id[0]))) f++;
+        if (f == shops) first[shops++] = c;
+        lot[c] = f;
+        for (int i = 0; i < s->n; i++) {
+            uint32_t *least = &k->cheapest[s->scn][kind_of(w, type, s->id[i])];
+            const uint32_t p = (type ? w->magic : w->item)[s->id[i]].price;
+            if (!*least || p + 1 < *least) *least = p + 1;
+        }
+    }
+    if (!(have = malloc((size_t)(shops + 1) * MAX_RECORDS))) goto done;
+    for (int cl = type ? 2 : 0; cl <= (type ? 2 : 1); cl++) {
+        int n = 0;
+        uint16_t kinds[NGROUP][NKIND] = {{0}};  /* a chapter keeps at least one of every kind it sells */
+        memset(have, 0, (size_t)(shops + 1) * MAX_RECORDS);
+        for (int f = 0; f < shops; f++) {
+            const shop_t *s = &w->shop[first[f]];
+            for (int i = 0; i < s->n; i++) {
+                if (!in_class(w, cl, s->id[i])) continue;
+                if (n == MAX_DEAL) goto done;
+                g[n++] = (good_t){s->id[i], s->id[i], (uint16_t)f, s->scn, s->scn};
+                have[(size_t)f * MAX_RECORDS + s->id[i]] = 1;
+                kinds[s->scn][kind_of(w, type, s->id[i])]++;
+            }
+        }
+        uint64_t x = stream(seed, 1 + type, 255) ^ (uint64_t)(cl == 1) << 56;
+        for (int pass = 0; pass < 8; pass++)  /* each place in turn trades with a random one, the first of 16 where every rule holds */
+            for (int i = 0; i < n; i++)
+                for (int t = 0; t < 16; t++) {
+                    good_t *a = &g[i], *b = &g[below(&x, (uint32_t)n)];
+                    const int ka = kind_of(w, type, a->now), kb = kind_of(w, type, b->now);
+                    if (a->shop == b->shop || have[(size_t)a->shop * MAX_RECORDS + b->now] || have[(size_t)b->shop * MAX_RECORDS + a->now]) continue;
+                    if (!may_sell(w, k, type, a->now, a->home, b->at) || !may_sell(w, k, type, b->now, b->home, a->at)) continue;
+                    if (a->at != b->at && ka != kb && (kinds[a->at][ka] < 2 || kinds[b->at][kb] < 2)) continue;
+                    have[(size_t)a->shop * MAX_RECORDS + a->now] = have[(size_t)b->shop * MAX_RECORDS + b->now] = 0;
+                    have[(size_t)a->shop * MAX_RECORDS + b->now] = have[(size_t)b->shop * MAX_RECORDS + a->now] = 1;
+                    kinds[a->at][ka]--; kinds[b->at][kb]--; kinds[a->at][kb]++; kinds[b->at][ka]++;
+                    const uint16_t v = a->now;
+                    const uint8_t h = a->home;
+                    a->now = b->now; a->home = b->home; b->now = v; b->home = h;
+                    break;
+                }
+        for (int c = 0; c < w->nshop; c++) {
+            if (lot[c] < 0) continue;
+            const shop_t *s = &w->shop[c];
+            int e = 0;
+            while (e < n && g[e].shop != lot[c]) e++;
+            for (int i = 0; i < s->n; i++) if (in_class(w, cl, s->id[i]) && put(o, s->file, s->off + 2 * (uint32_t)i, 2, s->id[i], g[e++].now)) goto done;
+        }
+    }
+    rc = 0;
+done:
+    free(lot); free(g); free(k); free(have);
+    return rc;
+}
 static int place_prices(out_t *o, uint64_t seed, int wild) {
     uint64_t x = stream(seed, 3, 0);
     for (int m = 0; m < 2; m++) {
@@ -972,7 +1065,7 @@ int rando_build(const rando_world *w, const fj_settings_t *s, rando_list *l) {
     const uint64_t seed = s->seed;
     *l = (rando_list){0};
     out_t o = {l, w, 0};
-    if ((s->chests && place_chests(&o, seed, s->collect != 0, s->boxes == 2)) || (s->boxes == 1 && place_boxes(&o, seed)) || (s->shops && place_stock(&o, seed, 0)) || (s->spells && place_stock(&o, seed, 1))
+    if ((s->chests && place_chests(&o, seed, s->collect != 0, s->boxes == 2)) || (s->boxes == 1 && place_boxes(&o, seed)) || (s->shops && (s->shops == 2 ? place_wild(&o, seed, 0, s->cross != 0) : place_stock(&o, seed, 0))) || (s->spells && (s->spells == 2 ? place_wild(&o, seed, 1, 0) : place_stock(&o, seed, 1)))
         || (s->prices && place_prices(&o, seed, s->prices == 2)) || (s->order && place_order(&o, seed)) || (s->abils && place_abilities(&o, seed, s->abils == 2)) || ((s->growth || s->abils == 2) && place_growth(&o, seed, (int)s->growth, s->growth == 2 || s->abils == 2))
         || (s->gear && place_gear(&o, seed, s->gear == 2)) || (s->foes && place_foes(&o, seed, s->foes == 2, (int)s->hardstart)) || (s->drops && place_loot(&o, seed, 0)) || (s->steals && place_loot(&o, seed, 1)) || (s->bosses && place_bosses(&o, seed, (int)s->bosses))) { rando_list_free(l); return -1; }
     if (l->n) qsort(l->p, (size_t)l->n, sizeof *l->p, cmp_patch);
@@ -1005,6 +1098,60 @@ static int near_home(const rando_world *w, const chest_t *c, uint32_t item) {  /
 static int same_loot(const mon_t *m, const uint32_t *v, int from, int to) {  /* v: the parts at[from] .. at[to - 1] of k_loot */
     for (int q = from; q < to; q++) if ((k_loot_len[q] == 1 ? m->b[k_loot[q]] : be16(m->b + k_loot[q])) != v[q]) return 0;
     return 1;
+}
+/* shops on Wild, checked on their own: for every thing, can what each chapter sells now have come from places at most one step away? (a small flow) */
+static int feed(int to, uint16_t *left, uint16_t flow[NGROUP][NGROUP], const uint32_t *way, uint32_t *seen) {
+    for (int from = 0; from < NGROUP; from++) {
+        if (!(way[from] >> to & 1) || *seen >> from & 1) continue;
+        *seen |= 1u << from;
+        if (left[from]) { left[from]--; flow[from][to]++; return 1; }
+        for (int other = 0; other < NGROUP; other++) if (other != to && flow[from][other] && feed(other, left, flow, way, seen)) { flow[from][other]--; flow[from][to]++; return 1; }
+    }
+    return 0;
+}
+static const char *wild_wrong(look_t *k, int type, int cross) {
+    static const uint32_t near[NGROUP] = {1 << 2 | 1 << 3, 0, 1 << 0 | 1 << 4, 1 << 0 | 1 << 5, 1 << 2 | 1 << 6, 1 << 3 | 1 << 7, 1 << 4 | 1 << 8, 1 << 5 | 1 << 9, 1 << 6 | 1 << 10, 1 << 7 | 1 << 10,
+                                         1 << 8 | 1 << 9 | 1 << 11, 1 << 10 | 1 << 12, 1 << 11};
+    const rando_world *w = k->w;
+    const int before = k->seen, top = type ? w->nmagic : w->nitem;
+    const rec_t *r = type ? w->magic : w->item;
+    uint16_t (*n)[2][MAX_RECORDS] = calloc(NGROUP, sizeof *n);  /* per chapter: how many shops sell it normally, and in the run */
+    uint32_t least[NGROUP][32] = {{0}}, kinds[NGROUP][2] = {{0}};
+    const char *why = NULL;
+    if (!n) return "there is not enough memory";
+    for (int c = 0; c < w->nshop; c++) {
+        const shop_t *s = &w->shop[c];
+        int twin = s->type != type;
+        for (int d = 0; d < c && !twin; d++) twin = w->shop[d].scn == s->scn && w->shop[d].type == type && w->shop[d].n == s->n && !memcmp(w->shop[d].id, s->id, s->n * sizeof s->id[0]);
+        for (int i = 0; i < s->n && !twin; i++) {
+            const uint32_t v = after(k, s->file, s->off + 2 * (uint32_t)i, 2, s->id[i]);
+            const int c0 = kind_of(w, type, s->id[i]), c1 = v >= (uint32_t)top ? 0 : kind_of(w, type, (int)v);  /* (the same kinds as may_sell's: one helper) */
+            if (v >= (uint32_t)top) { why = "a shop sells something of another kind"; goto done; }
+            n[s->scn][0][s->id[i]]++; n[s->scn][1][v]++;
+            kinds[s->scn][0] |= 1u << c0; kinds[s->scn][1] |= 1u << c1;
+            if (!least[s->scn][c0] || r[s->id[i]].price + 1 < least[s->scn][c0]) least[s->scn][c0] = r[s->id[i]].price + 1;
+        }
+    }
+    for (int c = 0; c < NGROUP; c++) if (kinds[c][0] != kinds[c][1]) { if (kinds[c][0] & ~kinds[c][1]) { why = "a chapter no longer sells a kind of weapon or armor"; goto done; } }
+    for (int id = 0; id < top; id++) {
+        uint16_t left[NGROUP], flow[NGROUP][NGROUP] = {{0}};
+        uint32_t way[NGROUP];
+        int moved = 0;
+        for (int c = 0; c < NGROUP; c++) {
+            left[c] = n[c][0][id]; way[c] = 1u << c | near[c]; moved |= n[c][0][id] != n[c][1][id];
+            if (c == 11) for (int to = 0; to < NGROUP; to++) { const uint32_t p = least[to][kind_of(w, type, id)]; if (to != c && (!p || r[id].price + 1 < p)) way[c] &= ~(1u << to); }
+            if (!type && !cross && r[id].cat == 3) way[c] &= ~(0x2a8u & ~(1u << c));  /* no holy sword to 3, 5, 7, 9; no dark one to 2, 4, 6, 8 */
+            if (!type && !cross && r[id].cat == 4) way[c] &= ~(0x154u & ~(1u << c));
+            if (type && (c == 2 || c == 3) && (id == 7 || (id >= 31 && id <= 33))) way[c] = 1u << c;
+        }
+        if (!moved) continue;
+        for (int to = 0; to < NGROUP; to++) for (int q = 0; q < n[to][1][id]; q++) { uint32_t seen = 0; if (!feed(to, left, flow, way, &seen)) { why = "a shop sells something from too far away"; goto done; } }
+        for (int c = 0; c < NGROUP; c++) if (left[c]) { why = "the shops have lost goods"; goto done; }
+    }
+done:
+    free(n);
+    k->seen = before;
+    return why;
 }
 static uint64_t guard(const uint32_t *v) { return mix(mix((uint64_t)v[0] + 1) + v[6]); }  /* (background and music may stay with the place) */
 const char *rando_wrong(const rando_world *w, const fj_settings_t *s, const rando_list *l) {
@@ -1053,7 +1200,9 @@ const char *rando_wrong(const rando_world *w, const fj_settings_t *s, const rand
         if (old != now) return "a chapter has lost what its chests held";
         if (guards != guards2) return "a chapter has lost a monster chest";
     }
-    /* shops: only weapons, armor and spells change, into the same kind; nothing twice; the chapter's goods stay the same */
+    /* shops: only weapons, armor and spells change, into the same kind; nothing twice; the chapter's goods stay the same (on Wild: wild_wrong) */
+    const int shops = s->shops == 2, spells = s->spells == 2;
+    for (int t = 0; t < 2; t++) if (t ? spells : shops) { const char *why = wild_wrong(&k, t, s->cross != 0); if (why) return why; }
     for (int a = 0, z; a < w->nshop; a = z) {
         uint64_t old = 0, now = 0;
         for (z = a; z < w->nshop && w->shop[z].scn == w->shop[a].scn; z++) {
@@ -1074,7 +1223,7 @@ const char *rando_wrong(const rando_world *w, const fj_settings_t *s, const rand
                 for (int i = 0; i < s->n; i++) if (after(&k, w->shop[d].file, w->shop[d].off + 2 * (uint32_t)i, 2, s->id[i]) != v[i]) return "two states of one shop differ";
                 k.seen = before;
             }
-            for (int i = 0; i < s->n && !twin; i++) { old += mix((uint64_t)s->type << 32 | s->id[i]); now += mix((uint64_t)s->type << 32 | v[i]); }
+            for (int i = 0; i < s->n && !twin && !(s->type ? spells : shops); i++) { old += mix((uint64_t)s->type << 32 | s->id[i]); now += mix((uint64_t)s->type << 32 | v[i]); }
         }
         if (old != now) return "a chapter's shops have lost goods";
     }

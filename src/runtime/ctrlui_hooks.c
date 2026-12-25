@@ -69,6 +69,10 @@ static int band_up(void) { return bar_up() + BAND_LIFT - (rt_bui_lower() ? BAND_
  * moves its labels EQ_LIST_IN left and its hand back right by the same (its hand sat 31.3 before the label) */
 #define DOCK_IN 6   /* #16 hand rule (owner spacing A): a docked list's rows (command / target) start this far left of its window */
 #define DOCK_HAND 5  /* ... and its hand comes this much closer to the label (the docked rows had the hand 32..33 before the label) */
+/* a docked list's text lies 1 lower than half the pitch (the game cuts 10.5 to 10), level with the party window's rows; its hand 2 lower, so
+ * the first row's stays inside the frame */
+#define DOCK_TEXT_DY 1.0f
+#define DOCK_HAND_DY 2
 #define WM_IN 15    /* #16 hand rule: the world-map viewer's place list */
 #define WM_HAND 8
 static uint64_t g_wm_list;
@@ -80,32 +84,39 @@ static uint64_t g_wm_list;
 #endif
 static int g_mi_draw, g_mi_look;
 #define BL_HAND_IN 2
-#define EQ_LIST_IN 4
-static uint64_t g_eq_list;  /* the equip change's candidate list this frame (0x3887fc), for its hand (ctrlui_hand_dx) */
 static int is_docked(uint64_t list);
 static uint64_t g_cc_list;  /* #16: the chapter prompt's choice list (0x3b5e38) */
 int ctrlui_hand_dx(uint64_t list) {
     if (!ctrlui_active() || !list) return 0;
-    if (list == g_eq_list) return EQ_LIST_IN;
     if (list == g_wm_list) return WM_HAND;
 #ifdef FFD_V113
     if (list == g_cc_list) return 1;  /* #16: 1.1.3's chapter-prompt hand sits 1 further left (measured 12-15) */
 #endif
     return is_docked(list) ? DOCK_HAND : 0;
 }
-/* #16 (owner 12-14, B5): the equip header's two groups on their own sides and centred in their halves: [LB] L-Hand <icon> <item> on the
- * left half, [RB] R-Hand <icon> <item> on the right (hand 1 = L-Hand, hand 0 = R-Hand; vis = 1 - hand). The header item sits at the window's
+int ctrlui_hand_dy(uint64_t list) { return ctrlui_active() && is_docked(list) ? DOCK_HAND_DY : 0; }
+/* #16 (owner 12-14, B5): the equip header's two groups on their own sides and centred in their halves: L-Hand <icon> <item> on the
+ * left half, R-Hand <icon> <item> on the right (hand 1 = L-Hand, hand 0 = R-Hand; vis = 1 - hand). The header item sits at the window's
  * left (0x3887fc), so its local x runs 0 .. 640 + 2 dx; each group = pill (EQ_PILL) + 8 + label + 10 + icon + item name (icon -> name 22,
  * the game's), placed by drawn widths: the labels are drawn with the renderer's drawn-width centring (padui_centre_text), the names' drawn
  * width = game width x the labels' drawn / game ratio; widths are the last frame's (names are stable while the screen is up). */
-#define EQ_PILL 20
+#define EQ_PILL 26  /* the room before a hand's label: the hand cursor (12-24; it was the LB / RB pill) */
 static struct { float wl[2], wn[2], ratio; int has[2], seen[2], lab_i, lab_on, frame; } g_eqh = {{40, 40}, {80, 80}, 0.85f, {1, 1}, {0, 0}, -1, 0, -1};
+/* owner 12-24 (issue #24): the equipment change stands in the band as the item list: the header in the place of the item list's name window */
+#define HELP_H 30  /* the battle help line's window */
+#define EQ_HDR_H 25
+#define EQ_HDR_Y (BAND_Y - HELP_H - EQ_HDR_H)
+static int band_left(void);
+int ctrlui_eq_left(void) { return band_left(); }
+int ctrlui_eq_width(void) { return ws_band_w(cui_ws_dx()); }
+float ctrlui_eq_mid_y(void) { return (float)(EQ_HDR_Y + cui_ws_dy()) + (float)EQ_HDR_H * 0.5f; }  /* the header's middle (widget units) */
 static float eqh_L0(int h) {  /* the label's left (header-local) for hand h */
-    float H = (640.0f + 2.0f * (float)cui_ws_dx()) * 0.5f, vis = (float)(1 - h);
+    float H = (float)ws_band_w(cui_ws_dx()) * 0.5f, vis = (float)(1 - h);
     float G = EQ_PILL + 8.0f + g_eqh.wl[h] + (g_eqh.has[h] ? 10.0f + 22.0f + g_eqh.wn[h] : 0.0f);
     return vis * H + (H - G) * 0.5f + EQ_PILL + 8.0f;
 }
-float ctrlui_eq_pill_right(int h) { return -(float)cui_ws_dx() + eqh_L0(h) - 8.0f; }  /* game x of hand h's pill right end (padui) */
+float ctrlui_eq_label_left(int h) { return (float)band_left() + eqh_L0(h); }  /* game x of hand h's label (padui) */
+float ctrlui_eq_right(int h) { return (float)band_left() + eqh_L0(h) + g_eqh.wl[h] + 32.0f + g_eqh.wn[h]; }  /* the right end of hand h's item name */
 int ctrlui_eq_swap(void) { return ctrlui_active(); }
 static int band_left(void) { return -cui_ws_dx() + WS_BAND_IN; }
 int ctrlui_band_dx(void) { return cui_ws_dx(); }  /* #16: the band window's extra width each side (textfit113.c's header) */
@@ -154,7 +165,7 @@ static void dock_list_at(uint64_t list, int cl, int cw) {
     cui_wrf(list + O(CUI_ITEM_28), (float)(cl - DOCK_IN)); cui_wrf(list + O(CUI_ITEM_2C), (float)BAND_YI);
     cui_wrf(list + O(CUI_ITEM_30), (float)cw); cui_wrf(list + O(CUI_ITEM_34), (float)(n * pitch + 4));  /* one row per party row (the band is above the prompt bar); the window (109 high) is drawn at the list's Draw entry */
     cui_wrf(list + O(CUI_ITEM_D0), (float)cw); cui_wrf(list + O(CUI_ITEM_D8), (float)cw * 0.5f);
-    cui_wrf(list + O(CUI_ITEM_D4), (float)pitch); cui_wrf(list + O(CUI_ITEM_DC), (float)pitch * 0.5f);
+    cui_wrf(list + O(CUI_ITEM_D4), (float)pitch); cui_wrf(list + O(CUI_ITEM_DC), (float)pitch * 0.5f + DOCK_TEXT_DY);
     cui_wr32(list + O(CUI_ITEM_AC), 0);  /* no list frame of its own */
     g_dock_list = list;
 }
@@ -162,6 +173,7 @@ static void dock_list(uint64_t list) { dock_list_at(list, band_left(), CMD_W); }
 static void dock_target(uint64_t list) { int el, ew, pl, pw; band_rects(&el, &ew, &pl, &pw); dock_list_at(list, el, ew); }  /* the target list: over the enemy window */
 
 /* FieldClass = GameClass + 0x350d0 (GameClass = *g_myApplet, as enhance.c / padui.c) */
+static int g_shop_hand[2];  /* x of the hand before the shop's Buy / Sell label (0x4081c0 / 0x4082a4, drawn before it) */
 static uint64_t field_class(void) {
     uint64_t app = cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET));
     uint64_t gc = app ? cui_rd_ptr(app) : 0;
@@ -257,21 +269,58 @@ int ctrlui_target_hint_pos(float *gx, float *gy) {
     return 1;
 }  /* walk W17: padui keeps the hidden pills out of d-pad moves */
 
-#define HELP_H 30  /* the battle help line's window */
 /* issue #14 (12-17): the battle lists' help line is one line high, but the descriptions are broken by hand for the game's own two-line box
  * ("Reduces physical damage received by a\nsingle/all target(s)."): the second line was cut off. A description with a break is joined to one line
  * (textwrap.c) and drawn here, the game's own draw goes off screen; a line wider than the box (Bonecrusher, en / fr) is drawn smaller. Stat lines
  * in Chinese / Japanese ("... \u4f53\u529b\uff11\uff10\n\u77e5\u6027...") separate their values with spaces, so their join gets one too. 1 = drawn */
 static int help_log(void) { static int on = -1; if (on < 0) on = test_getenv("FFD_FIT_LOG") != NULL; return on; }
+static int battle_equip_state(void) {  /* the equipment change (4 R-Hand, 5 L-Hand) */
+    const uint64_t f = field_class();
+    const int st = f ? (int)cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_BATTLE) + O(CUI_BATTLE_6E18)) : 0;
+    return st == 4 || st == 5;
+}
+/* issue #24: the description line tells about what the hand is on: the list's item, or on "Remove" the item in the chosen hand. The game takes the
+ * menu holder's current widget (the list or the header), which a controller doesn't move: it is set for the one draw, equip_info_back after it.
+ * An empty hand: an empty line. The list's rows: an item id, -1 = "Remove" or an empty cell */
+static int g_info_pushed;  /* DrawSkillInfoWindow is moved: 1 above the band list, 2 above the equipment change */
+static struct { uint64_t menu, cur, list; int row; } g_eqi;
+static uint64_t g_eqi_name;  /* the item's name, noted where the game draws it */
+static float g_eqi_w[2];  /* drawn widths: that name, "Remove" */
+float ctrlui_eq_row_w(int remove) { return g_eqi_w[remove]; }
+static int equip_info_pick(void) {
+    const uint64_t f = field_class(), bc = f ? f - O(CUI_GAME_FIELD) + O(CUI_GAME_BATTLE) : 0;
+    if (!bc) return 0;
+    const uint64_t menu = cui_rd_ptr(bc + O(CUI_BATTLE_6E70)), hdr = cui_rd_ptr(bc + O(CUI_BATTLE_EQLIST)), lists = cui_rd_ptr(bc + O(CUI_BATTLE_6E50));
+    if (!menu || !hdr || !lists) return 0;
+    const uint64_t list = lists + O(CUI_EQLIST_ROWS), rows = cui_rd_ptr(list + O(CUI_ITEM_C8));
+    const int row = padui_list_row(list);
+    const int id = row >= 0 && rows ? (int)cui_rd32(rows + (uint64_t)row * O(CUI_ROW_SIZE) + O(CUI_ROW_ID)) : 0;
+    const int item = id > 0;
+    g_eqi.menu = menu; g_eqi.cur = cui_rd_ptr(menu + O(CUI_EQMENU_CUR)); g_eqi.list = list; g_eqi.row = (int)cui_rd32(list + O(CUI_ITEM_F8));
+    cui_wr_ptr(menu + O(CUI_EQMENU_CUR), item ? list : hdr);
+    if (item) cui_wr32(list + O(CUI_ITEM_F8), (uint32_t)row);
+    return 1;
+}
+static void equip_info_back(void) {
+    if (!g_eqi.menu) return;
+    cui_wr_ptr(g_eqi.menu + O(CUI_EQMENU_CUR), g_eqi.cur);
+    cui_wr32(g_eqi.list + O(CUI_ITEM_F8), (uint32_t)g_eqi.row);
+    g_eqi.menu = 0;
+}
 static int help_one_line(cui_hook_t c) {
     uint64_t str = cui_hook_arg(c, 2), gc = cui_hook_arg(c, 0);
     const char *t = str ? cui_cstr(str) : "", *test = test_getenv("FFD_TEST_HELP");  /* TEST: this text in place of every description ("|" = a break) */
     static char tb[700];
     if (test) { snprintf(tb, sizeof tb, "%s", test); for (char *q = tb; *q; q++) if (*q == '|') *q = '\n'; t = tb; }
-    const char *nl = strchr(t, '\n');
-    if (!nl || strlen(t) > 700) return 0;
+    const char *nl = strchr(t, '\n'), *name = g_info_pushed == 2 && g_eqi_name ? cui_cstr(g_eqi_name) : NULL;
+    if ((!nl && !name) || strlen(t) > 700) return 0;
     char in[1024], out[1024];
     size_t o = 0;
+    if (name) {  /* the equipment change: "Healing Staff: ATK 15 .." (issue #24) */
+        const unsigned char l = (unsigned char)name[0];
+        o = (size_t)snprintf(in, 200, "%s%s", name, l >= 0xe3 && l <= 0xe9 ? "\xef\xbc\x9a" : ": ");
+        if (o >= 200) o = 0;
+    }
     int spaced = strchr(t, ' ') != NULL || strstr(t, "\xe3\x80\x80") != NULL;
     for (const char *q = t; *q && o + 2 < sizeof in; q++) {
         if (*q == '\r') continue;
@@ -790,7 +839,7 @@ static void side_window(cui_hook_t c, uint64_t bc, uint64_t gfx) {
     cui_hook_set_sp(c, (sp - 0x80) & ~(uint64_t)15);
     int tw = cui_str_width(c, name);
     if (tw <= 0 || tw > 300) tw = 60;
-    const int w = SIDE_TEXT_X + tw + SIDE_PAD_R, y = BAND_Y + 2 + pitch * row + pitch / 2 - SIDE_H / 2;
+    const int w = SIDE_TEXT_X + tw + SIDE_PAD_R, y = BAND_Y + 2 + pitch * row + pitch / 2 + (int)DOCK_TEXT_DY - SIDE_H / 2;
     const int x = which == 2 ? band_left() : band_left() + CMD_W - w;
     uint64_t a[7] = {gc, gfx, (uint64_t)(uint32_t)x, (uint64_t)(uint32_t)y, (uint64_t)(uint32_t)w, (uint64_t)SIDE_H, 0xa0};
     g_band_nobleed = 1;
@@ -804,12 +853,17 @@ static void side_window(cui_hook_t c, uint64_t bc, uint64_t gfx) {
     cui_call_nested(c, CUI_FN_HAND_DRAW, 4, h);
     cui_hook_set_sp(c, sp);
 }
+/* FieldClass+0xfbe8 = its Menu button (id 2), +0xfbf0 = Save (id 3). Only in the field scene: later the two pointers are stale, and a battle's or the
+ * title's new button can get the same address (M 12-24: "Back" or the target list's small button was not drawn on Android, now and then) */
+static int field_button(uint64_t f, uint64_t item) {
+    return cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) == 3 && (item == cui_rd_ptr(f + O(CUI_FIELD_FBE8)) || item == cui_rd_ptr(f + O(CUI_FIELD_FBF0)));
+}
 int rt_ctrlui(cui_hook_t c, uint64_t off) {
     uint64_t item = cui_hook_arg(c, 0), f = field_class();
     if (off == 0x3921f8) return item ? bcmd_hook(c, off, item) : 0;  /* issue #16 (every look: the widget's mode decides) */
     if (off == 0x397850) return target_hand(c, off, f);
     if (off == 0x419458 && ctrlui_pad_hidden()) return item == cui_rd_ptr(f + O(CUI_FIELD_FBE0));  /* ctrlui_hide_pad (ctrlui.c) */
-    if (off == 0x3ac178 && f && item && ctrlui_host_pad_on() && (item == cui_rd_ptr(f + O(CUI_FIELD_FBE8)) || item == cui_rd_ptr(f + O(CUI_FIELD_FBF0)))) return 1;  /* ctrlui_host_pad */
+    if (off == 0x3ac178 && f && item && ctrlui_host_pad_on() && field_button(f, item)) return 1;  /* ctrlui_host_pad */
     if (!ctrlui_active()) {
         /* owner 12-14 (v0.1.5, BACKLOG #15): touch look + a pad in use. The member pick (Job / Ability / Magic / Equipment / Status): the
          * pad moved the game's member (+0x38) but the hands stayed on the touch selection. The row hand follows the pad (0x3ae7fc below) and
@@ -869,7 +923,7 @@ int rt_ctrlui(cui_hook_t c, uint64_t off) {
           cui_hook_set_lr(c, lr64);
           return 1; }
     case 0x3ac178: {  /* JobsMenuButton::Draw: FieldClass+0xfbe8 = Menu (id 2), +0xfbf0 = Save (id 3) */
-        if (item == cui_rd_ptr(f + O(CUI_FIELD_FBE8)) || item == cui_rd_ptr(f + O(CUI_FIELD_FBF0)) || btl_hidden_pill(item) || padui_worldmap_back(item) || padui_config_tab(item))  /* + step 6g world-map Back, 6h config tabs */
+        if (field_button(f, item) || btl_hidden_pill(item) || padui_worldmap_back(item) || padui_config_tab(item))  /* + step 6g world-map Back, 6h config tabs */
             return 1;
         /* owner 12-11: the field's script button 0 (AddScriptButton id 0 | 0x10000, event op 0xa0: Embark sysmsg 488 / Disembark 484, the only
          * texts it has in all 16 scenarios) is hidden as the Menu button; X taps it (padui field_tap), the Controls page lists it */
@@ -1164,7 +1218,7 @@ static void party_note(uint64_t who) {
 int ctrlui_freed(uint64_t p, size_t n) {
     int d = 0;
 #define DROP(v) do { if ((v) >= p && (v) < p + n) { (v) = 0; d++; } } while (0)
-    DROP(g_dock_list); DROP(g_eq_list); DROP(g_wm_list); DROP(g_cc_list); DROP(g_tgt_list); DROP(g_tgt_show_w); DROP(g_sv_menu);
+    DROP(g_dock_list); DROP(g_wm_list); DROP(g_cc_list); DROP(g_tgt_list); DROP(g_tgt_show_w); DROP(g_sv_menu);
     DROP(g_tp.w); DROP(g_tp.list); DROP(g_tp.all);  /* (any of them 0: the next pick starts fresh) */
     for (int i = 0; i < 8; i++) DROP(g_bl[i].l);
     for (int i = 0; i < g_party_n; i++) if (g_party_who[i] >= p && g_party_who[i] < p + n) { g_party_n = 0; d++; }
@@ -1229,7 +1283,6 @@ static int party_k_raw(void) {
     if (k > mx) k = mx;
     return k < 0 ? 0 : k;
 }
-static int g_info_pushed;
 static uint64_t g_info_gfx;
 
 void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
@@ -1261,11 +1314,27 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
     if (addr == 0x385580) {
         if (ctrlui_active()) {
             g_info_gfx = cui_hook_arg(c, 1); g_info_pushed = 1;
+            if (battle_equip_state()) {  /* issue #24: the equipment change: its header stands in the name window's place (0x3887d4) */
+                g_info_pushed = 2; g_band_nobleed = 1;
+                cui_gfx_matrix(c, g_info_gfx, 0, 0);
+                cui_gfx_translate(c, g_info_gfx, (float)band_left(), -2000.0f);  /* no name window; the line comes back at 0x387ec0 */
+                equip_info_pick(); g_eqi_name = 0;
+                { const uint64_t t = cui_rd_ptr(field_class() - O(CUI_GAME_FIELD) + O(CUI_GAME_4DE00)), rm = t ? cui_rd_ptr(t + cui_ptr_size * 113) : 0;
+                  if (rm) g_eqi_w[1] = (float)cui_str_width(c, rm) * g_eqh.ratio; }  /* "Remove" */
+                return;
+            }
             g_band_nobleed = 1;  /* owner 12-14 (W, 20:9): its two windows keep their fill inside the frame (frame only), as the band's */
             cui_gfx_matrix(c, g_info_gfx, 0, 0);
             cui_gfx_translate(c, g_info_gfx, (float)band_left(), (float)(BAND_Y - (300 + HELP_H)));  /* FF6PR: directly above the band list; v0.1.5: from the band's left edge;
                                                                                                    * #16 (owner via ORCH 12-14): sharing its top edge (the help belongs to its list; was 2 above) */
         }
+        return;
+    }
+    if (addr == 0x3887d4 || addr == 0x3887f8) {  /* issue #24 (owner 12-24): the equipment change's header window (0, 56, 640, 41) / list window (0, 95, 640, 173) */
+        if (!ctrlui_active()) return;
+        cui_hook_set_arg(c, 2, (uint32_t)band_left()); cui_hook_set_arg(c, 3, (uint32_t)(addr == 0x3887d4 ? EQ_HDR_Y : BAND_Y));
+        cui_hook_set_arg(c, 4, (uint32_t)ws_band_w(cui_ws_dx())); cui_hook_set_arg(c, 5, addr == 0x3887d4 ? EQ_HDR_H : 109);
+        g_band_nobleed = 1; g_bl_nobleed = 1;
         return;
     }
     if (addr == 0x38886c) {  /* owner 12-13: the skill / item list's window DrawWindow(gc, gfx, 0, 56, 640, 216, 0xa0) (BattleMenuDraw 0x388740) follows the
@@ -1331,6 +1400,8 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
     if (addr == 0x3f5018) {
         int hd = ctrlui_hand_dx(cui_hook_reg(c, 20));
         if (hd) cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) + hd));
+        hd = ctrlui_hand_dy(cui_hook_reg(c, 20));
+        if (hd) cui_hook_set_arg(c, 2, (uint32_t)((int32_t)cui_hook_arg(c, 2) + hd));
         if (ctrlui_band_list(cui_hook_reg(c, 20))) {
             int dx = ctrlui_head_hand_dx((int)(int32_t)cui_hook_reg(c, 24), (int)cui_rd32(cui_hook_sp(c) + 0x40));
             if (dx) cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) + dx));
@@ -1341,8 +1412,9 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
      * its skill-name line (DrawString y 308 at 0x387ef8) goes (the name is in the list), the description (tail call at 0x387f30, y w4 336) moves up */
     if (addr == 0x387ec0 || addr == 0x387ef8 || addr == 0x387f30) {
         if (!g_info_pushed) return;
+        if (addr == 0x387ec0 && g_info_pushed == 2) cui_gfx_translate(c, g_info_gfx, 0.0f, 2000.0f + (float)(BAND_Y - (300 + HELP_H)));
         if (addr == 0x387ec0) { cui_hook_set_arg(c, 5, HELP_H); cui_hook_set_arg(c, 4, (uint32_t)ws_band_w(cui_ws_dx())); }  /* v0.1.5: the band list's width */
-        else if (addr == 0x387ef8) cui_hook_set_arg(c, 3, (uint32_t)-2000);
+        else if (addr == 0x387ef8) { g_eqi_name = cui_hook_arg(c, 2); if (g_info_pushed == 2) g_eqi_w[0] = (float)cui_str_width(c, g_eqi_name) * g_eqh.ratio; cui_hook_set_arg(c, 3, (uint32_t)-2000); }
         else if (!help_one_line(c)) cui_hook_set_arg(c, 4, 300 + (HELP_H - 18) / 2);
         return;
     }
@@ -1367,24 +1439,20 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         cui_hook_set_arg(c, 3, 0);
         return;
     }
-    if (addr == 0x3887fc) {  /* #16 (owner 12-14, B5; BattleMenuDraw's inlined equip-change draw after its two windows, x20 = this): the battle equipment change's slot header and candidate list start with their windows
-        * (0..640, bleeding to -dx..640+dx) at every shape, as the band lists: list items x - dx; the header items also leave room for the LB
-        * pill inside the window (padui_equip_glyphs: LB / RB 8 in from the window's ends). Written each frame from the game's own x (an item
-        * the game re-Creates per hand gets a fresh one); hit tests read the same x. */
-        if (!ctrlui_active()) return;
-        static struct { uint64_t it; float orig, set; } eq[4];
-        uint64_t mh = cui_rd_ptr(cui_hook_reg(c, 20) + O(CUI_BATTLE_6E70));
-        if (!mh) return;
-        int dx = cui_ws_dx(), k = 0;
-        uint64_t hdr = cui_rd_ptr(cui_hook_reg(c, 20) + O(CUI_BATTLE_EQLIST));  /* the slot header = the battle's JobsMenuEquipList */
-        for (uint64_t node = cui_rd_ptr(mh + O(CUI_EQMENU_W) + O(CUI_WIDGET_20)); node && k < 4; node = cui_rd_ptr(node), k++) {
-            uint64_t it = cui_rd_ptr(node + O(CUI_NODE_ITEM));
-            if (!it) continue;
-            float x = cui_rdf(it + O(CUI_ITEM_28));
-            if (eq[k].it != it || x != eq[k].set) { eq[k].it = it; eq[k].orig = x; }
-            eq[k].set = eq[k].orig - (float)dx + (it == hdr ? 0.0f : -(float)EQ_LIST_IN);
-            cui_wrf(it + O(CUI_ITEM_28), eq[k].set);
+    if (addr == 0x3887fc) {  /* BattleMenuDraw's inlined equipment change after its two windows (x20 = this): the slot header's item stands where its window is
+        * (0x3887d4), the touch look gets the game's own rect back; hit tests read the same fields. The list: bl_to_band (0x3f4980) */
+        static const int k_id[4] = {CUI_ITEM_28, CUI_ITEM_2C, CUI_ITEM_30, CUI_ITEM_34};
+        static struct { uint64_t it; float orig[4], set[4]; } eq;
+        const uint64_t it = cui_rd_ptr(cui_hook_reg(c, 20) + O(CUI_BATTLE_EQLIST));  /* the slot header = the battle's JobsMenuEquipList; the list: bl_to_band */
+        if (!it) return;
+        const float want[4] = {(float)band_left(), (float)(EQ_HDR_Y + cui_ws_dy()), (float)ws_band_w(cui_ws_dx()), (float)EQ_HDR_H};
+        for (int k = 0; k < 4; k++) {
+            const float v = cui_rdf(it + O(k_id[k]));
+            if (eq.it != it || v != eq.set[k]) eq.orig[k] = v;
+            eq.set[k] = ctrlui_active() ? want[k] : eq.orig[k];
+            if (v != eq.set[k]) cui_wrf(it + O(k_id[k]), eq.set[k]);
         }
+        eq.it = it;
         return;
     }
     /* #16 B5: JobsMenuEquipList::Draw (x20 = the list): 0x3ae0d8 a hand's label DrawString (x w3 = w27 + 32, anchor w5 0x12; hand = w27 / 294),
@@ -1436,7 +1504,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
     if (addr == 0x3ade50 && ctrlui_eq_swap()) {  /* #16 B5: JobsMenuEquipList::TouchUp's hand index (w20 = local x / 294): the half of the header
         * the tap is in (its own width), left = L-Hand (1), right = R-Hand (0) */
         uint64_t l = cui_hook_reg(c, 19);
-        float x = cui_rdf(l + O(CUI_EQLIST_TX)), H = (640.0f + 2.0f * (float)cui_ws_dx()) * 0.5f;
+        float x = cui_rdf(l + O(CUI_EQLIST_TX)), H = (float)ws_band_w(cui_ws_dx()) * 0.5f;
         if (x >= 0.0f && x < 2.0f * H) cui_hook_set_reg(c, 20, x < H ? 1u : 0u);
         return;
     }
@@ -1493,6 +1561,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         return;
     }
     if (addr == 0x385584) {
+        equip_info_back();
         if (g_info_pushed) { g_info_pushed = 0; g_band_nobleed = 0; cui_gfx_matrix(c, g_info_gfx, 2, 0); }
         return;
     }
@@ -1760,16 +1829,10 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         cui_regs_restore(c, sv, sizeof sv / sizeof sv[0]);
         (void)target_info;  /* owner 12-14 (v0.1.5): no target info window (the party window already shows HP / MP); the command slot stays empty */
         break; }
-    /* the docked list's blinking scroll arrows (DrawImage(gfx, s0 = x, mtx, y w2, id w3 ...), x20 = list) at the right edge inside the window, up arrow at the
-     * first row, down arrow at the last */
+    /* the docked list's blinking scroll arrows (DrawIcon(gfx, x s0, y s1, id w2 with the blink in bit 0, align w3 ...), x20 = list): at the right
+     * edge inside the window. The y is the game's own, the list's top and foot (ITEM_34, dock_list_at) */
     case 0x3f50b8: case 0x3f5118:
-        if (is_docked(cui_hook_reg(c, 20))) {
-            int cw = (int)cui_rdf(cui_hook_reg(c, 20) + O(CUI_ITEM_30));  /* the docked list's own width (command slot or enemy window) */
-            cui_hook_set_argf(c, 0, (float)(cw - 16));
-            int n, pitch;
-            dock_rows(&n, &pitch);
-            cui_hook_set_arg(c, 2, (uint32_t)(addr == 0x3f50b8 ? 12 + (int32_t)(cui_hook_arg(c, 2) & 1) : n * pitch - 4 + (int32_t)(cui_hook_arg(c, 2) & 1) - 8));
-        }
+        if (is_docked(cui_hook_reg(c, 20))) cui_hook_set_argf(c, 0, cui_rdf(cui_hook_reg(c, 20) + O(CUI_ITEM_30)) + (float)(DOCK_IN - 16));  /* its own width (command slot or enemy window) */
         break;
     case 0x388368:  /* the gauge frame (x 422), once per row */
         g_st_row++;
@@ -1819,10 +1882,8 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
               int st = (int)cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_BATTLE) + O(CUI_BATTLE_6E18));
               /* owner finding 7 (v0.1.5): only the skill (2) and item (3) lists go into the band; the equipment change (5, Item > Equipment)
                * keeps the game's own screen (its rows sat under its window) */
-              if (st == 2 || st == 3) { if (bl_find(l) >= 0 || (p >= 40.0f && p <= 44.0f)) bl_to_band(l); }
+              if (st >= 2 && st <= 5) { if (bl_find(l) >= 0 || (p >= 40.0f && p <= 44.0f)) bl_to_band(l); }
               else if (bl_find(l) >= 0) bl_restore(l);
-              if (st == 4 || st == 5) g_eq_list = l;  /* #16 hand rule: the equip change's candidate list (its hand, ctrlui_hand_dx) */
-              if ((st == 4 || st == 5) && cui_rd32(l + O(CUI_ITEM_AC)) == 2) cui_wr32(l + O(CUI_ITEM_AC), 0);  /* finding 10: no inner frame (the game re-Creates the list per hand) */
           }
         }
         if (g_cc_list && cui_hook_arg(c, 0) == g_cc_list && padui_rowless_list() && !padui_worldmap_on()) {  /* #16: the chapter prompt's window */
@@ -1883,6 +1944,12 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         float cb = mid - d * 0.5f - (ws - wb) * 0.25f, cs = cb + d;
         cui_hook_set_arg(c, 2, (uint32_t)(int32_t)lroundf(addr == 0x4081c0 ? cb : cs));
         padui_shop_tabs(cb - (base + 117.f), cs - (base + 348.f), wb, ws);
+        g_shop_hand[0] = (int)lroundf(cb - wb * 0.5f) - 34; g_shop_hand[1] = (int)lroundf(cs - ws * 0.5f) - 34;
+        int sell = addr != 0x4081c0, list = padui_shop_list();
+        if (list && list != 1 + sell) {  /* a list has the hand: the other word is a little darker, not as grey as a Sell without anything to sell (last: the nested call resets 1.1.3's register map) */
+            uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET))), col[2] = {gc, 0xb4b4b4ffu};
+            if (gc) cui_call_nested(c, CUI_FN_SET_COLOR, 2, col);
+        }
         break; }
     case 0x408164: case 0x408238: case 0x408874: case 0x409354:  /* step 6a: shop tab frames (DrawShopBg) / buy and sell row frames: DrawBorderWindow w2 = x */
         cui_hook_set_arg(c, 2, (uint32_t)-2000);
@@ -2042,8 +2109,13 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         if (ctrlui_active()) cui_hook_set_arg(c, 2, (uint32_t)-2000);
         break;
     case 0x407d88:  /* walk W18: DrawShop's tab hand DrawCursor(gc, x w1, ...) on the Buy / Sell header (dim, blinking): a second hand next to the
-                     * list's; the lit tab text and the bar's LB Buy / RB Sell show the tab. Off screen in controller mode */
-        if (ctrlui_active()) cui_hook_set_arg(c, 1, (uint32_t)-2000);
+                     * list's; the lit tab text and the bar's LB Buy / RB Sell show the tab. Off screen in controller mode, but for the Buy / Sell choice */
+        if (!ctrlui_active()) break;
+        if (padui_shop_choice()) {  /* the Buy / Sell choice: this is the hand, as bright and lively as a list's */
+            uint64_t g = field_class();
+            int sell = g && cui_rd32(g - O(CUI_GAME_FIELD) + O(CUI_GAME_MENU) + O(CUI_MENU_20)) != 0;
+            cui_hook_set_arg(c, 1, (uint32_t)g_shop_hand[sell]); cui_hook_set_arg(c, 4, 0xff); cui_hook_set_arg(c, 5, 1);
+        } else cui_hook_set_arg(c, 1, (uint32_t)-2000);
         break;
     case 0x40d36c: {  /* walk W8: DrawMagic's spell-grid hand DrawCursor(gfx, x w1, ...) at the selected spell (GameClass+0x17658), drawn in every
                        * state: while the type list has the focus (MenuClass+0x40 == 0) it was a second hand on the dimmed grid; off screen then */

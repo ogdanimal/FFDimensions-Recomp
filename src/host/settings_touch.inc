@@ -139,15 +139,16 @@ static void v2t_button(ov_canvas *c, float x, float y, float w, float h, int cho
     if (chosen) v2t_skin(c, x, y, w, h, 192, 112, 64, 56, 8, 0);
     else v2t_skin(c, x, y, w, h, 16, 80, 16, 16, 8, 0);
 }
-static void v2t_pill(ov_canvas *c, float x, float y, float w, int held, int icon, const char *label, float z) {
+static void v2t_pill_c(ov_canvas *c, float x, float y, float w, int held, int icon, const char *label, float z, uint32_t col) {
     v2t_skin(c, x, y, w, 40 * TP, 0, held ? 168 : 128, 152, 40, 20, 1);
     float tx = x + w / 2;
     if (icon) { v2t_pic(c, x + 16 * TP, y + 9 * TP, 22 * TP, 22 * TP, 1, 209, 22, 22); tx = x + 16 * TP + 22 * TP + (w - 38 * TP - 16 * TP) / 2; }
     while (z > 22 && bp_text_width(label, z) > w - (icon ? 60 * TP : 24 * TP)) z -= 1;
     float bx0 = icon ? x + 38 * TP : x, bw0 = icon ? w - 38 * TP - 16 * TP : w;
     (void)tx;
-    bp_text_box(bx0, y, bw0, 40 * TP, label, z, V2_WHITE);  /* owner 12-20: centred by the ink */
+    bp_text_box(bx0, y, bw0, 40 * TP, label, z, col);  /* owner 12-20: centred by the ink */
 }
+static void v2t_pill(ov_canvas *c, float x, float y, float w, int held, int icon, const char *label, float z) { v2t_pill_c(c, x, y, w, held, icon, label, z, V2_WHITE); }
 static void v2t_slider(ov_canvas *c, float x, float y, float w, float h, float v) {
     bp_rect(x, y, w, h, 0, V2C(0, 0, 0), V2C(0, 0, 0), 1);
     float ix = x + 2 * TP, iy = y + 2 * TP, iw = w - 4 * TP, ih = h - 4 * TP, kw = 24 * TP, fill = (iw - kw) * v;  /* the knob as wide as the game's */
@@ -161,6 +162,7 @@ static void v2t_slider(ov_canvas *c, float x, float y, float w, float h, float v
 }
 static void v2t_tri(float x, float y, int d, int dim) {  /* a page's < > arrow (white triangle; dim on a greyed row) */
     uint32_t c = dim ? V2_DIM : V2_WHITE;
+    if (bp_arrow_art(x + 10, y, 40, d < 0 ? 'l' : 'r', c)) return;  /* the i-mode style's, from the imported art */
     for (int i = 0; i < 20; i++) bp_rect(x + (d < 0 ? 20 - i : i), y - (20 - i), 1.6f, 2 * (20 - i), 0, c, c, 1);
 }
 
@@ -172,7 +174,7 @@ static const struct { int r; const char *v[5]; } k_tseg[] = {
     {R_MUSRES, {"Continue", "Restart"}}, {R_SS, {"Off", "2x"}}, {R_SCALING, {"Fit", "Pixel-perfect"}},
     {R_BWIDTH, {"Compact", "Full"}}, {R_BPOS, {"Standard", "Lower"}}, {R_BSIZE, {"Standard", "Large"}},
     {R_DWIDTH, {"Compact", "Full"}}, {R_DPOS, {"Standard", "Lower"}}, {R_DSIZE, {"Standard", "Large"}},
-    {R_FONT, {"Game", "Custom"}}, {R_FFMODE, {"Hold", "Toggle"}}, {R_TMOVE, {"Stick", "D-pad"}},
+    {R_FONT, {"Game", "Custom"}}, {R_FFMODE, {"Hold", "Toggle"}}, {R_TMOVE, {"Stick", "D-pad"}}, {R_TBATTLE, {"Auto", "All"}},
     {R_PXMISSING, {V2_HD " as is", "Half size"}}, {R_PXGRID, {"Sharp", "Smooth"}}, {R_PXZOOM, {"Off", "1.25x", "1.5x"}},
     {R_FILTER, {"Original", "Sharp", "Nearest"}}, {R_POST, {"Off", "CRT-lite", "Sharp pixels"}}, {R_FZOOM, {"Off", "1.25x", "1.5x"}},
     {R_TURNMARK, {"Side", "Above head", "Auto"}}, {R_DIFF, {"Easy", "Normal", "Hard"}}, {R_FOLLOW, {"On", "Off"}}, {R_TOUCH, {"Off", "Auto", "Always"}},
@@ -184,12 +186,13 @@ static const struct { int r; const char *v[5]; } k_tseg[] = {
 static int v2t_options(int r, const char *out[5]) {
     char cur[96];
     row_value(r, cur, sizeof cur);
-    if (r == R_PXPRESET || (r >= R_PXSRC0 && r <= R_PXSRC_LAST)) {  /* the art: buttons with one art set, < name > with several */
+    if (r == R_PXPRESET) {  /* the art: buttons with one art set, < name > with several */
         const char *w[ARTSETS_MAX + 3];
         if (src_multi()) return 0;
-        int n = r == R_PXPRESET ? art_list(w) : src_list(r - R_PXSRC0 + 1, w);
-        for (int i = 0; i < n; i++) out[i] = r == R_PXPRESET ? art_word(w, n, i) : src_name(w[i]);
-        if (r == R_PXPRESET) out[n++] = "Custom";
+        int n = art_list(w);
+        for (int i = 0; i < n; i++) out[i] = art_word(w, n, i);
+        for (const int all = art_steps(w, n), k = n; n < all && n < 5; n++) out[n] = art_word(w, k, n);
+        if (n > 2) return 0;  /* three words on buttons get tiny with the pixel font: < value > */
         return n;
     }
     if (r == R_MSTYLE) {  /* owner 12-20: the styles imported */
@@ -209,10 +212,10 @@ static int v2t_options(int r, const char *out[5]) {
 static void v2t_choose(int r, const char *want) {  /* the same steps as Right until the row shows it; the settings applied once (Fable 12-20) */
     char cur[96];
     select_row(r);
-    if (r == R_PXPRESET) {  /* one step: Custom keeps what was showing, so nothing in between may be chosen on the way */
+    if (r == R_PXPRESET) {  /* one step: nothing in between may be chosen on the way */
         const char *w[ARTSETS_MAX + 3];
         int n = art_list(w);
-        for (int t = 0; t <= n; t++) if (!strcmp(want, art_word(w, n, t)) && t != art_now(w, n)) { art_choose(t); apply_settings(); }
+        for (int t = 0, all = art_steps(w, n); t < all; t++) if (!strcmp(want, art_word(w, n, t)) && t != art_now(w, n)) { art_choose(t); apply_settings(); break; }
         return;
     }
     g_apply_defer = 1; g_apply_pending = 0;
@@ -243,7 +246,7 @@ static int v2t_page_of(const v2t_page_t *pg, int np, int r) { for (int p = 0; p 
 
 /* ---- hit rects (window pixels), rebuilt each draw */
 enum { T_OPT_MAX = 5 };
-static int g_v2t_opt[T_ROWS][T_OPT_MAX][4], g_v2t_optn[T_ROWS], g_v2t_rowof[T_ROWS], g_v2t_slide[4], g_v2t_tab[8][4], g_v2t_ntab, g_v2t_back[4], g_v2t_quit[4], g_v2t_hold[4], g_v2t_pic[4];
+static int g_v2t_opt[T_ROWS][T_OPT_MAX][4], g_v2t_optn[T_ROWS], g_v2t_rowof[T_ROWS], g_v2t_slide[4], g_v2t_tab[8][4], g_v2t_info[T_ROWS][4], g_v2t_ntab, g_v2t_back[4], g_v2t_quit[4], g_v2t_home[4], g_v2t_hold[4], g_v2t_pic[4];
 static float g_v2t_dx = -1, g_v2t_dy, g_v2t_px, g_v2t_py;  /* the press (window pixels; dx < 0: none) and the pointer now */
 static int g_v2t_swallow;
 static float g_v2t_rx;  /* the rows' left edge on the page shown */
@@ -262,8 +265,9 @@ static const char *v2t_plain(const char *t) {  /* "Dimensional Rifts..." without
     return b;
 }
 static const char *v2t_label(int r) {
+    if (r == R_TITLE) return "Title screen";  /* its button says Return */
     if (r == R_KEEPRM && !g_keep_armed && !g_keep_failed) return "Kept download";  /* its button says Remove */
-    return r == R_PIXIMP ? (strncmp(row_label(r), "Importing", 9) ? "Add pixel art" : "Importing...") :  /* B: a running import shows on the button */ r == R_DATADIR ? "Data folder" : v2t_plain(v2_label(r));  /* the help line / the button says the rest */
+    return r == R_PIXIMP ? (strncmp(row_label(r), "Importing", 9) ? "Import pixel art" : "Importing...") :  /* B: a running import shows on the button */ r == R_DATADIR ? "Data folder" : v2t_plain(v2_label(r));  /* the help line / the button says the rest */
 }
 /* the volume slider while a finger drags it (owner 12-20): the band under the slider and its % (saved at the last full redraw), the slider
  * and % drawn over it, shown as a small picture over the kept page */
@@ -340,6 +344,11 @@ static void v2t_row(ov_canvas *c, int slot, int r, float X, float RW, float y, f
         if (n2 >= 2) { lend = 0; for (int q = 0; q < n2; q++) { float lh = z2 + 6; bp_text_box(cc - LT / 2, y + bh / 2 + (q - n2 / 2.f) * lh, LT, lh, l2[q], z2, lc); float wq = bp_text_width(l2[q], z2); if (wq > lend) lend = wq; } lw = lend; lend = cc + lend / 2; }
         else { while (lz > 18 && bp_text_width(lab, lz) > LT) lz -= 1; bp_text_box(cc - LT / 2, y, LT, bh, lab, lz, lc); lw = bp_text_width(lab, lz); lend = cc + lw / 2; }
     } else { bp_text_box(cc - LT / 2, y, LT, bh, lab, lz, lc); lw = bp_text_width(lab, lz); lend = cc + lw / 2; }  /* owner 12-20: centred in the label's cell */
+    if (slot >= 0 && v2_more_has(r)) {  /* the "i" at the label cell's right end (the labels end before it); where a finger counts: as wide as an arrow button, as high as the row */
+        int *ir = g_v2t_info[slot];
+        v2t_rect(ir, X + 14 + LW - 92, y, 96, bh);
+        v2_info_i(X + 14 + LW - 32, y + bh / 2, 38, v2t_held_on(ir));
+    }
     const char *opt[5];
     int n = value_row(r) ? v2t_options(r, opt) : 0;
     float ch = bh - 34, cyy = y + 17;
@@ -411,7 +420,7 @@ static void v2t_row(ov_canvas *c, int slot, int r, float X, float RW, float y, f
         char t[120];
         if (r == R_REFILL) snprintf(t, sizeof t, "%s", g_help_armed[0] ? "Press again to refill" : "Refill");
         else if (r == R_ADDGIL) snprintf(t, sizeof t, "%s", g_help_armed[1] ? "Press again to add" : "Add 10,000 Gil");
-        else snprintf(t, sizeof t, "%s", r == R_DATADIR || r == R_RESTORE ? cur : r == R_WINRESET ? "Reset" : r == R_KEEPRM ? "Remove" : "Open");
+        else snprintf(t, sizeof t, "%s", r == R_DATADIR || r == R_RESTORE ? cur : r == R_WINRESET ? "Reset" : r == R_KEEPRM ? "Remove" : r == R_TITLE ? "Return" : "Open");
         float z = 31;
         while (z > 22 && bp_text_width(t, z) > x1 - x0 - 30) z -= 1;
         bp_text_box(x0, cyy, x1 - x0, ch, t, z, V2_WHITE);
@@ -441,16 +450,18 @@ static void v2t_overlays(ov_canvas *c, int w, int h, int pv) {
     if (g_v2_cf) {
         char q[200], v[96];
         if (g_v2_cf == R_QUIT) snprintf(q, sizeof q, "Quit the game?");
+        else if (g_v2_cf == R_TITLE || g_v2_cf == R_TITLE_B) snprintf(q, sizeof q, "%s", k_title_ask);
         else if (g_v2_cf == R_REMOVE) snprintf(q, sizeof q, "Remove the %s game files?", datadir_version_name((ffd_ver_t)other_version()));
         else if (g_v2_cf == R_CUSTRM) rmset_question(q, sizeof q);
         else if (g_v2_cf == R_KEEPRM) snprintf(q, sizeof q, "Remove the kept download?");
         else { row_value(R_RESTORE, v, sizeof v); snprintf(q, sizeof q, "Restore the backup %s?", v); }
-        const float pw = 1000, ph = 360, px = (1920 - pw) / 2, py = (1080 - ph) / 2, bw = 152 * TP * .9f;
+        char left[120];
+        const int more = v2_cf_saves(left, sizeof left);  /* (a line more: the window is taller, so it stands clear of the buttons) */
+        const float pw = 1000, ph = more ? 400 : 360, px = (1920 - pw) / 2, py = (1080 - ph) / 2, bw = 152 * TP * .9f;
         g_v2_pop_box[0] = px; g_v2_pop_box[1] = py; g_v2_pop_box[2] = pw; g_v2_pop_box[3] = ph;
         v2t_window(c, px, py, pw, ph);
-        float z = 40;
-        while (z > 26 && bp_text_width(q, z) > pw - 120) z -= 1;
-        bp_text_box(px, py + 40, pw, 130, q, z, V2_WHITE);
+        v2_cf_text(q, px, py + 40, pw, 130, 40);
+        if (more) bp_text_box(px, py + ph - 62, pw, 36, left, fp_fit(left, 28, pw - 80), V2_SOFT);
         static const char *const ans[2] = {"No", "Yes"};
         memset(g_v2_cf_rect, 0, sizeof g_v2_cf_rect);
         for (int i = 0; i < 2; i++) {  /* the game's pills, the one the hand is on lit */
@@ -460,6 +471,7 @@ static void v2t_overlays(ov_canvas *c, int w, int h, int pv) {
             v2t_pill(c, bx, by, bw, i == g_v2_cf_yes || v2t_held_on(cr), 0, ans[i], 36);
         }
     }
+    if (g_v2_more) v2_more_draw(c, w, h, 1);
     if (g_v2_big && pv) { ov_fill(c, 0, 0, w, h, 0xC0100806u); v2_mini(c, 160, 60, 1600, 920); }
     (void)k;
 }
@@ -479,12 +491,12 @@ static void v2t_draw(int w, int h) {
     const v2t_page_t *P = np ? &pg[g_v2t_page] : NULL;
     int pv = 0;
     for (int i = 0; P && i < P->n; i++) pv |= v2_has_preview(P->rows[i]);
-    if (!pv) g_v2_big = 0;
+    if (!pv || g_v2_more) g_v2_big = 0;
 
     uint64_t rt0 = SDL_GetTicksNS();  /* FFD_MENU_TIME=2: each redraw's own time (the page drawn, before the upload) */
 
     /* the layout first (nothing drawn): the help box's text and height, the categories' tiles, the rows' bands */
-    const char *hs = g_v2_col == 1 || g_v2_pop ? row_help(g_sel) : k_cats[g_v2_cat].help;
+    const char *hs = g_v2_col == 1 || g_v2_pop || (g_v2_left >= NCATS && g_sel == R_TITLE_B) ? row_help(g_sel) : k_cats[g_v2_cat].help;
     if ((g_v2_col == 1 || g_v2_pop) && row_value_help(g_sel)) hs = row_value_help(g_sel);  /* owner 12-20: the highlighted value's help */
     if (!hs) hs = "";
     char note[160] = "";
@@ -503,6 +515,7 @@ static void v2t_draw(int w, int h) {
     if (!hn) { int cut; hz = 24; hn = v2_wrap_n(hs, 24, 1700, hl, 3, &cut); }
     int lines = hn + (note[0] != 0);
     float HHt = lines <= 2 ? 132 : 132 + (lines - 2) * (hz + 8);
+    if (lines > 2 && font_menu && v2_style_now() == 2) HHt += 16;  /* the thick frame and the lines of the pixel font: clear of each other */
     const float top = T_TOP + (HHt - 132);
     int nc = 0;
     unsigned shown = 0;
@@ -516,18 +529,18 @@ static void v2t_draw(int w, int h) {
      * page shows changed: an input to the menu, a setting, the window, the menu style or font, a held button, the texts (help, note, row
      * labels and values: an import's progress, a timer's message), a preview picture (a game frame copied, a replay or a window picture
      * read). Else last frame's texture, not sent again */
-    typedef struct { unsigned in, sig, held; int w, h, st, fg, ser, sg, wg, pop, cf, cfy, sel, cat, col, left, page, big, peek, slide; settings_t set; } v2t_key;
+    typedef struct { unsigned in, sig, held; int w, h, st, fg, ser, sg, wg, pop, cf, cfy, more, sel, cat, col, left, page, big, peek, slide; settings_t set; } v2t_key;
     v2t_key key;
     memset(&key, 0, sizeof key);
     {
         int cw, ch;
         key.in = g_ui_inputs; key.w = w; key.h = h; key.st = v2_style_now(); key.fg = font_gen * 2 + font_menu; gl1_capture(&cw, &ch, &key.ser);
         key.sg = savedpics_gen(); key.wg = g_wp_gen; key.pop = g_v2_pop; key.cf = g_v2_cf; key.cfy = g_v2_cf_yes; key.sel = g_sel; key.cat = g_v2_cat;
-        key.col = g_v2_col; key.left = g_v2_left; key.page = g_v2t_page; key.big = g_v2_big; key.peek = g_v2_peek; key.slide = g_v2t_sliding;
+        key.col = g_v2_col; key.left = g_v2_left; key.page = g_v2t_page; key.big = g_v2_big; key.peek = g_v2_peek; key.slide = g_v2t_sliding; key.more = g_v2_more;
         memcpy(&key.set, &g_settings, sizeof g_settings);
         unsigned hsh = 2166136261u;
 #define V2T_SIG(str) do { const char *s_ = (str); for (; s_ && *s_; s_++) hsh = (hsh ^ (unsigned char)*s_) * 16777619u; hsh = (hsh ^ 0xff) * 16777619u; } while (0)
-        V2T_SIG(hs); V2T_SIG(note); V2T_SIG(pv ? v2_pv_note() : "");
+        V2T_SIG(hs); V2T_SIG(note); V2T_SIG(pv ? v2_pv_note() : "");  V2T_SIG(!row_visible(R_TITLE_B) ? "" : row_off(R_TITLE_B) ? "off" : "on");
         for (int i = 0; P && i < P->n; i++) {
             int r = P->rows[i];
             char v[96] = "";
@@ -542,8 +555,9 @@ static void v2t_draw(int w, int h) {
         for (int c = 0; c < NCATS; c++) V2T_HELD(g_v2_cat_rect[c]);
         for (int r = 0; r < R_COUNT; r++) { V2T_HELD(g_left_rect[r]); V2T_HELD(g_right_rect[r]); }
         for (int i = 0; i < T_ROWS; i++) for (int j = 0; j < T_OPT_MAX; j++) V2T_HELD(g_v2t_opt[i][j]);
+        for (int i = 0; i < T_ROWS; i++) V2T_HELD(g_v2t_info[i]);
         for (int p = 0; p < 8; p++) V2T_HELD(g_v2t_tab[p]);
-        V2T_HELD(g_v2t_quit); V2T_HELD(g_v2t_back); V2T_HELD(g_v2t_hold); V2T_HELD(g_v2t_pic); V2T_HELD(g_v2_cf_rect[0]); V2T_HELD(g_v2_cf_rect[1]);
+        V2T_HELD(g_v2t_quit); V2T_HELD(g_v2t_home); V2T_HELD(g_v2t_back); V2T_HELD(g_v2t_hold); V2T_HELD(g_v2t_pic); V2T_HELD(g_v2_cf_rect[0]); V2T_HELD(g_v2_cf_rect[1]);
 #undef V2T_HELD
         key.held = hb;
     }
@@ -569,7 +583,7 @@ static void v2t_draw(int w, int h) {
         if (mt && *mt == '2') {
 #define V2T_WHY(f) if (!have || memcmp(&last.f, &key.f, sizeof key.f)) snprintf(why + strlen(why), sizeof why - strlen(why), " " #f)
             V2T_WHY(in); V2T_WHY(sig); V2T_WHY(held); V2T_WHY(w); V2T_WHY(h); V2T_WHY(st); V2T_WHY(fg); V2T_WHY(ser); V2T_WHY(sg); V2T_WHY(wg); V2T_WHY(pop);
-            V2T_WHY(cf); V2T_WHY(cfy); V2T_WHY(sel); V2T_WHY(cat); V2T_WHY(col); V2T_WHY(left); V2T_WHY(page); V2T_WHY(big); V2T_WHY(peek); V2T_WHY(slide); V2T_WHY(set);
+            V2T_WHY(cf); V2T_WHY(cfy); V2T_WHY(more); V2T_WHY(sel); V2T_WHY(cat); V2T_WHY(col); V2T_WHY(left); V2T_WHY(page); V2T_WHY(big); V2T_WHY(peek); V2T_WHY(slide); V2T_WHY(set);
 #undef V2T_WHY
         }
     }
@@ -681,13 +695,16 @@ static void v2t_draw(int w, int h) {
     }
     bp_view(&cv, k, g_v2_ox, g_v2_oy);
     for (int r = 0; r < R_COUNT; r++) { memset(g_row_rect[r], 0, sizeof g_row_rect[r]); memset(g_left_rect[r], 0, sizeof g_left_rect[r]); memset(g_right_rect[r], 0, sizeof g_right_rect[r]); }
-    memset(g_v2t_opt, 0, sizeof g_v2t_opt); memset(g_v2t_optn, 0, sizeof g_v2t_optn);
+    memset(g_v2t_opt, 0, sizeof g_v2t_opt); memset(g_v2t_optn, 0, sizeof g_v2t_optn); memset(g_v2t_info, 0, sizeof g_v2t_info);
     memset(g_v2t_slide, 0, sizeof g_v2t_slide); memset(g_v2t_rowof, 0xff, sizeof g_v2t_rowof); memset(g_v2t_tab, 0, sizeof g_v2t_tab); memset(g_v2t_hold, 0, sizeof g_v2t_hold); memset(g_v2t_pic, 0, sizeof g_v2t_pic);
 
     {   /* the help box's text: the row's help, the note in yellow */
-        float pitch = hz + 10, y0 = 68 + (HHt - lines * pitch) / 2 + hz * .78f;
-        for (int i = 0; i < hn; i++) bp_text(110, y0 + pitch * i, hl[i], hz, V2_WHITE, 0);
-        if (note[0]) bp_text(110, y0 + pitch * hn, note, hz, V2_NOTE, 0);
+        const float pitch = hz + 10, y1 = 68 + (HHt - lines * pitch) / 2, y0 = y1 + hz * .78f;
+        for (int i = 0; i < lines; i++) {
+            const char *const t = i < hn ? hl[i] : note;
+            const uint32_t col = i < hn ? V2_WHITE : V2_NOTE;
+            if (font_menu) bp_text_line(110, y1 + pitch * i, pitch, t, hz, col); else bp_text(110, y0 + pitch * i, t, hz, col, 0);  /* (the pixel font's real height) */
+        }
     }
 
     /* the rows: a band per row (the label frame, the value frame and its control) */
@@ -718,11 +735,15 @@ static void v2t_draw(int w, int h) {
     /* the bottom: Quit, the page tabs (the game's 64x40 buttons, the page shown sunken), Back */
     v2t_rect(g_v2t_quit, T_QX, T_BY, T_LW, 40 * TP);
     v2t_pill(&cv, T_QX, T_BY, T_LW, v2t_held_on(g_v2t_quit), 0, "Quit the game", 31);
+    const int home = row_visible(R_TITLE_B);  /* Return to title, while a game is loaded */
+    v2t_rect(g_v2t_home, T_TX, T_BY, home ? T_LW : 0, home ? 40 * TP : 0);
+    if (home) v2t_pill_c(&cv, T_TX, T_BY, T_LW, v2t_held_on(g_v2t_home), 0, row_label(R_TITLE_B), 31, row_off(R_TITLE_B) ? V2_DIM : V2_WHITE);
+    const float ttx = T_TX + (home ? T_LW + 12 : 0);
     g_v2t_ntab = np > 1 ? (np > 8 ? 8 : np) : 0;
     /* the tabs share the room between Quit and Back (6+ pages: narrower than the game's 64-unit button, never under Back) */
-    const float troom = 1920 - 12 - 152 * TP - 16 - T_TX, tw = g_v2t_ntab ? fminf(64 * TP, (troom - 12 * (g_v2t_ntab - 1)) / g_v2t_ntab) : 0;
+    const float troom = 1920 - 12 - 152 * TP - 16 - ttx, tw = g_v2t_ntab ? fminf(64 * TP, (troom - 12 * (g_v2t_ntab - 1)) / g_v2t_ntab) : 0;
     for (int p = 0; p < g_v2t_ntab; p++) {
-        float tx = T_TX + p * (tw + 12);
+        float tx = ttx + p * (tw + 12);
         int *tr = g_v2t_tab[p];
         v2t_rect(tr, tx, T_BY, tw, 40 * TP);
         bp_window_rgb555(tx, T_BY, tw, 40 * TP, g_settings.window_color);
@@ -767,6 +788,7 @@ static void v2t_reset(void) {  /* v2_open: nothing held over from a press the me
 }
 static void v2t_press(float x, float y, int down) {
     if (down && g_v2t_stale) { g_v2t_swallow = 1; return; }  /* the tap that switches from the desktop layout: only switches (as a pad's first press) */
+    if (g_v2_more) { g_v2t_dx = -1; return; }  /* the box: only a tap closes it (v2_pointer) */
     if (down) {
         g_v2t_dx = x; g_v2t_dy = y; g_v2t_px = x; g_v2t_py = y;
         if (!g_v2_cf && !g_v2_pop && inside(g_v2t_slide, x, y)) { g_v2t_sliding = 1; select_row(R_VOLUME); g_v2_col = 1; v2t_slide_to(x); return; }
@@ -790,12 +812,14 @@ static int v2t_hit(float x, float y) {  /* what is under the point, for v2_hit *
     for (int c = 0; c < NCATS; c++) if (inside(g_v2_cat_rect[c], x, y)) return 1100 + c;
     if (inside(g_v2t_back, x, y)) return 1200;
     if (inside(g_v2t_quit, x, y)) return 1201;
+    if (inside(g_v2t_home, x, y)) return 1202;
     for (int p = 0; p < g_v2t_ntab; p++) if (inside(g_v2t_tab[p], x, y)) return 1300 + p;
     if (inside(g_v2t_hold, x, y)) return 1400;
     if (inside(g_v2t_pic, x, y)) return 1401;
     for (int i = 0; i < T_ROWS; i++) {
         const int r = g_v2t_rowof[i];
         if (r < 0 || r >= R_COUNT || !inside(g_row_rect[r], x, y)) continue;
+        if (inside(g_v2t_info[i], x, y)) return 1600 + r;
         for (int j = 0; j < T_OPT_MAX; j++) if (inside(g_v2t_opt[i][j], x, y)) return 1500 + i * 16 + j;
         return 1500 + i * 16 + (inside(g_left_rect[r], x, y) ? 13 : inside(g_right_rect[r], x, y) ? 14 : 15);
     }
@@ -813,7 +837,8 @@ static void v2t_pointer(float x, float y, int click) {
     }
     for (int c = 0; c < NCATS; c++) if (inside(g_v2_cat_rect[c], x, y)) { v2_disarm(); g_v2_left = c; v2_set_cat(c); g_v2_col = 1; return; }
     if (inside(g_v2t_back, x, y)) { settings_ui_close(); return; }
-    if (inside(g_v2t_quit, x, y)) { g_v2_col = 0; g_v2_left = NCATS + 1; v2_cf_open(R_QUIT); return; }
+    if (inside(g_v2t_quit, x, y)) { int e[3]; g_v2_col = 0; g_v2_left = NCATS + v2_ends(e) - 1; v2_cf_open(R_QUIT); return; }
+    if (inside(g_v2t_home, x, y)) { g_v2_col = 0; g_v2_left = NCATS + 1; if (row_off(R_TITLE_B)) select_row(R_TITLE_B); else v2_cf_open(R_TITLE_B); return; }
     for (int p = 0; p < g_v2t_ntab; p++) if (inside(g_v2t_tab[p], x, y)) { v2t_set_page(p); return; }
     if (inside(g_v2t_slide, x, y)) { select_row(R_VOLUME); g_v2_col = 1; v2t_slide_to(x); return; }  /* (a mouse click without a press event) */
     for (int i = 0; i < T_ROWS; i++) {
@@ -821,6 +846,7 @@ static void v2t_pointer(float x, float y, int click) {
         if (r < 0 || r >= R_COUNT || !inside(g_row_rect[r], x, y)) continue;
         g_v2_col = 1;
         select_row(r);
+        if (inside(g_v2t_info[i], x, y)) { v2_more_open(r); return; }
         if (g_v2t_optn[i] > 0) {
             const char *opt[5];
             int n = v2t_options(r, opt);

@@ -95,7 +95,6 @@ static float g_wide_now_y; /* the factor last given to gl1_set_wide_y */
 static int g_turnmark;
 /* owner 12-14 ("way too far" / poorly placed): measured at 1080p the drawn marker sat 17 units right of the sprite's centre with its tip 9
  * units inside the hair (crouched or standing alike): x - 17, the tip 33 + gap above the given y */
-#define TM_DX (-17.0f)
 #define TM_BOX_DY (-20.0f)  /* the sprite box sits 20 units above the anim point (measured: Aigis / Alba / Dusk tops within 1 px) */
 #define TM_HEAD_GAP 5.0f  /* Aigis's gap (owner: "the way it should be for everyone") */
 /* those numbers were measured with the battlefield TM_UP (20) units higher (the controller look, windows at Standard). That translate runs
@@ -127,7 +126,7 @@ int rt_msg_shown(void) { return g_hook_frame - g_msg_frame <= 1; }
 static void enh_recompute(void) {
     /* Fable N1 (12-13): a wide field message laid out before Widescreen went Off keeps its hooks until the next message (its long lines
      * do not fit the game's 128-byte draw buffer, 0x3c5680) */
-    g_enh_on = g_ws_aspect != 0 || gl1_pixel_on() || gl1_field_zoom() > 1.0f || g_turnmark || langpack_active() || g_fm_dx >= 0 || g_fm_hold || pixpack_on() || g_interp_smooth;
+    g_enh_on = g_ws_aspect != 0 || gl1_pixel_on() || gl1_field_zoom() > 1.0f || g_turnmark || langpack_active() || font_custom_on || g_fm_dx >= 0 || g_fm_hold || pixpack_on() || g_interp_smooth;
     if (!g_enh_on) { free(g_fm_src); g_fm_src = NULL; }  /* without the hooks the next message is not seen: never wrap an old text */
 }
 void rt_enhance_recompute(void) { enh_recompute(); }  /* a language pack turned on / off live (game.c) */
@@ -723,6 +722,8 @@ static void fm_word_guard(void) {
  * characters, +0x36c lines, +0x370 their array. The text is kept from SetMessage (g_fm_src) */
 static int g_fm_w0 = 396;  /* the game's own wrap width for it (396, -1 = ja / ko) */
 static int g_yn_cui;       /* the look the Yes / No list was placed for */
+static tw_font_t g_fm_ft;
+static float fm_font_scale(void) { uint64_t app = rd64(IMG(0x465268)), font = app ? rd64(app + 8) : 0; float s = 0; if (font) memcpy(&s, (void *)(uintptr_t)(font + 0xe8), 4); return s; }
 static int g_fm_append, g_fm_laid = -1;  /* the old page's lines come first (scrolled away) ; the dx the lines are wrapped for */
 static char g_fm_rbuf[4096];
 static int g_yn_open;  /* a Yes / No list was opened for this message */
@@ -757,6 +758,15 @@ static int fm_lines_fix(ctx_t *c, uint64_t *slot, int n, int per, int fresh) {
     if (g_enh_log) rt_log("widetext: field message %d -> %d lines (blank page pads, %d per page)\n", n, m, per);
     return m;
 }
+/* A message that goes on from the open one: SetMessage moves its n lines up by a page (to make room for the page on screen) from the first line
+ * on, so with more lines than a page it copies its own copies: lines lost, the others twice, and fm_relay frees those twice (1.1.3 ends there).
+ * The texts a player can reach have at most 2 lines, in wide fonts too (B 12-23). Moved from the last line here; the array has the room */
+static int fm_lines_up(uint64_t arr, int n, int per) {  /* 1 = done, SetMessage must not move them */
+    if (!arr || per < 1 || n <= per) return 0;
+    memmove((void *)(uintptr_t)(arr + 8u * (uint64_t)per), (void *)(uintptr_t)arr, (size_t)n * 8);
+    if (g_enh_log) rt_log("widetext: a message goes on with %d lines, %d per page\n", n, per);
+    return 1;
+}
 static void fm_lines_free(ctx_t *c, uint64_t arr, int n) {
     char **ln = (char **)(uintptr_t)arr;
     for (int k = 0; ln && k < n; k++) if (ln[k]) bm_free(c, (uint64_t)(uintptr_t)ln[k]);
@@ -790,7 +800,7 @@ static int fm_relay(ctx_t *c, uint64_t f, int keep) {
     int pg = rd32(f + 0x354), ln = st == 1 ? rd32(f + 0x358) : 0;
     tw_place((char *const *)(uintptr_t)old, g_fm_append ? per : 0, nold, (char *const *)(uintptr_t)arr, n, per, st != 1, g_yn_open && (pg + 1) * per >= nold, &pg, &ln);
     if (st == 5 && (pg + 1) * per < n) st = 3;  /* there is a page after this one now */
-    if (!keep) { fm_lines_free(c, old, nold); g_fm_append = 0; }
+    if (!keep) { fm_lines_free(c, old, nold); g_fm_append = 0; g_fm_ft.scale = fm_font_scale(); g_fm_ft.gen = font_gen; }
     memcpy((void *)(uintptr_t)(f + 0x370), &arr, 8);
     wr32(f + 0x36c, n); wr32(f + 0x354, pg); wr32(f + 0x358, ln); wr32(f + 0x35c, 0); wr32(f + 0x340, st); wr32(f + 0x344, st);
     g_fm_laid = g_fm_dx;
@@ -809,8 +819,9 @@ static int fm_want(void) {  /* the box a message gets now: its dx, -1 = the orig
 }
 static void fm_follow(ctx_t *c, uint64_t f) {
     if (g_fm_prev) return;
-    int want = fm_want(), was = g_fm_dx, cui = g_fm_cui;
-    if (want != was) {
+    int want = fm_want(), was = g_fm_dx, cui = g_fm_cui, ww = 0, wh = 0;
+    gl1_window_size(&ww, &wh);
+    if (tw_font_due(&g_fm_ft, want != was, want >= 0, fm_font_scale(), font_gen, font_reset_want, ww, wh)) {
         g_fm_dx = want; g_fm_cui = ctrlui_active();
         if (!fm_relay(c, f, 0)) { g_fm_dx = was; g_fm_cui = cui; return; }
         g_fm_hold = 1;
@@ -852,6 +863,7 @@ static int fm_hook(ctx_t *c, uint64_t addr) {
         g_fm_hold = 0;
         g_fm_w0 = (int32_t)c->x[22];
         g_fm_laid = g_fm_dx;
+        g_fm_ft.scale = fm_font_scale(); g_fm_ft.gen = font_gen - (font_reset_want != 0);
         g_yn_open = 0;
         g_fm_append = (int)(c->x[25] & 1);
         free(g_fm_src);
@@ -878,11 +890,16 @@ static int fm_hook(ctx_t *c, uint64_t addr) {
         return 1;
     case 0x3c471c: {  /* the lines of this message: field +0x370, count w21 */
         fm_word_guard_end();
-        if (g_fm_dx < 0) return 1;
         uint64_t arr = rd64(c->x[20] + 0x370), gd = rd64(rd64(rd64(c->x[23])) + 0x44c90);
-        int n = (int)(int32_t)c->x[21];
-        /* empty lines = page breaks (the data pads its pages with them); only a fresh message (append flag w25 bit 0 clear) */
-        int m = fm_lines_fix(c, &arr, n, gd ? (int)*(uint8_t *)(uintptr_t)(gd + 0x70) : 3, !(c->x[25] & 1));
+        int n = (int)(int32_t)c->x[21], per = gd ? (int)*(uint8_t *)(uintptr_t)(gd + 0x70) : 3;
+        if (c->x[25] & 1) {  /* it goes on from the open message */
+            if (g_fm_dx >= 0) fm_lines_fix(c, &arr, n, per, 0);
+            if (fm_lines_up(arr, n, per)) c->x[21] = 0;  /* (the count of its loop only; the total is in w28) */
+            return 1;
+        }
+        if (g_fm_dx < 0) return 1;
+        /* empty lines = page breaks (the data pads its pages with them); only a fresh message */
+        int m = fm_lines_fix(c, &arr, n, per, 1);
         if (m == n && arr == rd64(c->x[20] + 0x370)) return 1;
         memcpy((void *)(uintptr_t)(c->x[20] + 0x370), &arr, 8);
         c->x[21] = (uint64_t)(uint32_t)m;
@@ -978,6 +995,7 @@ void rt_title_pre(ctx_t *c, uint64_t addr) {
          * Japanese, Chinese and Korean between any two characters by it; without it they were split at spaces, and a piece wider than its box was tried for
          * ever: the game stood still (12-23). TEST FFD_TEST_FONT_LANG=n: n is left there instead */
         uint64_t gc = rd64(c->x[19]), font = rd64(c->x[19] + 8);
+        gl1_window_size(&g_fm_ft.win_w, &g_fm_ft.win_h);
         if (gc && font) {
             const char *t = test_getenv("FFD_TEST_FONT_LANG");
             const int gl = rd32(gc + 0xc), was = rd32(font + 0xa0), l = t && *t ? atoi(t) : font_lang_of(gl);
@@ -1417,6 +1435,7 @@ static int mapedge_map_on(uint64_t f) {
 /* GetCurrentChipAnime's kinds: 0 loops (divides by the frame count n), 1 goes back and forth (by 2 * (n - 1)), others frame 0 */
 static int enh_anime_ok(uint32_t kind, int n) { return kind > 1 || n >= 1 + (int)kind; }
 static float enh_f32(uint32_t u) { float v; memcpy(&v, &u, 4); return v; }
+static int g_party_wide;  /* DrawBorderWindow is drawing a party row that ws_party_row_w made wider (touch look, battle) */
 int rt_enhance(ctx_t *c, uint64_t off) {
     static int in_drawchara, in_mapfield, in_fill, in_fill8, in_bsd, in_binit, in_bcmd, in_btlbg, in_btgt, in_world, in_wplace, in_finit, in_dmm, in_imic, in_dmi;
     switch (off) {
@@ -1710,6 +1729,14 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         static int no_clip = -1;  /* TEST FFD_NO_SCRFX_CLIP=1: no clip (before shots) */
         if (no_clip < 0) no_clip = test_getenv("FFD_NO_SCRFX_CLIP") != NULL;
         int clip = !no_clip && (g_scr_tx != 0 || g_scr_ty != 0) && !rd8(gfx + 0x4e0);  /* not inside a scissor of the game's */
+        /* owner 12-23: an effect that tints the whole screen is no box; the clip cut the tint (0x372c4c below) at the original screen, and the
+         * picture some lay under it (6:53, the Underwater Temple) */
+        if (clip && off == 0x36cd44 && rd64(obj + 0x48) && rd64(obj + 0x58) && rd64(obj + 0x108)) {
+            const int t = ws_efc_tints((const uint8_t *)(uintptr_t)rd64(obj + 0x58), (const uint8_t *)(uintptr_t)rd64(obj + 0x108), (int)rd32(obj + 0x54));
+            const float k = t == 2 ? ws_efc_cover(640.0f + 2.0f * g_scr_tx) : 1.0f;
+            if (t) clip = 0;
+            if (k > 1.0f) { gfx_matrix_gy(c, gfx, 1, (k - 1.0f) * g_scr_tx, (k - 1.0f) * g_scr_ty); gfx_scale(c, gfx, k, k); }  /* around the view's centre, the pass's origin */
+        }
         if (clip) gfx_scissor(c, gfx, 1, 0, 0, 640, 384);  /* the port's scissor counts from the centred screen (gl1) */
         call_body(c, off, in);
         if (clip) gfx_scissor(c, gfx, 0, 0, 0, 0, 0);
@@ -1731,6 +1758,7 @@ int rt_enhance(ctx_t *c, uint64_t off) {
             && (c->x[30] - IMG(0) == 0x3ea050 || c->x[30] - IMG(0) == 0x3ea078))
             c->x[3] = (uint32_t)(586 + ws_ui_dx() - 171 < 464 ? 586 + ws_ui_dx() - 171 : 464);  /* never longer than the game's (Full) */  /* owner 12-18: the touch look's selected party row ends at the closed side tab (586 + dx),
                                                             * not under the half-transparent tab (1.1.3: enhance113.c hk_fill8) */
+        if (off == 0x372d44 && g_party_wide && (c->x[30] - IMG(0) == 0x3ea050 || c->x[30] - IMG(0) == 0x3ea078)) return 0;  /* a widened party row: its width is right, no edge rule */
         /* owner 12-14 (map 2116 teal block): an effect's full-screen fill (MtxEfcData::Draw, a screen tint around the effect's origin,
          * -800 .. 800 here) covers one original screen; on the wide / zoomed field view it stopped short (right / bottom). Any effect fill at
          * least a screen big grows by 4000 units each way: it covers every view, the viewport clips it (1.1.3: enhance113.c hk_fill5) */
@@ -1875,13 +1903,14 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         if (in_tm || !tm_above() || (int32_t)c->x[2] != 1 || !c->x[1]) return 0;
         uint64_t g3d = c->x[1];
         float x = c->v[0].f[0], y = c->v[1].f[0], s = tm_scale();
+        const int flip = (c->x[4] & 0xff) != 0;  /* a back attack; read before the first call, which may use x4 */
         static float zaxis[3] = {0.0f, 0.0f, 1.0f};
         ctx_t saved = *c;
         guest_call(c, IMG(0x37162c), 1, &g3d);  /* PushMatrix */
         int ht;  /* owner 12-14: the tip TM_HEAD_GAP above the acting sprite's head (its opaque top), else the fixed offset */
         float ty = ctrlui_actor_head_top(&ht) ? y + (float)ht + TM_BOX_DY - TM_HEAD_GAP : y + TM_DY - tm_gap();
         const float low = (float)(TM_UP - ctrlui_battlefield_up());
-        c->v[0].f[0] = x + TM_DX + s * low; c->v[1].f[0] = ty + low; c->v[2].f[0] = 0.0f;  /* centred over the sprite */
+        c->v[0].f[0] = x + ws_tm_dx(flip) + s * low; c->v[1].f[0] = ty + low; c->v[2].f[0] = 0.0f;  /* centred over the sprite */
         guest_call(c, IMG(0x371740), 1, &g3d);  /* Translate(tip) */
         c->v[0].f[0] = s; c->v[1].f[0] = s; c->v[2].f[0] = 1.0f; c->v[3].f[0] = 1.0f;
         guest_call(c, IMG(0x3717c4), 1, &g3d);  /* Scale */
@@ -2096,6 +2125,14 @@ int rt_enhance(ctx_t *c, uint64_t off) {
                        * clear of the window's 6 px frame (pixpack_thick_clip; 1.1.3 hk_border113) */
         int x = (int32_t)c->x[2], y = (int32_t)c->x[3], w = (int32_t)c->x[4], h = (int32_t)c->x[5];
         if (pixpack_thick_clip(g_hook_frame, &x, &y, &w, &h)) { c->x[2] = (uint32_t)x; c->x[3] = (uint32_t)y; c->x[4] = (uint32_t)w; c->x[5] = (uint32_t)h; }
+        /* DrawPlayerParamWindow's (0x3880c4) and target select's (0x387898) member rows in the touch look: up to the side tab (ws_party_row_w);
+         * after the trim, which goes by the game's own width */
+        g_party_wide = 0;
+        if (g_in_battle && !ctrlui_active() && (c->x[30] - IMG(0) == 0x3880c8 || c->x[30] - IMG(0) == 0x38789c)) {
+            const int to = ws_party_row_w(x, w, ws_ui_dx());
+            g_party_wide = to > w;
+            c->x[4] = (uint32_t)to;
+        }
         return 0;
     }
     case 0x3e9628: {  /* GameClass::DrawWindowFrame(gc, gfx, style, ...): owner 12-19 (v30 Menu-styles, i-mode thick): window skin 0x14's eight

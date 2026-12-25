@@ -20,3 +20,6 @@ members the marker touches the member above (owner's sheet: turnmarker-compare.p
 "Above head" in the touch look. The controller look draws the battlefield higher (`band_up`: 20, Lower 4, touch look 0) through a translate at the same
 function (`0x3f3a04` / `0xcf104`), which runs inside the marker's scaled and turned frame: s * up to the right instead of up. The offsets above had been
 measured with 20. `ctrlui_battlefield_up` now gives the missing part for the others (TM_UP); with 20 nothing changes (pictures identical).
+
+12-24 (M): the marker stands 2 units in front of the sprite's centre; after a back attack the party is turned round, but the 2 stayed on the same
+side: 4 units too far out (11 px at Fit 1080p, 8 px at Pixel-perfect 2x). `ws_tm_dx(flip)` mirrors it, both engines; measured: exact mirror of the normal battle.

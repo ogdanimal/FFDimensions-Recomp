@@ -964,7 +964,7 @@ static int first_run_ready(const fr_page_t *ready) {  /* "Your game is ready" an
             if (q == 2) af_do(0);
             if (af_poll(&r)) {
                 fprintf(stderr, "first run: pixel art import: i-mode %d / %d, art %d / %d\n%s\n", r->imode, r->imode_rc, r->custom, r->custom_rc, r->imode_msg);
-                g_pixel_added = 1 | (r->custom && r->custom_rc == 0 ? 2 : 0) | (r->cu.font[0] ? 4 : 0) | (r->imode && r->imode_rc == 0 ? 8 : 0) | (r->custom_rc == 0 ? r->cu.style1 << 4 : 0);
+                g_pixel_added = 1 | (r->custom && r->custom_rc == 0 ? 2 : 0) | (r->custom_rc == 0 && r->cu.font1 ? 4 : 0) | (r->imode && r->imode_rc == 0 ? 8 : 0) | (r->custom_rc == 0 ? r->cu.style1 << 4 : 0);
             }
             SDL_Delay(30);
         }
@@ -1434,9 +1434,11 @@ int import_save_file(char *msg, size_t mn) {
 }
 /* Export this run / Import a run (runfile.h; settings_host_t.run_file): the place is asked for here, what the bytes mean is datadir_runs.inc's.
  * write = 1: b[0..*n) goes to the chosen place, name = the proposed file name. write = 0: at most *n bytes are read into b, *n = how many.
- * 0 ok, 1 = nothing was chosen, -1 (msg = why) */
+ * A name that ends in .png: the picture of a run, writing only. 0 ok, 1 = nothing was chosen, -1 (msg = why) */
 int run_file_io(int write, const char *name, unsigned char *b, size_t *n, char *msg, size_t mn) {
-    static const SDL_DialogFileFilter f[] = {{"Run of Dimensional Rifts", "ffdrun"}, {"All files", "*"}};
+    static const SDL_DialogFileFilter run[] = {{"Run of Dimensional Rifts", "ffdrun"}, {"All files", "*"}}, picture[] = {{"Picture", "png"}, {"All files", "*"}};
+    const size_t L = name ? strlen(name) : 0;
+    const SDL_DialogFileFilter *const f = write && L > 4 && !strcmp(name + L - 4, ".png") ? picture : run;
     sfd_t d = {0};
     if (!sfd_test(&d)) {
         if (rt_no_dialogs()) return 1;
@@ -1451,7 +1453,7 @@ int run_file_io(int write, const char *name, unsigned char *b, size_t *n, char *
         ok = ok && SDL_WriteIO(io, b, *n) == *n;
         if (io && !SDL_CloseIO(io)) ok = 0;
         if (!ok) snprintf(msg, mn, "The file could not be written there (%s).", SDL_GetError());
-        else SDL_Log("export: a run written, %zu bytes", *n);
+        else SDL_Log("export: a %s written, %zu bytes", f == picture ? "picture" : "run", *n);
         return ok ? 0 : -1;
     }
     const size_t max = *n;
@@ -1553,6 +1555,7 @@ int import_prepare(char *lib, char *obb, char *raw, size_t n) {
         datadir_run_starting();
         if (rt_fourjob_set(run ? &run->set : NULL) < 0) { fprintf(stderr, "Dimensional Job Fiesta: the run cannot be drawn\n"); return 1; }
         fj_lock_final_set(run && run->final, datadir_run_reached_final);
+        sl_start(run ? &run->set : NULL, run ? &run->used : NULL, datadir_run_used);  /* limited saving */
         if (run) { fj_lock_five_set(run->five); ov_expect(run->shuffle); }
         fprintf(stderr, "datadir: %s; 1.2.0 %s (game %s, saves %s); 1.1.3 %s; last %s\n", datadir_root(), datadir_ready(FFD_V120) ? "ready" : "not imported",
                 p.game, p.saves, datadir_ready(FFD_V113) ? "ready" : "not imported", datadir_version_name(datadir_last()));

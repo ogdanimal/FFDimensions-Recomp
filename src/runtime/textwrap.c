@@ -272,3 +272,10 @@ void tw_place(char *const *old, int from, int nold, char *const *nw, int n, int 
     *page = p;
     *line = k > 0 ? k : 0;
 }
+
+int tw_font_due(tw_font_t *t, int box, int follow, float scale, int gen, int pending, int win_w, int win_h) {
+    if (!box && !(follow && (scale != t->scale || gen != t->gen))) { t->waited = 0; return 0; }
+    if ((pending || win_w != t->win_w || win_h != t->win_h) && !t->waited) { t->waited = 1; return 0; }  /* (only once: a size change can leave the font as it is) */
+    t->waited = 0;
+    return 1;
+}

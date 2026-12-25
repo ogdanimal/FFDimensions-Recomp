@@ -22,9 +22,10 @@ static uint8_t rd8(uint64_t a) { return *(const uint8_t *)(uintptr_t)a; }
 
 int padui_scene(void);
 int padui_list_hand(uint64_t list, int *col, int *row);
+int rt_menu_label(int id, const char *label, char *o, size_t n);  /* fourjob_hook.c */
 int rt_str_width(ctx_t *c, uint64_t str);  /* enhance.c: MtxGraphics3D::GetStringWidth at the current font size */
 
-enum { FIT_MIN_UNIFORM_PCT = 75, CURSOR_W = 34 };
+enum { FIT_MIN_UNIFORM_PCT = 75, CURSOR_W = 34, MENU_BTN_ROOM = 118, MENU_ROW_ROOM = 140 };  /* the main menu's label: in the touch look's button (130), in the controller look from the hand to the frame */
 static int g_lay_id = -1, g_fit_set, g_fit_log = -1;
 
 static int fit_log(void) {
@@ -92,6 +93,11 @@ int textfit_pre(ctx_t *c, uint64_t addr) {
         int room = 0;
         for (size_t i = 0; i < sizeof k_lay_room / sizeof k_lay_room[0]; i++)
             if (k_lay_room[i].id == g_lay_id) room = k_lay_room[i].end_x - x;
+        if (g_lay_id == 0x3b || g_lay_id == 0x3c) {  /* the main menu's Quick Save and Save: a run with limited saving shows what is left */
+            static char left[2][96];
+            char *t = left[g_lay_id - 0x3b];
+            if (rt_menu_label(g_lay_id, (const char *)str, t, sizeof left[0])) { c->x[2] = str = (uint64_t)(uintptr_t)t; room = anchor & 2 ? MENU_BTN_ROOM : MENU_ROW_ROOM; }
+        }
         if (fit_log()) rt_log("fit: layout %#x '%s' x %d y %d anchor %#x w %d room %d\n", g_lay_id, (const char *)str, x, (int)(int32_t)c->x[4], anchor,
                               rt_str_width(c, str), room);
         if (room > 0 && !strchr((const char *)str, '\n')) fit_set(rt_str_width(c, str), room, anchor & 2 ? 1 : anchor & 4 ? 2 : 0);

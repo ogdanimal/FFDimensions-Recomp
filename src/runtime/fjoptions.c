@@ -4,6 +4,7 @@
 #include <string.h>
 
 typedef struct { const char *name; int n; const char *value[9]; const char *help; } opt_t;
+#define NUMBER 101  /* 0 normal, 1 none, 2 .. 100 = 1 .. 99 */
 #define ONOFF 2, {"Off", "On"}
 #define ALLOW 2, {"Not allowed", "Allowed"}
 #define RATES 9, {"Off", "0.5x", "1x", "1.5x", "2x", "2.5x", "3x", "3.5x", "4x"}
@@ -25,8 +26,8 @@ static const opt_t k_opt[FO_COUNT] = {
     [FO_CHESTS] = {"Chests", 2, {"Standard", "Shuffled"}, "Shuffled: chests and hidden finds of a chapter swap items."},
     [FO_COLLECT] = {"Collectibles", 2, {"Standard", "Shuffled"}, "Shuffled: fangs and Mog coins in other chests of their area."},
     [FO_BOXES] = {"Monster chests", 3, {"Standard", "Shuffled", "Any chest"}, NULL},
-    [FO_SHOPS] = {"Weapon and armor shops", 2, {"Standard", "Shuffled"}, "Shuffled: shops of the same chapter trade their goods."},
-    [FO_SPELLS] = {"Spell shops", 2, {"Standard", "Shuffled"}, "Shuffled: spell shops of the same chapter trade their spells."},
+    [FO_SHOPS] = {"Weapon and armor shops", 3, {"Standard", "Shuffled", "Wild"}, "Shuffled: in the same chapter. Wild: one chapter further too."},
+    [FO_SPELLS] = {"Spell shops", 3, {"Standard", "Shuffled", "Wild"}, "Shuffled: in the same chapter. Wild: one chapter further too."},
     [FO_PRICES] = {"Prices", 3, {"Standard", "Random", "Wild"}, "Random: 50% to 150% of the normal price. Wild: 20% to 400%."},
     [FO_ORDER] = {"Order of the jobs", 2, {"Standard", "Shuffled"}, "Shuffled: the story gives the jobs in another order."},
     [FO_ABILITIES] = {"Abilities of the jobs", 3, {"Standard", "Shuffled", "Wild"}, "Shuffled: at other job levels. Wild: also from other jobs."},
@@ -45,10 +46,16 @@ static const opt_t k_opt[FO_COUNT] = {
     [FO_DIFFICULTY] = {"Difficulty", 3, {"Easy", "Normal", "Hard"}, "How strong the monsters are."},
     [FO_FOLLOW] = {"Enemies follow your level", ONOFF, "On: enemies get stronger or weaker with your party's level."},
     [FO_LEVELCAP] = {"Level cap", 3, {"99", "150", "255"}, "The highest level a hero can reach."},
-    [FO_RUN] = {"Always run", ONOFF, "On: heroes run without a button."},
+    [FO_RUN] = {"Always sprint", ONOFF, "On: heroes sprint without a button."},
     [FO_INVINCIBLE] = {"Invincible", ONOFF, "On: the heroes take no damage."},
     [FO_REFILL] = {"Refill", ALLOW, "The cheat that fills up HP and MP."},
     [FO_ADDGIL] = {"Add Gil", ALLOW, "The cheat that adds Gil."},
+    [FO_SAVES] = {"Saves", NUMBER, {"Normal", "None"}, "How often you can save."},
+    [FO_SAVESPER] = {"Saves count for", 2, {"Each chapter", "The whole run"}, "Do you get new saves in each chapter?"},
+    [FO_QUICKSAVE] = {"Quick Save", NUMBER, {"Normal", "Off"}, "How often you can load one Quick Save."},
+    [FO_CHAPSAVE] = {"Save at the end of a chapter", 2, {"Free", "Counts too"}, "The game asks if you want to save there."},
+    [FO_RESTORE] = {"Restore a save backup", 2, {"Allowed", "Locked"}, "Can you get an older save back?"},
+    [FO_GAMEOVER] = {"After a Game Over", 2, {"Only my saves", "Back to the last map"}, "What you can load after you lose."},
 };
 static const uint32_t k_set[4] = {FJ_ALL_JOBS, FJ_CLASSIC, FJ_MAGIC, FJ_NO_MAGIC};
 static const char *const k_set_help[4] = {"Every job of the side can be drawn.", "Warrior, Monk, Thief, White Mage, Black Mage and Red Mage.",
@@ -56,7 +63,8 @@ static const char *const k_set_help[4] = {"Every job of the side can be drawn.",
 static const char *const k_rule_help[4] = {"Use every job before you take one twice. Only a reminder.", "The heroes can take any of the drawn jobs.",
                                            "Each hero gets one job of the draw and keeps it.", "All heroes take the newest job of the draw."};
 
-int fo_page(int o) { return o < FO_PRESET ? FOP_JOBS : o < FO_EXP ? FOP_RANDOM : FOP_RULES; }
+int fo_page(int o) { return o < FO_PRESET ? FOP_JOBS : o < FO_EXP ? FOP_RANDOM : o < FO_SAVES ? FOP_RULES : FOP_SAVING; }
+int fo_number(int o) { return k_opt[o].n == NUMBER; }
 const char *fo_name(int o) { return k_opt[o].name; }
 int fo_picks(const fj_settings_t *s, int o) { return o == FO_SET && s->nodraw == FJ_OWN_CHOICE; }
 
@@ -102,7 +110,13 @@ static uint32_t *field(fj_settings_t *s, int o) {
     case FO_RUN: return &s->run;
     case FO_INVINCIBLE: return &s->invincible;
     case FO_REFILL: return &s->refill;
-    default: return &s->addgil;
+    case FO_ADDGIL: return &s->addgil;
+    case FO_SAVES: return &s->saves;
+    case FO_SAVESPER: return &s->savesper;
+    case FO_QUICKSAVE: return &s->quicksave;
+    case FO_CHAPSAVE: return &s->chapsave;
+    case FO_RESTORE: return &s->restore;
+    default: return &s->gameover;
     }
 }
 static int get(const fj_settings_t *s, int o) {  /* the value's index in the list */
@@ -128,9 +142,17 @@ const char *fo_value(const fj_settings_t *s, int o) {
     }
     if (o > FO_PRESET && fo_page(o) == FOP_RANDOM) fj_shuffle(s, &n);  /* under a preset: what it does */
     int i = get(&n, o);
+    if (fo_number(o) && i > 1 && i < NUMBER) {  /* (each number keeps its place: two values can be compared) */
+        static char num[2][NUMBER][12];
+        char *t = num[o == FO_QUICKSAVE][i];
+        snprintf(t, sizeof num[0][0], o != FO_QUICKSAVE ? "%d" : i == 2 ? "%d time" : "%d times", i - 1);
+        return t;
+    }
     return i >= 0 && i < k_opt[o].n ? k_opt[o].value[i] : "?";
 }
 const char *fo_grey(const fj_settings_t *s, int o) {
+    if (o == FO_SAVESPER && s->saves < 2) return "Only with a number of saves.";
+    if ((o == FO_CHAPSAVE && !s->saves) || (o == FO_GAMEOVER && !s->saves && !s->quicksave)) return "Only when saves are limited.";
     if (o == FO_ORDER && !s->nodraw) return "Not with a job draw: there the code gives the jobs.";
     if (o > FO_PRESET && fo_page(o) == FOP_RANDOM && s->preset) return "The preset sets this. \"Own mix\" lets you choose.";
     if (o == FO_EASYSTART && s->foes != 2) return "Only with Random encounters on Wild.";
@@ -160,6 +182,7 @@ const char *fo_note(const fj_settings_t *s, int o) {
     if (o == FO_BOXES && !n.preset && !n.chests) return "\"Any chest\" needs Chests on Shuffled.";
     if (o == FO_RULE && !n.nodraw && n.njobs > 4) return "Some rules need four jobs or fewer.";
     if (o == FO_RULE && !n.nodraw && n.njobs < 4 && n.rule == FJ_RULE_ANY) return "\"Fixed per hero\" needs four jobs.";
+    if (o == FO_GAMEOVER && n.saves == 1 && n.quicksave == 1 && !n.gameover) return n.chapsave ? "Game Over ends this run." : "You can only go back to the end of a chapter.";
     return NULL;
 }
 const char *fo_help(const fj_settings_t *s, int o) {
@@ -176,11 +199,11 @@ const char *fo_help(const fj_settings_t *s, int o) {
     if (o == FO_LAST) return n.last == FJ_LAST_CHOOSE ? "When Light and Dark join, you choose five jobs." : n.last == FJ_LAST_RANDOM ? "When Light and Dark join, the code picks five jobs." :
                                  "Every job of the run, also once Light and Dark join.";
     if (o == FO_SHARE) return n.split ? "Off: each side keeps its own jobs, even when they join." : "On: when they join, each side can use the other's jobs too.";
-    if (o == FO_DRAW) return n.nodraw == FJ_OWN_CHOICE ? "Own choice: pick the jobs yourself, one or more (Job set)." : n.nodraw ? "Off: play any job. The other options still count." : "On: the code draws the jobs.";
+    if (o == FO_DRAW) return n.nodraw == FJ_OWN_CHOICE ? "Own choice: pick the jobs yourself, one or more (Job set)." : n.nodraw ? "Off: the story gives you the jobs. Other options still count." : "On: the code draws the jobs.";
     if (o == FO_NJOBS) return n.njobs ? "Each side: one in the Prologue, one more with each chapter." : "Everyone stays Jobless for the whole game.";
     if (fo_picks(&n, o)) return "Open this to pick them. The story gives you each one later.";
     if (o == FO_SET) return k_set_help[get(&n, o)];
-    if (o == FO_RULE && n.nodraw == FJ_ANY_JOB) return "Any mix: each hero takes any job.";
+    if (o == FO_RULE && n.nodraw == FJ_ANY_JOB) return "Any mix: each hero takes any job you have.";
     if (o == FO_RULE) return k_rule_help[get(&n, o)];
     if (o == FO_LATE && n.cross && n.late) return "A slot can stay without a job for long.";
     if (o == FO_EXP && !n.exp) return "No levels from battles.";
@@ -190,21 +213,21 @@ const char *fo_help(const fj_settings_t *s, int o) {
 /* the text of "More info": one short line, a bullet for each value, one example. Easy words (the owner's rule); fourjob-test checks the form */
 static const char *const k_more[FO_COUNT] = {
     [FO_DRAW] = "Who picks your jobs?\n"
-        "• On: luck picks them\n"
+        "• On: luck picks a few, and you only use those\n"
         "• Own choice: you pick them\n"
-        "• Off: you can use every job\n"
+        "• Off: like in the normal game, the story gives you the jobs\n"
         "Example: On could give you Thief, Monk, Bard and Dragoon.",
     [FO_CROSS] = "Light and Dark heroes normally have different late jobs.\n"
         "• Off: each side has its own jobs\n"
         "• On: they can get each other's jobs too\n"
-        "Example: Sol is a Light hero. With On, he can be a Ninja.",
+        "Example: Sol is a Light hero. With On, he can be a Ranger.",
     [FO_NJOBS] = "How many jobs does each side get?\n"
         "• The first one comes in the Prologue\n"
         "• You get one more in every chapter\n"
         "• Jobless only: you never get a job\n"
         "Example: with 4, you get your last job in Chapter 3.",
     [FO_SET] = "Which jobs can you get?\n"
-        "• All jobs: every job\n"
+        "• All jobs: luck can pick any job\n"
         "• Classic: the six oldest ones, like Warrior and Thief\n"
         "• Magic: only jobs with magic or songs\n"
         "• No magic: only the other jobs\n"
@@ -215,7 +238,8 @@ static const char *const k_more[FO_COUNT] = {
         "Example: Thief, Monk, Thief. That's only two different jobs.",
     [FO_SHARED] = "Do Light and Dark get the same jobs?\n"
         "• Off: each side gets its own\n"
-        "• On: both get the same ones\n"
+        "• On: both get the same ones, always jobs from the Prologue\n"
+        "• With Jobs from both sides: later jobs can come too\n"
         "Example: Light gets a Monk. Then Dark gets a Monk too.",
     [FO_LATE] = "Can you get a job that's too early for the story?\n"
         "• Off: you can use every new job right away\n"
@@ -275,14 +299,17 @@ static const char *const k_more[FO_COUNT] = {
         "Example: a small chest in a cave, and a monster jumps out!",
     [FO_SHOPS] = "What can you buy?\n"
         "• Standard: the same as always\n"
-        "• Shuffled: shops swap what they sell\n"
-        "• Only with shops of the same chapter\n"
-        "Example: the first town has no axe. Look in the next one!",
+        "• Shuffled: shops in the same chapter swap what they sell\n"
+        "• Wild: also with the chapter before and the one after\n"
+        "• Potions and other items stay the same\n"
+        "• Jobs from both sides: Light shops can get dark swords\n"
+        "Example: on Wild, a strong sword can be sold one chapter early!",
     [FO_SPELLS] = "Which spells can you buy?\n"
         "• Standard: the same as always\n"
-        "• Shuffled: shops swap their spells\n"
-        "• Only with shops of the same chapter\n"
-        "Example: Cure isn't in the first town. Look in the next one!",
+        "• Shuffled: shops in the same chapter swap their spells\n"
+        "• Wild: also with the chapter before and the one after\n"
+        "• The first strong spells, like Fira, stay where they are\n"
+        "Example: Sleep isn't in its old shop. Look in the next one!",
     [FO_PRICES] = "How much do things cost?\n"
         "• Standard: the same as always\n"
         "• Random: a bit more or a bit less\n"
@@ -378,7 +405,8 @@ static const char *const k_more[FO_COUNT] = {
         "• 99: the same as always\n"
         "• 150 or 255: you can go higher\n"
         "Example: with 255, you still get stronger after level 99.",
-    [FO_RUN] = "Do your heroes run all the time?\n"
+    [FO_RUN] = "Do your heroes sprint all the time?\n"
+        "• Sprint: walk twice as fast\n"
         "• Off: only when you hold the button\n"
         "• On: always\n"
         "Example: with On, big towns are quicker to cross.",
@@ -395,6 +423,34 @@ static const char *const k_more[FO_COUNT] = {
         "• Not allowed: you can't use it\n"
         "• Allowed: it's in the settings, under Cheats\n"
         "Example: you get 10,000 Gil every time.",
+    [FO_SAVES] = "How often can you save?\n"
+        "• Normal: as often as you like\n"
+        "• None: you can't save\n"
+        "• A number: that many saves, then no more\n"
+        "• The save after the ending is always free\n"
+        "Example: with 3, you get three new saves in every chapter.",
+    [FO_SAVESPER] = "Do you get new saves in each chapter?\n"
+        "• Each chapter: yes, the count starts again\n"
+        "• The whole run: no, the number is for everything\n"
+        "Example: 10 for the whole run must last to the end.",
+    [FO_QUICKSAVE] = "How often can you load one Quick Save?\n"
+        "• Normal: as often as you like\n"
+        "• Off: there is no Quick Save\n"
+        "• 1 time: you can load it once, then it's gone\n"
+        "• A new Quick Save starts the count again\n"
+        "Example: with 1 time, you get one more try at a boss.",
+    [FO_CHAPSAVE] = "Does the save at the end of a chapter count?\n"
+        "• Free: it doesn't use up a save\n"
+        "• Counts too: it uses up one of your saves\n"
+        "Example: no saves left? With Free, you can still save there.",
+    [FO_RESTORE] = "Can you get an older save back?\n"
+        "• Allowed: yes, in the settings\n"
+        "• Locked: no, not in this run\n"
+        "Example: you saved too early. With Locked, it stays that way.",
+    [FO_GAMEOVER] = "What can you load after you lose?\n"
+        "• Only my saves: your saves and your Quick Save\n"
+        "• Back to the last map: also where you last entered a map\n"
+        "Example: you lose to a boss. With Back to the last map, you can walk in and try again.",
 };
 const char *fo_more(int o) { return k_more[o]; }
 
@@ -404,6 +460,7 @@ int fo_shown(int o, fo_plays_fn plays) {
         fj_defaults(&d);
         if (o == FO_ORDER) d.nodraw = FJ_ANY_JOB;  /* (counts only without a draw) */
         if (o == FO_EASYSTART) d.foes = 2;         /* (only then) */
+        if (o == FO_SAVESPER || o == FO_CHAPSAVE || o == FO_GAMEOVER) d.saves = 2;  /* (only with a limit) */
         s = d;
         set(&s, o, i);
         if (!fj_same(&s, &d) && plays(&s)) return 1;
@@ -416,6 +473,18 @@ int fo_step(fj_settings_t *s, int o, int d, fo_plays_fn plays) {
     fj_settings_t now = *s;
     fj_normal(&now);
     int at = get(&now, o);
+    if (fo_number(o) && (d < -1 || d > 1)) {  /* held: up to 99 and down to Normal, not round; long: 5, 10, 15 .. */
+        const int five = d < -4 || d > 4, v = at - 1;  /* the number itself, 1 .. 99 */
+        int to = d < 0 ? at - 1 : at + 1;
+        if (five && v > 0) to = d > 0 ? (v / 5 + 1) * 5 + 1 : v > 5 ? (v - 1) / 5 * 5 + 1 : v > 1 ? 2 : 1;
+        if (to >= n) to = n - 1;
+        if (to < 0 || to == at) return 0;
+        fj_settings_t t = *s;
+        set(&t, o, to);
+        if (!plays(&t)) return 0;
+        *s = t;
+        return 1;
+    }
     for (int k = 1; k < n; k++) {
         fj_settings_t t = *s, w;
         set(&t, o, (at + (d < 0 ? n - k : k)) % n);
@@ -438,7 +507,7 @@ void fo_text(const fj_settings_t *in, char *o, size_t n) {
     char t[24];
     fj_normal(&s);
     o[0] = 0;
-    if (s.nodraw == FJ_ANY_JOB && !fj_shuffles(&s)) add(o, n, "any job for any hero");
+    if (s.nodraw == FJ_ANY_JOB && !fj_shuffles(&s)) add(o, n, "no job draw");
     if (s.nodraw == FJ_OWN_CHOICE) { snprintf(t, sizeof t, "%d job%s picked", fj_jobs_count(s.jobs), fj_jobs_count(s.jobs) == 1 ? "" : "s"); add(o, n, t); }
     if (!s.njobs) add(o, n, "Jobless only");
     if (s.cross) add(o, n, "jobs from both sides");
@@ -453,6 +522,19 @@ void fo_text(const fj_settings_t *in, char *o, size_t n) {
     if (s.forbidden) add(o, n, "a forbidden job in the final part");
     if (s.last) add(o, n, s.last == FJ_LAST_CHOOSE ? "five chosen jobs in the final part" : "five random jobs in the final part");
     if (s.split) add(o, n, "jobs not shared in the final part");
+}
+void fo_save_text(const fj_settings_t *in, char *o, size_t n) {
+    fj_settings_t s = *in;
+    char t[48];
+    fj_normal(&s);
+    o[0] = 0;
+    if (s.saves == 1) add(o, n, s.chapsave ? "no saves" : "saves only at the end of a chapter");
+    if (s.saves > 1) { snprintf(t, sizeof t, "%d save%s for %s", (int)s.saves - 1, s.saves == 2 ? "" : "s", s.savesper ? "the whole run" : "each chapter"); add(o, n, t); }
+    if (s.saves > 1 && s.chapsave) add(o, n, "chapter saves count too");
+    if (s.quicksave == 1) add(o, n, "no Quick Save");
+    if (s.quicksave > 1) { snprintf(t, sizeof t, "Quick Save loads %d time%s", (int)s.quicksave - 1, s.quicksave == 2 ? "" : "s"); add(o, n, t); }
+    if (s.restore) add(o, n, "no save backups");
+    if (s.gameover) add(o, n, "Game Over: back to the last map");
 }
 void fo_shuffle_text(const fj_settings_t *in, char *o, size_t n) {
     static const char *const what[] = {[FO_CHESTS] = "chests", [FO_COLLECT] = "fangs and Mog coins", [FO_BOXES] = "monster chests", [FO_SHOPS] = "weapon and armor shops", [FO_SPELLS] = "spell shops", [FO_PRICES] = "prices", [FO_ORDER] = "order of the jobs",

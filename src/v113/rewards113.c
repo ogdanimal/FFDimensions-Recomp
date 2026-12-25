@@ -5,6 +5,7 @@
 #include "g32.h"
 #include "proto_game.h"
 #include "../runtime/rewards.h"
+#include "../runtime/savelimit.h"
 #include "../runtime/testhooks.h"
 
 #include <stdlib.h>
@@ -94,6 +95,7 @@ static int hk_damage(g32 *c, gaddr pc, void *u) {
     return G32_HOOK_CONTINUE;
 }
 
+static void hk_battle_end(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; battle_ended(gld32(c->r[5] + 0x7394), gld32(c->r[5] + 0x737c), (int)c->r[1]); }  /* EndBattle: r5 = the battle, r1 = the mode after it */
 static int hk_dead(g32 *c, gaddr pc, void *u) {  /* BattleClass::DeadBtlCharacter 0x83795: any KO path; 1.2.0 0x389d34 */
     (void)pc; (void)u;
     gaddr b = c->r[0], t = c->r[1];
@@ -301,6 +303,11 @@ static int hk_guard_script(g32 *c, gaddr pc, void *u) {
     gaddr fc = c->r[0], op = c->r[1];
     uint32_t code = op ? gld8(op) : 0;
     if (op && test_getenv("FFD_LOG_OPS")) g32_log("op %02x %02x %02x %02x: scenario %d map %d event %d line %d\n", code, gld8(op + 1), gld8(op + 2), gld8(op + 3), (int)gld32(fc + 0xc34cu), (int)gld32(fc + 0xbf00u), (int)gld32(c->r[2] + 8), (int)gld32(c->r[2] + 12));
+    if (code == 0x3b) {  /* limited saving: no save left at the end of a chapter (the line's own bytes, as in 1.2.0) */
+        uint8_t l[6];
+        for (uint32_t i = 0; i < 6; i++) l[i] = (uint8_t)gld8(op + i);
+        if (sl_script(l, (int)gld32(fc + 0xc34cu), (int)gld32(fc + 0xbf00u))) for (uint32_t i = 0; i < 6; i++) gst8(op + i, l[i]);
+    }
     if ((code == 0x76 || code == 0x36) && c->r[2] && howto_skip((int)code, (int)gld32(fc + 0xc34cu), (int)gld32(fc + 0xbf00u), (int)gld32(c->r[2] + 8), (int)gld32(c->r[2] + 12))) return G32_HOOK_RETURN;
     if (code != 0x5a && code != 0x20) return G32_HOOK_CONTINUE;
     int id, id2 = 0, two = 0;
@@ -508,6 +515,7 @@ void rewards113_install(void) {
     g32_hook_call(IMG32(0xa6561), hk_stale_step, NULL, "FieldClass::MoveCharaActionOfWalk(issue #8)");
     g32_hook_call(IMG32(0xa664d), hk_stale_step, NULL, "FieldClass::MoveCharaActionOfJump(issue #8)");
     g32_hook_call(IMG32(0x83f55), hk_slow, NULL, "BattleClass::AddSlowlyStone(invincible)");
+    g32_hook_observe(IMG32(0x7f8a3), hk_battle_end, NULL, "BattleClass::EndBattle(end)");
     g32_hook_call(IMG32(0x83795), hk_dead, NULL, "BattleClass::DeadBtlCharacter(invincible)");
     g32_hook_call(IMG32(0x96585), hk_damage, NULL, "BattleClass::ReflectionDamageOne(invincible)");
     g32_hook_call(IMG32(0xb5891), hk_encounter, NULL, "FieldClass::GetReferenceMap(encounter rate)");

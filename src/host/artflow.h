@@ -1,11 +1,11 @@
-/* The pixel art pages as one flow (docs/orch/MIX-AND-MATCH.md section 6): first start, "Add pixel art" in the settings, and the page after a new
+/* The pixel art pages as one flow (docs/orch/MIX-AND-MATCH.md section 6): first start, "Import pixel art" in the settings, and the page after a new
  * converter. This file decides what each page says and what follows a button; the hosts only show it (firstrun.c's window, the settings' overlay)
  * and open the file picker. Without an address in the build (packsrc.h) the pages are the ones of v0.7.6 */
 #pragma once
 #include "bluepage.h"
 #include "pixassets.h"
 
-enum { AF_ADD, AF_FIRST, AF_UPDATE };                    /* where it is opened */
+enum { AF_ADD, AF_FIRST, AF_UPDATE, AF_NEWS };           /* where it is opened; AF_NEWS: the page "New pixel art" (packnews.h) */
 enum { AF_STAY, AF_PICK, AF_CLOSE, AF_LEAVE };           /* what the host does after a button: show the page / progress again; open the file picker,
                                                           * then af_picked; the flow is over, back to the menu; over, on to the game */
 void af_open(int where, const bp_page_t *ready);         /* ready (AF_FIRST): the title and lines of "Your game is ready", without buttons */

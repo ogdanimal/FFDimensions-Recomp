@@ -13,6 +13,8 @@ void proto_sound_update(void);        /* GameClass scene: 3 field, 4 battle */
 int proto_field_quiet(void);
 int proto_battle_state(void);  /* on the field with nothing open */
 void proto_lang_set_boot(int code);
+int proto_title_state(void);       /* rewards.h TITLE_* */
+void proto_title_request(void);    /* back to the title screen (src/host/game.c) */
 void proto_lang_request(int code);  /* live: at the next quiet moment on the field */
 int proto_lang_now(void);           /* -2 = a change waits for a quiet moment */  /* the game's draw half only (settings menu); 0 = not available yet */
 void proto_frame_end(void);  /* after each render(): advance the clock; under the fixed clock the guest threads run here */

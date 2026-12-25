@@ -16,6 +16,8 @@ A playthrough in Dimensional Rifts is called a **run.** Every run has its own sa
 - [Job Fiesta: how it works and all options](#job-fiesta-how-it-works-and-all-options)
 - [Shuffle: all options and presets](#shuffle-all-options-and-presets)
 - [Rules of a run](#rules-of-a-run)
+- [Limited saves](#limited-saves)
+- [Your results](#your-results)
 - [Take a run to another device](#take-a-run-to-another-device)
 - [Questions and answers](#questions-and-answers)
 
@@ -147,8 +149,8 @@ First, here is everything you can shuffle. Don't want to choose it all yourself?
 | **Chests** | • **Shuffled:** Chests and hidden items of the same chapter swap what's inside | There was a Potion in it. Now it's a sword! |
 | **Collectibles** | • **Shuffled:** Fangs and Mog coins hide in other chests of the same area. None of them get lost | Open every chest. One could have a Mog coin! |
 | **Monster chests** | • **Shuffled:** Chests with a monster inside swap places in the same chapter<br>• **Any chest:** Normal chests can have a monster too. Only works with Chests on Shuffled | A small chest in a cave, and a monster jumps out! |
-| **Weapon and armor shops** | • **Shuffled:** Shops of the same chapter swap what they sell | A sword isn't in its old shop. Look in the next one! |
-| **Spell shops** | • **Shuffled:** Spell shops of the same chapter swap their spells | Sleep isn't in its old shop. Look in the next one! |
+| **Weapon and armor shops** | • **Shuffled:** Shops of the same chapter swap what they sell<br>• **Wild:** Things can also move to the chapter before or after. Only with Own mix | A sword isn't in its old shop. Look in the next one! |
+| **Spell shops** | • **Shuffled:** Spell shops of the same chapter swap their spells<br>• **Wild:** Spells can also move to the chapter before or after. Only with Own mix | Sleep isn't in its old shop. Look in the next one! |
 | **Prices** | • **Random:** 50% to 150% of the normal price<br>• **Wild:** 20% to 400% | A sword costs 100 Gil. On Wild, it can cost 20 or 400! |
 
 ### Jobs and monsters
@@ -171,7 +173,7 @@ First, here is everything you can shuffle. Don't want to choose it all yourself?
 
 ![A Weresoldier in the place of Shiva](images/rifts-swapped-boss.jpg)
 
-**What never changes:** the story, and everything the story needs. Chests, shops and spells only trade places within their chapter, so nothing you need gets lost or comes too late. Bosses can come from another chapter, but only from one of similar level. Fights with several bosses at once, and some special ones, stay as they are.
+**What never changes:** the story, and everything the story needs. Chests, shops and spells only trade places within their chapter, so nothing you need gets lost or comes too late. With shops on Wild, a thing can move one chapter at most, and Cura, Fira, Blizzara and Thundara stay where they are. Bosses can come from another chapter, but only from one of similar level. Fights with several bosses at once, and some special ones, stay as they are.
 
 ### Presets
 
@@ -206,11 +208,50 @@ A preset sets all the options above for you, with one choice. You find it in the
 
 ## Rules of a run
 
-Some settings belong to the run while you play it, so everybody with the same code has the same ones: EXP, Gil, AP, encounters, battle speed, difficulty, Enemies follow your level, level cap, always run, invincible, and whether the cheats Refill and Add Gil are allowed.
+Some settings belong to the run while you play it, so everybody with the same code has the same ones: EXP, Gil, AP, encounters, battle speed, difficulty, Enemies follow your level, level cap, Always sprint, invincible, and whether the cheats Refill and Add Gil are allowed.
 
 **Enemies follow your level** makes monsters and bosses stronger if you're far above their level, and weaker if you're far below it. It's off by default.
 
-You set them on the last page of the Run options. In your normal game, your own settings count again.
+You set them in the Run options, on the page **Rules.** In your normal game, your own settings count again.
+
+## Limited saves
+
+**Want a real challenge?** Decide how often you can save. This is new in version 0.9.1. You find it in the Run options, on the page **Saving.** If you change nothing, you can save as often as you like.
+
+![The Saving options](images/rifts-saving-options.jpg)
+
+| Option | Your choices | Example |
+|:---|:---|:---|
+| **Saves** | • **Normal** (standard): As often as you like<br>• **None:** You can't save<br>• **1 to 99:** That many saves, then no more | With 3, you get three new saves in every chapter |
+| **Saves count for** | • **Each chapter** (standard): The count starts again in every chapter<br>• **The whole run:** The number is for everything | 10 for the whole run must last to the end |
+| **Quick Save** | • **Normal** (standard): Load it as often as you like<br>• **Off:** There is no Quick Save<br>• **1 to 99 times:** You can load one Quick Save that often. A new one starts the count again | With 1 time, you get one more try at a boss |
+| **Save at the end of a chapter** | • **Free** (standard): It doesn't use up a save<br>• **Counts too:** It uses up one of your saves | No saves left? With Free, you can still save there |
+| **Restore a save backup** | • **Allowed** (standard): You can get an older save back in the settings<br>• **Locked:** Not in this run | You saved too early. With Locked, it stays that way |
+| **After a Game Over** | • **Only my saves** (standard): You can load your saves and your Quick Save<br>• **Back to the last map:** You can also go back to where you last entered a map | You lose to a boss. With Back to the last map, you can walk in and try again |
+
+**How many are left?** The main menu shows it next to Save and Quick Save. The page of your run shows it too.
+
+![The main menu shows how many saves are left](images/rifts-saves-left.jpg)
+
+**Good to know**
+- **You can always stop playing.** When you come back, **Resume** can take you to where you were. That doesn't use up a save
+- **The save after the ending** is always free
+- **Playing with a friend?** They need version 0.9.1 or newer for a code with limited saves
+
+## Your results
+
+See how your run went, and show it to your friends. This is new in version 0.9.1.
+
+![The results of a run](images/rifts-results.jpg)
+
+- **Open it at any time:** open the page of your run and choose **Results**
+- **What you see:** your heroes with their jobs and levels, play time, battles won, Game Overs and the code
+- **Share it as a picture:** choose **Copy** and paste it into a chat, or **Save as...** to keep it. On Android, choose **Share**
+- **Play the same run:** the code is in the picture, so your friends can try it too
+
+**Completed runs:** when you finish a run, the game asks if you want to see its results. You find all your finished runs in Dimensional Rifts > **Completed runs.**
+
+![The list of completed runs](images/rifts-completed-runs.jpg)
 
 ## Take a run to another device
 

@@ -7,6 +7,7 @@
 #include "../runtime/anyjob.h"
 #include "../runtime/fourjob.h"
 #include "../runtime/jobart.h"
+#include "../runtime/savelimit.h"
 #include "../runtime/testhooks.h"
 #include <stdio.h>
 #include <string.h>
@@ -67,12 +68,18 @@ void fourjob113_install(void) {
     g32_hook_call(IMG32(0xd6739), hk_jobfunc, NULL, "MenuClass::JobFunc (any job for either side)");
     g32_hook_call(IMG32(0xc54c1), hk_menucmd, NULL, "GameClass::CreateMemberMenuCommand (any job for either side)");
 }
+int fourjob113_menu_label(int id, const char *label, char *o, size_t n) {  /* 1.2.0 twin: rt_menu_label */
+    const gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
+    return gc && sl_on() && sl_menu_label(id, (int)gld32(gc + 0x190c0), label, o, n);
+}
 int fourjob113_state(folly_state_t *st) {  /* 1.2.0 twin: rt_fourjob_state; offsets as rewards113_helper */
     gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
     memset(st, 0, sizeof *st);
+    st->chapter = -1;
     if (!gc) return 0;
     uint32_t sc = gld32(gc + 0x166dc);
     st->in_game = sc == 3 || sc == 4;
+    if (st->in_game) st->chapter = (int)gld32(gc + 0x190c0);
     st->learned = (gld8(gc + 0x2059c) | gld8(gc + 0x2059d) << 8 | gld8(gc + 0x2059e) << 16) & 0xfffffu;
     for (uint32_t i = 0; i < 24; i++) {
         uint32_t id = gld32(gc + 0x204a0u + 4 * i);

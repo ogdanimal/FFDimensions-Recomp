@@ -12,6 +12,10 @@ void pixpack_custom(int on);       /* the custom art layer (FFD_CUSTOM_DIR) on (
 void pixpack_setting(int on);      /* settings pixel_mode: on uses FFD_PIXEL_DIR (set by the host when the pack exists) */
 void pixpack_tag(const char *name);  /* LoadTextureFromICPFile's file name (entry hook) */
 void pixpack_untag(void);
+uint8_t *pixpack_other(const char *name, int w, int h);  /* another image's Pixel Mode picture as pixpack_take gives it ("mc77_0"), RGBA, malloc'd; NULL = none */
+uint8_t *pixpack_example(const char *name, int src, const char *id, int w, int h, int sc, int map, const int set[2], const int pal[2]);  /* the same for a chosen source, on that map; NULL = 1.2.0's (lookpic.c) */
+unsigned pixpack_example_key(void);
+const char *pixpack_seen(void);  /* the image file being loaded (tagged by the loader, Pixel mode on or off), "" = none */
 void pixpack_note(uint32_t tex, int w, int h);  /* after a game image's upload (on or off): remembered for pixpack_refresh */
 void pixpack_forget(uint32_t tex);              /* a texture re-uploaded outside the image loader */
 int pixpack_refresh_wanted(void);               /* Pixel mode / custom art turned on since: refresh at the next frame start */
@@ -38,7 +42,9 @@ void pixpack_variants(int on);
 void pixpack_colours(int c120);   /* owner 12-20: 1 = the importer's 1.2.0-colour copies where a picture differs (c120/) */
 int pixpack_colours_made(void);   /* 1 if this import made them */
 void pixpack_force_cat(int cat, int mode);  /* savedpics: one category forced to the pixel art (1) or 1.2.0 (0) for a hidden frame; -1 off */  /* the map variants (custom/variants) */     /* the i-mode importer makes this category (tiles, characters, monsters, battle backgrounds) */
+uint8_t *pixpack_even_hand(int w, int h, const uint8_t *px, int kind);  /* the UI sheet at 2x with even pixels in the i-mode hand (malloc), NULL = nothing to do */
 uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto); /* the pack image for the tagged upload, malloc'd RGBA w x h, or NULL; clears the tag */
+uint8_t *pixpack_sheet(int sheet, int hero, int w, int h);  /* the figure's sheet as it is on screen now, w x h RGBA (jobart_sheet gives the size), malloc'd: Pixel mode's or the player's own; NULL = 1.2.0's */
 void pixpack_recolour(int (*fn)(const char *name, uint8_t *px, const uint8_t *hd, int w, int h));  /* the importer's 1.2.0 colours for one picture in memory (pix2010_colours_px) */
 void pixpack_chip_hint(int scenario, int map, int slot);  /* around LoadChipImage: the map whose sheets load (-1 = none) */
 int pixpack_variant(int scenario, int map, int slot, int chipset, int palette);  /* a custom variant exists for this map's sheet */

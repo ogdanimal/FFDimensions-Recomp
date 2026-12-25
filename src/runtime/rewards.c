@@ -5,6 +5,7 @@
  * pct * rate / 100 for the one call and restore them, so nothing is scaled twice and the item drop roll is untouched. */
 #include "runtime.h"
 #include "rewards.h"
+#include "savelimit.h"
 #include "testhooks.h"
 
 #include <stdlib.h>
@@ -291,6 +292,7 @@ static int guard_hook(ctx_t *c, uint64_t off) {
     if (off == 0x3d292c) {  /* MoveScript(this, char *op, int *) */
         const uint8_t *op = (const uint8_t *)(uintptr_t)c->x[1];
         if (op && test_getenv("FFD_LOG_OPS")) rt_log("op %02x %02x %02x %02x: scenario %d map %d event %d line %d\n", op[0], op[1], op[2], op[3], rd32(fc + 0xe464), rd32(fc + 0xdc10), rd32(c->x[2] + 8), rd32(c->x[2] + 0xc));
+        if (op) sl_script((uint8_t *)(uintptr_t)c->x[1], rd32(fc + 0xe464), rd32(fc + 0xdc10));  /* limited saving: no save left at the end of a chapter */
         if (op && c->x[2] && howto_skip(op[0], rd32(fc + 0xe464), rd32(fc + 0xdc10), rd32(c->x[2] + 8), rd32(c->x[2] + 0xc))) return 1;
         if (!op || (op[0] != 0x5a && op[0] != 0x20)) return 0;
         int id, id2 = 0, two = 0;
@@ -354,6 +356,7 @@ void rt_level_pre(ctx_t *c, uint64_t addr) {
     static int tlog = -1;
     if (tlog < 0) { const char *e = getenv("FFD_LEVEL_LOG"); tlog = e && *e == '1'; }
     if (addr == 0x3dd240) { level_table(c); return; }
+    if (addr == 0x384fb4) { const uint64_t b = c->x[21] - 0x7d78; battle_ended((unsigned)rd32(b + 0x7dec), (unsigned)rd32(b + 0x7dd4), (int)(uint32_t)c->x[1]); return; }
     if (addr == 0x3a1470 || addr == 0x3a1480 || addr == 0x3a1494 || addr == 0x3a1498) {  /* SetMagicDamage full heal (x19 = target BTLACT) */
         if (g_level_cap == 99) return;
         int mp = addr == 0x3a1480 || addr == 0x3a1498, r = addr == 0x3a1498 ? 10 : 9, max = rd32(c->x[19] + (mp ? 0x34 : 0x2c));

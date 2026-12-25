@@ -7,9 +7,12 @@
 
 #include "../runtime/win32.h"
 #include "../runtime/edgeload.h"
+#include "../runtime/tilefill.h"
+#include "../runtime/tilehole.h"
 #include "../runtime/runtime.h"
 #include "../runtime/ff.h"
 #include "../runtime/rewards.h"  /* run_hold (script key "run") */
+#include "../runtime/saves.h"  /* saves_resume_go */
 #include "../runtime/battle_speed.h"
 #include "../gfx/gl1.h"
 #include "../runtime/fixedrand.h"
@@ -102,6 +105,8 @@ void game_size(int w, int h) {
 }
 
 static void rand_fixed_setup(void);
+static void title_apply(void);
+static void resume_apply(void);
 #ifdef __linux__
 static volatile int g_plant;
 static void *plant_race(void *u) { (void)u; for (int i = 0; i < 100000; i++) g_plant = g_plant + 1; return NULL; }
@@ -127,12 +132,16 @@ uint64_t game_init(void) {
 
 static uint64_t font_reset(void);  /* (below) */
 static void lang_apply(void);
+static void holes_apply(void);
 void game_render(void) {
     uint64_t a[2] = {g_env, g_act};
     if (g_fixed_clock) rt_fixed_clock_set_frame((uint64_t)g_hook_frame);
     /* fast-forward past 2x: the game runs at most one logic step per render() (TIMING.md), so call it more often and
      * show only the last picture. Battle speed first: it sets the clock rate (and so k) for this frame */
     rt_battle_speed_frame();
+    title_apply();
+    resume_apply();
+    holes_apply();
     lang_apply();
     font_reset();
     int k = rt_ff_factor();
@@ -201,6 +210,53 @@ static int lang_quiet(uint64_t gc) {  /* B's table: rewards.c field_idle + no me
     return field_sync_event(f) == 0;  /* rewards.h: also "no" while a battle starts or has just ended (the field's event lists are gone) */
 }
 static uint64_t game_gc(void) { uint64_t app = rd64g(IMG(0x465268)); return app ? rd64g(app) : 0; }
+/* "Return to title" (the owner, 12-23). The game's own Config row stops the music and starts a fade to the first scene; the change of scene then ends the
+ * menu, the save screen and the map (GameClass::EndScene). So it is offered where the game itself can be left: the player can walk, or their own menu is
+ * open. A dialog would stay on top of the title (MainFunc runs it before any scene), and a battle is never left like that */
+static int g_title_want;
+int game_title_state(void) {
+    const uint64_t gc = game_gc(), f = gc + 0x350d0;
+    const int scene = gc ? rd32g(gc + 0x175f8) : -1;
+    if (scene != 3 && scene != 4) return TITLE_NO_GAME;
+    if (scene == 4) return TITLE_BATTLE;
+    if (rd8g(gc + 0x17618) || rd32g(gc + 0x17600) != 3 || rd8g(gc + 0x17604)) return TITLE_BUSY;  /* a fade, or a scene is about to change */
+    if (rd8g(gc + 0x34460))  /* a menu: only the one the player opened (0x30000), not a shop, the name entry or the help of a scene */
+        return rd32g(f + 0xc18) == 0x30000 && !rd8g(gc + 0x4def0) && !rd8g(gc + 0x4d968) && !rd8g(gc + 0x4e0c8) ? TITLE_CAN : TITLE_BUSY;
+    return lang_quiet(gc) ? TITLE_CAN : TITLE_BUSY;
+}
+void game_title_request(void) { g_title_want = 1; }
+static void title_apply(void) {
+    if (!g_title_want) return;
+    g_title_want = 0;
+    const uint64_t gc = game_gc();
+    if (game_title_state() != TITLE_CAN) { rt_log("title: not now\n"); return; }
+    uint64_t bgm[3] = {gc + 0xb0, 0, 0}, wipe[4] = {gc, 1, 0, 0};
+    guest_call(g_ctx, IMG(0x41a8c0), 3, bgm);   /* SoundCtrlClass::ReserveBGM(0, false) */
+    guest_call(g_ctx, IMG(0x3dd0d0), 4, wipe);  /* GameClass::SetWipe(1, 0, 0) */
+    rt_log("title: back to the title screen\n");
+}
+/* limited saving: the answer to "Where you were / Quick Save" is there (saves_resume_pick): slot 16 is read again, then the title's Resume page opens. 1.1.3: limit113_tick */
+static void resume_apply(void) {
+    const uint64_t gc = saves_resume_go() ? game_gc() : 0;
+    if (!gc) return;
+    uint64_t slot[2] = {gc, 15}, page[2] = {gc, 3};
+    guest_call(g_ctx, IMG(0x3f1db0), 2, slot);  /* GameClass::LoadSaveSlotInfo(15) */
+    guest_call(g_ctx, IMG(0x3e1680), 2, page);  /* GameClass::StartSaveScene(3) */
+}
+/* cave holes (runtime/tilehole.h): the map in memory, before each step of the game, so a map that was just loaded has them from its first full frame on.
+ * FieldClass (GameClass + 0x350d0): the sheets of slot 0 and 1 +0xdab0 / +0xdac0, the map's size +0xdc18 / +0xdc1c, its layers +0xdc38, their records
+ * +0xdc40 (0x28 bytes each: byte 0 = it is there, +0x10 its cells), as FieldClass::GetUpdateChipIDOfPosition 0x3be308 reads them. 1.1.3: proto_game.c */
+static void holes_apply(void) {
+    const uint64_t gc = game_gc(), f = gc + 0x350d0;
+    if (!gc || rd32g(gc + 0x175f8) != 3 || !tilefill_on()) return;
+    const int set[2] = {rd32g(f + 0xdab0), rd32g(f + 0xdac0)}, w = rd32g(f + 0xdc18), h = rd32g(f + 0xdc1c), n = rd32g(f + 0xdc38);
+    const uint64_t rec = rd64g(f + 0xdc40);
+    uint8_t *cells[16];
+    if ((!tilehole_set(set[0]) && !tilehole_set(set[1])) || !rec || w < 1 || h < 1 || w > 1024 || h > 1024 || n < 1 || n > 16) return;
+    for (int i = 0; i < n; i++) cells[i] = rd8g(rec + 0x28u * (uint64_t)i) ? (uint8_t *)(uintptr_t)rd64g(rec + 0x28u * (uint64_t)i + 0x10) : NULL;
+    const int k = tilehole_map(w, h, n, cells, set);
+    if (k) rt_log("tilefill: map %d:%d, %d cave hole%s filled\n", rd32g(gc + 0x19fe0), rd32g(f + 0xdc10), k, k == 1 ? "" : "s");
+}
 int game_bgm(void) { uint64_t gc = game_gc(); return gc ? rd32g(gc + 0xb0 + 0x54) : -1; }  /* B: SoundCtrlClass (GameClass+0xb0) +0x54 = the BGM id */
 int game_se_level(void) { uint64_t gc = game_gc(); return gc ? rd32g(gc + 0xb0 + 0x48) : 100; }  /* B 12-23: SoundCtrlClass +0x48 (BGM +0x44) */
 int game_chiptune(void) { uint64_t gc = game_gc(); return gc && rd32g(gc + 0x1a144) == 1; }
@@ -608,7 +664,8 @@ int game_script_option(const char *opt, const char *val) {
     }
     if (!strcmp(opt, "--name-entry")) {  /* N:member = the event's NAME_INPUT: SetMenuNameInput(60, 20, member, 0) and field
                                             mode 0x30003, a TEST shortcut to the name entry screen */
-        if (sscanf(val, "%d:%i", &e.frame, &e.action) != 2) rt_fatal("--name-entry N:member");
+        e.x = 60; e.y = 20;  /* (or N:member:description:default, text numbers of the loaded scenario) */
+        if (sscanf(val, "%d:%i:%f:%f", &e.frame, &e.action, &e.x, &e.y) < 2) rt_fatal("--name-entry N:member[:text:default]");
         e.kind = EV_NAME_ENTRY;
         add_ev(e);
         return 1;
@@ -620,7 +677,8 @@ int game_script_option(const char *opt, const char *val) {
         add_ev(e);
         return 1;
     }
-    if (!strcmp(opt, "--map")) {  /* N:id:x:y:dir = TEST shortcut (fixtures only): FieldClass::SetMapChange(map id, x, y, dir) from the field */
+    if (!strcmp(opt, "--map")) {  /* N:id:x:y:dir = TEST shortcut (fixtures only): FieldClass::SetMapChange(map id, x, y, dir) from the field.
+                                      The player lands at the map's entrance, not at x,y (docs/SAVEEDIT.md has the way to an exact cell) */
         int v[5] = {0, 0, 0, 0, -1};
         if (sscanf(val, "%d:%i:%i:%i:%i:%i", &e.frame, &v[0], &v[1], &v[2], &v[3], &v[4]) < 2) rt_fatal("--map N:id[:x:y:dir[:scenario]]");
         e.kind = EV_MAP;
@@ -805,7 +863,7 @@ void game_script_before(int f) {
             if (!gc) continue;
             int mode = e->kind == EV_NAME_ENTRY ? 0x30003 : e->action;
             if (e->kind == EV_NAME_ENTRY) {  /* FieldClass::SetMenuNameInput(title text, default text, member, flag) */
-                uint64_t n[5] = {gc + 0x350d0, 60, 20, (uint64_t)(uint32_t)e->action, 0};
+                uint64_t n[5] = {gc + 0x350d0, (uint64_t)e->x, (uint64_t)e->y, (uint64_t)(uint32_t)e->action, 0};
                 guest_call(g_ctx, IMG(0x3be0d0), 5, n);
             }
             uint64_t a[2] = {gc + 0x350d0, (uint64_t)(uint32_t)mode};

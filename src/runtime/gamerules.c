@@ -67,7 +67,7 @@ void game_rules_text(const fj_settings_t *s, char *o, size_t n) {
     if (s->difficulty != 1) add(o, n, s->difficulty ? "difficulty Hard" : "difficulty Easy");
     if (s->follow) add(o, n, "enemies follow your level");
     if (s->levelcap) { snprintf(t, sizeof t, "level cap %d", k_cap[s->levelcap]); add(o, n, t); }
-    if (s->run) add(o, n, "always run");
+    if (s->run) add(o, n, "always sprint");
     if (s->invincible) add(o, n, "invincible");
     if (s->refill) add(o, n, "Refill allowed");
     if (s->addgil) add(o, n, "Add Gil allowed");

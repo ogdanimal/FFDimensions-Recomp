@@ -74,11 +74,18 @@ static int hk_lay_entry(g32 *c, gaddr pc, void *u) {
     hk_clear(c, 0, NULL);
     return G32_HOOK_CONTINUE;
 }
+int fourjob113_menu_label(int id, const char *label, char *o, size_t n);
 static int hk_lay_str(g32 *c, gaddr pc, void *u) {  /* GameClass::DrawString / DrawStringMultiLine(gc, gfx, str, x, [sp] y, [sp+4] anchor) */
     (void)pc; (void)u;
     if (pc == IMG32(0xc7754)) padui_title_pre(c, g_lay_id, 2, 3, 4, 5);  /* finding 14: a sub-menu title in its title window */
     if (g_lay_id == 0x137 && g_test_place) c->r[2] = g_test_place;
     int x = (int)c->r[3], anchor = (int)gld32(c->r[13] + 4), room = g_lay_id == 0x137 ? 480 - x : 0;
+    if (g_lay_id == 0x3b || g_lay_id == 0x3c) {  /* 1.2.0 twin: textfit.c, what is left of the saves */
+        static uint32_t left[2];
+        uint32_t *a = &left[g_lay_id - 0x3b];
+        char t[96];
+        if (fourjob113_menu_label(g_lay_id, gs(c->r[2]), t, sizeof t) && (*a || (*a = g_malloc(sizeof t)))) { memcpy(G2H(*a), t, sizeof t); c->r[2] = *a; room = anchor & 2 ? 118 : 140; }
+    }
     if (fit_log()) g32_log("fit: layout %#x '%s' x %d anchor %#x room %d\n", g_lay_id, gs(c->r[2]), x, anchor, room);
     if (room > 0 && !strchr(gs(c->r[2]), '\n')) fit_set(width(c, c->r[2]), room, anchor & 2 ? 1 : 0);
     return G32_HOOK_CONTINUE;
@@ -148,9 +155,11 @@ static int hk_head(g32 *c, gaddr pc, void *u) {
     return G32_HOOK_CONTINUE;
 }
 int ctrlui_hand_dx(uint64_t list);  /* ctrlui_hooks.c: #16 hand rule */
+int ctrlui_hand_dy(uint64_t list);
 static int hk_headhand(g32 *c, gaddr pc, void *u) {
     (void)pc; (void)u;
     { int hd = ctrlui_hand_dx(c->r[6]); if (hd) c->r[1] = (uint32_t)((int)c->r[1] + hd); }
+    { int hd = ctrlui_hand_dy(c->r[6]); if (hd) c->r[2] = (uint32_t)((int)c->r[2] + hd); }
     if (padui_scene() == 4 && ctrlui_band_list(c->r[6])) {  /* r6 = the list (back from r4 at 0xd06e2) */
         uint32_t sp = c->r[13];
         int dx = ctrlui_head_hand_dx((int)gld32(sp + 0x68), (int)gld32(sp + 0x64));

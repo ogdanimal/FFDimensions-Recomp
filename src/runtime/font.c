@@ -371,6 +371,7 @@ static float custom_ppem(float size, int up) {  /* up: the settings menu rounds 
 }
 /* a text that shrinks to fit (the menu does it in 13 places) keeps a pixel font's letters until the next whole size: they are taller than its line
  * then, and were cut off at the top (W 12-22) */
+int font_menu_custom(void) { return font_menu && font_custom_on && custom_font() != NULL; }
 int font_rise(float size) {
     if (!font_menu || !font_custom_on || !custom_font()) return 0;
     int r = (int)ceilf(1.3f * g_custom_cap * custom_ppem(size, 1)) - (int)floorf(0.927734f * size);  /* 1.3: accents on capitals */
@@ -416,6 +417,14 @@ int font_advance(const char *utf8, int len, float size) {
     int adv, lsb;
     stbtt_GetGlyphHMetrics(&f->info, glyph, &adv, &lsb);
     return own ? own_advance(adv * scale, size) : (int)(adv * scale);
+}
+
+int font_has(const char *utf8, int len) {  /* the game's text can show this character: the player's font or one of ours has it */
+    font_init();
+    const uint32_t cp = utf8_decode(utf8, len);
+    int glyph = 0;
+    font_t *cf = custom_font();
+    return cp == ' ' || (cf && font_glyph(cf, cp)) || (g_latin.ok && font_glyph(&g_latin, cp)) || cjk_font(cp, &glyph) != NULL;
 }
 
 static int draw_core(const char *utf8, int len, float size, int cell, int32_t *out, int out_n, int game) {

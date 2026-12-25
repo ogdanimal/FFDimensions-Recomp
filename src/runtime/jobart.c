@@ -177,11 +177,9 @@ static uint32_t from_lab(lab_t q) {
 }
 /* a job sheet of the game's archive: colour numbers + 256 colours */
 typedef struct { int w, h; uint8_t pal[1024], *ix; } hd_t;
-static int hd_read(void *obb, int job, int hero, int strip, hd_t *t) {
-    char nm[48];
+static int hd_file(void *obb, const char *nm, hd_t *t) {
     size_t len = 0;
     int pw = 0, ph = 0, n = 0;
-    snprintf(nm, sizeof nm, "fldchr%d_%d%s.dat", job, hero, strip ? "_1" : "");
     memset(t, 0, sizeof *t);
     uint8_t *d = ffobb_read(obb, nm, &len), *px = NULL;
     if (d && len > 12) { t->w = d[8] | d[9] << 8; t->h = d[10] | d[11] << 8; px = stbi_load_from_memory(d + 12, (int)len - 12, &pw, &ph, &n, 4); }
@@ -192,14 +190,28 @@ static int hd_read(void *obb, int job, int hero, int strip, hd_t *t) {
     stbi_image_free(px);
     return t->ix ? 0 : -1;
 }
-static uint8_t *hd_rgba(void *obb, int job, int hero, int strip, int *w, int *h) {
-    hd_t t;
-    if (hd_read(obb, job, hero, strip, &t)) return NULL;
+static int hd_read(void *obb, int job, int hero, int strip, hd_t *t) {
+    char nm[48];
+    snprintf(nm, sizeof nm, "fldchr%d_%d%s.dat", job, hero, strip ? "_1" : "");
+    return hd_file(obb, nm, t);
+}
+static uint8_t *hd_colours(hd_t t, int *w, int *h) {
     uint8_t *o = malloc((size_t)t.w * (size_t)t.h * 4);
     for (int i = 0; o && i < t.w * t.h; i++) memcpy(o + 4 * i, t.pal + 4 * t.ix[i], 4);
     free(t.ix);
     *w = t.w; *h = t.h;
     return o;
+}
+static uint8_t *hd_rgba(void *obb, int job, int hero, int strip, int *w, int *h) {
+    hd_t t;
+    return hd_read(obb, job, hero, strip, &t) ? NULL : hd_colours(t, w, h);
+}
+uint8_t *jobart_game_sheet(const char *name, int *w, int *h) {
+    hd_t t;
+    void *obb = ffobb_open(edge_obb());
+    const int bad = !obb || hd_file(obb, name, &t);
+    ffobb_close(obb);
+    return bad ? NULL : hd_colours(t, w, h);
 }
 /* what the seven jobs both heroes have say: colour a of the source hero is colour t of this one, n pixels */
 typedef struct { lab_t a, t; double n; } rule_t;
@@ -343,6 +355,16 @@ uint8_t *jobart_make_hd(int job, int hero) {
     uint8_t *r = obb ? make_hd(obb, job, hero) : NULL;
     if (obb) ffobb_close(obb);
     return r;
+}
+
+uint8_t *jobart_sheet(int sheet, int hero, int *w, int *h) {
+    char nm[48];
+    snprintf(nm, sizeof nm, "fldchr%d_%d", sheet, hero);
+    if (jobart_pair(nm, NULL, NULL, NULL)) { *w = *h = JOBART_SHEET; return jobart_make_hd(sheet, hero); }
+    void *obb = ffobb_open(edge_obb());
+    uint8_t *px = obb ? hd_rgba(obb, sheet, hero, 0, w, h) : NULL;
+    if (obb) ffobb_close(obb);
+    return px;
 }
 
 /* ---- the menu strips: five poses cut from the sheet ---- */

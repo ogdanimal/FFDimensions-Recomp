@@ -36,7 +36,7 @@ int rando_build(const rando_world *w, const fj_settings_t *s, rando_list *l);
 /* "Order of the jobs": now[id] = the job that the story gives where it normally gives job id (id itself where nothing moves) */
 void rando_order(uint64_t seed, uint8_t now[19]);
 /* the rules that keep every run finishable, checked on the finished list, independent of how it was made: nothing changes but what may change; a chapter
- * keeps all its chest contents and goods; counted and story items, consumables in shops, groups with a battle script stay; every id is a real one; every job
+ * keeps all its chest contents and goods (shops on Wild: a thing moves one chapter at most, on its side); counted and story items, consumables in shops, groups with a battle script stay; every id is a real one; every job
  * keeps its own command, slots and costs; with "Easier start" nothing much stronger before the first jobs. s: as for rando_build. NULL = fine, else what is wrong. The program calls it at every start of a run */
 const char *rando_wrong(const rando_world *w, const fj_settings_t *s, const rando_list *l);
 void rando_list_free(rando_list *l);

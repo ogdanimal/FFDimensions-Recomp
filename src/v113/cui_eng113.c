@@ -145,7 +145,7 @@ int cui113_particles_look(g32 *c, gaddr pc) { return hk_look(c, pc, (void *)(uin
 int8_t g_cui_regmap[32], g_cui_argmap[16];
 uint32_t g_cui_vreg[4];
 void rt_ctrlui_pre113(cui_hook_t c, uint64_t addr);
-typedef struct { uint32_t off120, pc113; int8_t reg[4][2]; int8_t arg[4][2]; uint32_t when_r1; uint8_t skip; int (*fix)(g32 *c); uint32_t when_r6; } pre_site_t;  /* reg/arg: 4 {from, to} pairs each, from < 0 or {0, 0} = end */
+typedef struct { uint32_t off120, pc113; int8_t reg[4][2]; int8_t arg[4][2]; uint32_t when_r1; uint8_t skip; int (*fix)(g32 *c); uint32_t when_sp30; } pre_site_t;  /* reg/arg: 4 {from, to} pairs each, from < 0 or {0, 0} = end */
 #define NOM {{-1, 0}, {-1, 0}, {-1, 0}}  /* arg rows: the 4th pair zero-fills = {0, 0} = end */
 #define AREG(n) (32 + (n))      /* arg target: register n (>= 4) */
 #define FRM(off) (32 + (off) / 4)  /* reg target: the frame word [sp + off] */
@@ -233,9 +233,10 @@ static const pre_site_t k_pre[] = {
     {0x3874a0, 0x815ac, NOM, NOM}, {0x387450, 0x8156c, NOM, {{0, AREG(3)}, {-1, 0}, {-1, 0}}},  /* #16 B6: the banner's DrawIcon (soft-float x = r3) */ {0x38749c, 0x815a8, NOM, NOM}, {0x3ae904, 0x9fd92, NOM, NOM}, {0x3ae908, 0x9fd96, NOM, NOM}, {0x3ef774, 0xcc760, NOM, NOM},  /* #16 portrait lists: DrawMemberInfo call / after; its portrait DrawLayoutData (r2 id, r3 x) */
     {0x3ae9a8, 0x9fe30, {{19, 4}, {-1, 0}}, NOM}, {0x3ae9c0, 0x9fe6a, NOM, NOM},  /* ... the row-hand test (r4 = the item) / its DrawCursor (x r1) */
     {0x3ae0d8, 0x9f6b4, NOM, NOM}, {0x3ae0dc, 0x9f6b8, NOM, NOM},  /* #16 B5: JobsMenuEquipList::Draw's hand label DrawString (x r3 = 32 + 294 hand) / after it */
-    {0x3ae1a8, 0x9f79e, NOM, {{0, AREG(3)}, {-1, 0}, {-1, 0}}, 0, 0, NULL, 0x58}, {0x3ae288, 0x9f79e, NOM, {{0, AREG(3)}, {-1, 0}, {-1, 0}}, 0, 0, NULL, 0x59},  /* ... the item icon (soft-float x r3; r6 = 0x58 + hand) */
+    {0x3ae1a8, 0x9f79e, NOM, {{0, AREG(3)}, {-1, 0}, {-1, 0}}, 0, 0, NULL, 0x58}, {0x3ae288, 0x9f79e, NOM, {{0, AREG(3)}, {-1, 0}, {-1, 0}}, 0, 0, NULL, 0x59},  /* ... the item icon (soft-float x r3; [sp + 0x30] = 0x58 + hand: r6 holds the anchor by then, so these never matched before 12-24) */
     {0x3ae1ec, 0x9f7f6, NOM, NOM, 0, 0, NULL, 0x58}, {0x3ae2f0, 0x9f7f6, NOM, NOM, 0, 0, NULL, 0x59},  /* ... the item name DrawString (x r3) */
     {0x3ade50, 0x9f458, {{19, 4}, {20, 5}, {-1, 0}}, NOM},  /* ... TouchUp's hand index (r4 = the list, r5 = local x / 294) */
+    {0x3887d4, 0x8e296, NOM, NOM}, {0x3887f8, 0x8e2b6, NOM, NOM},  /* issue #24: DrawBattleMenuEquipChange's two DrawWindow calls (x r2, y r3, w [sp], h [sp+4]) */
     {0x3887fc, 0x8e2ba, {{20, FRM(0x18)}, {-1, 0}, {-1, 0}}, NOM},  /* #16 B5: DrawBattleMenuEquipChange after its windows (this = [sp+0x18]) */  /* ... its DrawString (x r3, anchor [sp+4]) */  /* finding 9: after TopMessageDraw's DrawString (0x815a8): pop the banner translate */
     /* party x shift (owner 12-14, B61 f9d880d): home SetPlayerBasePos (r0), the step literal in MoveBasePos (r0 = 376 before the adds) and MoveActionPos (r0) */
     {0x39b700, 0x91b3c, {{8, 0}, {-1, 0}, {-1, 0}}, NOM}, {0x391e08, 0x89f0e, {{8, 0}, {-1, 0}, {-1, 0}}, NOM}, {0x3a3c30, 0x97628, {{9, 0}, {-1, 0}, {-1, 0}}, NOM},
@@ -327,7 +328,7 @@ static int hk_pre(g32 *c, gaddr pc, void *user) {
     int jump = 0;
     for (unsigned i = 0; i < sizeof k_pre / sizeof k_pre[0]; i++) {
         const pre_site_t *s = &k_pre[i];
-        if (s->pc113 != pc113 || (s->when_r1 && c->r[1] != s->when_r1) || (s->when_r6 && c->r[6] != s->when_r6)) continue;
+        if (s->pc113 != pc113 || (s->when_r1 && c->r[1] != s->when_r1) || (s->when_sp30 && gld32(c->r[13] + 0x30) != s->when_sp30)) continue;
         memset(g_cui_regmap, 0, sizeof g_cui_regmap);
         memset(g_cui_argmap, 0, sizeof g_cui_argmap);
         for (int k = 0; k < 4; k++) {
@@ -416,7 +417,9 @@ void cui113_install(void) {
 /* every host frame (main thread, not inside a guest call): follow the live setting */
 int ctrlui_off_pad_on(void);
 static void cui113_poll(void) {
-    int want = g_settings.controller_ui != CTRLUI_OFF || ctrlui_off_pad_on() || ctrlui_pad_hidden() || ctrlui_host_pad_on();  /* #15: off + a pad in use (ctrlui.c); a two-finger cancel's hidden pad */
+    /* #15: off + a pad in use (ctrlui.c); a two-finger cancel's hidden pad; ctrlui_active: a battle held in the controller look by "Buttons in battle = All"
+     * keeps its hooks to its end, also when the setting is changed in it (1.2.0: g_forced in hooks_on; B's review 12-24) */
+    int want = g_settings.controller_ui != CTRLUI_OFF || ctrlui_off_pad_on() || ctrlui_pad_hidden() || ctrlui_host_pad_on() || ctrlui_battle_all_on() || ctrlui_active();
     if (want == g_on) return;
     if (want) install_hooks();
     else padui_release_all();

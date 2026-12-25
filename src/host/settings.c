@@ -5,6 +5,7 @@
 #include "settings.h"
 #include "remap.h"
 #include "../runtime/runtime.h"
+#include "../runtime/testhooks.h"
 #include "../gfx/gl1.h"
 #include "../runtime/interp_core.h"
 #include "../runtime/rewards.h"
@@ -137,7 +138,7 @@ static void settings_env_overrides(void) {
 }
 
 /* the art set category c shows (artsets.h artsets_env; no SDL here, the headless hosts link this file): the one chosen, else the default. A chosen
- * set that is not installed counts as not chosen. */
+ * set that is not installed counts as not chosen */
 const char *settings_art_set(const settings_t *s, int c) {
     const char *def = getenv("FFD_SETS_DEFAULT"), *l = getenv("FFD_SETS"), *id = s->pix_src[c] == PXS_SET ? s->pix_set[c] : "";
     char k[40];
@@ -148,10 +149,17 @@ const char *settings_art_set(const settings_t *s, int c) {
 }
 /* ORCH 12-20 / M's recheck 2: the Preset the Art source rows make: Full (all Pixel art), Characters only (the characters Pixel art, the rest
  * HD Redrawn art), else Custom. Picking Full / Characters only sets the rows; a row changed by hand (or a file) gives the preset back */
+/* A kind the player's art has no pictures of has no row in Customize and shows 1.2.0's art whatever is set: it says nothing about the look (B's review
+ * 12-24: with one such kind left on HD, Art pack said "Custom" though every row agreed). The menu tells which kinds have pictures; without it: all */
+static int (*g_pix_kind_has)(int c);
+void settings_pix_kinds(int (*has)(int c)) { g_pix_kind_has = has; }
+int settings_pix_kind(int c) { return !g_pix_kind_has || g_pix_kind_has(c); }
 int settings_pix_preset_of(const settings_t *s) {
     int full = 1, chars = 1;
-    const char *first = settings_art_set(s, 1);  /* Full: the same art set for every kind (one set: always) */
+    const char *first = NULL;  /* Full: the same art set for every kind (one set: always) */
     for (int c = 1; c < PXC_COUNT; c++) {
+        if (!settings_pix_kind(c)) continue;
+        if (!first) first = settings_art_set(s, c);
         if (strcmp(settings_art_set(s, c), first)) full = 0;
         const int is_char = c == PXC_FIELDCHR || c == PXC_BATTLECHR || c == PXC_PORTRAIT;
         if (s->pix_src[c] == PXS_ORIG) full = 0;
@@ -272,6 +280,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "ff_mode")) s->ff_mode = !ci_cmp(v, "toggle");
         else if (!strcmp(k, "touch_controls")) s->touch_controls = tag_index(v, k_cui_tags, 3, 1);  /* off / auto / on */
         else if (!strcmp(k, "touch_movement")) s->touch_dpad = !ci_cmp(v, "dpad");
+        else if (!strcmp(k, "touch_battle")) s->touch_battle = !ci_cmp(v, "all");
         else if (!strcmp(k, "touch_size")) { int p = atoi(v); s->touch_size = p == 70 || p == 85 || p == 115 || p == 130 || p == 150 ? p : 100; }
         else if (!strcmp(k, "low_latency")) s->low_latency = tag_index(v, k_onoff_tags, 2, LOW_LATENCY_DEFAULT);
         else if (!strcmp(k, "frame_rate")) s->frame_rate = !ci_cmp(v, "display") ? 0 : frame_rate_valid(atoi(v)) ? atoi(v) : 60;
@@ -358,7 +367,7 @@ int settings_save(void) {
                "scaling=%s\n"
                "# fast-forward while Tab or the right trigger is held: 2, 3 or 4 times the speed\n"
                "fast_forward_speed=%d\n"
-               "# motion_smoothing: on (default: smooth 60 fps walking and scrolling on the field; the game itself steps at 30), off\n"
+               "# motion_smoothing: on (default: smooth movement on the map and in battles, up to the frame rate; the game itself steps at 30), off\n"
                "motion_smoothing=%s\n"
                "# controller_ui: off, auto (controller look after a pad or key press, touch look after a touch or click), on\n"
                "controller_ui=%s\n"
@@ -403,7 +412,7 @@ int settings_save(void) {
                "# level_cap: 99 (default, the original), 150, 255 (levels past 99 keep growing; max HP / MP up to 32767 / 9999; past about\n"
                "# 200 the 255 stat cap limits the gain)\n"
                "level_cap=%d\n"
-               "# always_run: off (default: hold the left trigger or Shift to run on the field and the world map), on (always run)\n"
+               "# always_run: off (default: hold the left trigger or Shift to sprint on the field and the world map), on (always sprint)\n"
                "always_run=%s\n"
                "# field_zoom: off (default), 1.25, 1.5 (towns, dungeons and the world map show more around the player; menus, battles and the\n"
                "# on-screen buttons keep their size)\n"
@@ -422,8 +431,10 @@ int settings_save(void) {
                "# touch_size (Android): the on-screen gamepad's size in percent: 70, 85, 100 (default), 115, 130, 150\n"
                "touch_size=%d\n"
                "# touch_movement (Android): stick (default: the on-screen analog stick), dpad (an on-screen d-pad: real d-pad presses, 8 ways)\n"
-               "touch_movement=%s\n", k_difficulty_tags[s->difficulty], s->level_cap, k_onoff_tags[s->always_run], k_fzoom_tags[s->field_zoom],
-            k_onoff_tags[s->low_latency], frame_rate_tag(s->frame_rate), s->turn_marker == 1 ? "above" : s->turn_marker == 0 ? "side" : "auto", s->ff_mode ? "toggle" : "hold", k_cui_tags[s->touch_controls], s->touch_size, s->touch_dpad ? "dpad" : "stick");
+               "touch_movement=%s\n"
+               "# touch_battle (Android): auto (default: in a battle in the touch look only the on-screen buttons it needs), all (every button; battles have the controller look)\n"
+               "touch_battle=%s\n", k_difficulty_tags[s->difficulty], s->level_cap, k_onoff_tags[s->always_run], k_fzoom_tags[s->field_zoom],
+            k_onoff_tags[s->low_latency], frame_rate_tag(s->frame_rate), s->turn_marker == 1 ? "above" : s->turn_marker == 0 ? "side" : "auto", s->ff_mode ? "toggle" : "hold", k_cui_tags[s->touch_controls], s->touch_size, s->touch_dpad ? "dpad" : "stick", s->touch_battle ? "all" : "auto");
     fprintf(f, "# pixel_mode: off (default), on (W41: the Final Fantasy Legends (i-mode) art you imported, where it covers the HD Redrawn art)\n"
                "pixel_mode=%s\n", k_onoff_tags[s->pixel_mode]);
     fprintf(f, "# font: game (default), custom (the game's text in the font you imported; characters it lacks use the game's font; from the next start)\n"
@@ -500,5 +511,10 @@ void settings_apply_enhancements(void) {
     g_dlg_full = s->dialog_full != 0; g_dlg_lower = s->dialog_lower != 0; g_dlg_large = s->dialog_large != 0;
     keys_set_deadzone(remap_deadzone_pct / 100.0f);
     ctrlui_configure(s->controller_ui, s->button_glyphs);
+#ifdef __ANDROID__
+    ctrlui_battle_all(s->touch_battle && s->touch_controls);  /* only where the on-screen gamepad exists */
+#else
+    ctrlui_battle_all(s->touch_battle && s->touch_controls && test_getenv("FFD_TEST_TOUCH_ROWS"));
+#endif
     ctrlui_window_color(s->window_color);
 }

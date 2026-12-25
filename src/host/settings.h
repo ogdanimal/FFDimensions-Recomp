@@ -64,6 +64,7 @@ typedef struct {
     int touch_controls;  /* v0.1.2 (owner): Android on-screen gamepad, 0 off / 1 auto (default: until a pad is used) / 2 on (docs/TOUCH-CONTROLS.md) */
     int touch_size;      /* its size in percent: 70, 85, 100 (default), 115, 130, 150 */
     int touch_dpad;      /* v0.3.0 (issue #7): its movement control, 0 the analog stick (default), 1 a d-pad (real d-pad buttons) */
+    int touch_battle;    /* owner 12-24: Buttons in battle, 0 auto (default: in the touch look only the ones a battle needs), 1 all (battles in the controller look) */
     int frame_rate;      /* v0.5.0: frames per second the host presents: 60 (default), 90, 120, 144, 165, 240, or 0 = the display's rate */
     int low_latency;     /* 1 / 0: with vsync, the Mailbox present mode where the display offers it (owner 12-12, gl1.h); default
                           * LOW_LATENCY_DEFAULT: on for the desktop, OFF on Android (owner 12-12: Mailbox paced worse on the RP5) */
@@ -94,6 +95,8 @@ static inline int settings_engine_language(int code) { return code == LANG_ES ? 
 void settings_load(const char *path);
 const char *settings_art_set(const settings_t *s, int c);  /* the art set category c shows */
 void settings_pix_characters(settings_t *s);  /* the Characters row's choice for the field, battle and menu characters */
+void settings_pix_kinds(int (*has)(int c));       /* the menu's answer: does the player's art have pictures of kind c (PXC_*)? */
+int settings_pix_kind(int c);                     /* 1 = it has, or nobody can tell: the kind counts for the preset and the look */
 int settings_pix_preset_of(const settings_t *s);  /* 0 Full, 1 Characters only, 2 Custom: what the Art source rows make */
 /* Write the file (atomically: a temporary file renamed over it). Returns 0 on success. */
 int settings_save(void);

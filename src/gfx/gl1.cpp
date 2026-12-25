@@ -10,6 +10,7 @@
 #include "gl1.h"
 #include "../runtime/pixpack.h"
 #include "upscale.h"
+#include "titleword.h"
 #include "../runtime/wsaxis.h"  // ws_pixel_k (pixel-perfect prototype)
 #ifdef __ANDROID__
 #include <android/log.h>
@@ -40,6 +41,7 @@
 #include "testhooks.h"  /* test_getenv: compiled out of release builds (Fable 6.3) */
 
 extern "C" int g_fixed_clock;  // runtime: deterministic runs (imports_libc.c)
+extern "C" int padui_scene(void);  // the game's scene: 1 = the title screen
 extern "C" int padui_menu_off_px(int win_w, int win_h);  // BACKLOG #9: the controller look's menu pages move down (wsaxis.h ws_menu_off_px)
 static struct { bool on, anchored; float sx, sy, ax, ay; int halign; } g_fit;  // text fit (gl1_text_fit)
 static struct { bool on, anchored; float dx, w; } g_tc;  // text centre (gl1_text_centre): finding 8, the game's centre anchor uses a wider measure
@@ -148,11 +150,16 @@ struct Tex {
     bool host = false;             // a host overlay image: the image options leave it alone
     bool map_sheet = false;        // uploaded from FieldClass::LoadChipImage (a field map tile sheet; gl1_mark_next_upload_map)
     bool title_art = false;        // the title logo (upscale::title_art): upscaled in every mode, no size / content rule (owner 12-11)
+    bool word_room = false;        // a title logo with room for the port's own word (titleword.h)
     bool pack = false;             // Pixel mode: the player's converted 2010 art (pixpack.c): nearest, never upscaled
     uint32_t alt = 0;              // Pixel mode: the name of this texture's pack version (gl1_tex_pack_alt), 0 = none; record() picks per draw
+    bool hand = false;             // .. and this pack version has a second one for the pointing hand, under its name | kHandBit (issue #25)
     uint8_t pack_kind = 0, pack_auto = 0;  // its kind (pixpack.h PIX_*) and whether it is a half-size 1.2.0 version (rule B only)
     uint32_t top_avg = 0;          // mean colour (0xRRGGBBAA) of the opaque texels of rows 0..3 (gl1_tex_top_avg), 0 = none
 };
+
+constexpr uint32_t kTitleWord = 0xfffff000u;  // the title's own word (title_word), this name and the next few: below the overlays' names
+constexpr uint32_t kHandBit = 0x20000000u;  // of a pack version's name (0x40000000 | the game's): glGenTextures never reaches it
 
 struct Viewport { int x = 0, y = 0, w = 0, h = 0; };
 
@@ -672,6 +679,77 @@ bool map_canvas(uint32_t start, uint32_t n, DrawCmd &d) {
     return true;
 }
 
+// The title's own word (titleword.h) after the logo's draw d: tv = its corners. The place comes from the corners, the fade from their colour, the blending is the
+// logo's. Over pixel art it has the size and the filter of that art; over the HD Redrawn logo it stands on whole window pixels.
+extern bool g_host_upload;
+void upload(Tex &t, uint32_t name, int w, int h, uint32_t base_fmt, const uint8_t *rgba);
+void title_word(const std::vector<Vtx> &tv, const DrawCmd &d, bool pixel_art) {
+    const Vtx *a = &tv[0], *b = a;
+    for (const Vtx &v : tv) {  // two opposite corners
+        if (std::fabs(v.pos[3] - 1.0f) > 1e-4f) return;
+        if (v.uv[0] <= a->uv[0] && v.uv[1] <= a->uv[1]) a = &v;
+        if (v.uv[0] >= b->uv[0] && v.uv[1] >= b->uv[1]) b = &v;
+    }
+    const float sheet = (float)TW_SHEET, du = (b->uv[0] - a->uv[0]) * sheet, dv = (b->uv[1] - a->uv[1]) * sheet;
+    if (du < 1 || dv < 1) return;
+    const float kx = (b->pos[0] - a->pos[0]) * 0.5f * (float)g_tw / du, ky = (a->pos[1] - b->pos[1]) * 0.5f * (float)g_th / dv;  // window pixels to one of the sheet
+    if (kx <= 0 || ky <= 0) return;
+    const int *box = k_tw_box[pixel_art];
+    auto wx = [&](float x) { return (a->pos[0] + 1) * 0.5f * (float)g_tw + (x - a->uv[0] * sheet) * kx; };
+    auto wy = [&](float y) { return (1 - a->pos[1]) * 0.5f * (float)g_th + (y - a->uv[1] * sheet) * ky; };
+    const int rim = pixel_art ? 1 : 0;  // (its own soft edge, as the art's: a border on part of a window pixel)
+    int px = 2, line = 2;
+    float x0, y0, x1, y1;
+    if (pixel_art) { x0 = wx((float)(box[0] - rim)); y0 = wy((float)(box[1] - rim)); x1 = wx((float)(box[2] + rim)); y1 = wy((float)(box[3] + rim)); }
+    else {
+        titleword_size(std::min(kx, ky), &px, &line);
+        const int w = titleword_w(px, line, rim), h = titleword_h(px, line, rim);
+        x0 = std::floor(wx((float)(box[0] + box[2]) * 0.5f) - (float)w * 0.5f + 0.5f); x1 = x0 + (float)w;
+        y0 = std::floor(wy((float)(box[1] + box[3]) * 0.5f) - (float)h * 0.5f + 0.5f); y1 = y0 + (float)h;
+    }
+    // one texture for each size in use: while the logo appears the game draws a second, larger and fainter one for a few frames, and the word follows it
+    struct Kept { int px = 0, line = 0, pack = -1; long long frame = -1; };
+    static Kept kept[8];
+    Kept *k = nullptr;
+    for (Kept &e : kept) if (e.px == px && e.line == line && e.pack == (int)pixel_art) k = &e;
+    const bool have = k && g_tex.count(kTitleWord + (uint32_t)(k - kept));
+    if (!k)
+        for (Kept &e : kept) if (e.frame + 1 < (long long)g_frame_no && (!k || e.frame < k->frame)) k = &e;  // not one of this frame or the last (the menus draw that one again)
+    if (!k) return;
+    const uint32_t name = kTitleWord + (uint32_t)(k - kept);
+    k->px = px; k->line = line; k->pack = (int)pixel_art; k->frame = (long long)g_frame_no;
+    if (!have) {
+        const uint32_t tw = (uint32_t)titleword_w(px, line, rim), th = (uint32_t)titleword_h(px, line, rim);
+        std::vector<uint8_t> img((size_t)tw * th * 4);
+        titleword_draw(img.data(), px, line, rim);
+        Tex &t = g_tex[name];
+        t = Tex{};
+        t.min_f = t.mag_f = GL_NEAREST;
+        t.wrap_s = t.wrap_t = GL_CLAMP_TO_EDGE;
+        t.pack = pixel_art; t.host = !pixel_art;
+        const bool was = g_host_upload;
+        g_host_upload = true;
+        upload(t, name, (int)tw, (int)th, GL_RGBA, img.data());
+        g_host_upload = was;
+    }
+    DrawCmd w = d;
+    w.tex = w.base = name;
+    const uint32_t bound = S.bound;
+    S.bound = name;
+    w.uniform = push_uniforms();
+    S.bound = bound;
+    w.first = (uint32_t)g_verts.size();
+    w.count = 6;
+    Vtx q[4];
+    for (int i = 0; i < 4; i++) {
+        q[i] = *a;
+        q[i].pos[0] = (i & 1 ? x1 : x0) * 2 / (float)g_tw - 1; q[i].pos[1] = 1 - (i & 2 ? y1 : y0) * 2 / (float)g_th;
+        q[i].uv[0] = i & 1 ? 1.0f : 0.0f; q[i].uv[1] = i & 2 ? 1.0f : 0.0f;
+    }
+    for (int i : {0, 1, 2, 2, 1, 3}) g_verts.push_back(q[i]);
+    g_draws.push_back(w);
+}
+
 void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16, const uint8_t *idx8, int first) {
     if (!S.vtx.on || !S.vtx.ptr || count <= 0) return;
     // Pixel mode: a texture with a pack version draws it when the rule says so for this draw (pixpack_use: the field map's rule, battles)
@@ -792,6 +870,11 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
         }
         v.pad = 0;
     }
+    if (bind_restore.on && count > 0 && g_tex[S.bound].hand) {  // issue #25: a draw of the hand's cell only (161, 113 .. 191, 143)
+        bool hand = true;
+        for (const Vtx &v : tv) hand &= v.uv[0] >= 160.5f / 256 && v.uv[0] <= 191.5f / 256 && v.uv[1] >= 112.5f / 256 && v.uv[1] <= 143.5f / 256;
+        if (hand && g_tex.count(S.bound | kHandBit)) S.bound |= kHandBit;
+    }
     if (g_fitbox && game && count > 0) {  // Large: where this battle-UI draw landed (taps there go to the game unconverted)
         FitBox b{1e30f, 1e30f, -1e30f, -1e30f};
         for (const Vtx &v : tv) { float w = v.pos[3] != 0.0f ? v.pos[3] : 1.0f, x = v.pos[0] / w, y = v.pos[1] / w;
@@ -911,6 +994,10 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
     if (d.sw <= 0 || d.sh <= 0) { g_verts.resize(start); return; }
     if (is_map && map_canvas(start, n, d)) return;
     g_draws.push_back(d);
+    if (game && S.enabled_tex2d) {
+        auto it = g_tex.find(S.bound);
+        if (it != g_tex.end() && it->second.word_room && padui_scene() == 1) title_word(tv, d, it->second.pack);  // (the opening and the credits are other scenes)
+    }
 }
 
 // ------------------------------------------------------------------ textures
@@ -1159,6 +1246,7 @@ void upload(Tex &t, uint32_t name, int w, int h, uint32_t base_fmt, const uint8_
     }
     t.title_art = !g_host_upload && !t.host && !t.pack && base_fmt == GL_RGBA && w == 512 && h == 512 && !t.map_sheet &&
                   upscale::title_art(upscale::hash_pixels(rgba, w, h));
+    t.word_room = !g_host_upload && !t.host && base_fmt == GL_RGBA && w == TW_SHEET && h == TW_SHEET && !t.map_sheet && titleword_room(rgba, t.pack);
     bool cand = !g_host_upload && !t.host && !t.pack && base_fmt == GL_RGBA && (upscale::size_candidate(w, h) || (t.map_sheet && w == 512 && h == 512) || t.title_art ||
                                                                       (g_up_force && w >= 2 && h >= 2 && w <= 1024 && h <= 1024));
     {  // TEST: FFD_TEXDUMP=<dir> writes every game texture upload as <dir>/<n>_<name>_<w>x<h>.png and logs one line: what the upscaler sees
@@ -1805,6 +1893,7 @@ void gl1_mark_next_upload_map(int on) { g_next_map = on != 0; }
 static void drop_alt(uint32_t name) {  // a texture re-uploaded or deleted: its pack version goes too
     auto it = g_tex.find(name);
     if (it == g_tex.end() || !it->second.alt) return;
+    g_tex.erase(it->second.alt | kHandBit);
     g_tex.erase(it->second.alt);
     it->second.alt = 0;
 }
@@ -1817,7 +1906,7 @@ uint32_t gl1_bound_texture(void) { return S.bound; }
 void gl1_tex_drop_alt(uint32_t name) { drop_alt(name); }
 int gl1_tex_has_alt(uint32_t name) { auto it = g_tex.find(name); return it == g_tex.end() || (it->second.alt && g_tex.count(it->second.alt)); }  // gone: nothing to add
 void gl1_tex_pack_alt_for(uint32_t name, int w, int h, const uint8_t *rgba, int kind, int is_auto) {  // Pixel mode: a texture's pack version
-    if (w <= 0 || h <= 0 || !rgba || name >= 0x40000000u || !g_tex.count(name)) return;
+    if (w <= 0 || h <= 0 || !rgba || name >= kHandBit || !g_tex.count(name)) return;
     uint32_t an = 0x40000000u | name;  // names glGenTextures never reaches (the overlays sit at 0xfffffff0 and up)
     drop_alt(name);
     Tex &o = g_tex[name];
@@ -1827,6 +1916,16 @@ void gl1_tex_pack_alt_for(uint32_t name, int w, int h, const uint8_t *rgba, int 
     a.map_sheet = o.map_sheet;
     a.pack = true;
     upload(a, an, w, h, GL_RGBA, rgba);
+    if (uint8_t *even = pixpack_even_hand(w, h, rgba, kind)) {  // issue #25: the UI sheet at 2x with the hand's pixels all alike; record() uses it for the hand only
+        Tex &b = g_tex[an | kHandBit];
+        const Tex &o1 = g_tex[name];
+        b = Tex{};
+        b.min_f = o1.min_f; b.mag_f = o1.mag_f; b.wrap_s = o1.wrap_s; b.wrap_t = o1.wrap_t;
+        b.pack = true;
+        upload(b, an | kHandBit, w * 2, h * 2, GL_RGBA, even);
+        free(even);
+        g_tex[an].hand = true;
+    }
     Tex &o2 = g_tex[name];  // upload may have rehashed the map
     o2.alt = an; o2.pack_kind = (uint8_t)kind; o2.pack_auto = (uint8_t)(is_auto < 0 ? 0 : is_auto > 2 ? 2 : is_auto);  // 2 = custom art (pixpack_use)
 }
@@ -1982,7 +2081,7 @@ static void kept_take(size_t n_game) {  // in gl1_gpu_end_frame, while the frame
     for (size_t i = 0; i < n_game && i < g_draws.size(); i++) {
         KeptDraw k{g_draws[i], 0, 0, 0};
         auto it = k.d.base != ~0u ? g_tex.find(k.d.base) : g_tex.end();
-        if (it != g_tex.end() && it->second.alt) { k.alt = it->second.alt; k.kind = it->second.pack_kind; k.aut = it->second.pack_auto; }
+        if (it != g_tex.end() && it->second.alt) { k.alt = it->second.alt; k.kind = it->second.pack_kind; k.aut = it->second.pack_auto; if (k.d.tex == (k.alt | kHandBit)) k.alt = k.d.tex; }
         keep(k.d.tex); keep(k.d.base); keep(k.alt);
         F.draws.push_back(k);
     }

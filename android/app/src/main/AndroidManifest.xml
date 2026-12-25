@@ -46,5 +46,11 @@
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+
+        <!-- Share: a run's picture for the one app the player picks (SharedPicture.java) -->
+        <provider android:name="com.ffdimensions.recomp.SharedPicture"
+            android:authorities="${applicationId}.picture"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

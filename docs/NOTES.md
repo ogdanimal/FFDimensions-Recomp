@@ -1258,7 +1258,7 @@ story 79, world 99, battle 193, yn505 23, div902 19, menus 31, shop 26, wmview 1
 - Target mode: 0x38555c (after DrawPlayerParamWindowTargetMode returns) calls DrawEnemyParamWindow f_388654, so slot 1 keeps the enemy names while targeting.
 - Swipe pill (icon 0xa3, item +0xa8, y 233, target mode): art hidden via `btl_hidden_pill()` in rt_ctrlui 0x3ac178 (hit rect kept). The "all" button 0xa1 is
   left drawn (not seen in a shot); the all-targets row is selectable in the target list.
-- Blink arrows: 0x3f50b8 (up) / 0x3f5118 (down) move them to the docked list's right edge, at the first / last row, still blinking.
+- Blink arrows: 0x3f50b8 (up) / 0x3f5118 (down) move them to the docked list's right edge (x only: w2 is the picture id, the y is the game's own s1), still blinking. They show with more enemies than rows (6 or 7).
 - Back pill (500,8,136x40) art hidden in the whole battle in controller mode (B cancels; the bar shows B Back).
 - Next member: after Aigis attacks, Dusk's commands dock in slot 3 with the tab "Dusk"; L / R move tab and list.
 - 4:3 gauge: 0x388368 (frame) and 0x3884e4 / 0x388520 / 0x3885bc / 0x388614 (fills) shift the ATB gauge 3 units left when the party window is under 320 wide.
@@ -2394,3 +2394,70 @@ with `NetFetch.java`) makes one request per call and decides nothing.
 - **Fix:** `ctrlui_hidden_layout(1 / 0)` around the hidden frame: the party moves for that picture only (its drawn x too, so the Preview shows the right place) and every value is put
   back at once. The hidden layouts wait while a battle list is open (`ctrlui_battle_list_open`).
 - **Rule:** a hidden frame changes nothing a later frame shows. Test: the same run with and without `FFD_NO_SAVEDPICS=1`, fixed clock: every shown frame equal.
+
+## Shops: the hand on Buy / Sell first (2026-12-23, worker W, both versions, controller look)
+- The game opens a shop on the buy list, and Back in either list closes it. Now a choice stands in front: hand on Buy, Left / Right to Sell, A into the list, B back to the choice, B there leaves.
+- It is a flag of ours (`g_shop` in padui.c: `shop_sync`, `shop_keys`), not a state of the game. The shop states (MenuClass +0x40: 0 buy, 6 sell) stay as they are; a tab is switched by a tap on its zone, as LB / RB do. State 1 is not free: `ShopFunc` closes the shop there.
+- While the choice is up, the list gets no keys and no hand; the game's own tab hand (0x407d88, hidden until now) is drawn before the word.
+- In a list the other word is a little darker (0xb4b4b4). A Sell without anything to sell is the game's own grey.
+- The hand stays in the list after "bought" / "sold", Details and Equipment. After the last thing is sold it goes to Buy. A new visit starts on Buy.
+- A click is seen by what it changes (tab, row) or by the held zone (+0xbb0; 1.1.3 +0xb1c). The released zone (+0xba8) is of no use here: `ResetWidget` clears it in the same tick.
+- The touch look has none of this. Test: `tools/smoke/shop-choice.sh`.
+
+## The "Saving" page of a run's options (W, 12-24)
+- Page of its own after Rules: `FOP_SAVING` (fjoptions.c), `FT_SAVING` (settings_folly.inc). Fields: `FJ_SAVE_FIELDS` (fourjob.h). Unlocked 12-24 (`FJ_LIMITS_BUILT`, fourjob.c).
+- Saves and Quick Save are number rows (`fo_number`): Normal, None / Off, 1 to 99. `fo_step` with d +-1 is a press and goes round; +-2 is a held direction (stops at Normal and 99); +-5 goes
+  to the next 5, 10, 15. `g_fp_rep` says which repeat it is: after ten, in fives.
+- An option's arrow held with the mouse or a finger repeats now (`fp_arrow`), as in the settings menu.
+- The two grey reasons and `fj_normal` must say the same: fourjob-test checks every mix.
+- A run's own page has half a line for each option: "Save at chapter end" and "Last map" there, the long words ran into each other in a pixel font.
+- Test: `tools/smoke/saving-page.sh`.
+- What is left: `sl_left_text` (the run's page, "Leave the rift?") and `sl_menu_label` (the game's main menu, layout records 0x3b Quick Save and 0x3c Save, in textfit.c / textfit113.c at
+  DrawLayoutData's string call). English: "Save (3 left)", "Quick Save (1 load)"; in another language the number alone. "Restore a save backup" is grey in a run that locks it.
+
+## The i-mode hand with even pixels (issue #25, W, 12-24)
+- The i-mode styles' UI sheet (custom/styles/thin|thick/sysimg0_0.png) has the 16 x 16 i-mode hand at 1.5x in the game's cell: pixels one and two texels wide, the tip a spike.
+- `pixpack_even_hand` reads the hand back from the cell and makes a second sheet at 2x with the hand at 3x. `record()` (gl1.cpp) uses it only for a draw of exactly the hand's cell
+  (161, 113 .. 191, 143). The whole sheet at 2x would soften frames and icons below 2x (seen in the thick style at 1280x720).
+- A cell without this 1-2-1-2 pattern (the game's own hand, another artist's) stays. Nothing to import again.
+
+## The battle's equipment change (issue #24, W, owner 12-24)
+- **Place (controller look):** as the item list. The game's two windows (0x3887d4 header, 0x3887f8 list; 1.1.3 0x8e296 / 0x8e2b6) go into the band, the list by `bl_to_band`. The header
+  (both hands) stands where the item list has the hero's name, the text line (DrawSkillInfoWindow) directly above the list. Before, the list covered that text.
+- **Text line:** name + description of what the hand cursor is on; on the hands or "Remove" the item in the chosen hand. The game takes the menu holder's current widget, which a
+  pad doesn't move: `equip_info_pick` sets it for the one draw.
+- **Pad (`equip_keys`):** Up from the first row goes to the hands, Left / Right picks one, Down goes back; LB / RB and X do nothing here. A marks, a second A does it, by the tap a
+  finger would do: use the magic of the item in hand (on a hand without magic A goes to its list), equip a weapon, "Remove". The sign (promptbar.c, `padui_equip_use`) stands beside
+  what is marked: the button with "Use" (message 121) or "Equip" (453), the button alone at "Remove" and where a long name leaves no room. B or moving takes the mark away. A row
+  that can't be chosen (its first byte 0, also the empty cell) = the "not possible" sound. The touch look: the same ways, no marks, one A.
+- Magic = ITEM_DATA flags, bit 2: 18 weapons, none of them two-handed.
+- The state stays 4 / 5 while the target is chosen: the touch context is SelectTargetExec then.
+- The game itself uses the item in hand when a touch ends anywhere on the screen while the header is its current widget (BattleMenuEquipChange 0x39560c). Left as it is.
+
+## The word "Recomp" on the title (M, owner 12-24)
+- **What:** the game draws its logo from the player's files; the port adds only the word "Recomp" in Lantern Pixel (the owner's own font, white with a dark outline),
+  between the logo's two figures and below the line under the title. The letters are a table in `src/gfx/titleword.h`; no picture of the game is in the repo. No setting.
+- **How:** the logo is one textured quad (512 x 512 sheet, `MtxEfcCtrl::Draw` in TitleSceneDraw). `gl1.cpp record()` adds one quad after it (`title_word`): the place from the
+  logo quad's corners, the fade from their colour, blend and scissor as the logo's. So it follows the fade, the slide when the touch look's menu opens, and the larger faint
+  copy the game draws for a few frames while the logo appears. No hook: `padui_scene() == 1` (the title scene), so it is also there with controller_ui=off and touch only.
+- **Where there is room only** (`titleword_room`, at upload): the word's box in the sheet is fully clear and the line under the title lies right above it. The Japanese logo
+  has its second title there: no word. en, fr, es, zh-Hans, zh-Hant and ko share the English logo. A player's own logo of another shape gets no word, not a covered one.
+- **Sizes:** HD Redrawn: one font pixel = 3 sheet pixels, outline 2, at box (112,173)-(227,207) of the sheet: one sheet pixel right and down of the measured place, which
+  touched the flame's soft edge. Drawn on whole window pixels, rounded down (`titleword_size`), so it never grows into the figures. Pixel Mode (the pack's logo, 2 sheet
+  pixels to one of its art): one font pixel = one art pixel at (132,172), with that art's filter.
+- **Tests:** `tools/win/titleword-test.c`. On the Mac against a build without the word: 0 art pixels covered in 16:9, 4:3, 16:10, 21:9, a tall window, 480 x 320 to 4K,
+  Pixel-perfect scaling, xBRZ, nearest; the Japanese title, the opening up to the name entry and every frame without a logo are the same picture.
+
+## Cave holes: eight black cells in the rock (M, owner 12-24 "Fill")
+- **What:** tiles 46 and 111 of the cave sheets (sets 7 and 32) are empty. The maps use them on the layer above the ground as "nothing here", always over the rock 34
+  (46) or over the ground 18 / 1 (111): 22 cells on 16 maps. In eight cells of five maps one of them is the lowest thing in its cell, so nothing was drawn: a black square
+  in the rock above a cave's entrance or in a cliff. 0:3001 (5,32); 2:1402 (22,0); 4:2020 (12,11) and (12,14); 5:2000 (5,1); 6:2008 (28,4), (7,35), (29,38).
+- **Fix:** such a cell gets the tile that lies under it everywhere else: 46 -> 34, 111 -> 1. Per cell of the map in memory (`src/runtime/tilehole.h`), in the layer the
+  tile lies in and only where it is the lowest thing drawn; never in the sheet, or the 22 other cells would lose the ground under them. So it is the same in HD and in
+  every pixel art, and nothing else on any map changes. Map files, events and walking are not touched.
+- **How:** no hook. Before each step of the game the host looks at the field's map (`holes_apply`: 1.2.0 `src/host/game.c`, 1.1.3 `src/v113/proto_game.c`): only on a map
+  with one of the two sheets, it reads the layers as FieldClass::GetUpdateChipIDOfPosition does and writes the few cells. A map is loaded anew at every entry, so this
+  runs again then; a second look changes nothing. Log: `tilefill: map 6:2008, 3 cave holes filled`. TEST `FFD_NO_TILE_FILL=1`: as the original.
+- **Not filled, on purpose:** set 5 tile 44 stays black: the canal's openings in 0:600 and the gateway of the castle in 11:2401 (12,12) are dark doorways.
+- **Tests:** `tools/win/tilehole-test.c`. On the Mac, before / after at every one of the eight cells in 1.2.0 HD, 1.2.0 Pixel Mode and 1.1.3: only the cell changes (61 x 61
+  pixels at 1280 x 720), also with Field zoom 1.5 and at 21:9 Pixel-perfect; at the 22 cells of the other maps the pictures are the same.

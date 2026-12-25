@@ -51,22 +51,28 @@ Get your platform's package from [Releases](../../releases). Each one has a READ
 ## Features
 
 Settings: **F1** · gamepad **Back / View** · Android **Back** or a two-finger hold.
+- **More info:** press **X** (C on the keyboard) or the small **i** on any setting for a short explanation
+- **Return to title:** go back to the title screen without closing the game
 
 #### Pixel mode
 Final Fantasy Dimensions began in 2010 as **Final Fantasy Legends: Warriors of Light and Darkness**, a Japanese i-mode phone game with 16-bit pixel art. The 2012 smartphone version redrew it all. Pixel mode brings the original look back.
 - **The whole game in 16-bit:** towns, dungeons, the world map, characters, monsters and battle backgrounds, sharp and in widescreen
-- **Menus and font to match:** classic windows, icons and damage numbers, and a pixel font. They switch on by themselves the first time you add the art
-- **Two art sets:** both start from the original phone art and differ in how the missing pictures were made
-  - **FFLegends pack** by ogdanimal: covers the most, with chapter titles, magic effects and icons too
-  - **[Jorsall1](https://github.com/Jorsall1/Final-Fantasy-Dimensions-Pixel-Remaster)'s set:** their own take on the maps, characters, monsters and battle backgrounds
-  - **Mixed** *(default)*: the FFLegends pack, with some of Jorsall1's pictures picked by hand
-- **Filling the gaps:** only part of the phone game was preserved (Chapters 1, 3, 4 and 5 and the Gladiators' Hall). The FFLegends pack fills in the rest in the same style, with new art made with Astra 6.3
-- **Get the pixel art:** Settings > Pixel Mode > **Add pixel art.** The game can securely download it from Google Drive and set it up for you (optional), or you import your own files
+- **Menus and font to match:** classic windows, icons and damage numbers, and a pixel font. They switch on by themselves the first time you import the art
+- **Choose your look:** all pixel art, pixel heroes in an HD world, or all HD
+- **Three kinds of pixel art:**
+  - **Pixel Mix** *(default)*: mostly [Jorsall1](https://github.com/Jorsall1/Final-Fantasy-Dimensions-Pixel-Remaster)'s art, with battle backgrounds, magic, chapter titles, numbers and icons from the FFLegends pack by ogdanimal
+  - **Jorsall1:** all of their art
+  - **Original i-mode:** only the art of the 2010 phone game
+- **Customize:** mix these three and HD yourself, for each kind of picture. An example shows you every choice
+- **Filling the gaps:** only part of the phone game was preserved (Chapters 1, 3, 4 and 5 and the Gladiators' Hall). Both packs fill in the rest in the same style. The new art in the FFLegends pack was made with Astra 6.3
+- **Get the pixel art:** Settings > Pixel Mode > **Import pixel art.** The game can securely download it from Google Drive and set it up for you (optional), or you import your own files
 - **Switch any time** between pixel art and HD. Your art stays
 
 #### Classic Final Fantasy menus
 - Console-style menus with a gamepad or keyboard, instead of the touch UI
 - One cursor, button prompts, no touch buttons
+- **Naming your heroes:** the hero, the name and all letters on one page
+- **Equipment in battle:** change it as easily as you use an item. Weapons with magic can be used right there
 - Menu colour sliders
 - **Controller look:** Auto *(default)*, On or Off
 
@@ -76,6 +82,8 @@ New ways to play, right from the title menu. Every run has its own saves, so you
 - **Dimensional Shuffle:** a randomizer. Chests, shops, spells, monsters, bosses and more change places
 - **Job Fiesta and Shuffle:** both at once
 - **Run codes:** send your code to a friend, and they get exactly the same run
+- **Your results:** see your jobs, play time, battles and more, and share them as a picture. **Completed runs** keeps every run you finish
+- **Limited saves:** decide how often you can save, or play with no saves at all
 - **Export and import:** take a run to another device
 - **More:** [all modes and options](docs/DIMENSIONAL-RIFTS.md)
 
@@ -92,7 +100,7 @@ New ways to play, right from the title menu. Every run has its own saves, so you
 - **Encounter rate:** Off, or 0.5x to 4x (story battles always happen)
 - **Battle speed:** up to 4x
 - **Fast-forward:** hold or toggle
-- **Always run:** walk twice as fast in towns, dungeons and on the world map without holding a button *(default Off)*
+- **Always sprint:** move twice as fast in towns, dungeons and on the world map without holding a button *(default Off)*
 - **Difficulty:** Easy, Normal, Hard
 - **Enemies follow your level:** enemies get stronger or weaker with your party *(default Off)*
 - **Level cap:** 99 *(default)*, 150 or 255
@@ -110,7 +118,7 @@ New ways to play, right from the title menu. Every run has its own saves, so you
 #### Controls
 - A gamepad plays the whole game; several can be connected
 - Rebind every button and key
-- **Android:** on-screen gamepad, with a layout editor
+- **Android:** on-screen gamepad, with a layout editor. In battle, choose between only the buttons you need and all of them
 
 #### Saves
 - One save for both versions
@@ -129,7 +137,7 @@ New ways to play, right from the title menu. Every run has its own saves, so you
 | Menu | V / Backspace | Y / Start |
 | Secondary | C | X |
 | Previous / next character | Q / E | LB / RB |
-| Run (hold) | Shift | Left trigger |
+| Sprint (hold) | Shift | Left trigger |
 | Fast-forward | Tab | Right trigger |
 | Settings | F1 | Back / View |
 | Fullscreen | F11 / Alt+Enter (macOS: Cmd+Ctrl+F) | |
@@ -165,10 +173,12 @@ See [BUILDING.md](BUILDING.md). A build needs your own game files.
 **Pixel mode** is only possible thanks to the people preserving Japanese feature-phone games:
 - NaoyaShinota, GoodTofuFriday and Yuuku, who dumped the Final Fantasy Legends downloads
 - RockmanCosmo, Kahvibreak and Keitai World
+- Spindaboy, for the i-mode asset dump Jorsall1's set was made from
 
 **Also thanks to:**
-- [Jorsall1](https://github.com/Jorsall1/Final-Fantasy-Dimensions-Pixel-Remaster), for the second art set, for the idea of giving any job to any hero and the sprites that go with it, and for permission to use them; their pixel remaster also shaped pixel mode
+- [Jorsall1](https://github.com/Jorsall1/Final-Fantasy-Dimensions-Pixel-Remaster), for most of the pixel art, for the idea of giving any job to any hero and the sprites that go with it, and for permission to use them; their pixel remaster also shaped pixel mode
 - joseas, for the Spanish translation ([#3](https://github.com/ogdanimal/FFDimensions-Recomp/issues/3))
+- [@TiredTeddybear](https://github.com/TiredTeddybear), for careful bug reports ([#24](https://github.com/ogdanimal/FFDimensions-Recomp/issues/24), [#25](https://github.com/ogdanimal/FFDimensions-Recomp/issues/25))
 - [@epic-ship-it](https://github.com/epic-ship-it), for the on-screen controls ([#25](https://github.com/ogdanimal/Goemon64Recomp-Android/pull/25))
 - FFD-Vita (Rinnegatamante) and the FFD Switch port, which showed the way
 

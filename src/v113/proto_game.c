@@ -16,6 +16,8 @@
 #include <sys/stat.h>
 #include <time.h>
 #include "../runtime/edgeload.h"
+#include "../runtime/tilefill.h"
+#include "../runtime/tilehole.h"
 
 int g_fixed_clock;  /* gl1.cpp reads it (deterministic runs of the 1.2.0 host); set from g32_fixed in proto_boot */
 
@@ -159,6 +161,8 @@ void proto_size(int w, int h) {
 
 static gaddr font_reset(void);  /* (below) */
 static void lang_apply(void);
+static void title_apply(void);
+static void holes_apply(void);
 void proto_render(void) {
     uint32_t a[2] = {g_env, g_act};
     static int stats = -1, nrender;
@@ -169,6 +173,9 @@ void proto_render(void) {
     /* fast-forward past 2x: the game runs at most one logic step per render(), so call it more often and show only the last picture.
      * Battle speed first: it sets the clock rate (and so rt_ff_factor) for this frame */
     rt_battle_speed_frame();
+    title_apply();
+    holes_apply();
+    limit113_tick(g_c);
     lang_apply();
     font_reset();
     int k = rt_ff_factor(), renders = rt_clock_active() ? (k > 1 ? rt_clock_steps_owed() : 1) : (k + 1) / 2;  /* v0.5.0: steps owed (game.c) */
@@ -217,6 +224,41 @@ static int lang_quiet(gaddr gc) {
     if (gld32(gc + 0x166dc) != 3 || gld8(gc + 0x3204c) || gld8(gc + 0x48938) || gld8(gc + 0x48544) || gld8(gc + 0x48a58)) return 0;
     if ((int)gld32(f + 0xc350) > 0 || (int)gld32(f + 0xc354) > 0 || gld32(f + 0x308) != 0) return 0;  /* +0x308 = the message state (+0x340 is the list) */
     return field113_sync_event(f) == 0;  /* rewards.h: also "no" while a battle starts or has just ended (the field's event lists are gone) */
+}
+/* "Return to title": src/host/game.c game_title_state, with the offsets of 1.1.3 */
+static int g_title_want;
+int proto_title_state(void) {
+    const gaddr gc = game_class(), f = gc + 0x32c08u;
+    const int scene = gc ? (int)gld32(gc + 0x166dc) : -1;
+    if (scene != 3 && scene != 4) return TITLE_NO_GAME;
+    if (scene == 4) return TITLE_BATTLE;
+    if (gld8(gc + 0x166f4) || gld32(gc + 0x166e4) != 3 || gld8(gc + 0x166e8)) return TITLE_BUSY;
+    if (gld8(gc + 0x3204c)) return gld32(f + 0xb74) == 0x30000 && !gld8(gc + 0x48938) && !gld8(gc + 0x48544) && !gld8(gc + 0x48a58) ? TITLE_CAN : TITLE_BUSY;
+    return lang_quiet(gc) ? TITLE_CAN : TITLE_BUSY;
+}
+void proto_title_request(void) { g_title_want = 1; }
+static void title_apply(void) {
+    if (!g_title_want) return;
+    g_title_want = 0;
+    const gaddr gc = game_class();
+    if (proto_title_state() != TITLE_CAN) { g32_log("title: not now\n"); return; }
+    uint32_t bgm[3] = {gc + 0xa0, 0, 0}, wipe[4] = {gc, 1, 0, 0};
+    g32_call(g_c, IMG32(0xeef19), 3, bgm);   /* SoundCtrlClass::ReserveBGM(0, false) */
+    g32_call(g_c, IMG32(0xbf4cd), 4, wipe);  /* GameClass::SetWipe(1, 0, 0) */
+    g32_log("title: back to the title screen\n");
+}
+/* cave holes (runtime/tilehole.h; 1.2.0: host/game.c holes_apply). FieldClass (GameClass + 0x32c08): the sheets +0xbdc8 / +0xbdd8, the map's size +0xbf08 /
+ * +0xbf0c, its layers +0xbf28, their records +0xbf2c (0x1c bytes each: byte 0 = it is there, +0x10 its cells) */
+static void holes_apply(void) {
+    const gaddr gc = game_class(), f = gc + 0x32c08u;
+    if (!gc || gld32(gc + 0x166dc) != 3 || !tilefill_on()) return;
+    const int set[2] = {(int)gld32(f + 0xbdc8), (int)gld32(f + 0xbdd8)}, w = (int)gld32(f + 0xbf08), h = (int)gld32(f + 0xbf0c), n = (int)gld32(f + 0xbf28);
+    const gaddr rec = gld32(f + 0xbf2c);
+    uint8_t *cells[16];
+    if ((!tilehole_set(set[0]) && !tilehole_set(set[1])) || !rec || w < 1 || h < 1 || w > 1024 || h > 1024 || n < 1 || n > 16) return;
+    for (int i = 0; i < n; i++) { const gaddr at = gld8(rec + 0x1cu * (gaddr)i) ? gld32(rec + 0x1cu * (gaddr)i + 0x10) : 0; cells[i] = at ? (uint8_t *)G2H(at) : NULL; }
+    const int k = tilehole_map(w, h, n, cells, set);
+    if (k) g32_log("tilefill: map %d:%d, %d cave hole%s filled\n", (int)gld32(gc + 0x190c0), (int)gld32(f + 0xbf00), k, k == 1 ? "" : "s");
 }
 int proto_bgm(void) { gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0; return gc ? (int)gld32(gc + 0xa0 + 0x54) : -1; }  /* B: SoundCtrlClass = GameClass+0xa0 */
 int proto_se_level(void) { gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0; return gc ? (int)gld32(gc + 0xa0 + 0x48) : 100; }  /* as 1.2.0: SetVolume writes BGM +0x44, SE +0x48, +0x4c */

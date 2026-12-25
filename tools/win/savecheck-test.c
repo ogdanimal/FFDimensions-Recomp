@@ -60,6 +60,26 @@ int main(int argc, char **argv) {
     OK(!save_file_ok(g_f, sizeof g_f, NULL), "one good and one wrong slot: refused");
     memset(g_f, 0, sizeof g_f);
     OK(!save_file_ok(g_f, sizeof g_f, NULL), "no slot at all: refused");
+    /* the Quick Save's back part (made up: each figure at its own list, as the game writes it) */
+    uint8_t *q = fresh(15), *back = q + SLOT_SIZE;
+    for (int i = 0; i < FIGURES; i++) back[i * FIGURE_SIZE + FIGURE_STEPS] = (uint8_t)i;
+    ok = save_place_wrong(q) == NULL;
+    memset(back, 0, 0x5a9d - SLOT_SIZE);
+    OK(ok && save_place_wrong(q) == NULL, "a Quick Save's back part as the game writes it, and an empty one");
+    ok = 1;
+    for (int i = 0; i <= FIGURES; i++) {  /* each of the 65 numbers at its border */
+        uint8_t *v = i < FIGURES ? back + i * FIGURE_SIZE + FIGURE_STEPS : back + FIGURES * (FIGURE_SIZE + STEPS_SIZE);
+        *v = FIGURES - 1; ok &= save_place_wrong(q) == NULL;
+        *v = FIGURES; ok &= save_place_wrong(q) != NULL;
+        *v = 255; ok &= save_place_wrong(q) != NULL;
+        *v = 0;
+    }
+    OK(ok, "a list of steps or a camera figure that does not exist: refused, 63 is the last");
+    memset(back, 255, 0x5a9d - SLOT_SIZE);
+    for (int i = 0; i < FIGURES; i++) back[i * FIGURE_SIZE + FIGURE_STEPS] = 0;
+    back[FIGURES * (FIGURE_SIZE + STEPS_SIZE)] = 0;
+    OK(save_place_wrong(q) == NULL && save_file_ok(g_f, sizeof g_f, NULL), "nothing else in the back part is looked at");
+    memset(g_f, 0, sizeof g_f);
     int files = 0, slots = 0, hidden = 0, refused = 0;
     for (int i = 1; i < argc; i++) {  /* real saves, by hand */
         FILE *f = fopen(argv[i], "rb");

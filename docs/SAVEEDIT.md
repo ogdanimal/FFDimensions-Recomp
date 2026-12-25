@@ -44,6 +44,9 @@ found that shows one on screen.
 - **A suspend save written inside the scenario** resumes fine: `slot+0x13` = N is copied into var5[3] by `GetGameData`, the pack switches before the flags are read.
   Make it by playing there with the host option below (the game writes the suspend save on the map entry), then edit that file (`mkfixtures.py` `_at_map(..., scn=N)`).
   `saveedit dump` shows `scenario N (max N, flag group G)`. Banked flags (`--flag T:I`, no group) follow the slot's scenario, flag type 2 is not banked.
+- **x and y do not place the player** (B73; checked again by M 12-24, both versions): with `--map` the player always stands at the map's own entrance. For an exact cell:
+  enter the map once with `--map`, let the game write its suspend save there, then `saveedit.py set --pos X,Y` on that save and resume it (maps whose scene keeps the field
+  busy write no save, e.g. 14:1421).
 - **`--map N:id[:x:y:dir[:scenario]]`** (`game.c`): with a scenario it writes var5[3] (`GameClass+0x43534`) and calls `FieldClass::SetMapChangeLoad` (type 1; six register
   arguments, so the ref flavour runs it too); without, the round 2 `SetMapChange` (type 0, scenario 0 only). Every map of scenarios 1-12, 14 and 15 loads this way
   (1,482 maps; 3 of them crash the recompiled build and the original alike, see COVERAGE.md: scenario 4 map 2 (and 2011, which exits into it), scenario 6 map 625 after walking; `run-desktop.py tour NAME FIXTURE SCENARIO`), the scenario's own text, tiles, shops and formations (`form.bin` section N) come with it. The scenario
@@ -63,7 +66,7 @@ the ref flavour has no `rt_observe`, so it never draws one and every keyed touch
 `tools/coverage/sheet.py` makes contact sheets of shots.
 
 ### Round 2 fixtures (12-07)
-New host test option **`--map N:id[:x:y:dir]`** (`game.c`, `EV_MAP`): `FieldClass::SetMapChange(field, 0, id, -1, x, y, dir, false, false)` at frame N from the field
+New host test option **`--map N:id[:x:y:dir]`** (`game.c`, `EV_MAP`; the player lands at the map's entrance, not at x,y: see above): `FieldClass::SetMapChange(field, 0, id, -1, x, y, dir, false, false)` at frame N from the field
 (the ninth argument is put on the guest stack). The map's own start event decides where the player stands (x/y/dir are the game's own arguments, not forced), and the game
 writes its normal suspend save on the map entry, so the fixture is that save plus `saveedit` edits. Works in the recomp builds (the ref flavour has no such code path yet: the
 9th argument would need native stack setup, so fixtures are played on the desktop and only resumed on the device). Every map of scenario 0 loads this way (182 of 182); maps of other

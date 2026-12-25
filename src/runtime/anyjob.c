@@ -1,6 +1,7 @@
 /* Any job for either side (anyjob.h). The side of a hero (+0x32) and the learned jobs are changed for single calls of the game, never stored. */
 #include "anyjob.h"
 #include "cui_eng.h"
+#include "ff.h"  /* ff_eng_playtime */
 #include "font.h"
 #include "fourjob.h"
 #include <stdio.h>
@@ -10,7 +11,7 @@ enum { GC_MEMBERS = 0x19208, GC_PARTY = 0x2049c, GC_LEARNED = 0x2059c };
 #else
 enum { GC_MEMBERS = 0x1a180, GC_PARTY = 0x21424, GC_LEARNED = 0x21524 };
 #endif
-enum { M_SIZE = 0x4c4, M_SIDE = 0x32, M_JOB = 0x34, M_EQUIP_LOCK = 0x58, M_MAGIC = 0x5c, M_CAN_CHANGE = 0xbc, M_HP = 0x118, M_MP = 0x11c, M_HPMAX = 0x1f0, M_MPMAX = 0x1f4,
+enum { M_SIZE = 0x4c4, M_SIDE = 0x32, M_JOB = 0x34, M_EQUIP_LOCK = 0x58, M_MAGIC = 0x5c, M_CAN_CHANGE = 0xbc, M_LEVEL = 0x114, M_HP = 0x118, M_MP = 0x11c, M_HPMAX = 0x1f0, M_MPMAX = 0x1f4,
        HEROES = 8, JOBLESS = 1, LIST_MAX = 13 /* the page's grid 4 + 4 + 5; the menu has 14 picture slots, the hand's pointer comes right after them */ };
 
 static int g_rule, g_view, g_ask, g_own_call;  /* g_view: 1 = the other side's list; g_own_call: this CreateJobList is ours, keep the view */
@@ -249,6 +250,29 @@ void anyjob_rule_text(folly_state_t *st) {  /* st: names and learned jobs are th
     }
     if (o[0]) snprintf(o + strlen(o), z - strlen(o), same ? " to %s." : ".", job_names(st, to, " or ", t, sizeof t));
     if (p.free) snprintf(st->rule[1], sizeof st->rule[1], "Take different jobs. Free: %s.", job_names(st, p.free, ", ", t, sizeof t));
+}
+#ifdef FFD_V113
+enum { GC_SCENE = 0x166dc, GC_FLAG5 = 0x191fc };
+#else
+enum { GC_SCENE = 0x175f8, GC_FLAG5 = 0x1a174 };
+#endif
+int anyjob_run_now(run_now_t *o) {
+    const uint64_t gc = game();
+    fj_hero_t h[5];
+    int64_t ms = 0;
+    memset(o, 0, sizeof *o);
+    if (!gc || (cui_rd32(gc + GC_SCENE) != 3 && cui_rd32(gc + GC_SCENE) != 4)) return 0;
+    o->in_game = 1;
+    o->ended = cui_rd32(gc + GC_FLAG5) >> 12 & 1;
+    o->scenario = cui_rd32(gc + cui_off(CUI_GAME_19FE0));
+    if (ff_eng_playtime(&ms) && ms > 0) o->play = (int)(ms / 1000);
+    o->nfight = fighters(gc, h);
+    for (int i = 0; i < o->nfight; i++) o->fight[i] = h[i].hero;
+    for (int id = 0; id < HEROES; id++) {
+        o->job[id] = (uint8_t)cui_rd8(member(gc, id) + M_JOB);
+        o->level[id] = (uint8_t)(cui_rd8(member(gc, id) + M_LEVEL) + 1);  /* (kept as the last level's number: LV 255 = 254) */
+    }
+    return 1;
 }
 static void rules(uint64_t gc) {
     static struct { fj_hero_t h[5]; int n; uint32_t learned, state; } seen, now;

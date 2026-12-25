@@ -169,30 +169,60 @@ public final class TouchPad {
         return dpad;
     }
 
-    /** BACKLOG #14: A/B/X/Y left out (not drawn, not hit) while a touch-look battle has the game's column under them. */
-    private boolean faceHidden;
+    /**
+     * What a touch-look battle leaves out (BACKLOG #14, owner 12-24 "Buttons in battle"), not drawn and not hit: 0 nothing; 1 the title: A/B/X/Y
+     * (the game's own answers are under them); 2 a battle: also Run, START and R, which do nothing there that a tap does not, and FF moves clear
+     * of the game's Back button ({@link TouchLayout#battleFf}); 3 a battle with a list open under the stick: also the stick.
+     */
+    private int battle;
+    /** FF is drawn at its battle place. Follows {@link #battle} once no finger is on it, so a held FF keeps going as a battle begins or ends. */
+    private boolean ffMoved;
 
-    public void setFaceHidden(boolean hidden) {
-        if (hidden == faceHidden) {
+    public void setBattle(int state) {
+        if (state == battle) {
             return;
         }
-        faceHidden = hidden;
-        if (hidden) {
-            // a face button held as it goes would stay held: release those fingers only (review N9: a held stick / d-pad, Run or FF
-            // keeps going as the battle starts)
-            if (pointers.values().removeIf(p -> p.control.isFace())) {
-                recompute();
+        battle = state;
+        // a button held as it goes would stay held: release those fingers only (review N9: a held stick / d-pad or FF keeps going as the
+        // battle starts)
+        if (pointers.values().removeIf(p -> isLeftOut(p.control))) {
+            recompute();
+        }
+        placeFf();
+        resolve();
+    }
+
+    private boolean isLeftOut(TouchControl c) {
+        return battle >= 1 && c.isFace()
+                || battle >= 2 && (c == TouchControl.RUN || c == TouchControl.START || c == TouchControl.R)
+                || battle >= 3 && c == TouchControl.STICK;
+    }
+
+    /** @return true if FF has to be placed again */
+    private boolean placeFf() {
+        boolean want = battle >= 2;
+        if (want == ffMoved) {
+            return false;
+        }
+        for (Pointer p : pointers.values()) {
+            if (p.control == TouchControl.FF) {
+                return false;
             }
         }
-        resolve();
+        ffMoved = want;
+        return true;
     }
 
     private void resolve() {
         List<TouchLayout.Geometry> list = new ArrayList<>();
         for (TouchControl c : TouchControl.values()) {
-            if (layout.isVisible(c) && !(faceHidden && c.isFace())) {
-                list.add(layout.geometry(c, width, height,
-                        insetLeft, insetTop, insetRight, insetBottom));
+            if (layout.isVisible(c) && !isLeftOut(c)) {
+                TouchLayout.Geometry g = layout.geometry(c, width, height,
+                        insetLeft, insetTop, insetRight, insetBottom);
+                if (c == TouchControl.FF && ffMoved) {
+                    g = layout.battleFf(g, width, height, insetLeft, insetTop, insetRight, insetBottom, PRESS_SLOP);
+                }
+                list.add(g);
             }
         }
         list.sort((a, b) -> Float.compare(a.rx * a.ry, b.rx * b.ry));
@@ -259,6 +289,9 @@ public final class TouchPad {
     public void pointerUp(int pointerId) {
         if (pointers.remove(pointerId) != null) {
             recompute();
+            if (placeFf()) {
+                resolve();
+            }
         }
     }
 
@@ -271,6 +304,9 @@ public final class TouchPad {
         if (!pointers.isEmpty()) {
             pointers.clear();
             recompute();
+            if (placeFf()) {
+                resolve();
+            }
         }
     }
 

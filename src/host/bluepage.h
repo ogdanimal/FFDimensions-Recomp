@@ -23,6 +23,7 @@ typedef struct {
 
 void bp_line(bp_page_t *p, int kind, const char *left, const char *right);
 void bp_view(ov_canvas *c, float k, float ox, float oy);          /* page point (x, y) = canvas pixel (ox + x * k, oy + y * k), for all calls below */
+void bp_view_keep(int back);  /* 0: remember the view (one), 1: take it back: for a picture drawn between two pages */
 /* not NULL: nothing is drawn, every drawing call below goes into this number instead (what, where, how). A page that is drawn each frame runs once
  * like that and is only drawn when the number is another one: nothing it shows can be forgotten. Measuring (bp_text_width ..) works as always */
 extern uint64_t *bp_sig;
@@ -35,19 +36,33 @@ void bp_keys(ov_canvas *c, float k, int style, const int *btn, const char *const
 extern int g_bp_keys_lift, g_bp_keys_right;  /* pixels the key line sits above the canvas bottom / its words left of the right edge (safe-area insets) */
 void bp_keys_z(ov_canvas *c, float k, int style, const int *btn, const char *const *label, int n, float tz);  /* 54 * k pixels at the canvas's bottom; style CTRLUI_* */
 /* the first-start look's pieces, in page units of bp_view's view (the settings menu's three windows) */
-void bp_window(float x, float y, float w, float h);                                  /* the blue window: shadow, frame, gradient */
+void bp_window(float x, float y, float w, float h);                                  /* the window of our own pages, in the menu style and colour */
 void bp_window_rgb555(float x, float y, float w, float h, int rgb555);               /* the same in a menu colour (R, G, B 0..31) */
+/* pieces that follow the window: the line below a title, the dark box of a code, the row with the hand, a round spot */
+void bp_rule(float x, float y, float w);
+void bp_dark_box(float x, float y, float w, float h, float r);
+void bp_row_mark(float x, float y, float w, float h, float r);
+void bp_dot(float x, float y, float d);
 void bp_rect(float x, float y, float w, float h, float r, uint32_t top, uint32_t bottom, float alpha);  /* a rounded rectangle */
+void bp_image(float x, float y, float w, float h, const ov_canvas *im, uint32_t gen);  /* a picture without see-through parts, made to fit; gen: another number = another picture (for bp_sig) */
 void bp_text(float x, float y, const char *s, float z, uint32_t c, int ax);          /* baseline y; ax 0 left, 1 centre, 2 right */
 void bp_text_vc(float x, float by, float bh, const char *s, float z, uint32_t c, int ax);  /* vertically centred by its ink in by..by+bh */
+void bp_text_line(float x, float by, float bh, const char *s, float z, uint32_t c);  /* one of several lines: the same by the ink of a capital, so a bracket moves none of them */
 void bp_text_box(float bx, float by, float bw, float bh, const char *s, float z, uint32_t c);  /* centred in the box by its ink (FFD_CENTRE_LOG) */
 float bp_text_width(const char *s, float z);
 float bp_para(float x, float y, float w, const char *s, float z, float step, uint32_t c, int draw);  /* on as many lines as it needs, from baseline y; the y of the next line. draw 0 = only that */
 /* "More info" over a page (owner 12-23): a title, why the row cannot be changed now (NULL = it can), the text; its lines end with \n, one that starts with
  * "Example" stands apart in green, one that starts with a bullet gets a dot, the words before its colon brighter. As high as it needs, in the middle of the page */
 void bp_info(const char *title, const char *why, const char *text);
+typedef struct { float y, h, z, step; } bp_info_t;  /* the same box in a window of the caller's: 1080 wide from x 420, y and h as fitted */
+bp_info_t bp_info_fit(const char *why, const char *text);
+void bp_info_text(const bp_info_t *b, const char *title, const char *why, const char *text);
+float bp_keys_width(float k, int style, const int *btn, const char *const *label, int n, float tz);  /* what bp_keys_z needs, in pixels */
 void bp_hand(float tx, float ty, float k);                                           /* the hand, its finger tip at (tx, ty) */
 #define BP_HAND_DIM .4f
+/* an arrow of the i-mode menu style from the imported art: its middle at (cx, cy), about h high; dir: 'l' 'r' 'd' 'u'; c dims it (white: as it is).
+ * 0 = nothing drawn, there is none: draw your own */
+int bp_arrow_art(float cx, float cy, float h, int dir, uint32_t c);
 void bp_hand_dim(float tx, float ty, float k);  /* the hand of the part without the focus */
 extern int bp_keys_mapped;
 void bp_page_keys(ov_canvas *c, float k, int style, const bp_page_t *p);

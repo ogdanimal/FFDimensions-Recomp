@@ -394,4 +394,26 @@ static inline int ws_field_prim_cap(float vw, float vh, int base) {
     return need > base ? need : base;
 }
 
+/* the turn marker above the head: its x from the sprite's centre, before the battlefield translate's part (+15 at the scale 0.75, enhance.c TM_UP).
+ * It stands 2 units in front of the centre; a back attack turns the party round (the call's flip), so in front is the other side then */
+static inline float ws_tm_dx(int flip) { return flip ? -13.0f : -17.0f; }
+/* the touch look's party rows (DrawPlayerParamWindow x 170 w 466, in target select x 2 w 634: to 636), with wide battle windows (Full) up to the
+ * closed side tab at 586 + dx; the window reaches further than the game's rows there, which left a gap before the tab */
+static inline int ws_party_row_w(int x, int w, int dx) { return 586 + dx > x + w ? 586 + dx - x : w; }
+/* does an effect tint the whole screen? parts: its n part records (0x10 bytes, hidden u16 +0, type u16 +2: 5 = a rect); state: their state as
+ * MtxEfcData::Draw reads it (0xb4 bytes each: active +0, filled +4, w and h f32 +8 / +0xc, scale x f32 +0x60). The same layout in both
+ * versions. 0 no, 1 yes, 2 yes with a picture as big as the screen over it: the water of 6:53, 512 wide at 1.5 and more (6:40 has small ones) */
+static inline int ws_efc_tints(const uint8_t *parts, const uint8_t *state, int n) {
+    int rect = 0, big = 0, small = 0;
+    for (int i = 0; i < n; i++, parts += 0x10, state += 0xb4) {
+        uint16_t t[2]; int32_t on[2]; float z[2];
+        memcpy(t, parts, sizeof t); memcpy(on, state, sizeof on); memcpy(z, state + 8, sizeof z);
+        if (!t[0] && t[1] == 5 && on[0] == 1 && on[1] && z[0] >= 640.0f && z[1] >= 384.0f) rect = 1;
+        if (!t[0] && t[1] == 3) { memcpy(z, state + 0x60, sizeof z); if (z[0] >= 1.5f) big = 1; else small = 1; }
+    }
+    return rect ? 1 + (big && !small) : 0;
+}
+/* that picture ends at 768 units: how much bigger it has to be for a view w units wide (1 up to 16:9) */
+static inline float ws_efc_cover(float w) { return w > 766.0f ? w / 766.0f : 1.0f; }
+
 #endif

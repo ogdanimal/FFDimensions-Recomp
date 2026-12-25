@@ -147,6 +147,14 @@ HOST_REPLACE = {
     # crash guards (rewards.c guard_hook, owner 12-12, always on; act only where the game would read through NULL)
     0x3bb03c,  # FieldClass::LoadMapInfo(char*, bool): after it, a layer flag whose array was not allocated is cleared (scenario 4 map 2)
     0x3d292c,  # FieldClass::MoveScript(char*, int*): op 0x5A on an event without a character is skipped (scenario 6 map 625)
+    # limited saving in a run (saves_rt.c limit_hook): each returns at once in the normal game and in a run without a limit
+    0x3f1c8c,  # GameClass::SaveSuspendData(): Quick Save, or the game's own save on each map
+    0x3eddd4,  # GameClass::SaveGameData(int slot): counted
+    0x3ee190,  # GameClass::LoadSuspendData(): the title's Resume
+    0x3e1680,  # GameClass::StartSaveScene(int mode): 3 = the title's Resume page
+    0x3fc4e8, 0x409e80,  # MenuClass::MenuSelectFunc() / DrawMainMenu(MtxGraphics3D *, int): Save and Quick Save grey
+    0x3d05fc, 0x3d0624,  # FieldClass::IsSaveMenuEnabled() / IsSaveMenuVisible(): the field's own Save
+    0x391168,  # BattleClass::BattleScaduleLose(): the party has fallen
     0x38123c,  # loadSaveFile(const char *name): whole file as a heap copy, or throw 1 / 0x65 / 0xca
     # BGM decode-ahead (src/runtime/oggahead.c): the 1-second stream chunk is decoded in slices over the logic ticks before it is asked for
     0x375e6c,  # MtxOggFileReader::Read(char *buf, int offset, int frames): served from the decoded-ahead buffer when it starts at the reader's position
@@ -371,6 +379,7 @@ LEVEL_PRE = {
     0x3dd240,  # GameClass::LoadBootData: after the level table copy (x25 + 0x7420 = GameClass+0x213f8) and Java setupLevelTbl: the extended copy
     0x3e350c,  # GameClass::SetLV: after max(0, n - 1): with a raised cap the new index is clamped to the cap (script level-ups past it)
     0x3a1470, 0x3a1480, 0x3a1494, 0x3a1498,  # BattleClass::SetMagicDamage full-heal specials (+0xc8 = 9999 / +0xd0 = 999): the target's max when above
+    0x384fb4,  # BattleClass::EndBattle: its last step, w1 = the mode after the battle, x21 = the battle + 0x7d78 (rewards.h, battle_ended)
     0x3e69e8,  # GameClass::AddExp: bl min(exp + n, threshold): the threshold w1 raised to the EXP before, so a lower cap never lowers it
 }
 # Backlog #2 (B53, 12-13): always-on instruction hooks `rt_saveui_pre(c, addr);` (src/runtime/cmdlay.c): the save / load confirm page's
@@ -419,6 +428,7 @@ CTRLUI_PRE = {
     0x39b700, 0x399f8c, 0x39a138, 0x391e08, 0x3a7904, 0x3a7b10, 0x390b64, 0x3a3c24, 0x3a3c2c, 0x3a591c, 0x3a5924, 0x3a60a0, 0x3a60a8, 0x3a5448, 0x3a4fcc,  # party x shift (owner 12-14, B61)
     0x3ae904, 0x3ae908, 0x3ef774, 0x3ae9a8, 0x3ae9c0,  # #16 (M, owner 12-15): member-portrait lists at hand spacing A
     0x3ae0d8, 0x3ae0dc, 0x3ae1a8, 0x3ae288, 0x3ae1ec, 0x3ae2f0, 0x3ade50,  # #16 (M, B5 owner): equip header groups swapped + centred; touch by half
+    0x3887d4, 0x3887f8,  # issue #24 (owner 12-24): the equipment change's two windows (header, list): into the band, as the item list
     0x3887fc,  # #16 (M, B5): BattleMenuDraw's inlined equip-change draw after its two windows: the header / list items move with the window
     0x387450, 0x38749c,  # #16 (M, B6): the banner's DrawIcon / DrawString: icon + name centred on the window by the drawn width
     0x3873b0, 0x3874a0,  # FF6PR layout: the action-name banner's DrawWindow, sized to its text; finding 9: its text centred (translate popped after the name)

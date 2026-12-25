@@ -41,13 +41,19 @@ enum { FJ_RULE_ALL_USED, FJ_RULE_ANY, FJ_RULE_FIXED, FJ_RULE_NEWEST };  /* rule 
  * preset: 1 .. 3 = a named setup (light, balanced, chaos: fj_shuffle); then everything else of both parts is standard, so its code stays short, and the version
  * says what the preset meant when the code was made. hardstart 1 = "Easier start" off: counts only with foes on wild; the preset chaos has it off */
 #define FJ_WORLD_FIELDS(X) \
-    X(2, chests, 0, 1) X(2, collect, 0, 1) X(2, boxes, 0, 2) X(2, shops, 0, 1) X(2, goods, 0, 0) X(2, spells, 0, 1) X(2, prices, 0, 2) X(2, taught, 0, 0) \
+    X(2, chests, 0, 1) X(2, collect, 0, 1) X(2, boxes, 0, 2) X(2, shops, 0, 2) X(2, goods, 0, 0) X(2, spells, 0, 2) X(2, prices, 0, 2) X(2, taught, 0, 0) \
     X(2, order, 0, 1) X(2, herojobs, 0, 0) X(2, startjob, 0, 0) X(2, abils, 0, 2) X(2, abillv, 0, 0) X(2, growth, 0, 2) X(2, gear, 0, 2) X(2, scope, 0, 0) \
     X(4, randver, 0, 0) X(2, preset, 0, 3) X(2, hardstart, 0, 1)
 /* then the enemies and the small things: who attacks, their numbers, drops, steals, bosses, music, colours, battle backgrounds, version */
 #define FJ_FOE_FIELDS(X) \
     X(2, foes, 0, 2) X(2, foestats, 0, 0) X(2, drops, 0, 1) X(2, steals, 0, 1) X(2, bosses, 0, 3) X(2, music, 0, 0) X(2, colours, 0, 0) X(2, backs, 0, 0) \
-    X(4, foever, 0, 0) X(20, res5, 0, 0)
+    X(4, foever, 0, 0)
+/* limited saving (the owner, 12-24; docs/decomp/SAVE-LIMIT-PLAN.md on the decomp branch): the last 20 bits of the enemies' part, but nothing here shuffles, and
+ * a preset leaves it alone. saves: 0 normal, 1 none, 2 .. 100 = 1 .. 99 of them (value - 1); quicksave: 0 normal, 1 off, 2 .. 100 = one can be loaded
+ * 1 .. 99 times; savesper: 0 each chapter, 1 the whole run; chapsave: the save at the end of a chapter 0 is free, 1 counts too; restore: a save backup
+ * 0 allowed, 1 locked; gameover: what is there after a Game Over: 0 only the player's saves, 1 the last map too */
+#define FJ_SAVE_FIELDS(X) \
+    X(7, saves, 0, 100) X(7, quicksave, 0, 100) X(1, savesper, 0, 1) X(1, chapsave, 0, 1) X(1, restore, 0, 1) X(1, gameover, 0, 1) X(2, res5, 0, 0)
 typedef struct {
     uint64_t seed;          /* 40 bits */
 #define X(bits, name, std, max) uint32_t name;
@@ -55,6 +61,7 @@ typedef struct {
     FJ_RULE_FIELDS(X)
     FJ_WORLD_FIELDS(X)
     FJ_FOE_FIELDS(X)
+    FJ_SAVE_FIELDS(X)
 #undef X
 } fj_settings_t;
 
@@ -68,6 +75,7 @@ void fj_defaults(fj_settings_t *s);                 /* the standard run, seed 0 
 int fj_same(const fj_settings_t *a, const fj_settings_t *b);
 int fj_ready(const fj_settings_t *s);               /* 1 = this version can play it; the randomizer options not built yet: "needs a newer version" */
 void fj_shuffle(const fj_settings_t *in, fj_settings_t *out);  /* what the run shuffles: fj_normal(in) with the preset spelled out (out->preset = 0) */
+int fj_limits(const fj_settings_t *s);              /* 1 = something about saving is not normal (FJ_SAVE_FIELDS) */
 int fj_shuffles(const fj_settings_t *s);            /* 1 = something is shuffled: the run needs its list of changes */
 void fj_normal(fj_settings_t *s);                   /* options another one switches off go back to their standard (the rows the setup pages grey) */
 int fj_has_draw(const fj_settings_t *s);            /* 1 = jobs are drawn: from the seed */
@@ -129,11 +137,20 @@ void fj_lock_text(char *o, size_t n, const uint8_t *menu, const uint8_t *member,
 
 typedef struct {  /* Dimensional Job Fiesta's Run page (settings_folly.inc) */
     int in_game;                    /* a save is being played (scene field or battle): the rest holds */
+    int chapter;                    /* the save's scenario number, as savelimit.h takes it; -1 = no game loaded */
     uint32_t learned;               /* the save's 20 learned-job bits */
     uint8_t used[8], side[8], job[8];  /* the heroes, by member index: in one of the three parties, side (1 Light, 2 Dark), job id */
     char hero[8][32], jobname[20][32];  /* the game's own names, its language ("" = not there yet) */
     char rule[2][240];              /* what the party rules have to say about the heroes who fight now ("" = nothing) */
 } folly_state_t;
 void anyjob_rule_text(folly_state_t *st);     /* anyjob.c: fills rule */
+typedef struct {  /* the save being played, for a run's picture (host/runresult.c). Cheap: read each frame */
+    int in_game;                    /* as above; 0 = nothing else holds */
+    int ended;                      /* the story's last flag (type 5, number 12: set at the very end of the ending) */
+    int scenario, play;             /* 0 Prologue .. 14 Ending; seconds */
+    int nfight; uint8_t fight[5];   /* the heroes who fight now, in their order */
+    uint8_t job[8], level[8];       /* all eight by number, whoever fights: at the end of the story they have all been there */
+} run_now_t;
+int anyjob_run_now(run_now_t *o);             /* anyjob.c, both versions; o->in_game */
 int rt_fourjob_state(folly_state_t *st);     /* 1.2.0 (fourjob_hook.c); 1 = filled */
 int fourjob113_state(folly_state_t *st);     /* 1.1.3 (v113/fourjob113.c) */

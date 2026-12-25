@@ -15,6 +15,7 @@
 #define F_SET_MAP_CHANGE_LOAD 0xa1e63u  /* FieldClass::SetMapChangeLoad(int mapId, int, int x, int y, int dir) */
 #define F_SET_MAP_CHANGE   0xa0cd1u  /* FieldClass::SetMapChange(int, int mapId, int, int x, int y, int dir, bool, bool) */
 #define F_SET_NEXT_MODE    0xa1ee7u  /* FieldClass::SetNextMode(int) */
+#define F_SET_NAME_INPUT   0xa9a6du  /* FieldClass::SetMenuNameInput(int description, int default, int member, int flag) */
 #define F_SET_FLAG         0xb3609u  /* FieldClass::SetFlag(int type, int index, bool) */
 #define F_SET_VARIABLE     0xb3841u  /* FieldClass::SetVariable(int type, int index, int value) */
 #define F_INIT_DROP        0x92729u  /* BattleClass::InitDropData() */
@@ -23,7 +24,7 @@
 
 int g_force_back_from = -1;  /* --force-back FRAME (test only, hooks113.c): the next battle start from FRAME is a back attack */
 
-enum { EV_MAP, EV_BATTLE, EV_FLAG, EV_VAR, EV_MODE, EV_BPOKE, EV_FPOKE };
+enum { EV_MAP, EV_BATTLE, EV_FLAG, EV_VAR, EV_MODE, EV_NAME, EV_BPOKE, EV_FPOKE };
 typedef struct { int kind, frame, v[5]; } ev_t;
 static ev_t g_ev[32];
 static int g_nev;
@@ -36,7 +37,7 @@ static gaddr game_class(void) {  /* *(*g_myApplet), g_myApplet at 1.1.3 vaddr 0x
 int script113_option(const char *opt, const char *val) {
     ev_t e = {0};
     int n;
-    if (!strcmp(opt, "--map")) {  /* N:id[:x:y:dir[:scenario]] */
+    if (!strcmp(opt, "--map")) {  /* N:id[:x:y:dir[:scenario]]; the player lands at the map's entrance, not at x,y (docs/SAVEEDIT.md) */
         e.kind = EV_MAP;
         e.v[3] = 0;
         e.v[4] = -1;
@@ -57,6 +58,10 @@ int script113_option(const char *opt, const char *val) {
     } else if (!strcmp(opt, "--bpoke")) {  /* N:offset:size:value = TEST (Fable 2.2): write 1/2/4 bytes into the BattleClass object (GameClass+BATTLE_OFF) */
         e.kind = EV_BPOKE;
         if (sscanf(val, "%d:%i:%i:%i", &e.frame, &e.v[0], &e.v[1], &e.v[2]) != 4) { fprintf(stderr, "--bpoke N:offset:size:value\n"); exit(2); }
+    } else if (!strcmp(opt, "--name-entry")) {  /* N:member[:description:default] = the event's NAME_INPUT, as 1.2.0's */
+        e.kind = EV_NAME;
+        e.v[1] = 60; e.v[2] = 20;
+        if (sscanf(val, "%d:%d:%d:%d", &e.frame, &e.v[0], &e.v[1], &e.v[2]) < 2) { fprintf(stderr, "--name-entry N:member[:text:default]\n"); exit(2); }
     } else if (!strcmp(opt, "--mode")) {  /* N:mode = FieldClass::SetNextMode(mode) */
         e.kind = EV_MODE;
         if (sscanf(val, "%d:%i", &e.frame, &e.v[0]) != 2) { fprintf(stderr, "--mode N:mode\n"); exit(2); }
@@ -114,6 +119,13 @@ void script113_frame(int f) {  /* before render f */
             uint32_t a = (e->kind == EV_FPOKE ? fld : btl) + (uint32_t)e->v[0];
             if (e->v[1] == 1) gst8(a, (uint8_t)e->v[2]); else if (e->v[1] == 2) gst16(a, (uint16_t)e->v[2]); else gst32(a, (uint32_t)e->v[2]);
             g32_log("script: %s+%#x (%d) = %#x at frame %d\n", e->kind == EV_FPOKE ? "field" : "battle", e->v[0], e->v[1], (unsigned)e->v[2], f);
+            break;
+        }
+        case EV_NAME: {
+            uint32_t a[5] = {fld, (uint32_t)e->v[1], (uint32_t)e->v[2], (uint32_t)e->v[0], 0}, m[2] = {fld, 0x30003};
+            g32_log("script: name entry, member %d at frame %d\n", e->v[0], f);
+            call(F_SET_NAME_INPUT, 5, a);
+            call(F_SET_NEXT_MODE, 2, m);
             break;
         }
         case EV_MODE: {

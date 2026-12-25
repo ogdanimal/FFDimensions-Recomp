@@ -3,4 +3,5 @@
 #pragma once
 void rifts_title_draw(int win_w, int win_h);  /* each game frame, after the hint bar */
 int rifts_title_button(int pb, int down);     /* 1 = this press opens the pages: the host opens its menu as for F1, then settings_ui_rifts() */
+int rifts_title_resume(int *have, int *quick_left);  /* 1, once = Resume was chosen in a run with limited saving and there is a choice: settings_ui_resume() */
 int rifts_title_chosen(void);                 /* 1, once = the menu's row was chosen: the same */

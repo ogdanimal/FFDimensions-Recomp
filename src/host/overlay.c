@@ -254,7 +254,13 @@ static int glyph_width_raw(int h, int style, int button) {
 
 static void g_text_centered(ov_canvas *c, float cx, float cy, float size, const char *t, uint32_t col) {
     if (!c || !*t) return;
-    int tw = ov_text_width(size, t), th = ov_font_height(size);
+    int tw = ov_text_width(size, t), th = ov_font_height(size), x0, y0, x1, y1, cap0, cap1;
+    /* the player's font in the settings menu: its letters fill another part of the line than Noto's (the pixel font's sat at the button's top edge, owner
+     * 12-24): centred by a capital's height, so Q and j don't move a word, and by the word's own ink */
+    if (font_menu_custom() && ov_text_ink(size, "H", &x0, &cap0, &x1, &cap1) && ov_text_ink(size, t, &x0, &y0, &x1, &y1)) {
+        ov_text(c, (int)floorf(cx - (float)(x0 + x1 + 1) / 2.f + .5f), (int)floorf(cy - (float)(cap0 + cap1 + 1) / 2.f + .5f), size, t, col & 0xffffff);
+        return;
+    }
     ov_text(c, (int)(cx - tw / 2.f + .5f), (int)(cy - th / 2.f + .5f), size, t, col & 0xffffff);
 }
 

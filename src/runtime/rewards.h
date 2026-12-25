@@ -39,6 +39,12 @@ int encounter_scale(int ratio);
  * status word, 1.2.0 BTLACT+0xb4 / 1.1.3 +0xb0) are stripped from the pending ADD word (1.2.0 +0xe0 | +0xe4, 1.1.3 +0xdc | +0xe0; AddStatus),
  * the instant-death flag (bit 16 of 1.2.0 +0xbc / 1.1.3 +0xb8) is cleared, and BattleClass::DeadBtlCharacter does nothing for a party
  * member (HP kept >= 1, KO bit cleared). Other statuses (poison, sleep, blind, ...) are unchanged. */
+/* A battle is over (the end of BattleClass::EndBattle, 1.2.0 0x384fb4, 1.1.3 0x7f8a2). result: the battle's own word (1.2.0 BattleClass+0x7dec, 1.1.3 +0x7394;
+ * GetBattleResult reads its copy in place), flags: +0x7dd4 / +0x737c, next: the mode after it (+0x8bb0 / +0x8004): 1 = the title, the Game Over */
+enum { BATTLE_WON = 0x100, BATTLE_LOST = 0x200, BATTLE_ESCAPED = 0x400 };
+enum { BATTLE_NEXT_TITLE = 1, BATTLE_NEXT_FIELD = 3 };  /* next: lost, and not back to the field = a Game Over */
+void battle_ended(unsigned result, unsigned flags, int next);
+extern void (*battle_ended_note)(unsigned result, unsigned flags, int next);  /* the host's (a run's counts); NULL = nobody asks */
 #define INVINCIBLE_STATUS_MASK 0x81c0u  /* Doom 0x8000 | Slow Petrify 0x100 | KO 0x80 | Petrify 0x40 */
 extern int g_invincible;
 void invincible_set(int on);
@@ -66,6 +72,8 @@ int fight_scaled(void);                   /* Difficulty is not Normal, or this i
 /* owner 12-12 cheats for the F1 rows (settings_host_t.game_helper, HELPER_* of settings_ui.h): 1 done, 0 not now (only on the field with no event,
  * menu or battle running), -1 failed. 1.2.0: rewards.c; 1.1.3: rewards113_helper (src/v113/rewards113.c). */
 int rewards_helper(int kind);
+/* "Return to title" (host/game.c, v113/proto_game.c): no game is loaded; it can be done now; a battle; something else is open or running */
+enum { TITLE_NO_GAME = -1, TITLE_CAN, TITLE_BATTLE, TITLE_BUSY };
 
 /* Hold to run (owner 12-12, docs/FEATURES-0.1-M.md 3): while run is held (left trigger / Shift / script key "run") or "Always run" is on,
  * the player's walk takes half the frames per tile: FieldClass::CalcCharaAnimeSpeed (the step's frame count) is halved while

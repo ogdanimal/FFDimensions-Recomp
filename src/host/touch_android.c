@@ -17,6 +17,7 @@
 #include "touch_android.h"
 #include "settings.h"
 #include "settings_ui.h"
+#include "textbox.h"
 #include "gpu_surface.h"
 #include "remap.h"  /* REMAP_TOUCH_PAD_ID */
 #include "../runtime/runtime.h"
@@ -45,10 +46,16 @@ static _Atomic(touch_info_fn) g_info;  /* the running engine's answers; NULL = t
 void touch_set_info(int (*fn)(int what)) { atomic_store(&g_info, fn); }
 
 int touch_info_local(int what) {
+    if (what >= TOUCH_INFO_IDLE) return padui_idle_button(remap_default_action_of_pad(what - TOUCH_INFO_IDLE));  /* (the on-screen buttons are never remapped) */
+    if (what >= TOUCH_INFO_GAMEBTN) {
+        const float x = (float)(what >> 14 & 0x3fff) / 16383.0f, y = (float)(what & 0x3fff) / 16383.0f;
+        const int box = textbox_key_at(x, y);  /* the name's text box lies on the page: only its own keys count */
+        return box >= 0 ? box : padui_game_button_at(x, y);
+    }
     switch (what) {
     case TOUCH_INFO_MODE: return g_settings.touch_controls;  /* 0 off, 1 auto, 2 on */
     case TOUCH_INFO_SIZE: return g_settings.touch_size;
-    case TOUCH_INFO_MENU: return settings_ui_active();
+    case TOUCH_INFO_MENU: return settings_ui_active() || textbox_paged();  /* (the naming page: its letters are tapped) */
     case TOUCH_INFO_FF: return rt_ff_active();
     case TOUCH_INFO_FACEHIDE: return padui_touch_battle();  /* #14 */
     case TOUCH_INFO_DPAD: return g_settings.touch_dpad;  /* issue #7 */
@@ -158,10 +165,23 @@ JNIEXPORT jboolean JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_native
     return info(TOUCH_INFO_FF) > 0 ? JNI_TRUE : JNI_FALSE;
 }
 
-/* BACKLOG #14: a touch-look battle: the overlay hides A/B/X/Y (the game's right column is under them). Polled with the menu flag. */
-JNIEXPORT jboolean JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeIsFaceHidden(JNIEnv *env, jclass cls) {
+/* BACKLOG #14, owner 12-24 (Buttons in battle): what the overlay leaves out in the touch look (runtime.h padui_touch_battle). Polled with the menu flag. */
+JNIEXPORT jint JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeGetBattle(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;
-    return info(TOUCH_INFO_FACEHIDE) > 0 ? JNI_TRUE : JNI_FALSE;
+    int b = info(TOUCH_INFO_FACEHIDE);
+    return b > 0 ? b : 0;
+}
+/* a touch at x, y (0..1 of the surface) is on one of the game's own buttons in a touch-look battle or on the name entry page (or a key of its text box): it is the game's, whatever control lies there */
+JNIEXPORT jboolean JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeOverGameButton(JNIEnv *env, jclass cls, jfloat x, jfloat y) {
+    (void)env; (void)cls;
+    if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return JNI_FALSE;
+    return info(TOUCH_INFO_GAMEBTN | (int)(x * 16383.0f) << 14 | (int)(y * 16383.0f)) > 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+/* the on-screen button does nothing on the game's page: a tap on it goes to the row under it */
+JNIEXPORT jboolean JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativePageIgnores(JNIEnv *env, jclass cls, jint button) {
+    (void)env; (void)cls;
+    return button >= 0 && button < SDL_GAMEPAD_BUTTON_COUNT && info(TOUCH_INFO_IDLE | button) > 0 ? JNI_TRUE : JNI_FALSE;
 }
 
 /* issue #7: Settings > Controls > Touch movement is D-pad: the stick's place shows a d-pad that sends d-pad buttons. Polled with the size. */

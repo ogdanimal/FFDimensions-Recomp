@@ -23,6 +23,8 @@ void game_sound_update(void);  /* SoundCtrlClass::Update: refills the music stre
 int game_field_quiet(void);
 int game_battle_state(void);  /* 2 waiting for a command (a clean picture), 1 no message, 0 a message / not a battle */  /* on the field with nothing open (the language change's quiet moment) */
 void game_lang_set_boot(int code);  /* the settings language code this run started with */
+int game_title_state(void);         /* rewards.h TITLE_* */
+void game_title_request(void);      /* back to the title screen, as the game's own Config row does it */
 void game_lang_request(int code);   /* live: at the next quiet moment on the field (game.c) */
 int game_lang_now(void);            /* the language in the game now; -2 = a change waits for a quiet moment */  /* the game's draw half only (MainScene::Paint), for the settings menu; 0 = not available yet */
 /* MainActivity.touch(action, id, x, y): action 0 down, 1 move, 2 up; id = pointer 0/1;

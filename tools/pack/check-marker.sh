@@ -8,6 +8,10 @@ R=$(cd "$(dirname "$0")/../.." && pwd); S="$R/release/pack-source.txt"
 [ $# -gt 0 ] || { echo "usage: check-marker.sh PROGRAM..." >&2; exit 2; }
 val() { sed -n "s/^$1=//p" "$S"; }
 want="pack-download: off"; [ -z "$(val sha256)" ] || want="pack-download: on $(val size) $(val sha256)"
+# the words of the page "New pixel art" (src/host/packnews.h) are about this pack: a later one never comes up with the old words. "" = no page, on purpose
+news=$(sed -n 's/^#define PACK_NEWS_FOR "\([^"]*\)".*/\1/p' "$R/src/host/packnews.h")
+[ -z "$news" ] || [ "$news" = "$(val sha256)" ] || { echo "src/host/packnews.h: its words are for the pack $news, release/pack-source.txt has $(val sha256)" >&2; exit 1; }
+[ -n "$news" ] || [ -z "$(val sha256)" ] || echo "note: no words for this pack in src/host/packnews.h: the page \"New pixel art\" does not come up" >&2
 for f in "$@"; do
     got=$(grep -aoE 'pack-download: (off|on [0-9]+ [0-9a-f]{64})' "$f" | sort -u || true)
     [ "$got" = "$want" ] || { echo "$(basename "$f") says \"${got:-nothing}\", release/pack-source.txt says \"$want\"" >&2; exit 1; }

@@ -110,7 +110,8 @@ void padui_release_all(void) {
 }
 
 void ctrlui_off_pad(int on);
-void padui_pointer(void) { g_show = 0; ctrlui_off_pad(0); ctrlui_input_pointer(); }
+static int g_eq_armed;  /* what A has marked in the battle's equipment change (equip_keys): 1 + the hand, 3 + the cell of the list, 0 = none */
+void padui_pointer(void) { g_show = 0; g_eq_armed = 0; ctrlui_off_pad(0); ctrlui_input_pointer(); }
 
 void (*padui_modal)(int b);
 void (*padui_controls_open)(void);
@@ -126,6 +127,20 @@ static int g_nobs[2], g_cur;  /* g_obs[g_cur] = widgets of the tick running now 
  * 16:9, so the Android overlay hides them (touch_android.c TOUCH_INFO_FACEHIDE). Set on the game thread, read on the UI thread. */
 static _Atomic int g_touch_battle;
 int padui_touch_battle(void) { return g_touch_battle; }
+/* the game's own buttons on screen in a touch-look battle and on the name entry page, for Android's UI thread: x0, y0, x1, y1 in 1/65535 of the surface, one word each */
+enum { N_GAME_BTN = 4 };
+static _Atomic uint64_t g_game_btn[N_GAME_BTN];
+int padui_game_button_at(float x, float y) {
+    for (int i = 0; i < N_GAME_BTN; i++) {
+        uint64_t r = g_game_btn[i];
+        if (r && x * 65535.0f >= (float)(r >> 48) && y * 65535.0f >= (float)(r >> 32 & 0xffff) && x * 65535.0f <= (float)(r >> 16 & 0xffff) && y * 65535.0f <= (float)(r & 0xffff)) return 1;
+    }
+    return 0;
+}
+/* a button that does nothing on the page up now (x_idle): on Android a tap on it is the game's, so the row under it is picked. Set each tick, read on the UI thread */
+static _Atomic int g_idle_x;
+int padui_idle_button(int pb) { return pb == PB_X && g_idle_x; }
+static int g_list_open;  /* battle: an item, magic / ability or equipment list is up (touch_battle_step) */
 static uint64_t game_ptr(void);
 /* owner 12-14 ("can we replace Change with Row?"): the battle command that swaps a member's row is command-ability 4 "Change" (チェンジ);
  * its record's name (+0, read by SetBtlPlayerCommand, the Status and Magic pages; B) points at the game's own row word (system_message 457, the
@@ -162,7 +177,10 @@ static void row_command_name(void) {
 static void pick_sound(void);
 void padui_tick(void) {
     row_command_name();
-    g_touch_battle = (padui_scene() == 4 || padui_scene() == 1) && !ctrlui_active();  /* the title too (M 12-23): A lay on the "Yes" of Resume and answered No */
+    const int scene = padui_scene();
+    ctrlui_in_battle(scene == 4);
+    const int left_out = ctrlui_active() ? 0 : scene == 4 ? 2 + g_list_open : scene == 1;  /* the title too (M 12-23): A lay on the "Yes" of Resume and answered No */
+    if (left_out != g_touch_battle) { g_touch_battle = left_out; rt_log("padui: on-screen buttons: %s, frame %d\n", left_out == 0 ? "all" : left_out == 1 ? "title" : left_out == 2 ? "battle" : "battle, list open", g_hook_frame); }
     pick_sound();
     g_tick++;
     g_cur ^= 1;
@@ -996,6 +1014,15 @@ int padui_title_menu_box(int r[4]) {  /* the title's own menu in window pixels (
     r[0] = (int)(x0 + .5f); r[1] = (int)(y0 + .5f); r[2] = (int)(x1 + .5f); r[3] = (int)(y1 + .5f);
     return 1;
 }
+int padui_title_page(int r[4]) {  /* the white page behind that menu in window pixels (l, t, r, b), without the black bars; returns the y where the 384 units end */
+    const float dx = (float)rt_ws_full_dx(), dy = (float)rt_ws_dy();
+    float x0, y0, x1, y1, x, y;
+    to_window(-dx, -dy, &x0, &y0);
+    to_window(640 + dx, 384 + dy, &x1, &y1);
+    to_window(0, 384, &x, &y);
+    r[0] = (int)(x0 + .5f); r[1] = (int)(y0 + .5f); r[2] = (int)(x1 + .5f); r[3] = (int)(y1 + .5f);
+    return (int)(y + .5f);
+}
 int padui_title_box(int r[4]) {  /* the last frame's title window in window pixels (l, t, r, b): the Help list's host Controls pill goes after it */
     if (g_hook_frame - g_tt_frame > 1) return 0;
     float x0, y0, x1, y1;
@@ -1140,6 +1167,17 @@ int padui_list_hand(uint64_t list, int *col, int *row) {
     return 1;
 }
 
+static int equip_focus(int *cur);
+static int equip_hand_draw(cui_hook_t c, uint64_t g, const target_t *t) {  /* the battle's equipment change: the hand before the chosen hand's label */
+    int cur;
+    if (!equip_focus(&cur)) return 0;
+    const float x = ctrlui_active() ? ctrlui_eq_label_left(cur) - 32.0f : t->x + (cur ? 294.0f : 0.0f) - 16.0f;
+    uint64_t a[4] = {g, (uint64_t)(uint32_t)(int32_t)lroundf(x), (uint64_t)(uint32_t)(int)(t->y + t->h * 0.5f - 16.0f), (uint64_t)(uint32_t)cui_rd32(g + cui_off(CUI_GAME_17540))};
+    cui_call_nested(c, CUI_FN_HAND_DRAW, 4, a);
+    g_hand_drawn = 1;
+    return 1;
+}
+
 /* end of MainDraw (ctrlui_hooks.c, 0x3d8c70): the game's hand (GameClass::DrawMoveCursor 0x3e918c, the art and bounce of every list hand)
  * 16 px left of the focused item's left edge (as the title rows do), centred vertically. Lists and title rows draw their own, the item-use list (mode 3) too. */
 void padui_hand_draw(cui_hook_t c) {
@@ -1154,6 +1192,7 @@ void padui_hand_draw(cui_hook_t c) {
     } else return;
     uint64_t g = game_ptr();
     if (!g || !t->vis) return;
+    if (equip_hand_draw(c, g, t)) return;
     float hx = t == &g_shadow ? 52.0f : 16.0f;  /* the save-scene Yes / No pills carry an icon at their left end: the hand stands before the pill */
     float bx = t->x;
     if (t == &g_shadow) {  /* frameless (padui_save_yn): the hand 36 before the label (drawn ~7 right of the zone centre); before W2-style if not measured */
@@ -1177,7 +1216,17 @@ void padui_hand_draw(cui_hook_t c) {
 
 static void scroll_to(uint64_t list, int cell);
 static int g_wm_tab_hold;  /* until this tick a world-map list that comes up is the one after a tab switch (worldmap_tab_sync) */
+static int g_eq_stay = -1;  /* until this tick the new list of the equipment change keeps the hand cursor on the hands (Left / Right there) */
+static int equip_change(int *cur);
+static int equip_header(void) {  /* the target of the equipment change's two hands, -1 = none */
+    int c;
+    if (!equip_change(&c)) return -1;
+    const uint64_t el = cui_rd_ptr(game_ptr() + cui_off(CUI_GAME_BATTLE) + cui_off(CUI_BATTLE_EQLIST));
+    for (int i = 0; i < g_nt; i++) if (g_t[i].kind == T_ITEM && g_t[i].item == el) return i;
+    return -1;
+}
 static int default_focus(void) {
+    if (g_tick < g_eq_stay) { const int i = equip_header(); if (i >= 0) return i; }
     /* the new tab's list can come up a tick after worldmap_tab_sync reset the old one, with the old row still in +0xf8 (12-17: the hand on row 2
      * after Dungeon -> Town, depending on the new list's address): it starts at row 0 */
     if (g_tick < g_wm_tab_hold && worldmap_live())
@@ -1212,9 +1261,40 @@ static void scroll_to(uint64_t list, int cell) {
     cui_call(CUI_FN_SET_VIEW_ENABLE_ITEM, 2, a);  /* JobsMenuListControl::SetViewEnableItemID */
 }
 
-static void cursor_se(void) {
-    uint64_t g = game_ptr(), a[2] = {g + cui_off(CUI_GAME_SOUND), 1};
-    if (g) cui_call(CUI_FN_RESERVE_SE, 2, a);  /* SoundCtrlClass::ReserveSE(cursor) */
+static void tap_zone_id(uint64_t menu, int want, const char *key);
+static void menu_se(int id) {
+    uint64_t g = game_ptr(), a[2] = {g + cui_off(CUI_GAME_SOUND), (uint64_t)id};
+    if (g) cui_call(CUI_FN_RESERVE_SE, 2, a);  /* SoundCtrlClass::ReserveSE: 1 cursor, 3 not possible */
+}
+static void cursor_se(void) { menu_se(1); }
+static int g_sound_want, g_name_accept;
+void padui_sound(int se) { g_sound_want = se; }
+void padui_name_accept(void) { g_name_accept = 1; }
+int padui_name_mode(void) {
+    const uint64_t g = game_ptr(), m = g ? g + cui_off(CUI_GAME_MENU) : 0;
+    return m && cui_rd8(m) && cui_rd32(m + cui_off(CUI_MENU_10)) == 0xf;
+}
+int padui_name_soon(void) { return !g_name_auto && ctrlui_active() && padui_name_mode() && !cui_rd32(game_ptr() + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_40)); }
+int padui_name_info(padui_name_t *o) {
+    if (!padui_name_mode()) return 0;
+    const uint64_t m = game_ptr() + cui_off(CUI_GAME_MENU), def = cui_rd_ptr(m + cui_off(CUI_MENU_NAME_DEF)), text = cui_rd_ptr(m + cui_off(CUI_MENU_NAME_TEXT));
+    memset(o, 0, sizeof *o);
+    o->who = (int)cui_rd32(m + cui_off(CUI_MENU_NAME_WHO));
+    if (o->who < 0 || o->who > 15) return 0;
+    if (def) snprintf(o->def, sizeof o->def, "%s", cui_cstr(def));
+    if (text) snprintf(o->text, sizeof o->text, "%s", cui_cstr(text));
+    return 1;
+}
+static void name_step(void) {  /* a tick: the sound asked for, and Accept once the game has taken the name back from the page */
+    static int wait;
+    const uint64_t g = game_ptr();
+    if (g_sound_want) menu_se(g_sound_want);
+    g_sound_want = 0;
+    if (!g_name_accept) { wait = 0; return; }
+    if (!padui_name_mode()) { g_name_accept = 0; return; }
+    if (cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_40)) || wait-- > 0) return;
+    tap_zone_id(g + cui_off(CUI_GAME_MENU), 0x163, "name page");
+    wait = 20;
 }
 /* the main menu's hero pick (MenuClass mode 0, +0x40 == 1; +0x38 = the hero): the game reads the d-pad there itself, but moves its hand without a sound, the
  * only list of its menus that does (owner 12-23) */
@@ -1383,6 +1463,30 @@ static void to_surface(float vx, float vy, float *px, float *py) {
     *py = (float)oy + vy * (float)vph / 384.0f;
 }
 
+/* owner 12-24 (Buttons in battle): what Android's overlay asks about a touch-look battle: a list that lies under the stick, and where the game's own
+ * buttons are (JobsMenuButtons: 7 the member's name, 2 Back, below 0 the target list's small ones), so that a touch there is the game's. The name
+ * entry page's own (Reset to default, Accept, the name line) likewise: the stick and Y lie on them */
+static void touch_battle_step(int cx) {
+    static int gone;
+    const int battle = padui_scene() == 4 && !ctrlui_active(), name = !battle && !ctrlui_active() && padui_name_mode();
+    if (!battle) g_list_open = gone = 0;
+    else if (cx == CX_FALLBACK) { g_list_open = strstr(g_fb_names, "BattleMenuSkill") || strstr(g_fb_names, "BattleMenuItem") || strstr(g_fb_names, "BattleMenuEquipChange"); gone = 0; }
+    else if (g_list_open && ++gone > 15) g_list_open = 0;  /* a tick or two without any window lie between two of them */
+    int n = 0;
+    for (int i = 0; (battle || name) && cx == CX_FALLBACK && i < g_nt && n < N_GAME_BTN; i++) {
+        const target_t *t = &g_t[i];
+        if (name ? t->kind != T_ZONE || !(t->id == 0x162 || t->id == 0x163 || t->id == NAME_FIELD_ID)
+                 : t->kind != T_ITEM || !t->vis || !(t->id == 7 || t->id == 2 || (t->id <= -2 && t->id >= -5))) continue;
+        float x0, y0, x1, y1;
+        to_surface(t->x, t->y, &x0, &y0);
+        to_surface(t->x + t->w, t->y + t->h, &x1, &y1);
+        const float kx = 65535.0f / (float)cui_surface_w(), ky = 65535.0f / (float)cui_surface_h();
+        const uint64_t a = (uint64_t)(fminf(fmaxf(x0 * kx, 0), 65535)), b = (uint64_t)(fminf(fmaxf(y0 * ky, 0), 65535)), c = (uint64_t)(fminf(fmaxf(x1 * kx, 0), 65535)), d = (uint64_t)(fminf(fmaxf(y1 * ky, 0), 65535));
+        g_game_btn[n++] = a << 48 | b << 32 | c << 16 | d;
+    }
+    while (n < N_GAME_BTN) g_game_btn[n++] = 0;
+}
+
 /* finding 10 (v0.1.5): the battle equipment change (BattleClass+0x6e18 4 = R-Hand, 5 = L-Hand, B): its JobsMenuEquipList's current hand */
 static int equip_change(int *cur) {
     uint64_t g = game_ptr();
@@ -1390,10 +1494,106 @@ static int equip_change(int *cur) {
     uint64_t bc = g + cui_off(CUI_GAME_BATTLE);
     int st = (int)cui_rd32(bc + cui_off(CUI_BATTLE_6E18));
     if (st != 4 && st != 5) return 0;
+    if (g_ctx_kind == CX_FALLBACK && !strncmp(g_fb_names, "SelectTargetExec", 16)) return 0;  /* issue #24: the state stays while the target of the item in hand is chosen */
     uint64_t el = cui_rd_ptr(bc + cui_off(CUI_BATTLE_EQLIST));
     if (!el) return 0;
     *cur = (int)cui_rd32(el + cui_off(CUI_EQLIST_HAND)) ? 1 : 0;
     return 1;
+}
+
+/* issue #24: the item in the chosen hand has magic to use (Healing Staff, the rods ..; the game's own test, IsItemSelectForCommand for the Item command) */
+static int equip_usable(int hand) {
+    const uint64_t g = game_ptr(), el = cui_rd_ptr(g + cui_off(CUI_GAME_BATTLE) + cui_off(CUI_BATTLE_EQLIST)), act = el ? cui_rd_ptr(el + cui_off(CUI_EQLIST_ACT)) : 0;
+    const uint32_t id = act ? cui_rd32(act + cui_off(CUI_BTLACT_EQUIP) + 4u * (uint32_t)hand) : 0;
+    return id > 0 && id < 0x280 && (cui_rd8(g + cui_off(CUI_GAME_ITEMS) + (uint64_t)id * cui_off(CUI_ITEMDATA_SIZE) + cui_off(CUI_ITEMDATA_FLAGS)) & 4);
+}
+
+/* the battle's equipment change as in the classic games (owner 12-24, issue #24; it was LB / RB and X): Up from the list's first row goes to the
+ * hands above it, Left / Right picks one there (its weapons are the list), Down goes back. A on a hand whose item has magic marks it ("A Use"
+ * stands beside it), a second A uses it: a tap on the chosen hand's cell, as a finger does; on another hand A goes to its list. A weapon in the list
+ * and "Remove" go the same way (owner 12-24): marked, then equipped / removed by the tap that one A was before. The touch look has the same ways, but no marks: one A */
+static uint64_t g_eq_mark;  /* .. whose: the character and the chosen hand; the mark counts only while they are the same */
+static int equip_focus(int *cur) {  /* the hand cursor is on the hands: 1 */
+    int c;
+    if (g_ctx_kind != CX_FALLBACK || !equip_change(cur ? cur : &c)) return 0;
+    const int fi = focus_index();
+    return fi >= 0 && fi == equip_header();
+}
+static void equip_tap(int hand) {
+    const float tx = ctrlui_active() ? (float)ctrlui_eq_left() + (hand ? 0.25f : 0.75f) * (float)ctrlui_eq_width() : hand ? 441.0f : 147.0f;  /* L-Hand stands left in the controller look */
+    to_surface(tx, ctrlui_active() ? ctrlui_eq_mid_y() : 76.0f + (float)cui_ws_dy(), &g_tap_x, &g_tap_y);
+    cui_touch(0, g_tap_x, g_tap_y);
+    g_tap_up_tick = g_tick + 2;
+}
+static int equip_row(int last) {  /* the target of the list's first row / its last one, -1 = none */
+    int best = -1;
+    for (int i = 0; i < g_nt; i++) {
+        if (g_t[i].kind != T_CELL) continue;
+        const int cols = cui_rd32(g_t[i].item + cui_off(CUI_ITEM_A8)), n = cui_rd32(g_t[i].item + cui_off(CUI_ITEM_C0));
+        if (g_t[i].cell == (last && cols > 0 && n > 0 ? (n - 1) / cols * cols : 0)) best = i;
+    }
+    return best;
+}
+static uint64_t equip_whose(int hand) {
+    const uint64_t el = cui_rd_ptr(game_ptr() + cui_off(CUI_GAME_BATTLE) + cui_off(CUI_BATTLE_EQLIST));
+    return (el ? cui_rd_ptr(el + cui_off(CUI_EQLIST_ACT)) : 0) * 2 + (uint64_t)hand;
+}
+static int equip_item(int hand) {  /* the item in that hand, 0 = none */
+    const uint64_t g = game_ptr(), el = cui_rd_ptr(g + cui_off(CUI_GAME_BATTLE) + cui_off(CUI_BATTLE_EQLIST)), act = el ? cui_rd_ptr(el + cui_off(CUI_EQLIST_ACT)) : 0;
+    const int id = act ? (int)cui_rd32(act + cui_off(CUI_BTLACT_EQUIP) + 4u * (uint32_t)hand) : 0;
+    return id > 0 ? id : 0;
+}
+static int equip_cell(const target_t *t, int hand) {  /* what A does on this cell of the list: 1 equip, 2 remove, 0 nothing (an empty cell, nothing to remove) */
+    const uint64_t rows = cui_rd_ptr(t->item + cui_off(CUI_ITEM_C8)), row = rows + (uint64_t)t->cell * cui_off(CUI_ROW_SIZE);
+    if (!rows || t->cell >= (int)cui_rd32(t->item + cui_off(CUI_ITEM_C0)) || !cui_rd8(row)) return 0;  /* (padui_list_row); the row's own "can be chosen" */
+    return (int)cui_rd32(row + cui_off(CUI_ROW_ID)) > 0 ? 1 : equip_item(hand) ? 2 : 0;  /* no item id: "Remove" */
+}
+static void equip_keys(int *p) {
+    static int used = -100;  /* the tick of the last tap: the game takes some to go on, a second press must not reach it as another */
+    int cur;
+    if (g_ctx_kind != CX_FALLBACK || !equip_change(&cur)) { g_eq_armed = 0; return; }
+    p[PB_L] = p[PB_R] = p[PB_X] = 0;
+    if (g_eq_armed && g_eq_mark != equip_whose(cur)) g_eq_armed = 0;
+    if (focus_index() < 0) { const int d = default_focus(); if (d >= 0) set_focus(d); }
+    if (!equip_focus(NULL)) {
+        const int fi = focus_index(), dir = p[PB_UP] ? PB_UP : PB_DOWN;
+        if (fi < 0 || g_t[fi].kind != T_CELL || g_eq_armed != 3 + g_t[fi].cell || p[PB_UP] || p[PB_DOWN] || p[PB_LEFT] || p[PB_RIGHT]) g_eq_armed = 0;
+        if (p[PB_B] && g_eq_armed) { g_eq_armed = 0; cursor_se(); p[PB_B] = 0; }
+        if (p[PB_A] && fi >= 0 && g_t[fi].kind == T_CELL && g_t[fi].vis) {
+            const int can = equip_cell(&g_t[fi], cur);
+            if (!can) { menu_se(3); p[PB_A] = 0; }
+            else if (!g_eq_armed && ctrlui_active()) {  /* (the touch look has no sign for the mark: one A there, as before) */
+                g_eq_armed = 3 + g_t[fi].cell; g_eq_mark = equip_whose(cur); cursor_se(); p[PB_A] = 0; g_show = 1;
+                rt_log("padui: A marks cell %d (%s), frame %d\n", g_t[fi].cell, can == 2 ? "remove" : "equip", g_hook_frame);
+            } else if (cui_touch_ok() && g_tap_up_tick < 0) g_eq_armed = 0;  /* the tap: tap_focus, as before */
+        }
+        if (fi < 0 || g_t[fi].kind != T_CELL || !(p[PB_UP] || p[PB_DOWN])) return;
+        const int cols = cui_rd32(g_t[fi].item + cui_off(CUI_ITEM_A8)), n = cui_rd32(g_t[fi].item + cui_off(CUI_ITEM_C0)), i = g_t[fi].cell;
+        if (dir == PB_UP ? i >= cols : cols < 1 || i / cols < (n - 1) / cols || !g_fresh[PB_DOWN]) return;
+        const int k = equip_header();
+        if (k >= 0) { focus_to(k); p[dir] = 0; g_show = 1; }
+        return;
+    }
+    g_show = 1;
+    if (p[PB_B] && g_eq_armed) { g_eq_armed = 0; cursor_se(); p[PB_B] = 0; }
+    if (p[PB_UP] || p[PB_DOWN]) {
+        const int k = p[PB_DOWN] ? equip_row(0) : g_fresh[PB_UP] ? equip_row(1) : -1;
+        if (k >= 0) { focus_to(k); g_eq_armed = 0; }
+    } else if (p[PB_LEFT] || p[PB_RIGHT]) {
+        const int want = ctrlui_active() ? p[PB_LEFT] : p[PB_RIGHT];
+        if (want != cur && cui_touch_ok() && g_tap_up_tick < 0) {
+            equip_tap(want); g_eq_armed = 0; used = g_tick; g_eq_stay = g_tick + 30;
+            rt_log("padui: %s = the %s, frame %d\n", p[PB_LEFT] ? "left" : "right", want ? "L-Hand" : "R-Hand", g_hook_frame);
+        }
+    } else if (p[PB_A] && (g_tick < used || g_tick - used > 12)) {
+        if (!equip_usable(cur)) { const int k = equip_row(0); if (k >= 0) focus_to(k); }
+        else if (g_eq_armed != 1 + cur && ctrlui_active()) { g_eq_armed = 1 + cur; g_eq_mark = equip_whose(cur); cursor_se(); rt_log("padui: A marks the item in the %s, frame %d\n", cur ? "L-Hand" : "R-Hand", g_hook_frame); }
+        else if (cui_touch_ok() && g_tap_up_tick < 0) {
+            equip_tap(cur); g_eq_armed = 0; used = g_tick;
+            rt_log("padui: A = use the item in the %s, frame %d\n", cur ? "L-Hand" : "R-Hand", g_hook_frame);
+        }
+    }
+    p[PB_UP] = p[PB_DOWN] = p[PB_LEFT] = p[PB_RIGHT] = p[PB_A] = 0;
 }
 
 /* a game point -> window pixels for a host overlay (qty_arrows, the focus frame): to_surface plus the menu page's move (BACKLOG #9). Taps
@@ -1510,6 +1710,76 @@ static int menu_zone_button(int b) {
     cui_touch(0, g_tap_x, g_tap_y);
     g_tap_up_tick = g_tick + 2;
     return 1;
+}
+
+/* ---- the shop's Buy / Sell choice (owner 12-23, "just like in the old FF"; controller look, both engines). The game opens a shop on the buy list
+ * and Back in either list closes it. In front of its two list states (MenuClass mode 13, +0x40: 0 buy, 6 sell) stands a choice of ours: the hand on Buy or
+ * Sell (the game's own tab hand, ctrlui_hooks.c 0x407d88), the list visible without its hand and without the keys. Nothing in the game changes: a tab is
+ * switched by a tap on its zone, as LB / RB do. After "bought" / "sold" the game is back in 0 / 6 by itself: the hand is in the same list. */
+static struct { int seen, away, on, tab, row, want, want_end, own_end, sell; } g_shop = {.want = -1};
+static void shop_sync(void) {  /* also from the draw hooks: a shop's first picture has the hand right */
+    uint64_t g = game_ptr(), m = g + cui_off(CUI_GAME_MENU);
+    if (!g || !cui_rd8(m)) { g_shop.seen = g_shop.on = 0; g_shop.want = -1; return; }
+    if (cui_rd32(m + cui_off(CUI_MENU_10)) != 13) { g_shop.away = 1; return; }  /* Equipment, from the shop: the menu stays up and the shop comes back, on the buy list */
+    int st = (int)cui_rd32(m + cui_off(CUI_MENU_40)), tab = (int)cui_rd32(m + cui_off(CUI_MENU_20)), row = (int)cui_rd32(m + cui_off(CUI_MENU_24));
+    int sell = cui_rd8(m + cui_off(CUI_MENU_300)) != 0, list = st == 0 || st == 6;
+    if (!g_shop.seen) { g_shop.seen = g_shop.on = g_shop.away = 1; g_shop.sell = 0; g_shop.own_end = 0; }
+    if (g_shop.away) { g_shop.away = 0; g_shop.tab = tab; g_shop.row = row; g_shop.want = -1; }
+    int own = g_shop.want >= 0 || g_tick <= g_shop.own_end;
+    if (g_shop.want >= 0 && (tab == g_shop.want || g_tick > g_shop.want_end || !list)) { g_shop.want = -1; g_shop.own_end = g_tick + 3; }
+    /* a click puts the hand into the list: on the other tab, on a row, or (nothing changes there) on the tab that is open already */
+    if (!own && (tab != g_shop.tab || row != g_shop.row || (int)cui_rd32(m + cui_off(CUI_MENU_BB0)) == 0x2710 + tab)) {
+        if (g_shop.on && list && ctrlui_active()) rt_log("padui: shop, a click: into the %s list, frame %d\n", tab ? "sell" : "buy", g_hook_frame);
+        g_shop.on = 0;
+    }
+    if (!list) g_shop.on = 0;
+    if (g_shop.sell && !sell && st == 0) { g_shop.on = 1; rt_log("padui: shop, nothing left to sell, hand to Buy, frame %d\n", g_hook_frame); }  /* the last thing is sold: the game goes to the buy list, the hand to Buy */
+    if (!ctrlui_active()) g_shop.on = 0;
+    if (list || sell) g_shop.sell = sell;
+    g_shop.tab = tab; g_shop.row = row;
+}
+static int shop_up(void) {
+    uint64_t g = game_ptr(), m = g + cui_off(CUI_GAME_MENU);
+    return g && cui_rd8(m) && cui_rd32(m + cui_off(CUI_MENU_10)) == 13 && ctrlui_active();
+}
+int padui_shop_choice(void) { shop_sync(); return shop_up() && g_shop.on; }
+int padui_shop_list(void) {
+    if (padui_shop_choice() || !shop_up()) return 0;
+    int st = (int)cui_rd32(game_ptr() + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_40));
+    return st == 0 ? 1 : st == 6 ? 2 : 0;
+}
+static void shop_step(void) {  /* every tick: the tap on the tab the hand goes to */
+    shop_sync();
+    float r[4];
+    if (g_shop.want < 0 || !shop_up() || g_tap_up_tick >= 0 || !cui_touch_ok()) return;
+    if (!zone_by_id(game_ptr() + cui_off(CUI_GAME_MENU), 0x2710 + g_shop.want, r)) return;
+    to_surface(r[0] + r[2] / 2, r[1] + r[3] / 2, &g_tap_x, &g_tap_y);
+    cui_touch(0, g_tap_x, g_tap_y);
+    g_tap_up_tick = g_tick + 2;
+}
+static void shop_keys(int *p) {
+    uint64_t m = game_ptr() + cui_off(CUI_GAME_MENU);
+    float r[4];
+    if (!shop_up()) return;
+    int back = p[PB_B] || (p[PB_START] && !zone_by_id(m, 0x18c, r));  /* Start without an Equipment button is Back */
+    if (!g_shop.on) {
+        if (!back || !padui_shop_list() || !zone_by_id(m, 0x2710, r)) return;  /* (no tab zones: the Details window) */
+        g_shop.on = 1; g_shop.want = -1; g_shop.own_end = g_tick + 1;
+        cursor_se();
+        rt_log("padui: shop, back to %s, frame %d\n", g_shop.tab ? "Sell" : "Buy", g_hook_frame);
+        memset(p, 0, PB_COUNT * sizeof *p);
+        return;
+    }
+    int now = g_shop.want >= 0 ? g_shop.want : g_shop.tab, to = p[PB_LEFT] || p[PB_L] ? 0 : p[PB_RIGHT] || p[PB_R] ? 1 : now;
+    if (p[PB_A]) {
+        g_shop.on = 0;
+        cursor_se();
+        rt_log("padui: shop, into the %s list, frame %d\n", now ? "sell" : "buy", g_hook_frame);
+    } else if (to != now) {
+        if (to && !cui_rd8(m + cui_off(CUI_MENU_300))) { if (g_fresh[PB_RIGHT] || g_fresh[PB_R]) { menu_se(3); rt_log("padui: shop, nothing to sell, frame %d\n", g_hook_frame); } }
+        else { g_shop.want = to; g_shop.want_end = g_tick + 30; rt_log("padui: shop, hand to %s, frame %d\n", to ? "Sell" : "Buy", g_hook_frame); }
+    }
+    for (int b = 0; b < PB_COUNT; b++) if (b != PB_B && b != PB_START) p[b] = 0;
 }
 
 /* ---- controller UI step 2e (docs/NOTES.md): pad keys for three touch-only buttons, the way a tap release reaches them (a tap on the zone's
@@ -1874,6 +2144,8 @@ static int main_menu_page(void) {
     uint64_t m = g + cui_off(CUI_GAME_MENU);
     return cui_rd32(m + cui_off(CUI_MENU_10)) == 0 && cui_rd32(m + cui_off(CUI_MENU_40)) <= 1;
 }
+/* owner v0.1.5: no Change (member display toggle) on it in the controller look: the rows show every field */
+static int x_idle(void) { return ctrlui_active() && main_menu_page(); }
 
 /* ---- controller UI step 2c: battle keys (docs/NOTES.md "Controller UI step 2c"; B32 Q33-Q37)
  * Only with ctrlui_active() in a battle (scene 4, no menu / dialog). BattleClass = GameClass + 0x44d80; the drawer item (+0x6e40)
@@ -1969,7 +2241,7 @@ static void battle_ctl(int *p) {
         rt_log("padui: battle Start = pause (key bit 0), frame %d\n", g_hook_frame);
         p[PB_START] = 0;
     }
-    { int cur; if (equip_change(&cur)) { g_bl_pend[0] = g_bl_pend[1] = -1; return; } }  /* finding 10: LB / RB switch hands there (input path below) */
+    { int cur; if (equip_change(&cur)) { g_bl_pend[0] = g_bl_pend[1] = -1; return; } }  /* (equip_keys has the pad there) */
     /* L / R: act once the other will not join (or on release) */
     static const int pb[2] = {PB_L, PB_R};
     int held[2] = {hl, hr}, fire[2] = {0, 0};
@@ -2129,18 +2401,22 @@ void padui_frame(void) {
     anyjob_frame();
     worldmap_pan();  /* step 6h */
     worldmap_tab_sync();  /* walk W19 */
+    shop_step();
 
     if (g_tap_up_tick >= 0 && g_tick >= g_tap_up_tick) {
         if (cui_touch_ok()) cui_touch(2, g_tap_x, g_tap_y);
         g_tap_up_tick = -1;
     }
 
+    name_step();
     if (padui_modal) {  /* name entry keyboard (textbox.c): every pulse goes there, directions auto-repeat */
         for (int b = 0; b < PB_COUNT; b++)
             if (pulse_of(b) && padui_modal) padui_modal(b);
         return;
     }
     int cx = classify();
+    touch_battle_step(cx);
+    g_idle_x = x_idle();
     if (g_log > 2 && game_ptr()) {  /* FFD_PADUI_LOG=3: MenuClass touch zones whenever they change */
         uint64_t g = game_ptr();
         static char last[2048];
@@ -2214,7 +2490,10 @@ void padui_frame(void) {
              * tick after padui re-picked cell 0) leaves the focused cell out of view and no hand: after a few idle ticks re-pick (the list's
              * selection, else the first visible cell). Not at once: a pad scroll makes its target visible within a tick or two. */
             static int hid;
+            static float at;  /* the list's scroll: a long way (Up from the first row to the last) takes more ticks, wait while it moves (12-24) */
             int fi = focus_index();
+            const float now = fi >= 0 && g_t[fi].kind == T_CELL ? cui_rdf(g_t[fi].item + cui_off(CUI_ITEM_54)) : 0;
+            if (now != at) { at = now; hid = 0; }
             if (cx == CX_FALLBACK && fi >= 0 && g_t[fi].kind == T_CELL && !g_t[fi].vis) {
                 if (++hid >= 4) { int d = default_focus(); if (d >= 0 && g_t[d].vis) { set_focus(d); rt_log("padui: focused cell out of view, re-picked, frame %d\n", g_hook_frame); } hid = 0; }
             } else hid = 0;
@@ -2224,26 +2503,7 @@ void padui_frame(void) {
         return;
     }
     ctrlui_off_pad(1);  /* #15: controller_ui=off + a pad: the hand hooks follow the pad from now on (a touch clears it) */
-    {   /* finding 10: LB / RB switch hands in the battle equipment change: a tap on the OTHER hand's tab (tapping the current one would
-         * unequip it, B), as the touch look's tab tap (JobsMenuEquipList TouchUp: local x / 294) */
-        int cur;
-        if ((p[PB_L] || p[PB_R]) && equip_change(&cur)) {
-            int want = p[PB_R] ? 1 : 0;
-            float tx = want ? 441.0f : 147.0f;
-            if (ctrlui_active()) {  /* #16 B5: LB = L-Hand (left half), RB = R-Hand (right half); the header spans -dx .. 640 + dx */
-                want = p[PB_L] ? 1 : 0;
-                float H = (640.0f + 2.0f * (float)cui_ws_dx()) * 0.5f;
-                tx = -(float)cui_ws_dx() + (want ? 0.5f : 1.5f) * H;
-            }
-            if (want != cur && cui_touch_ok() && g_tap_up_tick < 0) {
-                to_surface(tx, 76.0f + (float)cui_ws_dy(), &g_tap_x, &g_tap_y);  /* #16: the battle is dy lower on tall shapes */
-                rt_log("padui: %s = the %s tab, frame %d\n", p[PB_L] ? "LB" : "RB", want ? "L-Hand" : "R-Hand", g_hook_frame);
-                cui_touch(0, g_tap_x, g_tap_y);
-                g_tap_up_tick = g_tick + 2;
-            }
-            p[PB_L] = p[PB_R] = 0;
-        }
-    }
+    equip_keys(p);
     if (p[PB_A] && battle_bottom_msg()) {  /* issue #2: A = a tap on the battle message box (any screen padui thinks it is on), as a touch pages it */
         if (cui_touch_ok() && g_tap_up_tick < 0) {
             to_surface(320.0f, 356.0f, &g_tap_x, &g_tap_y);
@@ -2283,6 +2543,7 @@ void padui_frame(void) {
         if (p[PB_L]) trig |= KB_PREV;
         break;
     case CX_KEYPAD:
+        shop_keys(p);
         if (job_popup()) {  /* issue #5 (B56): the Job screen's Change jobs / Max JLV up popup is drawn as a column but the game reads only
                              * Left / Right (0x50050, a toggle): Up / Down send those */
             if (p[PB_UP]) { p[PB_UP] = 0; trig |= KB_LEFT; }
@@ -2320,7 +2581,7 @@ void padui_frame(void) {
         if (p[PB_R] && menu_zone_button(PB_R)) p[PB_R] = 0;
         if (p[PB_Y] && main_menu_grid()) trig |= KB_SOFT2;  /* owner 12-08 night: Y also closes the main menu from its top level (open / close toggle) */
         if (p[PB_B] || p[PB_START]) trig |= KB_SOFT2;
-        if (p[PB_X] && main_menu_page() && ctrlui_active()) p[PB_X] = 0;  /* owner v0.1.5: no Change (member display toggle) in the controller look: the rows show every field */
+        if (p[PB_X] && x_idle()) p[PB_X] = 0;
         if (p[PB_X] && anyjob_page() > 0) { anyjob_ask(); p[PB_X] = 0; }  /* the Job page: the other side's jobs */
         if (p[PB_X]) trig |= KB_SOFT1;
         if (p[PB_L]) trig |= KB_PREV;
@@ -2695,14 +2956,14 @@ int padui_rowless_list(void) {
     return ctrlui_active() && (worldmap_live() || strstr(g_fb_names, "MoveConnectCertify") != NULL);
 }
 
-/* finding 10: the LB / RB glyph boxes beside the equipment change's tabs (window px: x, y centre, height) for the host overlay; 0 = not up */
+/* the LB / RB glyph boxes (window px: x, y centre, height) for the host overlay; 0 = not up */
 int padui_worldmap_tab_dim(uint64_t item) {  /* B69: the tab that is not the current list (MenuClass+0xc48: 0 Town, 1 Dungeon) */
     if (!worldmap_live()) return 0;  /* (no type test: the frameless draw runs with the type set to 0) */
     uint32_t id = cui_rd32(item + cui_off(CUI_ITEM_8));
     if ((id != 1 && id != 2) || cui_rdf(item + cui_off(CUI_ITEM_2C)) > 10.0f) return 0;
     return (int)id != cui_rd32(game_ptr() + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_C48)) + 1;
 }
-float ctrlui_eq_pill_right(int h);  /* ctrlui_hooks.c: #16 B5 */
+float ctrlui_eq_right(int h);  /* issue #24: the right end of its item name */
 int padui_equip_glyphs(float r[2][3], int *cur) {
     float x0, y0, x1, y1;
     int L, W;
@@ -2714,18 +2975,34 @@ int padui_equip_glyphs(float r[2][3], int *cur) {
         r[0][2] = r[1][2] = y1 - y0;
         return 1;
     }
-    if (!ctrlui_active() || !equip_change(cur)) return 0;
-    /* #16: the battle screen is drawn dy lower on shapes taller than 16:9 (BattleDraw's translate, ctrlui_hooks.c BAND_YI): the pills follow
-     * (at 1920x1200 / 4:3 the RB pill sat on / above the header window's top edge) */
-    float py = 76.0f + (float)cui_ws_dy();
-    /* #16 (owner 12-14): each pill right before its own hand's label, the groups centred in their halves (ctrlui_hooks.c ctrlui_eq_pill_right):
-     * LB (k 0) = L-Hand (hand 1) on the left, RB (k 1) = R-Hand (hand 0) on the right; LB's x is its right end, RB's its left end (~20 wide) */
-    to_window(ctrlui_eq_pill_right(1), py, &r[0][0], &r[0][1]);
-    to_window(ctrlui_eq_pill_right(0) - 20.0f, py, &r[1][0], &r[1][1]);
-    *cur = 1 - *cur;  /* the host dims pill k == cur: the current hand's own pill (LB is hand 1's) */
+    return 0;
+}
+
+int padui_list_row(uint64_t list) {  /* the row of this list the hand is on, -1 = none. The targets are a tick old: after "Remove" the game's list is
+                                      * already shorter, and its row array ends before the hand's old row (crash 12-24) */
+    const int fi = focus_index();
+    return fi >= 0 && g_t[fi].kind == T_CELL && g_t[fi].item == list && g_t[fi].cell < (int)cui_rd32(list + cui_off(CUI_ITEM_C0)) ? g_t[fi].cell : -1;
+}
+
+int padui_equip_use(float r[4]) {  /* issue #24: "A Use" / "A Equip" / "A" behind what A has marked: x, y (middle), height, the right end it may reach (window pixels); the word's
+                                    * message, -1 = none (Remove names itself); 0 = nothing marked */
+    int cur;
+    float x0, y0, x1, y1;
+    if (!ctrlui_active() || !g_eq_armed || !equip_change(&cur) || g_eq_mark != equip_whose(cur)) return 0;
+    const int fi = focus_index();
+    const int cell = g_eq_armed >= 3 && fi >= 0 && g_t[fi].kind == T_CELL && g_t[fi].cell == g_eq_armed - 3 ? equip_cell(&g_t[fi], cur) : 0;
+    if (!cell && (!equip_focus(&cur) || g_eq_armed != 1 + cur)) return 0;
+    if (cell) {  /* behind the name, before the count */
+        const target_t *t = &g_t[fi];
+        to_window(t->x + (cell == 2 ? 34.0f : 59.0f) + ctrlui_eq_row_w(cell == 2) + 12.0f, t->y + t->h * 0.5f, &r[0], &r[1]);
+        to_window(t->x + t->w - 48.0f, 0.0f, &r[3], &y0);
+    } else {
+        to_window(ctrlui_eq_right(cur) + 14.0f, ctrlui_eq_mid_y(), &r[0], &r[1]);
+        to_window((float)(ctrlui_eq_left() + ctrlui_eq_width() - 4), 0.0f, &r[3], &y0);
+    }
     to_window(0.0f, 0.0f, &x0, &y0); to_window(0.0f, 14.0f, &x1, &y1);
-    r[0][2] = r[1][2] = y1 - y0;
-    return 1;
+    r[2] = y1 - y0;
+    return cell == 1 ? 453 : cell == 2 ? -1 : 121;
 }
 
 int padui_prompts(padui_prompt_t *out, int max) {
@@ -2805,10 +3082,11 @@ int padui_prompts(padui_prompt_t *out, int max) {
             break;
         case 13:  /* shop: L / R = Buy / Sell tabs, X = Details (keypad), Start = Equipment */
             ADD(PB_A, zone_by_id(m, 0x195, r) ? 112 : 441); ADD(PB_B, 440);  /* quantity / confirm page: A = Accept */
+            if (padui_shop_choice()) ADD(PB_LEFT, 0);  /* the hand on Buy / Sell */
             if (zone_by_id(m, 0x193, r)) ADD(PB_LEFT, 0);  /* + / - are left / right (no game string for the pair: glyph alone) */
             if (zone_by_id(m, 0x2710, r)) ADD(PB_L, 200);
             if (zone_by_id(m, 0x2711, r)) ADD(PB_R, 201);
-            if (zone_by_id(m, 0x18b, r)) ADD(PB_X, 451);
+            if (zone_by_id(m, 0x18b, r) && !padui_shop_choice()) ADD(PB_X, 451);
             if (zone_by_id(m, 0x18c, r)) ADD(PB_START, 27);
             break;
         case 0xb:  /* help list: A opens (a game page or the host Controls page), B leaves; a game page (+0x88c == 2): B only */

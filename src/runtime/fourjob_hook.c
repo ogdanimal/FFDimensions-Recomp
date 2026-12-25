@@ -5,6 +5,7 @@
 #include "anyjob.h"
 #include "fourjob.h"
 #include "jobart.h"
+#include "savelimit.h"
 #include "pixpack.h"
 #include "testhooks.h"
 #include <stdio.h>
@@ -61,11 +62,17 @@ void rt_jobart(ctx_t *c, uint64_t off) {  /* jobart.h: JOBART_HOOKS */
     else if (jobart_open((char *)(uintptr_t)c->x[1], pair)) pixpack_tag(pair);
 }
 static int32_t rd(uint64_t a) { int32_t v; memcpy(&v, (const void *)(uintptr_t)a, 4); return v; }
+int rt_menu_label(int id, const char *label, char *o, size_t n) {  /* textfit.c: what is left of the saves, on the game's main menu (savelimit.h) */
+    const uint64_t app = *(uint64_t *)(uintptr_t)IMG(0x465268), gc = app ? *(uint64_t *)(uintptr_t)app : 0;
+    return gc && sl_on() && sl_menu_label(id, rd(gc + 0x19fe0), label, o, n);
+}
 int rt_fourjob_state(folly_state_t *st) {  /* scene 3 field, 4 battle; the three party lists GC+0x21428 (as rewards_helper), records GC+0x1a180 */
     uint64_t app = *(uint64_t *)(uintptr_t)IMG(0x465268), gc = app ? *(uint64_t *)(uintptr_t)app : 0;
     memset(st, 0, sizeof *st);
+    st->chapter = -1;
     if (!gc) return 0;
     st->in_game = rd(gc + 0x175f8) == 3 || rd(gc + 0x175f8) == 4;
+    if (st->in_game) st->chapter = rd(gc + 0x19fe0);
     st->learned = (uint32_t)rd(gc + 0x21524) & 0xfffffu;
     for (uint32_t i = 0; i < 24; i++) {
         int id = rd(gc + 0x21428 + 4 * i);

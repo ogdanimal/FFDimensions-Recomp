@@ -25,7 +25,10 @@ static int g_open, g_max, g_fresh;  /* fresh: the default is still selected, the
 static int g_page, g_row, g_col, g_fcol;   /* keyboard cursor: rows 0..2 characters, row 3 = function keys (g_fcol) */
 static char g_text[256];
 static int g_px, g_py, g_pw, g_ph;          /* panel in window pixels (last draw) */
+static int g_win_w, g_win_h;                /* .. and the window */
 static void (*g_done)(const char *);  /* a run code is typed (textbox_open_code): g_text = its up to 44 characters without the dashes */
+const textbox_page_t *textbox_page;
+static int g_paged;                         /* 1: the naming page is shown instead of the box; 2: it is done and stays until the game has left the scene */
 static int g_ok[4], g_cancel[4];            /* button rects x, y, w, h (last draw) */
 
 void textbox_key(int key);
@@ -66,26 +69,51 @@ void textbox_open(const char *def, int max_len) {
     g_fresh = g_text[0] != 0;
     g_page = g_row = g_col = g_fcol = 0;
     padui_modal = textbox_pad;
+    g_paged = textbox_page && textbox_page->open();
 }
 
 int textbox_active(void) { return g_open; }
+int textbox_paged(void) { return g_open && g_paged; }
+const char *textbox_text(void) { return g_text; }
+void textbox_set(const char *t) { snprintf(g_text, sizeof g_text, "%s", t); g_fresh = g_text[0] != 0; }
+static int blank(void) {  /* nothing to see: no name (the game itself refuses only an empty one) */
+    for (const char *p = g_text; *p; )
+        if (*p == ' ') p++;
+        else if (!strncmp(p, "\xc2\xa0", 2)) p += 2;
+        else if (!strncmp(p, "\xe3\x80\x80", 3)) p += 3;
+        else return 0;
+    return 1;
+}
 
 void textbox_input(const char *utf8) {
-    if (!g_open) return;
+    if (!g_open || g_paged == 2) return;
     if (g_done) { code_input(utf8); return; }
-    if (g_fresh && *utf8) { g_text[0] = 0; g_fresh = 0; }
+    int typed = 0, no = 0;
+    if (!g_paged && g_fresh && *utf8) { g_text[0] = 0; g_fresh = 0; }
     for (const unsigned char *p = (const unsigned char *)utf8; *p;) {
         int n = utf8_len(*p);
-        if (*p < 0x20 || (int)strnlen((const char *)p, (size_t)n) < n) { p += n; continue; }  /* controls, cut sequences */
+        if (*p < 0x20 || (int)strnlen((const char *)p, (size_t)n) < n) { p += strnlen((const char *)p, (size_t)n); continue; }  /* controls; a cut sequence: never past the text's end */
         char ch[5] = {0};
         memcpy(ch, p, (size_t)n);
         p += n;
-        if (utf16_units(g_text) + utf16_units(ch) > g_max || strlen(g_text) + (size_t)n >= sizeof g_text) continue;
+        if (g_paged && !font_has(ch, n)) { no = 1; continue; }  /* no font has it: the game would show an empty box */
+        if (g_paged && g_fresh) { g_text[0] = 0; g_fresh = 0; }
+        if (utf16_units(g_text) + utf16_units(ch) > g_max || strlen(g_text) + (size_t)n >= sizeof g_text) { no = 1; continue; }
         strcat(g_text, ch);
+        typed = 1;
     }
+    if (g_paged && (typed || no)) padui_sound(typed ? 1 : 3);
 }
 
 static void finish(int ok) {
+    if (g_paged) {  /* the page has one Accept: the game gets the name, then its own Accept (padui.c); the page stays until the game has left the scene */
+        if (g_paged == 2 || !ok) return;
+        if (blank()) { padui_sound(3); return; }
+        g_paged = 2;
+        jni_edit_close(g_text);
+        padui_name_accept();
+        return;
+    }
     g_open = 0;
     if (g_done) {
         void (*d)(const char *) = g_done;
@@ -165,19 +193,19 @@ static void kb_type(const char *ch) { textbox_input(ch); }
 
 static int in_set(unsigned cp, const unsigned *set, int n) { for (int i = 0; i < n; i++) if (set[i] == cp) return 1; return 0; }
 /* change the last typed kana: dakuten / handakuten cycle or small form; anything else is left alone */
-static void kb_modify(int small) {
+static int kb_modify(int small) {
     static const unsigned daku[] = {0x304b, 0x304d, 0x304f, 0x3051, 0x3053, 0x3055, 0x3057, 0x3059, 0x305b, 0x305d,
                                     0x305f, 0x3061, 0x3064, 0x3066, 0x3068};                      /* ka..ko sa..so ta chi tsu te to */
     static const unsigned han[] = {0x306f, 0x3072, 0x3075, 0x3078, 0x307b};                       /* ha hi fu he ho */
     static const unsigned sm[] = {0x3042, 0x3044, 0x3046, 0x3048, 0x304a, 0x3064, 0x3084, 0x3086, 0x3088, 0x308f};  /* a i u e o tsu ya yu yo wa */
-    if (g_fresh) return;
+    if (g_fresh) return 0;
     size_t n = strlen(g_text);
-    if (n < 3) return;
+    if (n < 3) return 0;
     unsigned char *q = (unsigned char *)g_text + n - 3;
-    if ((q[0] & 0xF0) != 0xE0) return;
+    if ((q[0] & 0xF0) != 0xE0) return 0;
     unsigned cp = (unsigned)(q[0] & 0x0F) << 12 | (unsigned)(q[1] & 0x3F) << 6 | (q[2] & 0x3F), h = cp, kata = 0;
     if (cp >= 0x30a1 && cp <= 0x30f6) { h = cp - 0x60; kata = 0x60; }
-    if (h < 0x3041 || h > 0x3096) return;
+    if (h < 0x3041 || h > 0x3096) return 0;
     unsigned r = h;
     if (small) {
         if (in_set(h, sm, 10)) r = h - 1;
@@ -190,10 +218,13 @@ static void kb_modify(int small) {
         else if (h == 0x3046) r = 0x3094;
         else if (h == 0x3094) r = 0x3046;
     }
-    if (r == h) return;
+    if (r == h) return 0;
     r += kata;
     q[0] = (unsigned char)(0xE0 | r >> 12); q[1] = (unsigned char)(0x80 | ((r >> 6) & 0x3F)); q[2] = (unsigned char)(0x80 | (r & 0x3F));
+    return 1;
 }
+
+int textbox_modify(int small) { return kb_modify(small); }
 
 static void kb_set_page(int page) {
     int fn = g_row == kb_rows();
@@ -222,7 +253,8 @@ static void kb_press(int row, int col) {
 
 /* padui_modal: one call per button pulse (directions auto-repeat in padui) */
 void textbox_pad(int b) {
-    if (!g_open) return;
+    if (!g_open || g_paged == 2) return;
+    if (g_paged) { textbox_page->pad(b); return; }
     switch (b) {
     case PB_UP: case PB_DOWN: {
         int n = kb_rows();
@@ -248,8 +280,10 @@ void textbox_pad(int b) {
 }
 
 void textbox_key(int key) {
-    if (!g_open) return;
-    if (key == TEXTBOX_BACKSPACE && g_fresh) { g_text[0] = 0; g_fresh = 0; }
+    if (!g_open || g_paged == 2) return;
+    if (g_paged && key == TEXTBOX_BACKSPACE) { padui_sound(g_text[0] ? 1 : 3); g_fresh = 0; }  /* one letter, of the default name too */
+    if (key == TEXTBOX_PAGE) { if (g_paged) textbox_page->pad(PB_R); }
+    else if (key == TEXTBOX_BACKSPACE && g_fresh) { g_text[0] = 0; g_fresh = 0; }
     else if (key == TEXTBOX_BACKSPACE) {
         size_t n = strlen(g_text);
         while (n > 0 && ((unsigned char)g_text[n - 1] & 0xC0) == 0x80) n--;  /* continuation bytes */
@@ -262,7 +296,8 @@ void textbox_key(int key) {
 static int inside(const int r[4], float x, float y) { return x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]; }
 
 void textbox_click(float x, float y) {
-    if (!g_open) return;
+    if (!g_open || g_paged == 2) return;
+    if (g_paged) { textbox_page->click(x, y); return; }
     int n = kb_rows();
     for (int r = 0; r <= n; r++)
         for (int c = r == n ? kb_fk0() : 0; c < (r == n ? FK_COUNT : kb_cols()); c++)
@@ -275,6 +310,16 @@ void textbox_click(float x, float y) {
     if (inside(g_ok, x, y)) finish(1);
     else if (inside(g_cancel, x, y)) finish(0);
     else if (x < g_px || y < g_py || x >= g_px + g_pw || y >= g_py + g_ph) finish(0);  /* outside: Android cancels */
+}
+
+/* Android's overlay asks (UI thread; the places of the last draw): is a letter or a button of the open box at x, y (0..1 of the window)? A tap there is the
+ * box's, whatever control lies on it. -1 = the box is not open */
+int textbox_key_at(float x, float y) {
+    if (!g_open || g_paged) return -1;
+    for (int r = 0; r <= KB_MAXROWS; r++)
+        for (int c = 0; c < KB_COLS; c++)
+            if (inside(g_key_rect[r][c], x * (float)g_win_w, y * (float)g_win_h)) return 1;
+    return 0;
 }
 
 /* ------------------------------------------------------------------ drawing */
@@ -334,10 +379,21 @@ static void hint_glyphs(int x, int y, float size) {
     }
 }
 
+static void page_draw(int w, int h) {
+    static int wait;
+    wait = g_paged == 2 ? wait + 1 : 0;
+    if (padui_name_mode() && wait < 600) { textbox_page->draw(w, h); return; }
+    if (g_paged == 1) jni_edit_close(NULL);  /* the scene ended without us */
+    g_open = g_paged = wait = 0;
+    padui_modal = NULL;
+    textbox_page->close();
+}
 void textbox_draw(int win_w, int win_h, uint32_t frame) {
-    if (!g_open) return;
+    if (!g_open) { if (textbox_page && padui_name_soon()) textbox_page->draw(win_w, win_h); return; }  /* (the game's own page is not seen) */
+    if (g_paged) { page_draw(win_w, win_h); return; }
     float s = win_h / 720.0f;
     if (win_w / 1280.0f < s) s = win_w / 1280.0f;
+    g_win_w = win_w; g_win_h = win_h;
     g_pw = (int)(900 * s); g_ph = (int)((400 + 62 * (kb_maxrows() - 3)) * s);  /* wide enough to hide the game's prompt line */
     g_px = (win_w - g_pw) / 2; g_py = (win_h - g_ph) / 2 + padui_menu_off_px(win_w, win_h);  /* #9: with the name page, moved down */
     ov_begin(&g_cv, g_pw, g_ph, 0xf0302018u);  /* dark navy */

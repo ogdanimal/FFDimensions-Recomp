@@ -235,7 +235,7 @@ static SDL_EnumerationResult SDLCALL grp_cb(void *ud, const char *dir, const cha
     if (grp == 'x') rt_log("custom: %s is an old i-mode conversion or shows something else: not used\n", name);
     return SDL_ENUM_CONTINUE;
 }
-#define GROUPS_RULE "groups-rule 4\n"  /* the file's first line; another one (the rules changed): made again. (pixpack.c reads it as a name it never asks for) */
+#define GROUPS_RULE "groups-rule 5\n"  /* the file's first line; another one (the rules changed): made again. (pixpack.c reads it as a name it never asks for) */
 static int groups_rule_ok(const char *gp) {
     char l[sizeof GROUPS_RULE] = "";
     SDL_IOStream *io = SDL_IOFromFile(gp, "rb");
@@ -389,13 +389,17 @@ int custom_remove(void) {  /* every set */
 int custom_remove_set(const char *id) {
     char p[1300];
     if (!artset_id_ok(id) || !strcmp(id, PXSET_MIXED)) return -1;
+    const int mix = artset_mix_uses(id);  /* (asked while it is still there) */
     artset_dir(id, p, sizeof p);
     int bad = rm_tree(p) != 0 || is_dir(p);
     custom_art_changed();
-    if (!artsets_choice()) {
+    /* The mix has lost a source: it goes, and with it the sets that are only there for it (their own Set.txt says hidden). Never the first set: it is
+     * only hidden while its mix is there (artsets.c), its folder also holds the font, the menu styles and the map variants, and without the mix it is a
+     * pack of its own again. A pack the mix does not use leaves all of that alone: "The other packs stay." (B's review, 12-24) */
+    if (mix) {
         const artset_t *s;
         int n = artsets(&s);
-        for (int i = 0; i < n; i++) if (s[i].hidden) { artset_dir(s[i].id, p, sizeof p); rm_tree(p); }
+        for (int i = 0; i < n; i++) if (s[i].hidden && strcmp(s[i].id, PXSET_FIRST)) { artset_dir(s[i].id, p, sizeof p); rm_tree(p); }
         artset_dir(PXSET_MIXED, p, sizeof p);
         rm_tree(p);
         custom_art_changed();
@@ -725,10 +729,12 @@ static const struct { const char *name, *sha; } k_wrong_art[] = {
  * pack shows as drawn. A list of chips = these come from the i-mode conversion (N/S: on the sheet's own chip S, where the conversion's has
  * its ground): the tall desert cactus, whose foot was a second whole cactus; a wall drawn as water and a pillar with a flat half.
  * "<set>@<SHA-256 of its sheet>:chips" = from that set's sheet, shown in Mixed only: olive rock in a dark red cave.
- * "own" = no recoloured copy with HD Redrawn colours, it lost the drawing: the lava cave (both its sheets), the blue cave's wall */
+ * "own" = no recoloured copy with HD Redrawn colours, it lost the drawing: the lava cave (both its sheets), the blue cave's wall; and (the pack of 12-24)
+ * the woman with blue hair, whose eyes and dress have the same white: with the dress the eyes turned yellow */
 static const struct { const char *name, *sha, *what; } k_sheet_fix[] = {
     {"mc23_1", "161f15dfce647e7f931d7d66fc29658348234477a1700651de0956ddd6a5679d", "188,189,204"},
     {"mc32_2", "ba74eee6dc44f4739c0ae88fe89817eb673dedae68ff472a06aa27d48daa05a8", "own"},
+    {"fldchr207_0", "4e565825d3eb265a3fbc97199b31f197b9a35b79e709976f2bb300b847ab204a", "own"},
     {"mc61_3", "9dce91868da4fe3a0839e1e72bcd7433f3f2104c3aa1fd56dd71150692c896e4", "jorsall1@3f7f3fc5fdb2e52e:19,31,35,43,51,53,59,69,195"},
     {"mc42_0", "136e10c0d2cd3c692ef90a9bf927aea67f9a685af84a32ca9e3b3711b931d8c0", "own"},
     {"mc49_2", "bdef7a4f3c0673acb7ce9a7917cb8b20738576e6d3daf8d3b105e2f2a4f9a8d2", "own"},

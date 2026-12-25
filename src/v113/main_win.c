@@ -26,11 +26,13 @@ int rt_msg_shown(void);  /* enhance113.c */
 #include "../host/winopts.h"
 #include "../host/promptbar.h"
 #include "../host/textbox.h"
+#include "../host/namepage.h"
 #include "../host/controls_page.h"
 #include "../runtime/runtime.h"  /* KEYS_*, PB_* */
 #include "../runtime/testhooks.h"
 #include "../host/reopen.h"
 #include "../host/rifts_title.h"
+#include "../host/runresult.h"
 #include "../host/runmark.h"
 #include "../runtime/rewards.h"  /* run_hold (owner 12-12) */
 #include "../host/packdl.h"  /* dl_args */
@@ -101,6 +103,7 @@ static int paused;
 #define JIT_USER_CAP 150000  /* blocks in jit-warm.blocks (17 bytes each: 2.5 MB at most); the route alone records ~23,000 */
 static void lifecycle_background(void) {
     g32_jit_user_save();  /* Android may end the process in the background */
+    settings_ui_flush();
     if (paused) return;
     paused = 1;
     rt_ff_hold(0);
@@ -122,10 +125,18 @@ void ffd113_set_saveio(int (*imp)(char *, size_t), int (*exp)(char *, size_t)) {
 static int (*g_run_file)(int, const char *, unsigned char *, size_t *, char *, size_t);
 void ffd113_set_runio(int (*io)(int, const char *, unsigned char *, size_t *, char *, size_t)) { g_run_file = io; }
 /* v0.1.2: the Android on-screen gamepad (src/host/touch_android.c in libmain) asks the engine that is running: this one's settings
- * (Settings > Controls > Touch controls / size) and whether its F1 menu is open. what: 0 mode (0 off, 1 auto, 2 on), 1 size %, 2 menu. */
+ * (Settings > Controls > Touch controls / size) and whether its F1 menu (or the naming page) is open. what: 0 mode (0 off, 1 auto, 2 on), 1 size %, 2 menu. */
 int padui_touch_battle(void);
+int padui_game_button_at(float x, float y);
+int padui_idle_button(int pb);
 int ffd113_touch_info(int what) {
-    return what == 0 ? g_settings.touch_controls : what == 1 ? g_settings.touch_size : what == 2 ? settings_ui_active() : what == 3 ? rt_ff_active() : what == 4 ? padui_touch_battle() : what == 5 ? g_settings.touch_dpad : -1;  /* 4: #14; 5: issue #7 d-pad */
+    if (what >= 1 << 29) return padui_idle_button(remap_default_action_of_pad(what - (1 << 29)));
+    if (what >= 1 << 28) {  /* touch_android.h TOUCH_INFO_GAMEBTN, as touch_info_local */
+        const float x = (float)(what >> 14 & 0x3fff) / 16383.0f, y = (float)(what & 0x3fff) / 16383.0f;
+        const int box = textbox_key_at(x, y);
+        return box >= 0 ? box : padui_game_button_at(x, y);
+    }
+    return what == 0 ? g_settings.touch_controls : what == 1 ? g_settings.touch_size : what == 2 ? settings_ui_active() || textbox_paged() : what == 3 ? rt_ff_active() : what == 4 ? padui_touch_battle() : what == 5 ? g_settings.touch_dpad : -1;  /* 4: #14; 5: issue #7 d-pad */
 }
 #ifdef __ANDROID__
 int ffd113_window_gone(int ms) { return gpu_surface_window_gone(ms); }  /* launcher.c: Java's surfaceDestroyed while 1.1.3 draws */
@@ -150,7 +161,7 @@ static float g_rstick_x, g_rstick_y;
  * (padui_modal), whatever controller_ui is (item A: padui runs always, as on 1.2.0) */
 static SDL_Window *g_win;
 static double g_warm_ms;  /* JIT warm-up budget per frame (0 = off: no list) */
-static void edit_open(const char *def, int max_len) { textbox_open(def, max_len); SDL_StartTextInput(g_win); }
+static void edit_open(const char *def, int max_len) { textbox_open(def, max_len); namepage_text_input(g_win); }
 
 /* FFD113_SLOW hitch log: the counters at the start of a frame (relaxed reads; other threads add to some of them) */
 typedef struct { uint64_t xlat, svc, rd, clr, alloc, slowmem; uint32_t tex; double tex_ms; } slow_snap_t;
@@ -262,6 +273,7 @@ int main(int argc, char **argv) {
         datadir_run_starting();
         if (fj_lock_set(run ? &run->set : NULL) < 0) { SDL_Log("Dimensional Job Fiesta: the run cannot be drawn"); return 1; }
         fj_lock_final_set(run && run->final, datadir_run_reached_final);
+        sl_start(run ? &run->set : NULL, run ? &run->used : NULL, datadir_run_used);  /* limited saving */
         if (run) { fj_lock_five_set(run->five); ov_expect(run->shuffle); }
         if (run) game_rules_apply();  /* settings113_init has applied the player's own rules before the run was known */
         sh.running_version = FFD_V113;
@@ -277,9 +289,11 @@ int main(int argc, char **argv) {
     sh.display_hz = winopts_display_hz;
     sh.pixel_density = winopts_pixel_density;
     sh.folly_state = fourjob113_state;
+    sh.title_state = proto_title_state; sh.title_go = proto_title_request;
     sh.game_helper = rewards113_helper;  /* owner 12-12: Refill HP / MP and Add Gil (rewards113.c) */
     if (!getenv("FFD_LANG")) { sh.lang_live = proto_lang_request; sh.lang_now = proto_lang_now; proto_lang_set_boot(boot_lang); }  /* W 12-20 */
     settings_ui_init(&sh, boot_lang);
+    run_result_init(sh.folly_state);
     winopts_set_scripted(max_frames > 0 || getenv("FFD_VIRTUAL_PAD") || getenv("FFD_HIDDEN_WINDOW"));  /* test runs ignore real pads (winopts.h) */
     if (getenv("FFD_HANGDOG")) g32_hangdog_start();  /* 12-21: stall dumps (plain getenv: M sets it in args.txt) */
     host_errors_init();  /* the boxes for the player: save errors, FATALs, a failed start */
@@ -330,6 +344,7 @@ int main(int argc, char **argv) {
     int focused = 1, minimized = 0, down = 0, box_down = 0, frame = 0, nstat = 0;
     g_win = win;
     jni_edit_open = edit_open;
+    namepage_init();
     if (getenv("FFD113_JITWARM") && g32_jit_warm_load(getenv("FFD113_JITWARM"))) g_warm_ms = getenv("FFD113_JITWARM_MS") ? atof(getenv("FFD113_JITWARM_MS")) : 4.0;
     else if (getenv("FFD_LAUNCHER") || getenv("FFD113_JITUSER")) {  /* D5b: the per-user list in the data folder (launcher starts; FFD113_JITUSER=1 tests) */
         char jp[1100];
@@ -400,6 +415,7 @@ int main(int argc, char **argv) {
                 e.type = d ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP; e.key.scancode = (SDL_Scancode)cx;
                 e.key.key = SDL_GetKeyFromScancode((SDL_Scancode)cx, 0, false); e.key.down = d != 0;
                 SDL_PushEvent(&e);
+            } else if (!strncmp(n, "text-", 5)) { if (d) namepage_test_type(n + 5);
             } else if (sscanf(n, "pad-%d", &cx) == 1) {  /* pad-N: gamepad button N through SDL's queue (the pad path: remap + KEYS_GAMEPAD) */
                 SDL_Event e = {0};
                 e.type = d ? SDL_EVENT_GAMEPAD_BUTTON_DOWN : SDL_EVENT_GAMEPAD_BUTTON_UP; e.gbutton.button = (Uint8)cx; e.gbutton.down = d != 0;
@@ -418,6 +434,7 @@ int main(int argc, char **argv) {
                 g_running = 0;
                 break;
             case SDL_EVENT_TEXT_INPUT:
+                namepage_typed();
                 textbox_input(ev.text.text);
                 break;
             case SDL_EVENT_KEY_DOWN:
@@ -446,9 +463,11 @@ int main(int argc, char **argv) {
                         settings_ui_key(winopts_button_of_scancode(ev.key.scancode), 1, SDL_GetTicks());
                 }
                 else if (textbox_active()) {  /* the name entry box is modal: keys go to it, not to the game (1.2.0 main_sdl.c) */
+                    namepage_typed();
                     if (ev.key.key == SDLK_BACKSPACE) textbox_key(TEXTBOX_BACKSPACE);
                     else if ((ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && !ev.key.repeat) textbox_key(TEXTBOX_ENTER);
                     else if (ev.key.key == SDLK_ESCAPE && !ev.key.repeat) textbox_key(TEXTBOX_CANCEL);
+                    else if (ev.key.key == SDLK_TAB && !ev.key.repeat) textbox_key(TEXTBOX_PAGE);
                     else if ((ev.key.key == SDLK_UP || ev.key.key == SDLK_DOWN || ev.key.key == SDLK_LEFT || ev.key.key == SDLK_RIGHT) && !ev.key.repeat &&
                              winopts_button_of_scancode(ev.key.scancode) >= 0)  /* arrows: the on-screen keyboard's cursor */
                         pad113_button(KEYS_KEYBOARD, winopts_button_of_scancode(ev.key.scancode), 1);
@@ -645,9 +664,11 @@ int main(int argc, char **argv) {
         textbox_draw(pw, ph, (uint32_t)frame);  /* the name entry box (shared host/textbox.c), under the hint bar as on 1.2.0 */
         promptbar_draw(pw, ph);  /* the controller hint bar (1.2.0 module; no-op unless ctrlui_active()) */
         controls_page_draw(pw, ph);  /* Help: the host "Controls" row and its page (shared host/controls_page.c; no-op unless ctrlui_active()) */
+        run_result_frame();
         rifts_title_draw(pw, ph);
         runmark_draw(pw, ph);
         if (rifts_title_chosen()) { menu_open(); settings_ui_rifts(); }  /* the title menu's row */
+        { int have, left; if (rifts_title_resume(&have, &left)) { menu_open(); settings_ui_resume(have, left); } }  /* limited saving: which save */
         double t_ovl = proto_now_ms(), ft = t_ovl - fs;
         int wn = g_warm_ms > 0 ? g32_jit_warm(g_warm_ms) : 0;  /* JIT warm-up slice (FFD113_JITWARM list; cpu.cpp): translate ahead what later scenes run */
         double t_warm = proto_now_ms();
@@ -695,6 +716,7 @@ int main(int argc, char **argv) {
         winopts_note_size();
         if (ow != g_settings.width || oh != g_settings.height) settings_save();
     }
+    datadir_run_wait();
     proto_suspend();  /* the game's sound thread rests while the process ends (Fable F3) */
     if (g_audio) { SDL_DestroyAudioStream(g_audio); g_audio = NULL; }  /* (its callback has returned after this) */
     g32_jit_user_save();

@@ -36,6 +36,7 @@
 #include "titlemusic.h"
 #include "reopen.h"
 #include "rifts_title.h"
+#include "runresult.h"
 #include "runmark.h"
 #include "savedpics.h"
 #include "prelude.h"
@@ -43,6 +44,7 @@
 int rt_msg_shown(void);  /* enhance.c */
 #include "game.h"
 #include "textbox.h"
+#include "namepage.h"
 #include "promptbar.h"
 #include "controls_page.h"
 #include "import.h"
@@ -168,7 +170,7 @@ static int vpad_key(const char *name, int down) {
 
 static void edit_open(const char *def, int max_len) {
     textbox_open(def, max_len);
-    SDL_StartTextInput(g_win);
+    namepage_text_input(g_win);
 }
 
 #define AUDIO_AHEAD_MS 100
@@ -345,6 +347,7 @@ static int host_key(const char *name, int down) {
         SDL_PushEvent(&e);
         return 1;
     }
+    if (!strncmp(name, "text-", 5)) { if (down > 0) namepage_test_type(name + 5); return 1; }
     if (sscanf(name, "pad-%d", &sc) == 1) {
         if (down < 0) return 1;
         if (sc >= 100) { SDL_Event e = {0}; e.type = SDL_EVENT_GAMEPAD_AXIS_MOTION; e.gaxis.axis = sc == 100 ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER; e.gaxis.value = down ? 32767 : 0; SDL_PushEvent(&e); return 1; }
@@ -458,6 +461,7 @@ static int remove_version(int v) { return v != FFD_V120 ? datadir_remove_game((f
 static int g_paused, g_rendered;  /* g_rendered: the game drew a frame; before that its sound object does not exist yet and
                                   * game_suspend() crashed (seen once: focus lost while the import window closed, 12-10) */
 static void pause_game(void) {
+    settings_ui_flush();
     if (g_paused || !g_rendered) return;
     g_paused = 1;
     g_ff_src = 0;
@@ -627,7 +631,7 @@ static int app_main(int argc, char **argv) {
         return import_rl(rl_dir[0], rl_dir[1]);
     }
 #if FFD_TEST_HOOKS
-    if (argc >= 3 && !strcmp(argv[1], "--folly-run")) {  /* tests only (tools/smoke/folly-runs.sh): list | new CODE | active ID or - | delete ID | .. */
+    if (argc >= 3 && !strcmp(argv[1], "--folly-run")) {  /* tests only (tools/smoke/folly-runs.sh): list | new CODE | active ID or - | delete ID | world CODE | .. */
         if (datadir_open() != 0) return 1;
         const char *a = argc > 3 ? argv[3] : "";
         char id[128] = "";
@@ -635,6 +639,33 @@ static int app_main(int argc, char **argv) {
         if (!strcmp(argv[2], "new")) { r = datadir_run_create(a, id, sizeof id); printf("new %d %s\n", r, id); }
         else if (!strcmp(argv[2], "active")) { r = datadir_run_set_active(strcmp(a, "-") ? a : NULL); printf("active %d\n", r); }
         else if (!strcmp(argv[2], "delete")) { r = datadir_run_delete(a); printf("delete %d\n", r); }
+        else if (!strcmp(argv[2], "world")) {  /* world CODE: the shuffle's digest, as the first start of such a run notes it */
+            fj_settings_t s;
+            ffd_paths_t p;
+            const char *why = "not a code";
+            datadir_paths(FFD_V120, &p);
+            r = fj_decode(a, &s) ? -1 : ov_start(p.obb, &s, 0, &why);
+            printf("world %d %016llx%s%s\n", r, (unsigned long long)ov_digest(), r ? " " : "", r ? why : "");
+        }
+        else if (!strcmp(argv[2], "two")) {  /* two FILE: FILE = what another window on the run being played has written to its run.txt meanwhile. Then, here: a save used in chapter 1 and a battle won */
+            const datadir_run_t *run = datadir_run_info();
+            char p[1400], t[2048];
+            FILE *f = run ? fopen(a, "rb") : NULL;
+            const size_t n = f ? fread(t, 1, sizeof t, f) : 0;
+            if (f) fclose(f);
+            snprintf(p, sizeof p, "%s/runs/%s/run.txt", datadir_root(), run ? run->id : "");
+            f = n ? fopen(p, "wb") : NULL;
+            r = f && fwrite(t, 1, n, f) == n ? 0 : -1;
+            if (f) fclose(f);
+            if (!r) {
+                sl_state_t st = run->used;
+                st.saves[1]++;
+                r = datadir_run_used(&st);
+                datadir_run_battle(BATTLE_WON, 0, 0);
+                datadir_run_wait();
+            }
+            printf("two %d\n", r);
+        }
         else if (!strcmp(argv[2], "restore")) { datadir_backup_t b[1]; r = datadir_backup_list(b, 1) == 1 ? datadir_backup_restore(*a ? a : b[0].name) : -1; printf("restore %d\n", r); }
         else if (!strcmp(argv[2], "stage")) { char m[200]; unsigned char *z = calloc(1, 260000); r = z ? datadir_save_stage(z, 260000, m, sizeof m) : -1; free(z); printf("stage %d %s\n", r, m); }
         else if ((!strcmp(argv[2], "export") || !strcmp(argv[2], "import") || !strcmp(argv[2], "import2")) && argc > 4) {  /* export ID FILE | import - FILE (import2: a second one too) */
@@ -763,6 +794,7 @@ static int app_main(int argc, char **argv) {
             if (import_pixel_added() & 4) g_settings.font_custom = 1;    /* ... and its font */
             if (import_pixel_added() >> 4 && !g_settings.menu_style) g_settings.menu_style = import_pixel_added() >> 4;  /* ... and its i-mode menus (owner 12-23) */
             settings_save();
+            setenv("FFD_FIRST_ART", "1", 1);  /* "How should your game look?" over the title, of either version (settings_look.inc) */
             custom_env();  /* the folders the import just made (FFD_CUSTOM_DIR / FFD_FONT_FILE) */
         }
         if (ir == 3) {  /* 1.1.3 imported and chosen: its own host from a clean SDL state (launcher.c) */
@@ -819,9 +851,11 @@ static int app_main(int argc, char **argv) {
     sh.display_hz = winopts_display_hz;
     sh.pixel_density = winopts_pixel_density;
     sh.folly_state = rt_fourjob_state;  /* the Run page of Dimensional Job Fiesta */
+    sh.title_state = game_title_state; sh.title_go = game_title_request;
     sh.game_helper = rewards_helper;  /* owner 12-12: Refill HP / MP and Add Gil (rewards.c), in app and test mode */
     if (cli_lang < 0 && !getenv("FFD_LANG")) { sh.lang_live = game_lang_request; sh.lang_now = game_lang_now; game_lang_set_boot(boot_lang); }  /* W 12-20 */
     settings_ui_init(&sh, boot_lang);
+    run_result_init(sh.folly_state);
 #ifdef __ANDROID__
     const int fit_first = 0;
 #else  /* windowed: created hidden, shown once it fits the usable area (no flash at the old place) */
@@ -863,6 +897,7 @@ static int app_main(int argc, char **argv) {
     rt_cov_init();
     if (game_load(pos[0], pos[1], pos[2]) != 0) return host_start_failed(HOST_BAD_FILES, "");
     jni_edit_open = edit_open;
+    namepage_init();
     game_size(pw, ph);
     uint64_t r = game_init();
     datadir_run_shuffled(ov_digest());
@@ -892,6 +927,7 @@ static int app_main(int argc, char **argv) {
                 g_running = 0;
                 break;
             case SDL_EVENT_TEXT_INPUT:
+                namepage_typed();
                 textbox_input(ev.text.text);
                 break;
             case SDL_EVENT_KEY_DOWN:
@@ -924,9 +960,11 @@ static int app_main(int argc, char **argv) {
                         settings_ui_key(button_of_scancode(ev.key.scancode), 1, SDL_GetTicks());
                 }
                 else if (textbox_active()) {  /* the box is modal: keys go to it, not to the game */
+                    namepage_typed();
                     if (ev.key.key == SDLK_BACKSPACE) textbox_key(TEXTBOX_BACKSPACE);
                     else if ((ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && !ev.key.repeat) textbox_key(TEXTBOX_ENTER);
                     else if (ev.key.key == SDLK_ESCAPE && !ev.key.repeat) textbox_key(TEXTBOX_CANCEL);
+                    else if (ev.key.key == SDLK_TAB && !ev.key.repeat) textbox_key(TEXTBOX_PAGE);
                     else if ((ev.key.key == SDLK_UP || ev.key.key == SDLK_DOWN || ev.key.key == SDLK_LEFT || ev.key.key == SDLK_RIGHT) &&
                              !ev.key.repeat)  /* arrows: the on-screen keyboard's cursor */
                         padui_button(KEYS_KEYBOARD, button_of_scancode(ev.key.scancode), 1);
@@ -1136,9 +1174,11 @@ static int app_main(int argc, char **argv) {
         textbox_draw(pw, ph, (uint32_t)f);
         promptbar_draw(pw, ph);
         controls_page_draw(pw, ph);
+        run_result_frame();
         rifts_title_draw(pw, ph);
         runmark_draw(pw, ph);
         if (rifts_title_chosen()) { settings_toggle(); settings_ui_rifts(); }  /* the title menu's row */
+        { int have, left; if (rifts_title_resume(&have, &left)) { settings_toggle(); settings_ui_resume(have, left); } }  /* limited saving: which save */
         game_script_after();
         uint64_t t1 = SDL_GetTicksNS();
         gl1_gpu_end_frame();
@@ -1164,6 +1204,7 @@ static int app_main(int argc, char **argv) {
     titlemusic_stop(0);
     datadir_run_started();  /* an orderly end, also before the title */
     if (g_audio) SDL_PauseAudioStreamDevice(g_audio);  /* the device thread stops pulling before the wav closes */
+    datadir_run_wait();
     game_audio_close();
     rt_cov_dump();
     if (done_file) { FILE *df = fopen(done_file, "w"); if (df) { fprintf(df, "done after %d frames\n", g_hook_frame); fclose(df); } }

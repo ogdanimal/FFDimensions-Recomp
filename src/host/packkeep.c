@@ -51,6 +51,7 @@ static int noted(long long *size, char hex[65]) {  /* pack.txt: what pack.zip is
     SDL_free(t);
     return ok ? 0 : -1;
 }
+int pk_kept(char sha256[65]) { long long n; return !noted(&n, sha256); }
 int pk_keep_zip(const void *zip, size_t len) {
     char t[160], hex[65];
     if (!len || (long long)len > PK_MAX) return -1;

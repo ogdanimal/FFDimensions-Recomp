@@ -139,11 +139,11 @@ Picture and play options (F1; saved in settings.ini)
   Pixel mode        Off (default) / On: draws map tiles, characters and
                     monsters with the pixel art of Final Fantasy Legends, the
                     i-mode original, and with fan art. Add it in F1, Pixel
-                    Mode, "Add pixel art" (or at the first start): from your
+                    Mode, "Import pixel art" (or at the first start): from your
                     own files (a folder or .zip with the i-mode downloads,
                     art or fonts), or, where the page offers it, as a
-                    download of about 40 MB from Google Drive. The download
-                    is optional, hosted outside this project, and holds fan
+                    download of about 45 MB. The download is optional,
+                    downloaded securely from Google Drive, and holds fan
                     art and the original i-mode game files. The game goes
                     online only when you press that button and sends nothing
                     about you or your game. Needs version 1.2.0's files;
@@ -151,14 +151,20 @@ Picture and play options (F1; saved in settings.ini)
                     the usual art.
                     The first import also switches the menus to the i-mode
                     look (F1, Pixel Mode, "Menu style" changes it back).
-                    Art: Mixed (default, a mix of both sets), the FFLegends
-                    pack, Jorsall1 or the original i-mode art.
+                    Art pack: three kinds of pixel art.
+                    - Pixel Mix (default): mostly Jorsall1's art, with battle
+                      backgrounds, magic, chapter titles, numbers and icons
+                      from the FFLegends pack
+                    - Jorsall1: all of their art
+                    - Original i-mode: only the art of the 2010 phone game
+                    Customize: mix these three and HD yourself, for each kind
+                    of picture. An example shows you every choice.
                     Pixel mode is only possible thanks to the people
                     preserving Japanese feature-phone games: NaoyaShinota,
                     GoodTofuFriday and Yuuku, who dumped the Final Fantasy
                     Legends downloads, and RockmanCosmo, Kahvibreak and
-                    Keitai World. The art sets are the project's own
-                    (FFLegends pack) and that of Jorsall1, whose Final
+                    Keitai World; to Spindaboy, for the i-mode asset dump
+                    Jorsall1's set was made from; and to Jorsall1, whose Final
                     Fantasy Dimensions pixel remaster also shaped pixel mode.
   Picture size      Fit (default) or Pixel-perfect: the game drawn at a
                     whole-number scale, showing more of the world around
@@ -187,9 +193,9 @@ Picture and play options (F1; saved in settings.ini)
   Add 10,000 Gil    the party (KO'd members are not revived) / +10,000 Gil
                     up to 9,999,999. Only on the field, not in a battle,
                     event or menu.
-  Run               hold Shift or the gamepad's left trigger to walk twice as
+  Sprint            hold Shift or the gamepad's left trigger to walk twice as
                     fast on the field and the world map (not on the chocobo
-                    or the airship); "Always run" (Game) runs without
+                    or the airship); "Always sprint" (Game) does it without
                     holding anything.
   Remap buttons     F1 > Controls > Remap buttons...: pick an action, the
                     column (gamepad, key 1, key 2) and press A, then the new
@@ -219,14 +225,14 @@ Controls
                 (shops: Equipment; Item menu: Organize), Back = settings.
   Battle        Y (keyboard V) = Auto on / off, Start (Backspace) = pause,
                 hold L + R (keyboard Q + E) = escape (not from bosses or
-                story battles). Run: hold Shift / the left trigger.
+                story battles). Sprint: hold Shift / the left trigger.
                 Fast-forward: Tab / the right trigger (hold, or toggle in
                 the settings).
   On screens the game made for touch only (battle commands, title, dialogs,
   config ...) a light frame shows what A will press; move it with the d-pad.
-  Name entry: move the frame onto the name and press A. Type on the keyboard,
-  or use the on-screen keys with a gamepad (A types, X deletes, L / R change
-  letters / numbers, Start = OK, B = Cancel).
+  Name entry: a page of letters opens. With a gamepad A types, B or X deletes,
+  LB / RB show more letters and Start accepts. On a keyboard just type: Tab
+  shows more letters, Enter accepts.
 
 Credits and licences: see THIRD-PARTY.txt. Final Fantasy Dimensions is (c)
 Square Enix; this project is not affiliated with Square Enix.

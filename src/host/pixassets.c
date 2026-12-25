@@ -114,9 +114,11 @@ static int import_all(const char *pick, const void *zip, size_t len, pa_report_t
     if (sc.sp) r->imode_rc = pix2010_import(src, r->imode_msg, sizeof r->imode_msg);
     if (sc.sp && r->imode_rc == 0) r->kept = (zip ? pk_keep_zip(zip, len) : pk_keep_folder()) == 0;  /* (the folder may be the unpacked large zip) */
     SDL_SetAtomicInt(&g_phase, 1);
-    const int had = custom_styles();
+    char hf[1400];
+    const int had = custom_styles(), had_font = custom_font_file(hf, sizeof hf);
     if (sc.art) r->custom_rc = custom_import_part(src, &r->cu);
     if (r->custom_rc == 0 && !had) { const int st = custom_styles(); r->cu.style1 = st & 1 ? 1 : st ? 2 : 0; }
+    if (r->custom_rc == 0) r->cu.font1 = r->cu.font[0] && !had_font;
     if (unz[0]) custom_rm_tree(unz);
     rt_log("pixel assets: i-mode rc %d, custom rc %d\n", r->imode_rc, r->custom_rc);
     log_details(r);
@@ -133,18 +135,18 @@ static void done_page(bp_page_t *p, const char *btn, const pa_report_t *r) {
         static const char *const N[] = {"Two", "Three", "Four"};
         size_t o = 0;
         l[0] = 0;
-        if (c->nsets <= 4) o = (size_t)snprintf(l, sizeof l, "%s art sets were added: ", N[c->nsets - 2]); else o = (size_t)snprintf(l, sizeof l, "%d art sets were added: ", c->nsets);
+        if (c->nsets <= 4) o = (size_t)snprintf(l, sizeof l, "%s art packs were added: ", N[c->nsets - 2]); else o = (size_t)snprintf(l, sizeof l, "%d art packs were added: ", c->nsets);
         for (int i = 0; i < c->nsets && o < sizeof l; i++) o += (size_t)snprintf(l + o, sizeof l - o, "%s%s", i ? ", " : "", c->set[i].name[0] ? c->set[i].name : "your pixel art");
         if (o + 1 < sizeof l) snprintf(l + o, sizeof l - o, ".");
-    } else if (art && c->nsets == 1 && c->set[0].name[0]) snprintf(l, sizeof l, "One art set was added: %s.", c->set[0].name);
+    } else if (art && c->nsets == 1 && c->set[0].name[0]) snprintf(l, sizeof l, "One art pack was added: %s.", c->set[0].name);
     else if (art) snprintf(l, sizeof l, font ? "Your pixel art and your font were added." : "Your pixel art was added.");
     else if (imode) snprintf(l, sizeof l, font ? "The original i-mode art and your font were added." : "The original i-mode art was added.");
-    else snprintf(l, sizeof l, "Your font was added. The game uses it now.");
+    else snprintf(l, sizeof l, "%s", c->font1 || g_settings.font_custom ? "Your font was added. The game uses it now." : "Your font was added. It is off: Settings, Pixel Mode.");
     bp_line(p, BP_BODY, l, NULL);
     if (art || imode) {
         int own = 0;
         for (int i = 1; i < PXC_COUNT; i++) own |= g_settings.pix_src[i] != PXS_AUTO;
-        bp_line(p, BP_BODY, own ? "Pixel Mode is on. What you chose there stays." : !sets || !c->mixed ? "Pixel Mode is on." : c->nsets == 2 ? "Pixel Mode is on and shows a mix of both." : "Pixel Mode is on and shows a mix of them.", NULL);
+        bp_line(p, BP_BODY, own ? "Pixel Mode is on. What you chose there stays." : !sets || !c->mixed ? "Pixel Mode is on." : "Pixel Mode is on and shows the Pixel Mix.", NULL);
         if (c->style1) bp_line(p, BP_BODY, "The menus now have the i-mode look too.", NULL);
     }
     bp_line(p, BP_NOTE, sets ? "Choose another: Settings, Pixel Mode." : "You can change this: Settings, Pixel Mode.", NULL);
@@ -152,8 +154,8 @@ static void done_page(bp_page_t *p, const char *btn, const pa_report_t *r) {
     if (r->custom && r->custom_rc != 0) { snprintf(l, sizeof l, "Your art was not added: %s", c->error); bp_line(p, BP_MID, l, NULL); }
     if (r->custom && r->custom_rc == 0) {
         const int badfont = c->nfonts && !c->font[0], left = c->nsize + c->nmissing + c->ndamaged - (badfont ? c->nfonts : 0);
-        if (c->nsetbad == 1) bp_line(p, BP_MID, "One art set could not be added. The log says why.", NULL);
-        else if (c->nsetbad) { snprintf(l, sizeof l, "%d art sets could not be added. The log says why.", c->nsetbad); bp_line(p, BP_MID, l, NULL); }
+        if (c->nsetbad == 1) bp_line(p, BP_MID, "One art pack could not be added. The log says why.", NULL);
+        else if (c->nsetbad) { snprintf(l, sizeof l, "%d art packs could not be added. The log says why.", c->nsetbad); bp_line(p, BP_MID, l, NULL); }
         if (badfont) bp_line(p, BP_MID, "The font can't be used and was not added.", NULL);
         if (left > 0) { snprintf(l, sizeof l, left == 1 ? "One picture was left out: damaged, missing or the wrong size." : "%d pictures were left out: damaged, missing or the wrong size.", left); bp_line(p, BP_MID, l, NULL); }
     }

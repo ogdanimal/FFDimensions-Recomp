@@ -39,7 +39,7 @@ public enum TouchControl {
      * The triggers, beside L and R (owner 12-13), labelled by what they do: the left trigger runs while held, the right one
      * fast-forwards while held. Analog triggers driven to full while held, so the remap (Settings -> Controls) applies to them.
      */
-    RUN(Kind.SHOULDER, "Run", Dir.NONE, Sdl.NONE, Sdl.AXIS_TRIGGERLEFT),
+    RUN(Kind.SHOULDER, "Sprint", Dir.NONE, Sdl.NONE, Sdl.AXIS_TRIGGERLEFT),
     FF(Kind.SHOULDER, "FF", Dir.NONE, Sdl.NONE, Sdl.AXIS_TRIGGERRIGHT),
 
     START(Kind.BUTTON, "START", Dir.NONE, Sdl.BUTTON_START, Sdl.NONE),

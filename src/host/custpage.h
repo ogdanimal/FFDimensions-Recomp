@@ -1,0 +1,14 @@
+/* "Customize Pixel Mode": a row for each kind of picture, HD or pixel art, and beside them a picture of the player's own game with the chosen row's art
+ * (lookpic.h). The page is drawn here, in pieces of menukit.h; settings_cust.inc fills it in and does what is chosen */
+#pragma once
+
+enum { CUST_ROWS = 8, CUST_LEFT = 1, CUST_RIGHT = 2, CUST_BACK = 100 };
+typedef struct {
+    int n, focus, touch;                /* touch: no hand */
+    struct { const char *name; char value[64]; } row[CUST_ROWS];
+    const char *text;                   /* one or two short lines about the chosen row's value */
+    int kind, src;                      /* the picture: lookpic.h's */
+    const char *id;
+} custpage_t;
+void custpage_draw(void *page);         /* mk_page_t.draw with a custpage_t */
+int custpage_at(const custpage_t *g, float x, float y);  /* row * 4 (+ CUST_LEFT, CUST_RIGHT: on its arrow or value), -1 = nothing */

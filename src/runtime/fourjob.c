@@ -16,7 +16,7 @@ static uint64_t fnv(uint64_t h, const void *p, size_t n) {
 void fj_defaults(fj_settings_t *s) {
     memset(s, 0, sizeof *s);
 #define X(bits, name, std, max) s->name = std;
-    FJ_JOB_FIELDS(X) FJ_RULE_FIELDS(X) FJ_WORLD_FIELDS(X) FJ_FOE_FIELDS(X)
+    FJ_JOB_FIELDS(X) FJ_RULE_FIELDS(X) FJ_WORLD_FIELDS(X) FJ_FOE_FIELDS(X) FJ_SAVE_FIELDS(X)
 #undef X
 }
 static int job_part(const fj_settings_t *s) {  /* 1 = something is not standard */
@@ -26,22 +26,24 @@ static int job_part(const fj_settings_t *s) {  /* 1 = something is not standard 
 static int rule_part(const fj_settings_t *s) { return 0 FJ_RULE_FIELDS(X); }
 static int world_part(const fj_settings_t *s) { return 0 FJ_WORLD_FIELDS(X); }
 static int foe_part(const fj_settings_t *s) { return 0 FJ_FOE_FIELDS(X); }
+int fj_limits(const fj_settings_t *s) { return 0 FJ_SAVE_FIELDS(X); }  /* in the code it goes with the enemies' part */
 #undef X
 int fj_same(const fj_settings_t *a, const fj_settings_t *b) {
 #define X(bits, name, std, max) && a->name == b->name
-    return a->seed == b->seed FJ_JOB_FIELDS(X) FJ_RULE_FIELDS(X) FJ_WORLD_FIELDS(X) FJ_FOE_FIELDS(X);
+    return a->seed == b->seed FJ_JOB_FIELDS(X) FJ_RULE_FIELDS(X) FJ_WORLD_FIELDS(X) FJ_FOE_FIELDS(X) FJ_SAVE_FIELDS(X);
 #undef X
 }
 /* the randomizer options this version plays */
-#define FJ_BUILT(X) X(2, chests, 0, 1) X(2, collect, 0, 1) X(2, boxes, 0, 2) X(2, shops, 0, 1) X(2, spells, 0, 1) X(2, prices, 0, 2) X(2, order, 0, 1) X(2, abils, 0, 2) X(2, growth, 0, 2) X(2, gear, 0, 2) \
+#define FJ_BUILT(X) X(2, chests, 0, 1) X(2, collect, 0, 1) X(2, boxes, 0, 2) X(2, shops, 0, 2) X(2, spells, 0, 2) X(2, prices, 0, 2) X(2, order, 0, 1) X(2, abils, 0, 2) X(2, growth, 0, 2) X(2, gear, 0, 2) \
     X(2, foes, 0, 2) X(2, hardstart, 0, 1) X(2, bosses, 0, 3) X(2, drops, 0, 1) X(2, steals, 0, 1)
+#define FJ_LIMITS_BUILT 1  /* both engines count the saves (12-24); 0: such a code "needs a newer version" */
 int fj_ready(const fj_settings_t *s) {
     fj_settings_t t;
     fj_shuffle(s, &t);
 #define X(bits, name, std, max) t.name = 0;
     FJ_BUILT(X)
 #undef X
-    return !world_part(&t) && !foe_part(&t);
+    return !world_part(&t) && !foe_part(&t) && (FJ_LIMITS_BUILT || !fj_limits(&t));
 }
 int fj_shuffles(const fj_settings_t *s) {  /* (an option that counts for nothing here shuffles nothing) */
     fj_settings_t t = *s;
@@ -63,12 +65,15 @@ void fj_shuffle(const fj_settings_t *in, fj_settings_t *t) {
 static int in_range(const fj_settings_t *s) {
 #define X(bits, name, std, max) && s->name <= (max)
     return !(s->seed >> 40) && (s->nodraw == FJ_OWN_CHOICE ? s->jobs != 0 : s->jobs == FJ_ALL_JOBS || s->jobs == FJ_CLASSIC || s->jobs == FJ_MAGIC || s->jobs == FJ_NO_MAGIC)
-        FJ_JOB_FIELDS(X) FJ_RULE_FIELDS(X) FJ_WORLD_FIELDS(X) FJ_FOE_FIELDS(X);
+        FJ_JOB_FIELDS(X) FJ_RULE_FIELDS(X) FJ_WORLD_FIELDS(X) FJ_FOE_FIELDS(X) FJ_SAVE_FIELDS(X);
 #undef X
 }
 int fj_has_draw(const fj_settings_t *s) { return !s->nodraw && s->njobs; }
 void fj_normal(fj_settings_t *s) {
     if (s->nodraw == FJ_OWN_CHOICE && s->jobs == FJ_ALL_JOBS) s->nodraw = FJ_ANY_JOB;
+    if (s->saves < 2) s->savesper = 0;                                  /* only a number of saves is counted */
+    if (!s->saves) s->chapsave = 0;
+    if (!s->saves && !s->quicksave) s->gameover = 0;                    /* (restore stands alone) */
     if (s->foes != 2) s->hardstart = 0;                                 /* only where the random encounters are wild */
     if (s->preset) {  /* a preset: nothing else of the randomizer counts */
         const uint32_t p = s->preset, v = s->randver, f = s->foever;
@@ -119,7 +124,7 @@ int fj_encode(const fj_settings_t *in, char out[FJ_CODE_SIZE]) {
     fj_normal(s);
     if (!in_range(s)) return -1;
     bits_t c = {{0}, 0};
-    int jp = job_part(s), rp = rule_part(s), wp = world_part(s), ep = foe_part(s);
+    int jp = job_part(s), rp = rule_part(s), wp = world_part(s), ep = foe_part(s) || fj_limits(s);
     put_bits(&c, FJ_FORM, 4);
     put_bits(&c, (uint64_t)(jp << 3 | rp << 2 | wp << 1 | ep), 4);
     put_bits(&c, s->seed, 40);
@@ -127,7 +132,7 @@ int fj_encode(const fj_settings_t *in, char out[FJ_CODE_SIZE]) {
     if (jp) { FJ_JOB_FIELDS(X) }
     if (rp) { FJ_RULE_FIELDS(X) }
     if (wp) { FJ_WORLD_FIELDS(X) }
-    if (ep) { FJ_FOE_FIELDS(X) }
+    if (ep) { FJ_FOE_FIELDS(X) FJ_SAVE_FIELDS(X) }
 #undef X
     put_bits(&c, crc12(&c, c.at), 12);
     int chars = c.at / 5;
@@ -174,7 +179,7 @@ int fj_decode(const char *code, fj_settings_t *out) {
     if (f & 8) { FJ_JOB_FIELDS(X) if (!job_part(&r)) return -2; }  /* one setup = one code: a part that is all standard is left out .. */
     if (f & 4) { FJ_RULE_FIELDS(X) if (!rule_part(&r)) return -2; }
     if (f & 2) { FJ_WORLD_FIELDS(X) if (!world_part(&r)) return -2; }
-    if (f & 1) { FJ_FOE_FIELDS(X) if (!foe_part(&r)) return -2; }
+    if (f & 1) { FJ_FOE_FIELDS(X) FJ_SAVE_FIELDS(X) if (!foe_part(&r) && !fj_limits(&r)) return -2; }
 #undef X
     w = r;
     fj_normal(&w);  /* .. and so is an option another one switches off */

@@ -2,6 +2,7 @@
  * gl1_overlay_rgba; keyboard, gamepad and mouse. SDL-free: main_sdl.c feeds it buttons (PB_*), clicks and the
  * platform callbacks below. docs/NOTES.md "Settings". */
 #pragma once
+#include "overlay.h"
 #include <stddef.h>
 #include <stdint.h>
 #include "../runtime/fourjob.h"  /* folly_state_t */
@@ -40,6 +41,8 @@ typedef struct {
     float (*display_hz)(void);        /* the display's current refresh (Hz), 0 unknown */
     float (*pixel_density)(void);     /* the window's drawable pixels per window unit (2 on a Retina display), 0 unknown */
     int (*game_helper)(int kind);     /* owner 12-12 cheats (HELPER_*): 1 done, 0 not now (only on the field, nothing else running), -1 failed */
+    int (*title_state)(void);         /* back to the title screen: TITLE_* of runtime/rewards.h; NULL = not offered */
+    void (*title_go)(void);           /* asked for: done before the next step of the game, if it still can */
     void (*lang_live)(int code);      /* W 12-20: the language live (applied at the next quiet moment on the field); NULL = restart */
     int (*lang_now)(void);            /* the language in the game now; -2 = a change waits for a quiet moment */
     int (*folly_state)(folly_state_t *st);  /* 1 = filled */
@@ -53,8 +56,16 @@ enum {
 void settings_ui_init(const settings_host_t *host, int boot_language);
 void settings_ui_open(void);
 void settings_ui_rifts(void);  /* right after settings_ui_open: the pages of Dimensional Rifts; closing the first one closes the menu (rifts_title.h) */
+void settings_ui_resume(int have, int quick_left);  /* the same way: "Where you were", "Quick Save (2 loads left)", "Back" (saves.h saves_resume_hook) */
 const char *settings_ui_run_mode(const fj_settings_t *s);  /* "Dimensional Job Fiesta", ... */
+/* "How should your game look?" (settings_look.inc), also while the menu is closed. FIRST import: Back and a look go on to the game. SETTINGS (the row "Customize..."
+ * on the Pixel Mode page): both go back to that page. LIST: back from "Customize Pixel Mode", the hand on "Customize..."; where the page was opened from stays */
+enum { LOOK_FROM_IMPORT, LOOK_FROM_SETTINGS, LOOK_FROM_LIST };
+void settings_ui_look(int from);
+void settings_ui_customize(void);  /* "Customize Pixel Mode"; its Back: settings_ui_look(LOOK_FROM_LIST) */
+int settings_ui_save_file(const char *name, unsigned char *b, size_t *n, char *msg, size_t mn);  /* TEST: the picker of "Save as...", -1 without one */
 void settings_ui_close(void);  /* saves the file */
+void settings_ui_flush(void);  /* the app goes to the background: a choice that is not in the file yet is written */
 int settings_ui_active(void);
 int settings_ui_opened(void);  /* the menu was opened in this run (savedpics: the Preview pictures are taken then) */
 int settings_ui_new_menu(void);  /* the new settings menu is on (its Preview uses the saved pictures) */
@@ -73,3 +84,5 @@ void settings_ui_draw(int win_w, int win_h);
 /* the "Remap buttons" page waits for a press (owner 12-12): the hosts offer it every pad button / key-down first; 1 = taken */
 int settings_ui_capture_pad(int sdl_button_or_trigger);
 int settings_ui_capture_key(int sdl_scancode);
+void settings_ui_window(ov_canvas *c, float k, float ox, float oy, float x, float y, float w, float h);  /* a window in the player's menu style and colour (namepage.c) */
+int settings_ui_window_key(void);                        /* another number = those windows look different */

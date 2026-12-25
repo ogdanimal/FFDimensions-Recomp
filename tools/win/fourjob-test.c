@@ -61,7 +61,7 @@ static int raw_decode(unsigned head, int parts, int bit, fj_settings_t *r) {  /*
     if (parts & 1) { FJ_JOB_FIELDS(X) }
     if (parts & 2) { FJ_RULE_FIELDS(X) }
     if (parts & 4) { FJ_WORLD_FIELDS(X) }
-    if (parts & 8) { FJ_FOE_FIELDS(X) }
+    if (parts & 8) { FJ_FOE_FIELDS(X) FJ_SAVE_FIELDS(X) }
 #undef X
     if (bit >= 0) c.b[bit >> 3] ^= (uint8_t)(0x80 >> (bit & 7));
     raw(&c, t);
@@ -105,7 +105,7 @@ static void options(void) {
         fo_shuffle_text(&t, z, sizeof z);
         text += (z[0] == 0) == fj_shuffles(&w) || strlen(z) > 200;
 #define X(bits, name, std, max) w.name = std;
-        FJ_WORLD_FIELDS(X) FJ_FOE_FIELDS(X)
+        FJ_WORLD_FIELDS(X) FJ_FOE_FIELDS(X) FJ_SAVE_FIELDS(X)
 #undef X
         v.seed = w.seed;
         if (fj_shuffles(&t) && w.nodraw == FJ_ANY_JOB) w.nodraw = v.nodraw;  /* a run that only shuffles says nothing about jobs */
@@ -156,7 +156,7 @@ static int tell(const char *code, char *o, size_t n) {
     if (fj_decode(code, &s) || fj_draw(&s, &w) || fj_check(&s, k)) return -1;
     fj_defaults(&d);
 #define X(bits, name, std, max) if (s.name != d.name) said(o, n, #name "=%u ", s.name);
-    FJ_JOB_FIELDS(X) FJ_RULE_FIELDS(X) FJ_WORLD_FIELDS(X) FJ_FOE_FIELDS(X)
+    FJ_JOB_FIELDS(X) FJ_RULE_FIELDS(X) FJ_WORLD_FIELDS(X) FJ_FOE_FIELDS(X) FJ_SAVE_FIELDS(X)
 #undef X
     said(o, n, "%s ", k);
     for (int i = 0; i < 2 && w.n; i++) { for (int q = 0; q < w.n; q++) said(o, n, q ? ",%d" : "%d", w.job[i][q]); said(o, n, "x%d ", w.forbidden[i]); }
@@ -431,6 +431,60 @@ int main(int argc, char **argv) {
         p.preset = 1; fj_shuffle(&p, &t); a = a && t.chests && t.shops && t.spells && !t.boxes && !t.prices && !t.foes && fj_shuffles(&p);
         p.preset = 0; p.nodraw = 0; p.njobs = 0; p.abils = 2; p.chests = 1; fj_shuffle(&p, &t);
         OK(a && !t.abils && t.chests, "presets: a short code, spelled out for the run; job options only where somebody gets a job");
+    }
+    {   /* limited saving: every value comes back from its code, it shuffles nothing, changes no draw, and a preset leaves it alone */
+        fj_settings_t p, q, w; fj_draw_t e; char c[FJ_CODE_SIZE], o[FJ_CODE_SIZE]; int a = 1, n = 0;
+        for (uint32_t sv = 0; sv <= 100; sv++) for (uint32_t qs = 0; qs <= 100; qs += sv % 7 ? 13 : 1) for (uint32_t f = 0; f < 16; f++) {
+            fj_defaults(&p); p.seed = 9; p.saves = sv; p.quicksave = qs; p.savesper = f & 1; p.chapsave = f >> 1 & 1; p.restore = f >> 2 & 1; p.gameover = f >> 3;
+            w = p; fj_normal(&w); n++;
+            a = a && !fj_encode(&p, c) && !fj_decode(c, &q) && fj_same(&q, &w) && w.saves == sv && w.quicksave == qs && w.restore == p.restore;
+            a = a && w.savesper == (sv > 1 ? p.savesper : 0) && w.chapsave == (sv ? p.chapsave : 0) && w.gameover == (sv || qs ? p.gameover : 0);
+            a = a && fj_limits(&w) == (sv || qs || p.restore) && !fj_shuffles(&p) && fj_ready(&p) == (FJ_LIMITS_BUILT || !fj_limits(&w)) && strlen(c) == (fj_limits(&w) ? 24u + 4 : 14u + 4);
+        }
+        OK(a && n == 35248, "limited saving: every value has its code, and the rows another one switches off are standard");
+        fj_defaults(&p); p.seed = 9; fj_draw(&p, &d); p.saves = 4; p.quicksave = 2; fj_draw(&p, &e); a = !memcmp(&d, &e, sizeof d);
+        for (uint32_t k = 0; k < 4; k++) {
+            fj_defaults(&p); p.seed = 9; p.preset = k; p.foes = 2; p.bosses = 1; w = p; fj_encode(&p, o);
+            p.saves = 100; p.quicksave = 100; p.savesper = p.chapsave = p.restore = p.gameover = 1;
+            fj_shuffle(&p, &q); a = a && q.saves == 100 && q.quicksave == 100 && q.gameover == 1 && fj_shuffles(&p) == 1;
+            fj_shuffle(&w, &r); q.saves = q.quicksave = q.savesper = q.chapsave = q.restore = q.gameover = 0; a = a && fj_same(&q, &r);
+            a = a && !fj_encode(&p, c) && !fj_decode(c, &q) && q.preset == k && q.saves == 100 && strcmp(c, o) && (k || strlen(c) == strlen(o));
+        }
+        p.saves = 101; a = a && fj_encode(&p, c) == -1; p.saves = 0; p.quicksave = 127; a = a && fj_encode(&p, c) == -1;
+        OK(a, "limited saving: the same draw and the same shuffle, a preset keeps it, nothing above 99, no longer code beside shuffled enemies");
+        fj_defaults(&s); fj_draw(&s, &d);
+    }
+    {   /* the Saving page: one press goes round, a held direction stops at the ends, after ten steps in fives; reasons and notes */
+        fj_settings_t p; char z[300]; int a = 1;
+#define V(o) fo_value(&p, o)
+        for (int k = 0; k < 2; k++) {
+            const int o = k ? FO_QUICKSAVE : FO_SAVES;
+            fj_defaults(&p); a = a && fo_page(o) == FOP_SAVING && !strcmp(V(o), "Normal");
+            a = a && fo_step(&p, o, 1, all_play) && !strcmp(V(o), k ? "Off" : "None") && fo_step(&p, o, 1, all_play) && !strcmp(V(o), k ? "1 time" : "1") && fo_step(&p, o, 1, all_play) && !strcmp(V(o), k ? "2 times" : "2");
+            for (int i = 0; i < 5; i++) a = a && fo_step(&p, o, 2, all_play);
+            a = a && !strcmp(V(o), k ? "7 times" : "7") && fo_step(&p, o, 5, all_play) && !strcmp(V(o), k ? "10 times" : "10") && fo_step(&p, o, 5, all_play) && !strcmp(V(o), k ? "15 times" : "15");
+            int n = 0; while (fo_step(&p, o, 5, all_play)) n++;
+            a = a && n == 17 && !strcmp(V(o), k ? "99 times" : "99") && !fo_step(&p, o, 2, all_play) && !fo_step(&p, o, 5, all_play);
+            a = a && fo_step(&p, o, -5, all_play) && !strcmp(V(o), k ? "95 times" : "95"); n = 1; while (fo_step(&p, o, -5, all_play)) n++;
+            a = a && n == 22 && !strcmp(V(o), "Normal") && !fo_step(&p, o, -2, all_play);  /* 95, 90 .. 5, 1, None, Normal */
+            a = a && fo_step(&p, o, -1, all_play) && !strcmp(V(o), k ? "99 times" : "99") && fo_step(&p, o, 1, all_play) && !strcmp(V(o), "Normal");
+        }
+        OK(a, "Saving: Normal, None or Off, 1 to 99; held it stops at the ends, then moves in fives");
+#undef V
+        a = 1;
+        for (uint32_t sv = 0; sv < 4; sv++) for (uint32_t qs = 0; qs < 4; qs++) for (uint32_t f = 0; f < 4; f++) {  /* a grey row is one fj_normal sets back, and the other way round */
+            fj_settings_t q; fj_defaults(&p); p.saves = sv; p.quicksave = qs; p.chapsave = f & 1; p.gameover = f >> 1; p.savesper = 1;
+            q = p; q.chapsave = q.gameover = 1; fj_normal(&q);
+            a = a && !fo_grey(&p, FO_SAVES) && !fo_grey(&p, FO_QUICKSAVE) && !fo_grey(&p, FO_RESTORE) && (!fo_grey(&p, FO_SAVESPER)) == (int)q.savesper && (!fo_grey(&p, FO_CHAPSAVE)) == (int)q.chapsave && (!fo_grey(&p, FO_GAMEOVER)) == (int)q.gameover;
+            const char *n = fo_note(&p, FO_GAMEOVER); const int none = sv == 1 && qs == 1 && !(f >> 1);
+            a = a && (!n) == (!none) && (!n || !strcmp(n, f & 1 ? "Game Over ends this run." : "You can only go back to the end of a chapter."));
+            fo_save_text(&p, z, sizeof z); fj_normal(&p); a = a && (!z[0]) == (!fj_limits(&p));
+        }
+        OK(a, "Saving: a row is grey where it does not count; the notes about Game Over");
+        fj_defaults(&p); p.saves = 100; p.savesper = p.chapsave = p.restore = p.gameover = 1; p.quicksave = 100; fo_save_text(&p, z, sizeof z);
+        a = !strcmp(z, "99 saves for the whole run, chapter saves count too, Quick Save loads 99 times, no save backups, Game Over: back to the last map");
+        p.saves = 2; p.savesper = p.chapsave = p.restore = p.gameover = 0; p.quicksave = 2; fo_save_text(&p, z, sizeof z); a = a && !strcmp(z, "1 save for each chapter, Quick Save loads 1 time");
+        OK(a, "Saving: the short text of a run");
     }
     {   /* Easier start: free only in an own mix with wild encounters; Chaos has it off, and there is one Chaos code for a seed */
         fj_settings_t p, t; char c[FJ_CODE_SIZE], o[FJ_CODE_SIZE], z[200]; int a = fo_shown(FO_EASYSTART, fj_ready);

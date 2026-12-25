@@ -145,6 +145,9 @@ gaddr g32_sl_data(const char *name);
 /* ---- JNI (jni32.c) */
 void jni32_init(const char *files_dir, const char *obb_dir, const char *obb_name, const char *raw_dir);
 const char *jni32_files_dir(void);           /* the game's data dir (getDataPathBytes) */
+uint32_t limit113_grey(gaddr menu);          /* hooks113.c, limited saving: around the main menu; limit113_tick once per tick */
+void limit113_ungrey(gaddr menu, uint32_t had);
+void limit113_tick(g32 *c);
 void saves113_install(void);                 /* hooks113.c: loadSaveFile replace hook (always on; rules in src/runtime/saves.c) */
 #include <stdio.h>
 #include "../runtime/saves.h"  /* saves_fopen / saves_fclose / saves_check_dir / rt_error_hook (shared with 1.2.0) */

@@ -1,6 +1,10 @@
 /* The blue game window's pages, see bluepage.h. Positions are those of the approved mockups, a 1920x1080 page scaled to the view. */
 #include "bluepage.h"
+#include "custom_assets.h"
 #include "remap.h"
+#include "settings.h"
+#include "settings_ui.h"
+#include "styleart.h"
 #include "../runtime/runtime.h"
 
 #include <math.h>
@@ -17,6 +21,11 @@ static struct { float x0, y0, x1, y1; } g_hit[sizeof((bp_page_t *)0)->btn / size
 static int g_nhit;
 
 void bp_view(ov_canvas *c, float k, float ox, float oy) { V = c; K = k; OX = ox; OY = oy; }
+void bp_view_keep(int back) {
+    static ov_canvas *v;
+    static float k = 1, x, y;
+    if (back) bp_view(v, k, x, y); else { v = V; k = K; x = OX; y = OY; }
+}
 
 uint64_t *bp_sig;
 static int sig(char what, const float *f, int n, const char *s, uint32_t a, uint32_t b) {  /* 1 = noted, do not draw */
@@ -208,9 +217,35 @@ static float hand_dist(float x, float y) {
     t = t < 0 ? 0 : t > 1 ? 1 : t;
     return fminf(d, sqrtf((wx - t * vx) * (wx - t * vx) + (wy - t * vy) * (wy - t * vy)) - 5.5f);
 }
+/* a picture of the art, a x a whole pixels for each of its own */
+static void art(const style_pic_t *p, int x0, int y0, int a, int flip, uint32_t c) {
+    for (int y = 0; y < p->h * a; y++)
+        for (int x = 0; x < p->w * a; x++) {
+            const uint8_t *s = p->px + ((flip ? p->h - 1 - y / a : y / a) * p->w + x / a) * 4;
+            uint32_t v = 0xff000000u;
+            for (int i = 0; i < 3; i++) v |= (uint32_t)(s[i] * (c >> (8 * i) & 255) / 255) << (8 * i);
+            blend(x0 + x, y0 + y, v, s[3] / 255.f);
+        }
+}
+int bp_arrow_art(float cx, float cy, float h, int dir, uint32_t c) {
+    const style_pic_t *p = style_art(dir == 'l' ? SA_LEFT : dir == 'r' ? SA_RIGHT : SA_DOWN);
+    if (!p) return 0;
+    if (SIG('a', NULL, c, style_art_key(), cx, cy, h, (float)dir)) return 1;
+    const int n = (int)(h * K / (float)p->h + .5f), a = n < 1 ? 1 : n;
+    art(p, (int)floorf(OX + cx * K - (float)(p->w * a) / 2 + .5f), (int)floorf(OY + cy * K - (float)(p->h * a) / 2 + .5f), a, dir == 'u', c);
+    return 1;
+}
 static void hand(float tx, float ty, float k) {
-    if (SIG('h', NULL, 0, 0, tx, ty, k)) return;
-    float s = k * K, x0 = OX + tx * K - 105 * s, y0 = OY + ty * K - 22 * s;
+    if (SIG('h', NULL, style_art_key(), 0, tx, ty, k)) return;
+    float s = k * K;
+    const style_pic_t *p = style_art(SA_HAND);
+    if (p) {  /* as large as fits between the settings menu's categories and the thick frame, there it is as large as the game's; the finger is the fifth row */
+        int a = (int)(91 * s / (float)p->w);
+        if (a < 2) a = 115 * s >= (float)(2 * p->w) ? 2 : 1;
+        art(p, (int)floorf(OX + tx * K + 6 * s + .5f) - p->w * a, (int)floorf(OY + ty * K - 4.5f * (float)a + .5f), a, 0, C_WHITE);
+        return;
+    }
+    float x0 = OX + tx * K - 105 * s, y0 = OY + ty * K - 22 * s;
     for (int pass = 0; pass < 2; pass++)
         for (int py = (int)(y0 - 8 * s); py < (int)(y0 + 84 * s); py++)
             for (int px = (int)(x0 - 8 * s); px < (int)(x0 + 118 * s); px++) {
@@ -238,28 +273,66 @@ static void window_fill(float x, float y, float w, float h, uint32_t top, uint32
     g_occ.on = 0;
     rrect(x + 9, y + 9, w - 18, h - 18, 11, top, bottom, 0, 1);
 }
-static void blue_window(float x, float y, float w, float h) { window_fill(x, y, w, h, RGBC(44, 62, 176), RGBC(8, 12, 62)); }
+static void window_555(float x, float y, float w, float h, int rgb555, float most);
+#define MOST_LIGHT .15f  /* of 1: white text on it has 5 : 1, the green and the orange words more than 3 : 1 */
+/* the window of our own pages. In i-mode thin and thick it is the style's, as the settings menu's and the game's; else in the player's menu
+ * colour (ORCH 12-24), a very bright one darker, so that its words can be read */
+static void blue_window(float x, float y, float w, float h) {
+    const int key = settings_ui_window_key();
+    if (!(key >> 16)) { window_555(x, y, w, h, key, MOST_LIGHT); return; }
+    if (SIG('W', NULL, (uint32_t)key, (uint32_t)custom_art_gen(), x, y, w, h)) return;
+    settings_ui_window(V, K, OX, OY, x, y, w, h);
+}
 /* the pieces for the settings menu (settings_ui.c, docs/SETTINGS-BUILD.md step 2), in page units of the current view */
 void bp_window(float x, float y, float w, float h) { blue_window(x, y, w, h); }
 /* owner 12-19: the settings windows follow Menu colour (window_color, 5 bits each): the first-start gradient scaled per channel from the
  * classic blue (7, 10, 25), so that colour gives exactly the blue above */
-void bp_window_rgb555(float x, float y, float w, float h, int rgb555) {
+static float light(const int c[3]) { return .2126f * powf((float)c[0] / 255, 2.2f) + .7152f * powf((float)c[1] / 255, 2.2f) + .0722f * powf((float)c[2] / 255, 2.2f); }
+static void window_555(float x, float y, float w, float h, int rgb555, float most) {  /* most: how light its top may be */
     static const int def[3] = {7, 10, 25}, top[3] = {44, 62, 176}, bot[3] = {8, 12, 62};
     int c[3] = {rgb555 >> 10 & 31, rgb555 >> 5 & 31, rgb555 & 31}, t[3], b[3];
     for (int i = 0; i < 3; i++) { t[i] = top[i] * c[i] / def[i]; b[i] = bot[i] * c[i] / def[i]; if (t[i] > 255) t[i] = 255; if (b[i] > 255) b[i] = 255; }
+    const float l = light(t);
+    if (l > most) { const float k = powf(most / l, 1 / 2.2f); for (int i = 0; i < 3; i++) { t[i] = (int)((float)t[i] * k); b[i] = (int)((float)b[i] * k); } }
     window_fill(x, y, w, h, RGBC(t[0], t[1], t[2]), RGBC(b[0], b[1], b[2]));
 }
+void bp_window_rgb555(float x, float y, float w, float h, int rgb555) { window_555(x, y, w, h, rgb555, 2); }
+/* the blue pieces on those pages: with a menu colour of the player's own they have none, only lighter or darker than the window */
+static int own_colour(void) { const int key = settings_ui_window_key(); return !(key >> 16) && key != WINDOW_COLOR_DEFAULT; }
+void bp_rule(float x, float y, float w) { const int o = own_colour(); const uint32_t c = o ? C_WHITE : RGBC(120, 134, 206); rrect(x, y, w, 2, 0, c, c, 0, o ? .4f : 1); }
+void bp_dark_box(float x, float y, float w, float h, float r) { const int o = own_colour(); const uint32_t c = o ? 0xff000000u : RGBC(8, 12, 52); rrect(x, y, w, h, r, c, c, 0, o ? .5f : 1); }
+void bp_row_mark(float x, float y, float w, float h, float r) { const int o = own_colour(); const uint32_t c = o ? C_WHITE : RGBC(74, 88, 176); rrect(x, y, w, h, r, c, c, 0, o ? .2f : .55f); }
+void bp_dot(float x, float y, float d) { const int o = own_colour(); const uint32_t c = o ? C_WHITE : RGBC(96, 110, 190); rrect(x, y, d, d, d / 2, c, c, 0, o ? .3f : 1); }
 void bp_rect(float x, float y, float w, float h, float r, uint32_t top, uint32_t bottom, float alpha) { rrect(x, y, w, h, r, top, bottom, 0, alpha); }
 void bp_text(float x, float y, const char *s, float z, uint32_t c, int ax) { text(x, y, s, z, c, ax); }
+void bp_image(float x, float y, float w, float h, const ov_canvas *im, uint32_t gen) {
+    if (SIG('m', NULL, gen, 0, x, y, w, h)) return;
+    const int x0 = (int)(OX + x * K + .5f), y0 = (int)(OY + y * K + .5f), dw = (int)(w * K + .5f), dh = (int)(h * K + .5f);
+    if (!im->px || dw < 1 || dh < 1) return;
+    const float sx = (float)im->w / (float)dw, sy = (float)im->h / (float)dh;
+    for (int j = 0; j < dh; j++) for (int i = 0; i < dw; i++) {  /* each pixel: the part of the picture below it, averaged */
+        if (x0 + i < 0 || y0 + j < 0 || x0 + i >= V->w || y0 + j >= V->h || ov_clipped(x0 + i, y0 + j)) continue;
+        const float a = (float)i * sx, b = a + sx, c = (float)j * sy, d = c + sy;
+        float sum[3] = {0}, all = 0;
+        for (int v = (int)c; v < im->h && (float)v < d; v++) for (int u = (int)a; u < im->w && (float)u < b; u++) {
+            const float g = (fminf(b, (float)u + 1) - fmaxf(a, (float)u)) * (fminf(d, (float)v + 1) - fmaxf(c, (float)v));
+            const uint8_t *q = im->px + ((size_t)v * (size_t)im->w + (size_t)u) * 4;
+            for (int k = 0; k < 3; k++) sum[k] += g * (float)q[k];
+            all += g;
+        }
+        uint8_t *o = V->px + ((size_t)(y0 + j) * (size_t)V->w + (size_t)(x0 + i)) * 4;
+        if (all > 0) { for (int k = 0; k < 3; k++) o[k] = (uint8_t)(sum[k] / all + .5f); o[3] = 255; }
+    }
+}
 /* owner 12-20: a text centred in a box by its ink (the glyph pixels, not the advance width): horizontally on the ink, vertically on the
  * ink from its top to the baseline (descenders hang below, so the words of one row keep one baseline). FFD_CENTRE_LOG: each placement, its
  * offset from the box centre in pixels and whether it overflows the box */
 /* the same vertically, but placed by its pen position horizontally as bp_text (ax 0 left, 1 centre, 2 right): list labels keep their column */
-void bp_text_vc(float x, float by, float bh, const char *s, float z, uint32_t c, int ax) {
+static void text_vc(float x, float by, float bh, const char *s, const char *ref, float z, uint32_t c, int ax) {
     if (SIG('v', s, c, (uint32_t)ax, x, by, bh, z)) return;
     int x0, y0, x1, y1;
     float size = z * K, base = .927734f * z * K;
-    if (!s[0] || !ov_text_ink(size, s, &x0, &y0, &x1, &y1)) return;
+    if (!s[0] || !ov_text_ink(size, ref, &x0, &y0, &x1, &y1)) return;
     int bot = y1 < (int)base ? y1 : (int)base;
     if (bot < y0) bot = y1;
     int w = ax ? t_width(s, z) : 0, px = (int)(OX + x * K + .5f) - (ax == 1 ? w / 2 : ax == 2 ? w : 0), o = (int)(2 * K + .5f);
@@ -270,6 +343,8 @@ void bp_text_vc(float x, float by, float bh, const char *s, float z, uint32_t c,
     if (lg < 0) { const char *e = getenv("FFD_CENTRE_LOG"); lg = e && *e && *e != '0'; }
     if (lg) fprintf(stderr, "centre: \"%s\" row %.0f %.0f off v %.2f px\n", s, by, bh, py + (y0 + bot + 1) / 2.f - (OY + (by + bh / 2) * K));
 }
+void bp_text_vc(float x, float by, float bh, const char *s, float z, uint32_t c, int ax) { text_vc(x, by, bh, s, s, z, c, ax); }
+void bp_text_line(float x, float by, float bh, const char *s, float z, uint32_t c) { text_vc(x, by, bh, s, "H", z, c, 0); }
 void bp_text_box(float bx, float by, float bw, float bh, const char *s, float z, uint32_t c) {
     if (SIG('b', s, c, 0, bx, by, bw, bh, z)) return;
     int x0, y0, x1, y1;
@@ -293,7 +368,7 @@ float bp_text_width(const char *s, float z) { return (float)t_width(s, z) / K; }
 void bp_hand(float tx, float ty, float k) { hand(tx, ty, k); }
 /* the hand of the part that does not have the focus: the whole hand at BP_HAND_DIM over what is there */
 void bp_hand_dim(float tx, float ty, float k) {
-    if (SIG('d', NULL, 0, 0, tx, ty, k)) return;
+    if (SIG('d', NULL, style_art_key(), 0, tx, ty, k)) return;
     const float s = k * K;
     int x0 = (int)(OX + tx * K - 114 * s) - 2, y0 = (int)(OY + ty * K - 31 * s) - 2, x1 = (int)(OX + tx * K + 14 * s) + 3, y1 = (int)(OY + ty * K + 63 * s) + 3;
     x0 = x0 < 0 ? 0 : x0; y0 = y0 < 0 ? 0 : y0; x1 = x1 > V->w ? V->w : x1; y1 = y1 > V->h ? V->h : y1;
@@ -337,6 +412,14 @@ void bp_keys_z(ov_canvas *c, float k, int style, const int *btn, const char *con
         (bp_keys_mapped ? ov_glyph : ov_glyph_raw)(c, x, y0 + (int)((barh - gh) / 2), (int)gh, style, btn[i]);
         x -= (int)((i > 0 && !label[i - 1][0] ? 8 : 34) * k);
     }
+}
+float bp_keys_width(float k, int style, const int *btn, const char *const *label, int n, float tz) {
+    float x = 36 * k;
+    for (int i = 0; i < n; i++) {
+        if (label[i][0]) x += ov_text_width(tz * k, label[i]) + 14 * k;
+        x += ov_glyph_width((int)((tz + 10) * k), style, btn[i]) + (i > 0 && !label[i - 1][0] ? 8 : 34) * k;
+    }
+    return x;
 }
 void bp_page_keys(ov_canvas *c, float k, int style, const bp_page_t *p) {
     static const int B[2] = {OVG_A, OVG_B};
@@ -452,7 +535,7 @@ float bp_draw(const bp_page_t *p, float minh, int focus) {  /* the window with t
     float tz = p->title_size ? (float)p->title_size : 50;
     while (tz > 30 && t_width(p->title, tz) > (w - 140) * K) tz--;  /* a long title */
     text(960, y + 97, p->title, tz, C_WHITE, 1);
-    rrect(x + 80, y + 133, w - 160, 2, 0, RGBC(120, 134, 206), RGBC(120, 134, 206), 0, 1);
+    bp_rule(x + 80, y + 133, w - 160);
     int mid = 0;
     for (int i = 0; i < nr; i++) mid |= r[i].kind == BP_MID;
     for (int i = 0; i < nr; i++) {
@@ -559,7 +642,7 @@ static float info_text(float y, const char *why, const char *t, float z, float s
         const int ex = !strncmp(part, "Example", 7), dot = !strncmp(part, "\xe2\x80\xa2 ", 4);
         if (was && (ex || was != 1 + dot || (why && was == 1))) y += step * .3f;
         if (dot) {  /* our own dot (not every font has one); its lines under each other; the value's name, up to the colon, brighter */
-            char *w = part + 4, *c = strchr(w, ':');
+            char *w = part + 4, *c = strstr(w, ": ");  /* ("16:9" is no name) */
             if (draw) bp_rect(488, y - z * .34f - 5, 10, 10, 5, C_WHITE, C_WHITE, 1);
             const float first = y;
             y = bp_para(516, y, 924, w, z, step, c ? C_SOFT : C_WHITE, draw);
@@ -570,17 +653,25 @@ static float info_text(float y, const char *why, const char *t, float z, float s
     }
     return y;
 }
-void bp_info(const char *title, const char *why, const char *text) {
-    float z = 32, step = 44, h;
-    for (;; z -= 2, step -= 3) {  /* (a long text in a wide font: smaller, where the font can) */
-        h = 180 + info_text(0, why, text, z, step, 0) + 100;
-        if (h <= 940 || z <= 26) break;
+bp_info_t bp_info_fit(const char *why, const char *text) {
+    bp_info_t b = {0, 0, 32, 44};
+    for (;; b.z -= 2, b.step -= 3) {  /* (a long text in a wide font: smaller, where the font can) */
+        b.h = 180 + info_text(0, why, text, b.z, b.step, 0) + 100;
+        if (b.h <= 940 || b.z <= 26) break;
     }
-    const float y = 532 - h / 2;
+    b.y = 532 - b.h / 2;
+    return b;
+}
+void bp_info(const char *title, const char *why, const char *text) {
+    const bp_info_t b = bp_info_fit(why, text);
     bp_rect(330, 20, 1260, 1000, 0, 0xff000000u, 0xff000000u, .5f);
-    bp_window(420, y, 1080, h);
+    bp_window(420, b.y, 1080, b.h);
+    bp_info_text(&b, title, why, text);
+}
+void bp_info_text(const bp_info_t *b, const char *title, const char *why, const char *text) {
+    const float y = b->y, h = b->h, z = b->z, step = b->step;
     bp_text(960, y + 84, title, 46, C_WHITE, 1);
-    bp_rect(480, y + 112, 960, 2, 0, 0xffce8678u, 0xffce8678u, 1);
+    bp_rule(480, y + 112, 960);
     info_text(y + 174, why, text, z, step, 1);
     const float w = bp_text_width("Close", 38);
     bp_text(960 - w / 2 + 25, y + h - 46, "Close", 38, C_WHITE, 0);

@@ -5,7 +5,7 @@ W, 12-18 design note; updated 12-19 to what shipped in v0.7.0 and 12-22 to v0.8.
 
 ## What the player sees
 
-- Settings > Pixel Mode > "Add pixel art..." (in a build without a download address the row still reads "Import Final Fantasy Legends Pixel Assets
+- Settings > Pixel Mode > "Import pixel art..." (in a build without a download address the row still reads "Import Final Fantasy Legends Pixel Assets
   (i-mode)..."). The same pages come up at the first start and as "Pixel art update".
 - With an address: "Download the pixel art" (see NOTES.md, "The pixel art download"), or "Import pixel art".
 - It takes, from one pick, any or all of:
@@ -20,7 +20,7 @@ W, 12-18 design note; updated 12-19 to what shipped in v0.7.0 and 12-22 to v0.8.
 - One progress bar, one summary page: i-mode maps covered, pictures per kind, map variants, menu styles, the font, and the skipped
   names (kept originals, held, unknown names, wrong sizes, damaged, "Listed but not in the folder").
 - After success: Pixel mode on (i-mode part), Custom assets on (art part), Font: Custom (a font was found).
-- Rows of their own: Art, Font, Menu style, "Remove an art set" (Yes / No) and "Remove the kept download". There is no "Custom assets" switch any more.
+- Rows of their own: Art pack, Customize..., Font, Menu style, "Remove pixel art..." (an art pack or the kept download, Yes / No). There is no "Custom assets" switch any more.
 - First start (desktop): the "Your game is ready" page offers the same import (button "Add Final Fantasy Legends Pixel Assets
   (i-mode)"), same pick, progress and summary, then "Start game".
 - First start (Android, 12-22): the same page over the title right after the game's files were imported, once per data folder

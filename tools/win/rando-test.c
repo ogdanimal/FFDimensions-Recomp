@@ -12,9 +12,9 @@
 #endif
 #include "../../src/runtime/rando.c"
 
-enum { NOPT = 15, RANDO_ALL = 0x1555555, RANDO_WILD = 0x2566a95 };  /* two bits per option, in the order of the random streams (the reference's OPTS), then hardstart: its level */
+enum { NOPT = 16, RANDO_ALL = 0x1555555, RANDO_WILD = 0x2566a95 };  /* two bits per option, in the order of the random streams (the reference's OPTS), then hardstart and cross: its level */
 static void levels(unsigned what, fj_settings_t *s) {
-    uint32_t *f[NOPT] = {&s->chests, &s->shops, &s->spells, &s->prices, &s->abils, &s->growth, &s->gear, &s->order, &s->foes, &s->drops, &s->steals, &s->collect, &s->boxes, &s->bosses, &s->hardstart};
+    uint32_t *f[NOPT] = {&s->chests, &s->shops, &s->spells, &s->prices, &s->abils, &s->growth, &s->gear, &s->order, &s->foes, &s->drops, &s->steals, &s->collect, &s->boxes, &s->bosses, &s->hardstart, &s->cross};
     for (int i = 0; i < NOPT; i++) *f[i] = what >> 2 * i & 3;
 }
 static const char *wrong(const rando_world *w, unsigned what, const rando_list *l) {
@@ -423,6 +423,11 @@ int main(int argc, char **argv) {
         {259872023580ull, 0x1e566a95, 2100, 0xd83f7120b95208ecull},
         {460476313118ull, 0x18404255, 1729, 0xc966dbf9ce7fdfadull},
         {714655130086ull, 0x1a015a85, 1898, 0x6693e16c7ab363a6ull},
+        {520417739911ull, 0x8, 388, 0x3f9ee9f1ece5e855ull},
+        {520417739911ull, 0x40000008, 388, 0x4055f63935c78db0ull},
+        {88124409ull, 0x20, 202, 0xbfda8482483db536ull},
+        {733100295518ull, 0x404000a9, 1313, 0x822d12084e471eb2ull},
+        {1099511627775ull, 0x18, 590, 0x6dd3adcad7ff270bull},
     };
     int good = 0, nv = (int)(sizeof v / sizeof *v), fine = 1;
     for (int i = 0; i < nv; i++) {

@@ -21,6 +21,7 @@
 #include "win32.h"
 #include "saves.h"
 #include "savecheck.h"
+#include "savelimit.h"
 
 #include <stdatomic.h>
 
@@ -175,8 +176,10 @@ static int replace(const char *tmp, const char *path) {
 
 /* The game retries a failed boot write (makeSaveFile, CreateUUIDFile) every frame for ever: a white screen. Many
  * failures of one file within a few seconds are that loop (a full disk, a folder gone read-only): say so and stop. */
+static int g_write_bad;  /* a save file could not be opened for writing or not written, since saves_suspend */
 static void write_failed(const char *path, int err, int now_fatal) {
     static char last[1024];
+    g_write_bad = 1;
     static int count;
     static time_t first;
     time_t now = time(NULL);
@@ -192,7 +195,182 @@ static FILE *open_direct(const char *path, const char *mode) {
     return f;
 }
 
+/* The longest name the games add is 1.1.3's pack (53 letters), so a folder up to 120 always fits and is given as it is: 1.1.3 broke above 182
+ * letters of data folder (the pack's path), 1.2.0 above 206 in a run (saves/storage/fldchr*.dat). The games only ever fopen what they build. */
+enum { DIR_AS_IT_IS = 120 };
+static char g_long_dir[2][1100];
+const char *saves_dir_for_game(int slot, const char *dir) {
+    static const char *const alias[2] = {"/ffd-dir-0", "/ffd-dir-1"};
+    if (strlen(dir) <= DIR_AS_IT_IS || strlen(dir) >= sizeof g_long_dir[0]) return dir;
+    if (strcmp(g_long_dir[slot], dir)) { snprintf(g_long_dir[slot], sizeof g_long_dir[slot], "%s", dir); rt_log("[save] %s is long: the game knows it as %s\n", dir, alias[slot]); }
+    return alias[slot];
+}
+const char *saves_real_path(const char *path, char *buf, size_t n) {
+    if (strncmp(path, "/ffd-dir-", 9) || (path[9] != '0' && path[9] != '1') || !g_long_dir[path[9] - '0'][0]) return path;
+    if (path[10] && path[10] != '/') return path;
+    snprintf(buf, n, "%s%s", g_long_dir[path[9] - '0'], path + 10);
+    return buf;
+}
+
+#define SAVE_SIZE 260000
+#define SLOT0 0x80
+#define SLOT_SIZE 0x3b5c
+/* ---- limited saving (saves.h): place.bin */
+enum { PLACE_AT = SLOT0 + 15 * SLOT_SIZE, PLACE_SIZE = 0x5a9d };
+static char g_dir[1000];  /* the save folder (saves_check_dir) */
+static int g_place, g_pick, g_go, g_quick;
+/* All of this belongs on the game's thread. 1.1.3 runs the sound's Update on a thread of its own, and a save loaded there was freed twice (12-24). No test with the
+ * fixed clock can show such a mistake (the sound then runs in step with the frames), so the program says it itself: tools/smoke/save-limit.sh looks for FAULT */
+static void one_thread(const char *what) {
+    static _Thread_local char me;
+    static char *home;
+    if (!home) home = &me;
+    else if (home != &me) rt_log("[save] limited: FAULT: %s runs on another thread\n", what);
+}
+int (*saves_resume_hook)(int have, int quick_left);
+static void place_name(char *out, size_t n, const char *name) { snprintf(out, n, "%s/%s", g_dir, name); }
+static int slot16(const char *name, uint8_t *slot) {  /* 1 = there and whole */
+    char p[1200];
+    place_name(p, sizeof p, name);
+    FILE *f = fopen(p, "rb");
+    if (!f) return 0;
+    const int ok = fseek(f, PLACE_AT, SEEK_SET) == 0 && fread(slot, 1, PLACE_SIZE, f) == PLACE_SIZE;
+    fclose(f);
+    return ok && slot[0] == 3 && save_slot_whole(slot);
+}
+static int place_write(const uint8_t *slot) {  /* a new place.bin with this slot (NULL = none yet): written beside it, then swapped. 0 ok */
+    char p[1024], tmp[1034], from[1024];
+    place_name(p, sizeof p, "place.bin");
+    snprintf(tmp, sizeof tmp, "%s.tmp", p);
+    uint8_t *b = calloc(1, SAVE_SIZE);
+    if (!b) return -1;
+    place_name(from, sizeof from, "save.bin");
+    FILE *f = fopen(from, "rb");
+    if (f) { if (fread(b, 1, SLOT0, f) != SLOT0) memset(b, 0, SLOT0); fclose(f); }
+    if (slot) memcpy(b + PLACE_AT, slot, PLACE_SIZE);
+    no_save_after_fatal();
+    f = fopen(tmp, "wb");
+    int bad = !f || fwrite(b, 1, SAVE_SIZE, f) != SAVE_SIZE || fflush(f) != 0 || sync_file(f) != 0;
+    if (f && fclose(f) != 0) bad = 1;
+    if (!bad && replace(tmp, p) != 0) bad = 1;
+    if (bad) { rt_log("[save] place.bin could not be written (%s)\n", strerror(errno)); remove(tmp); }
+    free(b);
+    return bad ? -1 : 0;
+}
+/* TEST FFD_TEST_KILL_AT=<n>: the program ends at the n-th of these points: 1 a new Quick Save's count is reset, 2 the Quick Save is written, 3 it is place.bin
+ * too, 4 a loaded Quick Save is place.bin, 5 its load is counted, 6 a slot is written, 7 it is counted, 8 the party has fallen, 9 the Game Over is known, 10 the party has
+ * fallen in a battle that the story goes on from */
+void saves_test_kill(int at) {
+    const char *v = test_getenv("FFD_TEST_KILL_AT");
+    if (!v || atoi(v) != at) return;
+    rt_log("[save] FFD_TEST_KILL_AT %d\n", at);
+    fflush(stderr);
+    _exit(9);
+}
+static int g_quick_had;  /* the loads used of the Quick Save that a new one is about to replace */
+void saves_suspend(int quick) {
+    if (!sl_on()) return;
+    one_thread("SaveSuspendData");
+    g_place = !quick;
+    g_write_bad = 0;
+    if (quick && test_getenv("FFD_TEST_QUICK_READONLY")) {  /* TEST: save.bin became read-only while the game runs (at a start it would be refused): the real open then fails */
+        char p[1024];
+        place_name(p, sizeof p, "save.bin");
+        rt_log("[save] FFD_TEST_QUICK_READONLY: %d\n", chmod(p, 0444));
+    }
+    g_quick_had = quick ? sl_quick_new() : 0;
+    if (quick) saves_test_kill(1);
+}
+void saves_suspended(int quick, int ok) {
+    static uint8_t s[PLACE_SIZE];
+    if (!sl_on()) return;
+    g_place = 0;
+    /* the game's own answer does not tell every failure (it does not look at what closing the file says): ours does (write_failed) */
+    ok = ok && !g_write_bad;
+    if (quick) saves_test_kill(2);
+    if (quick && ok && slot16("save.bin", s)) place_write(s);  /* the player is there now: going on from here costs no load */
+    if (quick && !ok) sl_quick_back(g_quick_had);  /* the Quick Save from before is still the one in save.bin: it does not get its loads back */
+    g_quick_had = 0;
+    if (quick) saves_test_kill(3);
+    rt_log("[save] limited: %s%s\n", quick ? "a Quick Save" : "where you are, in place.bin", ok ? "" : ": NOT WRITTEN");
+}
+int saves_resume_have(void) {
+    static uint8_t s[PLACE_SIZE];
+    return (slot16("place.bin", s) ? SAVES_PLACE : 0) | (sl_quick_left() && slot16("save.bin", s) ? SAVES_QUICK : 0);
+}
+static int resume_source(void) {
+    const int have = saves_resume_have();
+    return have & g_pick ? g_pick : have & SAVES_PLACE ? SAVES_PLACE : have;
+}
+int saves_resume_quick(void) { static uint8_t s[PLACE_SIZE]; return slot16("save.bin", s); }
+int saves_resume_chapter(void) {
+    static uint8_t s[PLACE_SIZE];
+    const int from = resume_source();
+    if (from && slot16(from == SAVES_PLACE ? "place.bin" : "save.bin", s)) return s[0x13];
+    char p[1024];
+    uint8_t last, h[0x14];
+    place_name(p, sizeof p, "save.bin");
+    FILE *f = fopen(p, "rb");
+    if (!f) return -1;
+    const int ok = fseek(f, 0x0d, SEEK_SET) == 0 && fread(&last, 1, 1, f) == 1 && last < 15 && fseek(f, SLOT0 + (long)last * SLOT_SIZE, SEEK_SET) == 0 && fread(h, 1, sizeof h, f) == sizeof h && h[0] == 3;
+    fclose(f);
+    return ok ? h[0x13] : -1;
+}
+int saves_resume_ask(void) {
+    if (!sl_on()) return 0;
+    one_thread("the title's Resume");
+    if (g_go) { g_go = 0; return 0; }  /* the player has just chosen */
+    g_pick = 0;
+    const int have = saves_resume_have();
+    const char *v = test_getenv("FFD_TEST_RESUME");  /* TEST place / quick: chosen without the window */
+    if (v && *v) { g_pick = strcmp(v, "quick") ? SAVES_PLACE : SAVES_QUICK; return 0; }
+    if (!(have & SAVES_QUICK) || (have == SAVES_QUICK && sl_quick_left() < 0)) return 0;  /* one thing, and it costs nothing */
+    return saves_resume_hook && saves_resume_hook(have, sl_quick_left());
+}
+void saves_resume_pick(int which) { g_pick = which; g_go = which != 0; }
+int saves_resume_go(void) {
+    if (g_go) one_thread("the window's answer");
+    return g_go;
+}
+void saves_resume_load(void) {
+    static uint8_t s[PLACE_SIZE];
+    if (!sl_on()) return;
+    one_thread("LoadSuspendData");
+    if (resume_source() == SAVES_QUICK && slot16("save.bin", s)) {
+        place_write(s);
+        g_quick = 1;
+        saves_test_kill(4);
+    }
+}
+void saves_resume_loaded(int ok) {
+    if (!sl_on()) return;
+    if (ok && g_quick) { sl_quick_load(); saves_test_kill(5); }
+    rt_log("[save] limited: %s %s, loads left: %d\n", g_quick ? "the Quick Save" : "where you were", ok ? "is loaded" : "could NOT be loaded", sl_quick_left());
+    if (ok) g_pick = 0;  /* both are the same spot now */
+    g_quick = 0;
+}
+void saves_over(int what) {
+    char p[1200], lost[1200];
+    if (sl_on()) one_thread("a lost battle");
+    if (!sl_over_ends()) return;
+    place_name(p, sizeof p, "place.bin");
+    place_name(lost, sizeof lost, "place.lost");
+    struct stat st;
+    if (what == SAVES_FALLEN) { if (stat(p, &st) == 0) { remove(lost); if (rename(p, lost) == 0) rt_log("[save] limited: the party has fallen\n"); } saves_test_kill(8); }
+    else if (what == SAVES_ON) { if (stat(lost, &st) == 0 && stat(p, &st) != 0 && rename(lost, p) == 0) rt_log("[save] limited: the story goes on\n"); }
+    else { remove(p); remove(lost); rt_log("[save] limited: Game Over\n"); saves_test_kill(9); }
+}
 FILE *saves_fopen(const char *path, const char *mode) {
+    char real[1400];
+    path = saves_real_path(path, real, sizeof real);
+    char place[1024];
+    const size_t pl = strlen(path);
+    if (g_place && mode[0] == 'r' && strchr(mode, '+') && pl > 8 && !strcmp(path + pl - 9, "/save.bin")) {
+        struct stat ps;
+        place_name(place, sizeof place, "place.bin");
+        if (stat(place, &ps) != 0) place_write(NULL);
+        path = place;  /* (it cannot be made: the game's own open fails, as with a save.bin that is gone; the Quick Save is never written over) */
+    }
     int w = mode[0] == 'w', rp = mode[0] == 'r' && strchr(mode, '+');
     static int direct = -1;
     if (direct < 0) direct = test_env_on("FFD_DIRECT_SAVES");  /* test knob: the game's own in-place writes */
@@ -274,6 +452,7 @@ int saves_check_dir(const char *dir, char *err, size_t en) {
         snprintf(err, en, "The save folder is missing or can't be opened:\n%s\n(%s)", dir, strerror(errno ? errno : ENOTDIR));
         return -1;
     }
+    snprintf(g_dir, sizeof g_dir, "%s", dir);
     char p[1100];
     snprintf(p, sizeof p, "%s/.ffd-write-test", dir);
     FILE *f = fopen(p, "wb");
@@ -285,8 +464,8 @@ int saves_check_dir(const char *dir, char *err, size_t en) {
         snprintf(err, en, "The save folder can't be written:\n%s\n(%s)", dir, strerror(e));
         return -1;
     }
-    static const char *names[] = {"save.bin", "ffl.bin"};
-    for (int i = 0; i < 2; i++) {
+    static const char *names[] = {"save.bin", "ffl.bin", "place.bin"};
+    for (int i = 0; i < 3; i++) {
         snprintf(p, sizeof p, "%s/%s", dir, names[i]);
         if (stat(p, &st) != 0) continue;  /* the game creates it */
         if (!S_ISREG(st.st_mode)) {
@@ -303,14 +482,13 @@ int saves_check_dir(const char *dir, char *err, size_t en) {
         snprintf(tmp, sizeof tmp, "%s.tmp", p);
         if (remove(tmp) == 0) rt_log("[save] removed %s (an unfinished save from an earlier run)\n", tmp);
     }
+    place_name(p, sizeof p, "place.lost");  /* closed while "Party vanquished." was up: that is a Game Over too */
+    if (remove(p) == 0) rt_log("[save] limited: the last battle was lost\n");
     return 0;
 }
 
 /* ------------------------------------------------------------------ loadSaveFile */
 
-#define SAVE_SIZE 260000
-#define SLOT0 0x80
-#define SLOT_SIZE 0x3b5c
 
 static int same_file(const char *path, const uint8_t *b) {
     static uint8_t t[SAVE_SIZE + 1];
@@ -320,39 +498,59 @@ static int same_file(const char *path, const uint8_t *b) {
     return n == SAVE_SIZE && !memcmp(t, b, SAVE_SIZE);
 }
 /* a slot that would end the game is hidden from it: a wrong checksum, or contents it cannot play (savecheck.h, SAVE_LENIENT). The file is kept beside save.bin
- * first, because the game takes the slot for a free one; the backup of this start has it too */
-static void hide_damaged_slots(const char *path, uint8_t *b) {
+ * first, because the game takes the slot for a free one; the backup of this start has it too. placed: limited saving has put "where you were" from place.bin
+ * into slot 16 (saves_after_load): then that file is the one to keep, and the player is told what it is */
+static void keep_aside(const char *file, const uint8_t *content, const char *what) {  /* content: the file's bytes (NULL = unknown), so the same one is not kept twice */
+    char to[1330];
+    for (int k = 1; k < 10; k++) {
+        if (k == 1) snprintf(to, sizeof to, "%s.damaged", file); else snprintf(to, sizeof to, "%s.damaged.%d", file, k);
+        struct stat st;
+        if (stat(to, &st) == 0) { if (content && same_file(to, content)) break; continue; }
+        if (copy_file(file, to) == 0) rt_log("[save] %s: the file is kept as %s\n", what, to);
+        break;
+    }
+}
+static void hide_damaged_slots(const char *path, uint8_t *b, int placed) {
     static unsigned reported;
-    static int kept;
+    static int kept;  /* bit 0: save.bin, bit 1: place.bin */
     char names[120] = "";
     int files = 0;
-    for (int pass = 0; pass < 2; pass++)
-        for (int n = 0; n < SAVE_SLOTS; n++) {
-            uint8_t *s = b + SLOT0 + n * SLOT_SIZE;
-            if (s[0] != 3) continue;
-            const char *why = !save_slot_whole(s) ? "checksum" : save_slot_wrong(s, SAVE_LENIENT);
-            if (!why) continue;
-            if (!pass) {
-                if (kept) break;
-                kept = 1;
-                char to[1330];
-                for (int k = 1; k < 10; k++) {
-                    if (k == 1) snprintf(to, sizeof to, "%s.damaged", path); else snprintf(to, sizeof to, "%s.damaged.%d", path, k);
-                    struct stat st;
-                    if (stat(to, &st) == 0) { if (same_file(to, b)) break; continue; }
-                    if (copy_file(path, to) == 0) rt_log("[save] save.bin has a damaged slot: the file is kept as %s\n", to);
-                    break;
-                }
-                break;
+    for (int n = 0; n < SAVE_SLOTS; n++) {
+        uint8_t *s = b + SLOT0 + n * SLOT_SIZE;
+        if (s[0] != 3) continue;
+        const char *why = !save_slot_whole(s) ? "checksum" : save_slot_wrong(s, SAVE_LENIENT);
+        if (!why) continue;
+        const int place = n == 15 && placed;
+        if (!(kept & (1 << place))) {  /* before the slot is changed below */
+            kept |= 1 << place;
+            if (!place) keep_aside(path, b, "save.bin has a damaged slot");
+            else {
+                char pl[1024];
+                place_name(pl, sizeof pl, "place.bin");
+                uint8_t *whole = malloc(SAVE_SIZE + 1);
+                FILE *f = whole ? fopen(pl, "rb") : NULL;
+                const size_t got = f ? fread(whole, 1, SAVE_SIZE + 1, f) : 0;
+                if (f) fclose(f);
+                keep_aside(pl, got == SAVE_SIZE ? whole : NULL, "place.bin (where you were) is damaged");
+                free(whole);
             }
-            s[0] = 0xfe;  /* neither empty (0) nor valid (3): the slot list skips it, as for any other status */
-            if (reported & (1u << n)) continue;
-            reported |= 1u << n;
-            rt_log("[save] save.bin %s %d is damaged (%s): hidden from the game\n", n == 15 ? "suspend slot" : "slot", n, why);
-            if (n == 15) snprintf(names + strlen(names), sizeof names - strlen(names), "%sThe Quick Save", names[0] ? ", " : "");
-            else snprintf(names + strlen(names), sizeof names - strlen(names), "%sFile %d", names[0] ? ", " : "", n + 1);
-            files++;
         }
+    }
+    for (int n = 0; n < SAVE_SLOTS; n++) {
+        uint8_t *s = b + SLOT0 + n * SLOT_SIZE;
+        if (s[0] != 3) continue;
+        const char *why = !save_slot_whole(s) ? "checksum" : save_slot_wrong(s, SAVE_LENIENT);
+        if (!why) continue;
+        const int place = n == 15 && placed;
+        s[0] = 0xfe;  /* neither empty (0) nor valid (3): the slot list skips it, as for any other status */
+        if (reported & (1u << (n + place))) continue;
+        reported |= 1u << (n + place);
+        if (place) rt_log("[save] place.bin (where you were) is damaged (%s): hidden from the game\n", why);
+        else rt_log("[save] save.bin %s %d is damaged (%s): hidden from the game\n", n == 15 ? "suspend slot" : "slot", n, why);
+        if (n == 15) snprintf(names + strlen(names), sizeof names - strlen(names), "%s%s", names[0] ? ", " : "", place ? "Where you were" : "The Quick Save");
+        else snprintf(names + strlen(names), sizeof names - strlen(names), "%sFile %d", names[0] ? ", " : "", n + 1);
+        files++;
+    }
     if (files && saves_notice_hook) {
         char msg[300];
         snprintf(msg, sizeof msg, "%s %s damaged.\n\nYour backups are in Settings > Saves & Data.", names, files > 1 ? "are" : "is");
@@ -390,5 +588,12 @@ void saves_after_load(const char *name, const char *path, uint8_t *b, uint32_t s
         backed_up = copy_file(path, bak) == 0;
         if (backed_up) rt_log("[save] save.bin is not marked initialised: the game clears its slots; the old file is kept as %s\n", bak);
     }
-    hide_damaged_slots(path, b);
+    int placed = 0;  /* slot 16 below is place.bin's */
+    if (sl_on()) {  /* the title's Resume has slot 16: the one it is to load, or nothing */
+        static uint8_t one[PLACE_SIZE];
+        const int from = resume_source();
+        if (from && slot16(from == SAVES_PLACE ? "place.bin" : "save.bin", one)) { memcpy(b + PLACE_AT, one, PLACE_SIZE); placed = from == SAVES_PLACE; }
+        else b[PLACE_AT] = 0;
+    }
+    hide_damaged_slots(path, b, placed);
 }

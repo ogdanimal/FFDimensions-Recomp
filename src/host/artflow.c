@@ -3,6 +3,7 @@
 #include "packsrc.h"
 #include "packdl.h"
 #include "packkeep.h"
+#include "packnews.h"
 #include "custom_assets.h"
 #include "datadir.h"
 #include "../runtime/runtime.h"
@@ -127,6 +128,7 @@ static int SDLCALL job_main(void *u) {
     }
     SDL_SetAtomicInt(&g_stage, 1);
     int rc = g_j.zip ? pa_import_mem(g_j.pick, g_j.zip, g_j.len, &g_rep) : pa_import(g_j.pick, &g_rep);
+    if (g_where == AF_NEWS) g_rep.cu.font1 = g_rep.cu.style1 = 0;  /* a newer pack: font and menu style stay, also when the old one had none */
     SDL_SetAtomicInt(&g_done, rc == 0 ? 1 : 2);
     return rc;
 }
@@ -173,9 +175,8 @@ static void show(int page) {
         if (g_where == AF_UPDATE) {
             g_p.title = "Pixel art update";
             if (src) {
-                bp_line(&g_p, BP_BODY, "This version fixes the pixel art", NULL);
-                bp_line(&g_p, BP_BODY, "and brings a second art set.", NULL);
-                bp_line(&g_p, BP_BODY, "Pixel Mode will show a mix of both sets.", NULL);
+                bp_line(&g_p, BP_BODY, "This version has better pixel art.", NULL);
+                bp_line(&g_p, BP_BODY, "Download it, or import yours again.", NULL);
                 bp_line(&g_p, BP_NOTE, "Your saves stay as they are.", NULL);
                 btn_offer(); btn(IMPORT_WORDS, A_PICK);
                 g_p.column = 1;
@@ -189,8 +190,17 @@ static void show(int page) {
             btn("Later", A_LEAVE); esc_last();
             break;
         }
+        if (g_where == AF_NEWS && src) {
+            g_p.title = PACK_NEWS_TITLE;
+            bp_line(&g_p, BP_BODY, PACK_NEWS_TEXT, NULL);
+            bp_line(&g_p, BP_BODY, PACK_NEWS_TEXT2, NULL);
+            bp_line(&g_p, BP_NOTE, PACK_NEWS_NOTE, NULL);
+            btn_offer(); btn(IMPORT_WORDS, A_PICK); btn("Later", A_LEAVE);
+            g_p.column = 1; esc_last();
+            break;
+        }
         if (src) {
-            g_p.title = "Add pixel art";
+            g_p.title = IMPORT_WORDS;
             bp_line(&g_p, BP_BODY, "Download the pixel art, or choose your own files:", NULL);
             bp_line(&g_p, BP_BODY, "a .zip or folder with i-mode downloads,", NULL);
             bp_line(&g_p, BP_BODY, "art (PNGs or an art folder) and fonts.", NULL);
@@ -207,11 +217,10 @@ static void show(int page) {
         bp_line(&g_p, BP_BODY, "Fan art (FFLegends pack, Jorsall1), a font,", NULL);
         snprintf(g_about, sizeof g_about, "and the original i-mode game files. %s.", g_mb);
         bp_line(&g_p, BP_BODY, g_about, NULL);
-        bp_line(&g_p, BP_BODY, "From Google Drive, not part of this project.", NULL);
+        bp_line(&g_p, BP_BODY, "An optional extra, downloaded securely from Google Drive.", NULL);
 #ifdef __ANDROID__
         bp_line(&g_p, BP_BODY, "Uses mobile data if you are not on Wi-Fi.", NULL);
 #endif
-        bp_line(&g_p, BP_NOTE, "Nothing about you or your game is sent.", NULL);
         btn2("Download and import for me", "(via Google Drive)", "Download and import", A_DOWNLOAD); btn_browser(); btn("Back", A_HOME);
         g_p.column = 1; esc_last();
         break;
@@ -288,7 +297,7 @@ int af_left(void) {
     snprintf(p, sizeof p, "%s/.pixel-browser", datadir_root());
     if (!SDL_GetPathInfo(p, &pi)) return -1;
     char *t = SDL_LoadFile(p, &n);
-    if (pack_source() && t && n && t[0] >= '0' + AF_ADD && t[0] <= '0' + AF_UPDATE && SDL_GetCurrentTime(&now) && now >= pi.modify_time
+    if (pack_source() && t && n && t[0] >= '0' + AF_ADD && t[0] <= '0' + AF_NEWS && SDL_GetCurrentTime(&now) && now >= pi.modify_time
         && now - pi.modify_time < SDL_SECONDS_TO_NS(3 * 3600)) w = t[0] - '0';
     SDL_free(t);
     left_mark(0);

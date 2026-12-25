@@ -9,6 +9,7 @@
 #undef fits
 #include "../../src/runtime/fourjob.c"
 #include "../../src/runtime/jobtext.c"
+int sl_on(void) { return 0; }  /* (savelimit.c has its own test; here no run has limited saving) */
 #include "../../src/runtime/overlay.c"
 #include <setjmp.h>
 

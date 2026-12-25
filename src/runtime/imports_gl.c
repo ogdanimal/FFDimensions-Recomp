@@ -4,6 +4,7 @@
 #include "imports.h"
 #include "../gfx/gl1.h"
 #include "pixpack.h"
+#include "tilefill.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -71,7 +72,14 @@ void imp_glCompressedTexImage2D(ctx_t *c) {
     int icp = in_icp_file(c);
     if (pixpack_on()) { pk = icp ? pixpack_take(I_(3), I_(4), &kind, &aut) : NULL; pixpack_untag(); }
     LOG("glCompressedTexImage2D(%#x, %d, %#x, %d, %d, %d, %d, %p)", U(0), I_(1), U(2), I_(3), I_(4), I_(5), I_(6), P(7));
-    gl1_compressed_tex_image_2d(U(0), I_(1), U(2), I_(3), I_(4), I_(6), P(7));
+    void *own = NULL;  /* the sheet's own copy: the game's memory stays as it is */
+    const void *data = P(7);
+    if (tilefill_on() && icp && data && I_(3) > 0 && I_(4) > 0 && I_(6) >= 1024 + I_(3) * I_(4) && (own = malloc((size_t)I_(6)))) {
+        memcpy(own, data, (size_t)I_(6));
+        if (tilefill_sheet(pixpack_seen(), (uint8_t *)own + 1024, I_(3), I_(4), 1, own)) data = own;
+    }
+    gl1_compressed_tex_image_2d(U(0), I_(1), U(2), I_(3), I_(4), I_(6), data);
+    free(own);
     if (icp) pixpack_note(gl1_bound_texture(), I_(3), I_(4)); else pixpack_forget(gl1_bound_texture());  /* Pixel mode turned on later (pixpack_refresh) */
     if (pk) { gl1_tex_pack_alt(I_(3), I_(4), pk, kind, aut); free(pk); }  /* Pixel mode: its pack version beside it (record() picks) */
 }

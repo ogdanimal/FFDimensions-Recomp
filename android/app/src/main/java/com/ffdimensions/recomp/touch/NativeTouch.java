@@ -78,15 +78,40 @@ public final class NativeTouch {
      * not loaded.
      */
     /**
-     * BACKLOG #14: a battle in the touch look, where the game's own command / target column sits under A/B/X/Y: the overlay hides
-     * them. False when the native library is not loaded (or is an older one without the call).
+     * What the overlay leaves out in the touch look, where the game's own command / target column sits under A/B/X/Y (BACKLOG #14, owner
+     * 12-24): 0 nothing, 1 the title, 2 a battle, 3 a battle with a list open under the stick. 0 when the native library is not loaded (or
+     * is an older one without the call). See {@link TouchPad#setBattle}.
      */
-    public static boolean isFaceHidden() {
+    public static int battle() {
+        if (!available()) {
+            return 0;
+        }
+        try {
+            return nativeGetBattle();
+        } catch (UnsatisfiedLinkError ignored) {
+            return 0;
+        }
+    }
+
+    /** Whether one of the game's own buttons (Back, the member's name, the target list's small ones; the name entry page's) is at x, y (0..1 of the surface) in the touch look. */
+    public static boolean overGameButton(float x, float y) {
         if (!available()) {
             return false;
         }
         try {
-            return nativeIsFaceHidden();
+            return nativeOverGameButton(x, y);
+        } catch (UnsatisfiedLinkError ignored) {
+            return false;
+        }
+    }
+
+    /** Whether this on-screen button does nothing on the game's page (X in the controller look's main menu). */
+    public static boolean pageIgnores(int sdlButton) {
+        if (!available()) {
+            return false;
+        }
+        try {
+            return nativePageIgnores(sdlButton);
         } catch (UnsatisfiedLinkError ignored) {
             return false;
         }
@@ -213,7 +238,9 @@ public final class NativeTouch {
     private static native void nativeRequestMenuToggle();
 
     private static native boolean nativeIsMenuOpen();
-    private static native boolean nativeIsFaceHidden();
+    private static native int nativeGetBattle();
+    private static native boolean nativeOverGameButton(float x, float y);
+    private static native boolean nativePageIgnores(int sdlButton);
 
     private static native void nativeSetActive(boolean active);
 

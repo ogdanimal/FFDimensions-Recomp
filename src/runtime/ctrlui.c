@@ -31,7 +31,10 @@ static int g_logged_active = -1, g_logged_style = -1;
 static void changed(void);
 static int g_hold = 0, g_held;
 static int live_active(void) { return g_mode == CTRLUI_ON || (g_mode == CTRLUI_AUTO && !g_last_pointer); }
-int ctrlui_active(void) { return g_hold ? g_held : live_active(); }
+/* owner 12-24 (Buttons in battle = All): every battle in the controller look, whatever controller_ui says, so that the on-screen A/B/X/Y do not lie
+ * on the game's commands. Kept until the battle is over: going back to touch inside one leaves its layout half applied (above) */
+static int g_battle_all, g_forced;
+int ctrlui_active(void) { return g_forced ? 1 : g_hold ? g_held : live_active(); }
 /* owner 12-20 (M's RP5 item 5, option b): the F1 settings menu's own layout follows the last input everywhere; the game keeps its hold */
 int ctrlui_live_active(void) { return live_active(); }
 void ctrlui_hold(int on) {  /* 0 follow the input, 1 hold (a pad press still switches to the controller look), 2 hold both ways */
@@ -62,17 +65,32 @@ static void changed(void) {
     if (!quiet) rt_log("ctrlui: active %d, glyphs %s (mode %d, frame %d)\n", a, st[s], g_mode, g_hook_frame);
 }
 
+static void hooks_on(void) { g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift || g_pad_hidden || g_host_pad || g_battle_all || g_forced; }
+
 void ctrlui_configure(int mode, int glyph_setting) {
     int was = g_mode;
     g_mode = mode < CTRLUI_OFF || mode > CTRLUI_ON ? CTRLUI_OFF : mode;
     if (g_hold && g_mode != was) g_held = live_active();  /* Fable N2: a mode chosen in F1 applies to a held screen too (Off = touch at once) */
-    g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift || g_pad_hidden || g_host_pad;
+    hooks_on();
     g_glyph_setting = glyph_setting < 0 || glyph_setting > 4 ? 0 : glyph_setting;
     changed();
 }
 
 void ctrlui_set_pad_type(int style) {
     g_pad_style = style >= CTRLUI_XBOX && style <= CTRLUI_KEYBOARD ? style : CTRLUI_XBOX;
+    changed();
+}
+
+void ctrlui_battle_all(int on) {
+    g_battle_all = on != 0;
+    hooks_on();
+}
+int ctrlui_battle_all_on(void) { return g_battle_all; }
+void ctrlui_in_battle(int on) {
+    int f = on && (g_forced || g_battle_all);
+    if (f == g_forced) return;
+    g_forced = f;
+    hooks_on();
     changed();
 }
 
@@ -87,7 +105,7 @@ void ctrlui_off_pad(int on) {
     on = on != 0;
     if (on == g_off_pad) return;
     g_off_pad = on;
-    g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift || g_pad_hidden || g_host_pad;
+    hooks_on();
     if (g_mode == CTRLUI_OFF) rt_log("ctrlui: off + pad %s (frame %d)\n", on ? "in use: hooks on" : "released: hooks off", g_hook_frame);
 }
 /* M's RP5 recheck 2 (12-20): the two-finger hold ends the game's press with resetTouch (touchq_cancel), but the field's slide pad stays
@@ -97,7 +115,7 @@ void ctrlui_hide_pad(int on) {
     on = on != 0;
     if (on == g_pad_hidden) return;
     g_pad_hidden = on;
-    g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift || g_pad_hidden || g_host_pad;
+    hooks_on();
 }
 int ctrlui_pad_hidden(void) { return g_pad_hidden; }
 /* M 12-22: Android's on-screen gamepad is shown. Its shoulder row lies over the field's own Menu and Save buttons (touch look, every size), and
@@ -106,10 +124,10 @@ void ctrlui_host_pad(int on) {
     on = on != 0;
     if (on == g_host_pad) return;
     g_host_pad = on;
-    g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift || g_pad_hidden || g_host_pad;
+    hooks_on();
 }
 int ctrlui_host_pad_on(void) { return g_host_pad; }
-int ctrlui_off_pad_on(void) { return g_mode == CTRLUI_OFF && (g_off_pad || g_off_shift); }
+int ctrlui_off_pad_on(void) { return g_mode == CTRLUI_OFF && !g_forced && (g_off_pad || g_off_shift); }
 /* controller_ui=off, and the picture has a margin above and below the 384 units (Pixel-perfect at most sizes, Fit in a 4:3 / 16:10 window): the battle
  * windows are drawn lower there, and the target hand has to be taken back up (ctrlui_hooks.c target_hand), so the hooks run as they do in the touch look
  * of auto. Without the margin off stays the original path (M 12-17: the hand far below the target after a tap). */
@@ -117,7 +135,7 @@ void ctrlui_off_shift(int on) {
     on = on != 0;
     if (on == g_off_shift) return;
     g_off_shift = on;
-    g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift || g_pad_hidden || g_host_pad;
+    hooks_on();
 }
 
 void ctrlui_input_pointer(void) {

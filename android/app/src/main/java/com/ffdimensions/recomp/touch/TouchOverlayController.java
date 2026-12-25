@@ -47,7 +47,7 @@ public final class TouchOverlayController {
                 return;
             }
             view.setMenuOpen(NativeTouch.isMenuOpen());
-            view.setFaceHidden(NativeTouch.isFaceHidden());
+            view.setBattle(NativeTouch.battle());
             view.setFastForwardLit(NativeTouch.isFastForward());
             view.setDpad(NativeTouch.isDpad());  // issue #7: Settings -> Controls -> Touch movement
             // The visibility mode is owned by the game's settings menu, so it is read
@@ -328,7 +328,7 @@ public final class TouchOverlayController {
             case MENU:    return "Menu";
             case Y: case B: case A: case X:
                           return "A / B / X / Y";
-            case RUN:     return "Run";
+            case RUN:     return "Sprint";
             case FF:      return "Fast-forward";
             default:      return control.name();
         }

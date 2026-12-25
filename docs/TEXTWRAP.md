@@ -64,6 +64,9 @@ Hooks: 1.2.0 `ENHANCE_PRE` 0x3c46a4, 0x3c46f0, 0x3c4718, 0x3c471c, 0x3c4abc, 0x3
   since v0.9.0): the page that holds the first character of the old one stays up, so nothing is skipped (`tw_place`). While a page scrolls it
   waits a few frames. A battle message keeps its layout until the next one.
   Also into and out of a window without side margins (the original box, the game's own line breaks), with its Yes / No list.
+- It is measured with the font it is then drawn in (`tw_font_due`, 12-24): a size change of the window makes the game's new font one step after the box, so the
+  message waits one draw and is wrapped once, with the new font. The same when the player changes the font with a message open. Up to v0.9.0 it was measured with
+  the old one: lines broke a word early or late, nothing was cut. Test: `tools/smoke/message-rewrap.sh`.
 - The game's slow typing style (message state 1) is never used: all 7,577 message lines of both versions show the page at once (script byte 3 = 0).
   Forced, the game itself reads one entry past its line list at the end of the text; left alone.
 - Kinsoku covers line starts with closing marks / small kana / `ー` and line ends with opening brackets, one move per line.

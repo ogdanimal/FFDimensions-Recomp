@@ -15,6 +15,7 @@ int pk_keep_zip(const void *zip, size_t len);
 int pk_keep_folder(void);                                /* the downloads pix2010_import read last, as a zip of our own */
 
 long long pk_size(void);                                 /* bytes; 0 = nothing kept. Looked up once, and after every change */
+int pk_kept(char sha256[65]);                             /* 1 = a zip is kept; the checksum it was noted with */
 int pk_remove(void);                                     /* 0 = gone */
 
 int pk_rebuild(void);                                    /* 1 = started; 0 = not possible, or tried twice with this version; -1 = not now (battery) */

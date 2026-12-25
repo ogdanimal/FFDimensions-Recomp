@@ -212,6 +212,7 @@ int winopts_button_of_pad(int b) {  /* the remap (remap.c; defaults: d-pad, sout
 
 static int g_scripted;
 void winopts_set_scripted(int on) { g_scripted = on; }
+int winopts_scripted(void) { return g_scripted; }
 
 /* every frame, both hosts (M 12-22: 1.1.3's never did it): the window's insets in drawing pixels, from the SDL safe area only. The bottom one
  * (owner 12-14): the hint line and the menu page stay above it (wsaxis.h; v0.1.5: no Android minimum any more; the RP5's 54 px black strip it

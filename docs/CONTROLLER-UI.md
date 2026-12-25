@@ -88,7 +88,7 @@ touch art back at once, so a player is never left with a hidden target they mean
 | Config | Control row (touch walk style, C2), page tabs (C3) | L/R page | sliders -> stepped meter (C1), segmented buttons (C2) | M |
 | Help | scrollbar | up/down, L/R page | rows | M |
 | Battle | pane handle (B1), AUTO/PAUSE/ESCAPE block (B4, B5), swipe pill (B9), Back pills (B8, B10) | Start Pause, Y Auto, hold B Escape (proposal), L/R ready member, B Back | command pane -> classic command window with the hand (B2), skill/item lists (B10, B11) | M/L (Q30, Q34-Q37) |
-| Shops | Buy/Sell tab frames, Details/Equipment/Back pills, +/- buttons | L/R Buy/Sell, X Details, Start Equip, arrows for quantity | rows, quantity page (SH6) | M |
+| Shops | Buy/Sell tab frames, Details/Equipment/Back pills, +/- buttons | first the hand on Buy / Sell (left / right, A into the list, B back to it), L/R Buy/Sell, X Details, Start Equip, arrows for quantity | rows, quantity page (SH6) | M |
 | Save / load | Delete, Back pills | X Delete (needs a key, Q52), B Back | compact rows, 6-8 slots per page (SV1) | M |
 | Dialogs | host outline once the hand is the cursor | "(A)" instead of the "more" triangle (D1) | YES_NO / DIVERGE rows (D4), two-button dialogs (T5, SV6) | S/M |
 | Name entry | | X Reset, Start Accept, A Edit | buttons -> text options; open the keyboard on entry (N2) | S/M |
@@ -453,6 +453,9 @@ Covered by part 1 T5 (title). Same treatment: RESTYLE to a text pair with the ha
 ---
 
 ### 17. Name entry (menu mode 0xf, `NameInputFunc` 0x401c50; shot `nameentry.png` via `--field-mode 1250:0x30003`; the real game opens it from the NAME_INPUT script op 0x6c)
+
+**Since 12-24 (owner):** the controller look has its own page for this scene in both versions, `src/host/namepage.c`: hero, name, the game's description and all letters at once.
+The text and its rules are still `textbox.c`'s; the touch look and the box for run codes are unchanged. Test: `tools/smoke/naming.sh`. The table below is the state before.
 
 | # | Element | Why it reads as touch | Treatment | Pad today | Feasibility / where drawn | Decomp questions |
 |---|---|---|---|---|---|---|

@@ -3,6 +3,7 @@
  * rt_ctrlui_pre (ctrlui_hooks.c). With controller_ui=off these hooks never run (g_cui_on); with auto / on, what is built in the
  * controller look (ctrlui_active() when the title menu or a menu page is built) stays until the next build, so draw and touch agree.
  * Return 1 = handled (rt_ctrlui_pre returns). */
+#include "savelimit.h"
 #include "../gfx/gl1.h"
 #include "runtime.h"
 #include "cui_eng.h"
@@ -192,6 +193,7 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
         if (g_shop_built == 1) cui_hook_set_argf(c, 1, (float)shop_y((int)cui_hook_argf(c, 1)));
         return 1;
     case 0x408a2c:  /* DrawCursor (y w2) */
+        if (padui_shop_choice()) cui_hook_set_arg(c, 1, (uint32_t)-2000);  /* the hand is on Buy / Sell */
         if (g_shop_built == 1) cui_hook_set_arg(c, 2, (uint32_t)shop_y((int)(int32_t)cui_hook_arg(c, 2)));
         return 1;
     /* Help's column list (DrawHelpColumn): `cmp w28, #8` (w28 = the next row) runs min(N, rows left) rows; the loop top puts the row
@@ -227,6 +229,7 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
         if (g_shop_built == 1) cui_hook_set_argf(c, 1, cui_hook_argf(c, 1) - (float)((SHOP_ROW0 - g_shop_p) / 2));
         return 1;
     case 0x40950c:  /* DrawCursor (y w2) */
+        if (padui_shop_choice()) cui_hook_set_arg(c, 1, (uint32_t)-2000);  /* the hand is on Buy / Sell */
         if (g_shop_built == 1) cui_hook_set_arg(c, 2, (uint32_t)((int)(int32_t)cui_hook_arg(c, 2) - (SHOP_ROW0 - g_shop_p) / 2));
         return 1;
     /* MenuClass::ResetWidget / DrawAbility / DrawItem / DrawMagic / DrawEquip entry (x0 = MenuClass) */
@@ -325,11 +328,11 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
          * (id 1) reads "Continue your run", "Resume" (id 2) names what it resumes (owner 12-23). The same actions */
         int saved = 0;
         for (int j = 0; j < n; j++) { const int e = (int)cui_rd32(ids + 4u * (uint32_t)j); saved |= e == 1 || e == 2; }  /* Load Game, Resume */
-        const int own = id == TITLE_ID_RIFTS ? 0 : !fj_lock_on() ? -1 : id == 0 ? 1 + saved : id == 1 ? 3 : id == 2 ? 4 : -1;
+        const int own = id == TITLE_ID_RIFTS ? 0 : !fj_lock_on() ? -1 : id == 0 ? 1 + saved : id == 1 ? 3 : id == 2 ? 4 + sl_on() : -1;  /* with limited saving it is not only the Quick Save: "Resume" */
         if (own >= 0) {
-            static const char *const name[5] = {"Dimensional Rifts", "Enter the rift", "Start over", "Continue your run", "Resume Quick Save"};  /* (the button copies it) */
+            static const char *const name[6] = {"Dimensional Rifts", "Enter the rift", "Start over", "Continue your run", "Resume Quick Save", "Resume"};  /* (the button copies it) */
 #ifdef FFD_V113
-            static gaddr label[5];
+            static gaddr label[6];
             const unsigned len = (unsigned)strlen(name[own]) + 1;
             if (!label[own] && (label[own] = g_data_alloc(len, 4)) != 0) for (unsigned i = 0; i < len; i++) gst8(label[own] + i, (uint8_t)name[own][i]);
             if (label[own]) cui_hook_set_arg(c, 4, label[own]);

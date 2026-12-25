@@ -337,6 +337,37 @@ public final class TouchLayout {
         }
     }
 
+    /**
+     * FF's place in a touch-look battle (owner 12-24): on 16:9 and narrower its normal place lies on the game's Back / name button, so it goes to
+     * START's (left out there), clear of that button by its whole press area and of the attack's name in the middle; only a size that does not
+     * fit between the two shrinks. An FF the player put somewhere else stays as it is; one that only got its place stored because another
+     * control was moved ({@link #freeze}) counts as not moved. On wider screens it is beside the picture and stays.
+     */
+    public Geometry battleFf(Geometry g, float w, float h, float insetLeft, float insetTop,
+                             float insetRight, float insetBottom, float slop) {
+        if (w - h * 16f / 9f > 0f || (placed && !atNormalPlace(g, w, h, insetLeft, insetTop, insetRight, insetBottom))) {
+            return g;
+        }
+        float s = Math.min(w / 640f, h / 384f), x0 = (w - 640f * s) / 2f;  /* the game's 640 x 384 units */
+        float left = x0 + 366f * s;    /* the attack's name ends before this */
+        float right = x0 + 498f * s;   /* the item list's Back begins at 500, the others further right */
+        float k = Math.min(1f, (right - left) / (g.rx * (1f + slop)));
+        float start = insetLeft + 0.69f * Math.max(1f, w - insetLeft - insetRight);
+        return new Geometry(g.control, Math.min(start, right - g.rx * k * slop), g.cy, g.rx * k, g.ry * k);
+    }
+
+    private boolean atNormalPlace(Geometry g, float w, float h, float insetLeft, float insetTop, float insetRight, float insetBottom) {
+        TouchLayout d = defaults();
+        for (int i = 0; i < 2; i++) {  /* the normal places at 100 % and at this size: the size may have been changed since */
+            d.globalScale = i == 0 ? 1f : globalScale;
+            Geometry n = d.geometry(g.control, w, h, insetLeft, insetTop, insetRight, insetBottom);
+            if (Math.abs(n.cx - g.cx) <= 0.004f * w && Math.abs(n.cy - g.cy) <= 0.006f * h) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Every control's default place on one surface: {cx, cy, radius}, and the diamond's spread there. */
     private static final class Fitted {
         final Map<TouchControl, float[]> at = new EnumMap<>(TouchControl.class);

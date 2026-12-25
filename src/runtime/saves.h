@@ -21,9 +21,30 @@ void rt_fatal_end(const char *detail) __attribute__((noreturn));
 int rt_no_dialogs(void);
 int rt_no_boxes(void);  /* the same for the error boxes, and with FFD_HIDDEN_WINDOW: nobody is there to close one, the test would hang */
 
+/* The games put folder + "/" + name into 256 bytes, unchecked. A longer folder gets a short name (slot 0, 1), which saves_fopen turns back. */
+const char *saves_dir_for_game(int slot, const char *dir);
+const char *saves_real_path(const char *path, char *buf, size_t n);
 FILE *saves_fopen(const char *path, const char *mode);       /* the guest's fopen: write opens go through <path>.tmp */
 int saves_fclose(FILE *f, int *rc);                          /* 1 = f was a tracked save file (closed, *rc = result) */
 int saves_check_dir(const char *dir, char *err, size_t en);  /* before the game starts: 0 = fine, else the reason in err */
 void saves_load_check(const char *path);                     /* loadSaveFile's open / whole read, before the game's body: exits as the game's Error Code dialog */
+/* Limited saving in a run (savelimit.h): the Quick Save stays in save.bin (slot 16); the game's own save on each map goes to place.bin beside it, a file with
+ * the same layout and only that slot: "where you were". Both are GameClass::SaveSuspendData, the engines tell them apart by the caller. Without a limit nothing
+ * here does anything */
+void saves_suspend(int quick);       /* right before SaveSuspendData's body ... */
+void saves_suspended(int quick, int ok);  /* ... and right after it */
+enum { SAVES_PLACE = 1, SAVES_QUICK = 2 };
+int saves_resume_have(void);         /* what the title's Resume can load now: SAVES_* bits */
+int saves_resume_quick(void);        /* 1 = there is a Quick Save, also one without loads left */
+int saves_resume_chapter(void);      /* the chapter (scenario) of what Resume would load, else of the slot used last; -1 = nothing there */
+int saves_resume_ask(void);          /* the title is about to open its Resume page: 1 = the player chooses first (saves_resume_hook has opened its window) */
+extern int (*saves_resume_hook)(int have, int quick_left);  /* the host's window, 1 = open; quick_left -1 = not counted */
+void saves_resume_pick(int which);   /* the window's answer, SAVES_*; 0 = back to the title */
+int saves_resume_go(void);           /* once per tick: 1 = the answer is there, open the page now */
+void saves_resume_load(void);        /* right before LoadSuspendData's body ("Yes" on the title's Resume page): a Quick Save becomes "where you were" ... */
+void saves_resume_loaded(int ok);    /* ... and right after it: only a save that has loaded is counted */
+void saves_over(int what);           /* a lost battle that ends the game: SAVES_FALLEN = the party has fallen, SAVES_ON = the story goes on after all, SAVES_OVER */
+enum { SAVES_FALLEN, SAVES_ON, SAVES_OVER };
+void saves_test_kill(int at);
 void saves_after_load(const char *name, const char *path, uint8_t *buf, uint32_t size);  /* after the body: wipe backup + damaged slots hidden */
 #endif

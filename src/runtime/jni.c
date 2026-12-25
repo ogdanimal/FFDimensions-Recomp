@@ -213,8 +213,8 @@ typedef union { uint64_t i; double d; } jv;
 static jv java_call(const char *name, const char *sig, jv *a, int n) {
     jv r = {0};
     (void)sig; (void)n;
-    if (!strcmp(name, "getDataPathBytes")) r.i = U(jbytes(g_files_dir, (int)strlen(g_files_dir)));
-    else if (!strcmp(name, "getStoragePathBytes")) r.i = U(jbytes(g_storage_dir, (int)strlen(g_storage_dir)));
+    if (!strcmp(name, "getDataPathBytes")) { const char *p = saves_dir_for_game(0, g_files_dir); r.i = U(jbytes(p, (int)strlen(p))); }
+    else if (!strcmp(name, "getStoragePathBytes")) { const char *p = saves_dir_for_game(1, g_storage_dir); r.i = U(jbytes(p, (int)strlen(p))); }
     else if (!strcmp(name, "getPackFileName")) { char p[1100]; snprintf(p, sizeof p, "main.obb"); r.i = U(jbytes(p, (int)strlen(p))); }
     else if (!strcmp(name, "getLanguage")) r.i = (uint64_t)g_language;
     else if (!strcmp(name, "getTotalMemory") || !strcmp(name, "getMaxMemory")) r.i = 512ull << 20;

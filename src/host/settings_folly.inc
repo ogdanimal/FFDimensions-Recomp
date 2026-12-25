@@ -7,13 +7,15 @@
 #include "fjoptions.h"
 #include "reopen.h"
 #include "runfile.h"
+#include "winopts.h"  /* winopts_scripted */
+#include "../runtime/saves.h"  /* saves_resume_pick */
 #define FC(r, g, b) (0xff000000u | (uint32_t)(b) << 16 | (uint32_t)(g) << 8 | (uint32_t)(r))
 #define FC_WHITE FC(255, 255, 255)
 #define FC_SOFT FC(208, 217, 242)
 #define FC_GOOD FC(150, 232, 170)
 #define FC_BAD FC(255, 190, 120)
-enum { FP_NONE, FP_NEW, FP_LIST, FP_ONE, FP_DELETE, FP_RUN, FP_READY, FP_OPT, FP_FIVE, FP_PICK, FP_HOME, FP_SURE, FP_TWICE, FP_INFO };
-enum { FB_START, FB_NEWCODE, FB_COPY, FB_PASTE, FB_TYPE, FB_LIST, FB_BACK, FB_CONTINUE, FB_DELETE, FB_NO, FB_YES, FB_LEAVE, FB_LATER, FB_OPT, FB_STD, FB_DONE, FB_TAB, FB_FIVE, FB_TAKE, FB_GO, FB_EXPORT, FB_IMPORT, FB_PAGE, FB_MODE0, FB_MODE2 = FB_MODE0 + 2,
+enum { FP_NONE, FP_NEW, FP_LIST, FP_ONE, FP_DELETE, FP_RUN, FP_READY, FP_OPT, FP_FIVE, FP_PICK, FP_HOME, FP_SURE, FP_TWICE, FP_INFO, FP_PIC, FP_ASK, FP_FIN, FP_RESUME };
+enum { FB_START, FB_NEWCODE, FB_COPY, FB_PASTE, FB_TYPE, FB_LIST, FB_BACK, FB_CONTINUE, FB_DELETE, FB_NO, FB_YES, FB_LEAVE, FB_LATER, FB_OPT, FB_STD, FB_DONE, FB_TAB, FB_FIVE, FB_TAKE, FB_GO, FB_EXPORT, FB_IMPORT, FB_PAGE, FB_PIC, FB_FIN, FB_PIC_COPY, FB_PIC_FOLDER, FB_PIC_SHARE, FB_PIC_SAVE, FB_PLACE, FB_QUICK, FB_MODE0, FB_MODE2 = FB_MODE0 + 2,
        FB_O0, FB_RUN0 = FB_O0 + FO_COUNT, FB_JOB0 = FB_RUN0 + 64 };  /* FB_O0 + o: option o; FB_RUN0 + i: run i of the list; FB_JOB0 + j: job id j */
 static uint32_t g_fp_five;  /* the choice on the Five jobs page and on Your jobs (bit = job id) */
 static int g_fp_pg, g_fp_pgs, g_fp_played;  /* a run's page: which one of how many; the details' play time */
@@ -24,6 +26,7 @@ static float g_fp_px, g_fp_hit[80][4], g_fp_x = -1, g_fp_y = -1, g_fp_k = 1;  /*
 static fj_settings_t g_fp_set;  /* the setup on the New run page, as chosen (a greyed option keeps its choice); its code: */
 static char g_fp_code[FJ_CODE_SIZE], g_fp_msg[160];
 static datadir_run_t g_fp_run[64];
+static int g_fp_fin[64], g_fp_nfin;  /* "Completed runs": the finished ones of them (numbers in g_fp_run), the last finished first */
 enum { FM_FIESTA, FM_SHUFFLE, FM_BOTH };
 static int g_fp_mode;      /* which of them the New run page sets up */
 enum { FG_NEW, FG_CONTINUE, FG_LEAVE };
@@ -55,6 +58,17 @@ static void fp_type_open(void) {
     textbox_open_code(g_fp_typed, fp_typed);
     if (fp_win()) SDL_StartTextInput(fp_win());
 }
+/* The clipboard. A scripted test run never touches the one of whoever uses this computer (on 12-24 such a run pressed "Copy code" and wrote over the owner's):
+ * a text stays inside the program, a picture is not copied. TEST FFD_TEST_REAL_COPY=1: the real one after all; FFD_TEST_NO_COPY=1: also a run by hand */
+static char g_fp_clip[128];
+static int fp_clip_own(void) { return (winopts_scripted() && !test_getenv("FFD_TEST_REAL_COPY")) || test_getenv("FFD_TEST_NO_COPY"); }
+static int fp_clip_put(const char *t) {  /* 1 = copied */
+    if (!fp_clip_own()) return SDL_SetClipboardText(t);
+    snprintf(g_fp_clip, sizeof g_fp_clip, "%s", t);
+    rt_log("clipboard: a test run, the text stays inside the program\n");
+    return 1;
+}
+static char *fp_clip_get(void) { return fp_clip_own() ? SDL_strdup(g_fp_clip) : SDL_GetClipboardText(); }  /* SDL_free */
 static void fp_type_end(void) { if (g_fp_type) textbox_key(TEXTBOX_CANCEL); }
 int settings_ui_type_key(int key, int mod, int repeat) {
     if (!g_open || !g_fp_type || (key >= (int)SDLK_F1 && key <= (int)SDLK_F12) || key == (int)SDLK_AC_BACK) return 0;
@@ -66,14 +80,26 @@ int settings_ui_type_key(int key, int mod, int repeat) {
     else if (key == (int)SDLK_DOWN) textbox_pad(PB_DOWN);
     else if (key == (int)SDLK_LEFT) textbox_pad(PB_LEFT);
     else if (key == (int)SDLK_RIGHT) textbox_pad(PB_RIGHT);
-    else if (key == SDLK_V && (mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) { char *t = SDL_GetClipboardText(); if (t) textbox_input(t); SDL_free(t); }
+    else if (key == SDLK_V && (mod & (SDL_KMOD_CTRL | SDL_KMOD_GUI))) { char *t = fp_clip_get(); if (t) textbox_input(t); SDL_free(t); }
     return 1;
 }
+static void fp_finished(void) {
+    g_fp_nfin = 0;
+    for (int i = 0; i < g_fp_n; i++) {
+        const datadir_run_t *r = &g_fp_run[i];
+        if (r->state != DATADIR_RUN_OK || !r->count.day[0]) continue;
+        int k = g_fp_nfin++;
+        for (; k && strcmp(g_fp_run[g_fp_fin[k - 1]].count.day, r->count.day) < 0; k--) g_fp_fin[k] = g_fp_fin[k - 1];
+        g_fp_fin[k] = i;
+    }
+}
+static int g_fp_resume_scn;  /* the chapter of what Resume loads, as the title's lines take it (read when a run's page opens: files) */
 static void fp_show(int page, int focus) {
     g_fp_more = 0; g_fp_pg = 0; g_fp_pgs = 1; g_fp = page; g_fp_focus = focus; g_fp_x = g_fp_y = -1; g_fp_nb = 0; g_fp_top = 0;
     fp_say("", 0);
     if (g_host.folly_state) g_host.folly_state(&g_fp_st);
-    if (page == FP_NEW || page == FP_LIST || page == FP_HOME) g_fp_n = datadir_run_list(g_fp_run, 64);
+    if (page == FP_RUN) g_fp_resume_scn = saves_resume_chapter();
+    if (page == FP_NEW || page == FP_LIST || page == FP_HOME || page == FP_FIN) { g_fp_n = datadir_run_list(g_fp_run, 64); fp_finished(); }
     rt_log("settings: Dimensional Rifts page %d\n", page);
 }
 static const char *g_fp_no;  /* "Your run": why it cannot be continued here, NULL = it can */
@@ -91,14 +117,14 @@ static void fp_newcode(void) {  /* a new seed; the options stay as they are */
 }
 /* ---- the options pages: one row for each option this version can play (fjoptions.c) */
 static int fp_page_shown(int t) { for (int o = 0; o < FO_COUNT; o++) if (fo_page(o) == t && fo_shown(o, datadir_run_plays)) return 1; return 0; }
-enum { FT_JOBS, FT_WORLD, FT_FOES, FT_RULES, FT_COUNT };  /* g_fp_tab: what is shuffled has two pages, with the Preset on both */
+enum { FT_JOBS, FT_WORLD, FT_FOES, FT_RULES, FT_SAVING, FT_COUNT };  /* g_fp_tab: what is shuffled has two pages, with the Preset on both */
 static int fp_on_tab(int o, int t) {
     const int p = fo_page(o);
     if (!fo_shown(o, datadir_run_plays)) return 0;
-    return t == FT_JOBS ? p == FOP_JOBS : t == FT_RULES ? p == FOP_RULES : p == FOP_RANDOM && (o == FO_PRESET || (o >= FO_ORDER) == (t == FT_FOES));
+    return t == FT_JOBS ? p == FOP_JOBS : t == FT_RULES ? p == FOP_RULES : t == FT_SAVING ? p == FOP_SAVING : p == FOP_RANDOM && (o == FO_PRESET || (o >= FO_ORDER) == (t == FT_FOES));
 }
 static int fp_tab_used(int t) {
-    if (t == FT_JOBS ? g_fp_mode == FM_SHUFFLE : t != FT_RULES && g_fp_mode == FM_FIESTA) return 0;
+    if (t == FT_JOBS ? g_fp_mode == FM_SHUFFLE : t < FT_RULES && g_fp_mode == FM_FIESTA) return 0;
     for (int o = 0; o < FO_COUNT; o++) if (o != FO_PRESET && fp_on_tab(o, t)) return 1;
     return 0;
 }
@@ -113,18 +139,20 @@ static int fp_change(int b, int d) {  /* left / right on a row; 1 = it was one *
     if (g_fp != FP_OPT || (b != FB_TAB && (b < FB_O0 || b >= FB_O0 + FO_COUNT))) return 0;
     if (b == FB_TAB) { fp_tab_step(d); return 1; }
     if (fo_picks(&g_fp_set, b - FB_O0)) { g_fp_five = g_fp_set.jobs << 2; g_fp_back2 = g_fp_focus; fp_show(FP_PICK, 0); return 1; }
-    fo_step(&g_fp_set, b - FB_O0, d, datadir_run_plays);
+    fo_step(&g_fp_set, b - FB_O0, d * (!g_fp_rep ? 1 : g_fp_rep <= 10 ? 2 : 5), datadir_run_plays);
     if (fj_has_draw(&g_fp_set) && !g_fp_set.seed) fp_newcode(); else fp_recode();  /* (a code without a draw has no seed) */
     return 1;
 }
 static void fp_open(void) {
     memset(g_held, 0, sizeof g_held);
-    if (datadir_run_info()) { fp_show(FP_RUN, 0); return; }
+    if (datadir_run_info()) { fp_show(run_result_ask(1) ? FP_ASK : FP_RUN, 0); return; }
     fp_show(FP_HOME, 0);
     if (g_fp_n) g_fp_focus = fp_page_shown(FOP_RANDOM) ? 3 : 1;  /* there is a run: the hand on "Continue a run" */
 }
 static int g_fp_direct;  /* opened from the title screen: no menu behind the first page */
 void settings_ui_rifts(void) { if (g_open) { fp_open(); g_fp_direct = 1; } }
+static int g_fp_have, g_fp_left_n;  /* the title's Resume in a run with limited saving: what is there (SAVES_*), the Quick Save's loads (-1 = not counted) */
+void settings_ui_resume(int have, int quick_left) { if (g_open) { g_fp_have = have; g_fp_left_n = quick_left; fp_show(FP_RESUME, 0); g_fp_direct = 1; } }
 const char *settings_ui_run_mode(const fj_settings_t *s) { return k_fp_mode[fp_mode_of(s)]; }
 static int fp_direct_end(void) { if (!g_fp_direct || g_fp) return 0; g_fp_direct = 0; settings_ui_close(); return 1; }
 static void fp_standard(void) {  /* the mode's standard, not the player's settings: one code, the same rules for everyone. The seed stays */
@@ -198,6 +226,11 @@ static void fp_import(int twice) {
     if (e && !g_fp_n) g_fp_focus = 0;
     fp_say(msg, e != 0);
 }
+static void fp_pic_open(void);
+static void fp_pic_do(int b);  /* settings_runpic.inc: the picture of a run */
+static void fp_pic_close(void);
+static void fp_pic_entry(float y);
+static void fp_pic_draw(void);
 static void fp_do(int b) {
     char id[24];
     switch (b) {
@@ -205,9 +238,9 @@ static void fp_do(int b) {
     case FB_OPT: g_fp_back = g_fp_focus; if (!fp_tab_used(g_fp_tab)) fp_tab_step(1); fp_show(FP_OPT, 0); break;
     case FB_STD: fp_standard(); fp_say("All options are back to the standard.", 0); break;
     case FB_DONE: fp_show(FP_NEW, g_fp_back); break;
-    case FB_COPY: if (SDL_SetClipboardText(g_fp == FP_RUN ? datadir_run_info()->code : g_fp_code)) fp_say("Code copied.", 0); else fp_say("The code could not be copied.", 1); break;
+    case FB_COPY: if (fp_clip_put(g_fp == FP_RUN ? datadir_run_info()->code : g_fp_code)) fp_say("Code copied.", 0); else fp_say("The code could not be copied.", 1); break;
     case FB_TYPE: fp_type_open(); break;
-    case FB_PASTE: { char *t = SDL_GetClipboardText(); fp_take(t ? t : ""); SDL_free(t); break; }
+    case FB_PASTE: { char *t = fp_clip_get(); fp_take(t ? t : ""); SDL_free(t); break; }
     case FB_START:
         if (fj_validate(&g_fp_set)) { fp_say(fj_validate(&g_fp_set), 1); break; }
         { const char *no = datadir_run_trouble(&g_fp_set, 0); if (no) { fp_say(no, 1); break; } }
@@ -238,6 +271,8 @@ static void fp_do(int b) {
         fp_show(FP_SURE, 0);
         break;
     case FB_EXPORT: fp_export(); break;
+    case FB_PIC: case FB_PIC_COPY: case FB_PIC_FOLDER: case FB_PIC_SHARE: case FB_PIC_SAVE: fp_pic_do(b); break;
+    case FB_PLACE: case FB_QUICK: saves_resume_pick(b == FB_QUICK ? SAVES_QUICK : SAVES_PLACE); g_fp = FP_NONE; break;  /* the title's Resume page opens at the next tick */
     case FB_PAGE: g_fp_pg = (g_fp_pg + 1) % g_fp_pgs; break;
     case FB_IMPORT: fp_import(0); break;
     case FB_NO: if (g_fp == FP_TWICE) { fp_file_drop(); fp_show(FP_LIST, 0); g_fp_focus = g_fp_n; break; }  /* the hand on "Import a run" again */
@@ -256,10 +291,11 @@ static void fp_do(int b) {
         break;
     }
     case FB_LIST: g_fp_back = g_fp_focus; fp_show(FP_LIST, 0); break;
+    case FB_FIN: g_fp_back = g_fp_focus; fp_show(FP_FIN, 0); break;
     case FB_CONTINUE: fp_ready(FG_CONTINUE); break;
     case FB_DELETE: fp_show(FP_DELETE, 0); break;
     case FB_LEAVE: fp_ready(FG_LEAVE); break;
-    case FB_BACK: if (g_fp == FP_INFO) fp_show(FP_LIST, g_fp_one); else if (g_fp == FP_ONE) fp_show(FP_LIST, 0); else if (g_fp == FP_LIST) fp_show(FP_HOME, g_fp_back); else if (g_fp == FP_NEW) fp_show(FP_HOME, g_fp_mode); else if (g_fp == FP_FIVE) fp_show(FP_RUN, 0); else if (g_fp == FP_PICK) fp_show(FP_OPT, g_fp_back2); else g_fp = FP_NONE; break;
+    case FB_BACK: if (g_fp == FP_PIC) fp_pic_close(); else if (g_fp == FP_INFO) fp_show(FP_LIST, g_fp_one); else if (g_fp == FP_ONE) fp_show(FP_LIST, 0); else if (g_fp == FP_LIST || g_fp == FP_FIN) fp_show(FP_HOME, g_fp_back); else if (g_fp == FP_NEW) fp_show(FP_HOME, g_fp_mode); else if (g_fp == FP_FIVE) fp_show(FP_RUN, 0); else if (g_fp == FP_PICK) fp_show(FP_OPT, g_fp_back2); else g_fp = FP_NONE; break;
     case FB_LATER: if (g_fp_go == FG_LEAVE) fp_show(FP_RUN, 0); else if (g_fp_go == FG_NEW) fp_show(FP_NEW, 0); else fp_show_one(); break;
     default:
         if (b >= FB_JOB0) {
@@ -269,6 +305,7 @@ static void fp_do(int b) {
             fp_say("", 0);
             break;
         }
+        if (g_fp == FP_FIN) { if (b >= FB_RUN0 && b - FB_RUN0 < g_fp_nfin) { g_fp_one = g_fp_fin[b - FB_RUN0]; fp_pic_open(); } break; }
         if (b >= FB_RUN0 && b - FB_RUN0 < g_fp_n) { g_fp_one = b - FB_RUN0; fp_show_one(); } break;
     }
 }
@@ -308,6 +345,12 @@ static int fp_at(float x, float y) {
     for (int i = 0; i < g_fp_nb; i++) if (x >= g_fp_hit[i][0] && x < g_fp_hit[i][2] && y >= g_fp_hit[i][1] && y < g_fp_hit[i][3]) return i;
     return -1;
 }
+static int fp_arrow(float x, float y, int *row) {  /* on an option's arrow, which repeats while held: -1 / 1, and its button */
+    if (g_fp != FP_OPT || g_fp_more || g_fp_type || (*row = fp_at(x, y)) < 0 || !fp_opt_row(g_fp_btn[*row])) return 0;
+    const int o = g_fp_btn[*row] - FB_O0;
+    if (fo_grey(&g_fp_set, o) || fo_picks(&g_fp_set, o)) return 0;
+    return g_fp_px >= 1040 && g_fp_px < 1130 ? -1 : g_fp_px >= 1410 && g_fp_px < FP_INFO_X ? 1 : 0;
+}
 static void fp_click(int b) {  /* the pointer on button b: an option's left arrow goes back, the rest of the row forward */
     g_fp_focus = b;
     if (g_fp == FP_OPT && g_fp_px >= FP_INFO_X && fp_opt_row(g_fp_btn[b])) { g_fp_more = 1; return; }
@@ -342,21 +385,23 @@ static void fp_buttons(const int *b, const char *const *t, int n, float y) {  /*
         }
         return;
     }
-    float x = 960 - (w + gap * (float)(n - 1)) / 2 + 25;
+    float x = fmaxf(960 - (w + gap * (float)(n - 1)) / 2 + 25, 378 + 2.7f * z);  /* (the hand stays off the frame, with the pixel font too) */
     for (int i = 0; i < n; i++) { if (g_fp_grey && !i) bp_text(x, y, t[i], z, FC(152, 160, 200), 0); else fp_button(b[i], x, y, t[i], z); x += bp_text_width(t[i], z) + gap; }
 }
-static float fp_window(const char *title, float h) {
+static float fp_fit(const char *t, float z, float w);
+static float fp_window_beside(const char *title, float h, float side) {  /* side: what the words left and right of the title need (0 = none there) */
     float y = 532 - h / 2;
     bp_window(360, y, 1200, h);
-    bp_text(960, y + 90, title, 50, FC_WHITE, 1);
-    bp_rect(440, y + 122, 1040, 2, 0, FC(120, 134, 206), FC(120, 134, 206), 1);
+    bp_text(960, y + 90, title, side > 0 ? fp_fit(title, 50, 1040 - 2 * side) : 50, FC_WHITE, 1);
+    bp_rule(440, y + 122, 1040);
     return y;
 }
+static float fp_window(const char *title, float h) { return fp_window_beside(title, h, 0); }
 static float fp_fit(const char *t, float z, float w) { while (z > 18 && bp_text_width(t, z) > w) z--; return z; }  /* a code has 12 to 28 characters */
 static void fp_codebox(float y, const char *code, const fj_settings_t *s) {
     char c[FJ_CHECK_SIZE] = "", t[40];
     fj_check(s, c);
-    bp_rect(440, y, 1040, 92, 14, FC(8, 12, 52), FC(8, 12, 52), 1);
+    bp_dark_box(440, y, 1040, 92, 14);
     snprintf(t, sizeof t, "Check %s", c);
     const float room = c[0] ? fminf(730, 960 - 30 - bp_text_width(t, 34)) : 730, z = fp_fit(code, 42, room);  /* (a clear gap before the check) */
     const size_t L = strlen(code), half = 4 + 5 * ((L / 5 + 1) / 2);
@@ -412,12 +457,14 @@ static int fp_specs(const fj_settings_t *s, fp_spec_t *o) {
     fj_settings_t d;
     int n = 0;
     fj_defaults(&d);
-    for (int part = 0; part < 3; part++)
+    for (int part = 0; part < 4; part++)
         for (int k = 0; k < FO_COUNT; k++) {
             const int p = fo_page(k);
-            if (p != (part == 0 ? FOP_RANDOM : part == 1 ? FOP_JOBS : FOP_RULES) || (k == FO_DRAW && s->nodraw == FJ_ANY_JOB && fp_mode_of(s) == FM_SHUFFLE)) continue;
+            if (p != (part == 0 ? FOP_RANDOM : part == 1 ? FOP_JOBS : part == 2 ? FOP_RULES : FOP_SAVING) || (k == FO_DRAW && s->nodraw == FJ_ANY_JOB && fp_mode_of(s) == FM_SHUFFLE)) continue;
             snprintf(text[k], sizeof text[k], "%s", fo_value(s, k));
-            if (strcmp(text[k], fo_value(&d, k))) o[n++] = (fp_spec_t){fo_name(k), text[k]};
+            if (!strcmp(text[k], fo_value(&d, k))) continue;
+            if (k == FO_GAMEOVER) snprintf(text[k], sizeof text[k], "Last map");  /* (half a page wide: the long ones ran into each other in a pixel font) */
+            o[n++] = (fp_spec_t){k == FO_CHAPSAVE ? "Save at chapter end" : fo_name(k), text[k]};
         }
     return n;
 }
@@ -425,7 +472,7 @@ static void fp_info_dot(int i, float base) {  /* the "i" at the right end of row
     const int on = i == g_fp_focus;
     if (g_fp_keys != 2) return;
     g_fp_hit[i][2] = 1552;
-    bp_rect(1506, base - 26, 32, 32, 16, on ? FC(150, 232, 170) : FC(96, 110, 190), on ? FC(150, 232, 170) : FC(96, 110, 190), 1);
+    if (on) bp_rect(1506, base - 26, 32, 32, 16, FC(150, 232, 170), FC(150, 232, 170), 1); else bp_dot(1506, base - 26, 32);
     bp_text_box(1506, base - 26, 32, 32, "i", 28, on ? FC(8, 12, 52) : FC_WHITE);
 }
 /* from b down to end; with too little room there: all of it on the pages after this one, whose room starts at top. Sets g_fp_pgs */
@@ -443,7 +490,7 @@ static void fp_spec_list(const fj_settings_t *s, float b, float top, float end) 
         for (row = 44; row > 32 && top + row * (float)rows + 8 > end; ) row -= 1;
         if (top + row * (float)rows + 8 > end) per = (int)((end - 8 - top) / row);
         g_fp_pgs = 1 + (rows + per - 1) / per;
-        if (!g_fp_pg) { bp_text(960, end - 8, "Options and rules: next page", 28, FC_SOFT, 1); return; }
+        if (!g_fp_pg) { if (!g_fp_msg[0]) bp_text(960, end - 8, "Options and rules: next page", 28, FC_SOFT, 1); return; }  /* (an answer stands there) */
         b = top;
     }
     const int first = g_fp_pgs == 1 ? 0 : (g_fp_pg - 1) * per * 2, last = first + per * 2 < n ? first + per * 2 : n, h = (last - first + 1) / 2;
@@ -464,7 +511,7 @@ static void fp_draw_run(const datadir_run_t *r, int live) {
     const int in = live && g_host.folly_state && g_host.folly_state(&g_fp_st) && g_fp_st.in_game;
     const int tall = d.n > 4;
     const float line = tall ? 44 : 50, foot = tall ? 60 : 0;
-    float y = fp_window(k_fp_mode[fp_mode_of(&r->set)], 900 + foot);
+    float y = fp_window_beside(k_fp_mode[fp_mode_of(&r->set)], 900 + foot, 24 + fmaxf(live ? 60 + bp_text_width("Results", 28) : 0, bp_text_width("Page 1 of 2", 28)));
     fp_codebox(y + 138, r->code, &r->set);
     if (live) bp_text(960, y + 258, k_fp_check, 24, FC_SOFT, 1);
     else {
@@ -486,7 +533,9 @@ static void fp_draw_run(const datadir_run_t *r, int live) {
         bn = fp_wrap(bn, t, 32, 44, FC_WHITE);
     } else if (none) {
         char t[80]; snprintf(t, sizeof t, "Everyone stays %s for the whole game.", fp_job(1));
-        bp_text(960, bn, r->set.nodraw ? "Play any job in this run." : t, 36, FC_WHITE, 1); bn += 44;
+        fj_settings_t what;
+        fj_shuffle(&r->set, &what);  /* (a preset can shuffle the order of the jobs) */
+        bp_text(960, bn, !r->set.nodraw ? t : what.order ? "The story gives you the jobs in a new order." : "You get the jobs as in the normal game.", 36, FC_WHITE, 1); bn += 44;
     } else for (int s = 0; s < 2; s++) {
         float x = 440 + 540 * (float)s;
         bp_text(x, y + (live ? 306 : 314), s ? "Warriors of Darkness" : "Warriors of Light", 36, FC_WHITE, 0);
@@ -533,6 +582,7 @@ static void fp_draw_run(const datadir_run_t *r, int live) {
         char t[120]; snprintf(t, sizeof t, joined && !none && !r->set.split && !r->set.shared && r->set.rule < FJ_RULE_FIXED ? "Light and Dark share their jobs now." : "A hero stays %s until you change the job.", fp_job(1));
         if (!none || own) { bp_text(960, b, t, 30, FC_SOFT, 1); b += 44; }
     }
+    { char t[120]; if (sl_left_text(&r->set, &r->used, !live ? -1 : in ? g_fp_st.chapter : g_fp_resume_scn, t, sizeof t)) { bp_text(960, b, t, fp_fit(t, 30, 1080), FC_GOOD, 1); b += 44; } }
 list:
     fp_spec_list(&r->set, g_fp_pg ? 0 : b, y + 316, end);
     fp_message(y + 770 + foot);
@@ -541,6 +591,7 @@ list:
     const int id[4] = {choose ? FB_FIVE : FB_COPY, FB_EXPORT, FB_LEAVE, FB_BACK};  /* (four fit: while the five jobs wait, they take the place of the copy) */
     const char *const tx[4] = {choose ? "Five jobs..." : "Copy code", "Export this run", "Leave the rift", "Keep playing"};  /* owner 12-23: "Back" beside "Leave the rift" asked what the difference is */
     if (live) fp_buttons(id, tx, 4, y + 840 + foot); else fp_buttons(back, backt, 1, y + 840 + foot);
+    if (live) fp_pic_entry(y);
     if (g_fp_pgs > 1) { char t[40]; snprintf(t, sizeof t, "Page %d of %d", g_fp_pg + 1, g_fp_pgs); fp_button(FB_PAGE, 1480 - bp_text_width(t, 28), y + 90, t, 28); }
 }
 static void fp_joblist(uint32_t all, const uint32_t side[2], float b, float row) {  /* jobs to tick (g_fp_five), and who can take them */
@@ -550,7 +601,7 @@ static void fp_joblist(uint32_t all, const uint32_t side[2], float b, float row)
         const int i = g_fp_nb++, on = i == g_fp_focus, got = g_fp_five >> j & 1;
         const uint32_t c = on || got ? FC_WHITE : FC_SOFT, box = got ? FC(150, 232, 170) : FC(8, 12, 52);
         g_fp_btn[i] = FB_JOB0 + j;
-        if (on) bp_rect(440, b - z * .35f - row * .48f, 1040, row * .96f, 8, FC(74, 88, 176), FC(74, 88, 176), .55f);
+        if (on) bp_row_mark(440, b - z * .35f - row * .48f, 1040, row * .96f, 8);
         bp_rect(474, b - z * .35f - 13, 26, 26, 6, box, box, 1);
         bp_text(526, b, fp_job(j), z, c, 0);
         bp_text(1450, b, side[0] >> j & 1 ? side[1] >> j & 1 ? "Light and Dark" : "Light" : "Dark", z, c, 2);
@@ -609,17 +660,17 @@ static void fp_row(int b, float base, const char *name, const char *value, int g
     const int i = g_fp_nb++, on = i == g_fp_focus;
     const uint32_t c = grey ? FC(152, 160, 200) : on ? FC_WHITE : FC_SOFT;
     g_fp_btn[i] = b;
-    if (on) bp_rect(440, base - 30, 1040, 40, 8, FC(74, 88, 176), FC(74, 88, 176), .55f);
+    if (on) bp_row_mark(440, base - 30, 1040, 40, 8);
     bp_text(470, base, name, 33, c, 0);
     bp_text(1270, base, value, 33, c, 1);
-    if (!grey) { bp_text(1090, base, "<", 33, c, 1); bp_text(1450, base, ">", 33, c, 1); }
+    if (!grey && !(bp_arrow_art(1090, base - 11, 24, 'l', c) && bp_arrow_art(1450, base - 11, 24, 'r', c))) { bp_text(1090, base, "<", 33, c, 1); bp_text(1450, base, ">", 33, c, 1); }
     if (on) bp_hand(456, base - 10, .74f);
     float *r = g_fp_hit[i];
     r[0] = 400; r[1] = base - 29; r[2] = 1490; r[3] = base + 9;
     if (g_fp == FP_OPT && fp_opt_row(b)) fp_info_dot(i, base);
 }
 static void fp_draw_opt(void) {
-    static const char *const title[FT_COUNT] = {"Jobs", "World", "Jobs and monsters", "Rules"};
+    static const char *const title[FT_COUNT] = {"Jobs", "World", "Jobs and monsters", "Rules", "Saving"};
     float y = fp_window("Run options", 972), b = y + 288;
     int n = 0, at = 0;
     for (int t = 0; t < FT_COUNT; t++) if (fp_tab_used(t)) { n++; if (t <= g_fp_tab) at++; }
@@ -644,7 +695,7 @@ static void fp_draw_opt(void) {
         help = fo_help(&g_fp_set, o);
         if (grey) small = fo_page(o) == FOP_RANDOM && s.preset ? "Choose Own mix to change these." : grey;
         else if ((small = fo_note(&g_fp_set, o))) {}
-        else if (fo_page(o) == FOP_RANDOM && !strcmp(fo_value(&g_fp_set, o), "Wild")) small = "Some runs can be very hard.";
+        else if (fo_page(o) == FOP_RANDOM && o != FO_SHOPS && o != FO_SPELLS && !strcmp(fo_value(&g_fp_set, o), "Wild")) small = "Some runs can be very hard.";
     }
     if (f == FB_STD) help = "All options back to the standard. The random part of the code stays.";
     else if (f == FB_DONE) help = "Back to the new run. The options are in its code.";
@@ -670,21 +721,25 @@ static void fp_draw_home(void) {  /* the first page: what each way is, in two sh
     static const char *const what[3][2] = {{"You make the rules for jobs! Pick them yourself or leave it to luck.", "Choose how many you get and how your heroes share them."},
                                            {"The same story, but the world is mixed up: chests, shops,", "monsters and more. You choose how wild it gets."},
                                            {"Your own job rules, in a mixed-up world.", "Change as much or as little as you like."}};
-    const int modes = fp_page_shown(FOP_RANDOM) ? 3 : 1;
-    char t[80];
+    const int modes = fp_page_shown(FOP_RANDOM) ? 3 : 1, fin = g_fp_nfin > 0;
+    const float step = fin ? 138 : 150, last = fin ? 104 : 116;  /* (with "Completed runs" there is one more) */
+    char t[80], tf[80];
     snprintf(t, sizeof t, !g_fp_n ? "You have no run yet. You can import one." : g_fp_n == 1 ? "Go on with a run you started. You have one run." : "Go on with a run you started. You have %d runs.", g_fp_n);
-    float z = fp_fit(t, 28, 980);  /* one size for all */
+    if (fin && g_fp_n > 1) snprintf(t, sizeof t, "Go on with a run. You have %d runs, %d of them finished.", g_fp_n, g_fp_nfin);
+    else if (fin) snprintf(t, sizeof t, "Go on with a run. You have one run, and it is finished.");
+    snprintf(tf, sizeof tf, g_fp_nfin == 1 ? "See the results of the run you finished." : "See the results of the %d runs you finished.", g_fp_nfin);
+    float z = fminf(fp_fit(t, 28, 980), fp_fit(tf, 28, 980));  /* one size for all */
     for (int m = 0; m < modes; m++) for (int l = 0; l < 2; l++) { const float f = fp_fit(what[m][l], 28, 980); if (f < z) z = f; }
-    const float h = 330 + 150 * (float)modes + 116;
+    const float h = 330 + step * (float)modes + last * (float)(1 + fin);
     float y = fp_window("Dimensional Rifts", h), b = y + 250;
     bp_text(960, y + 172, top, fp_fit(top, 30, 1080), FC_WHITE, 1);
-    for (int m = 0; m <= modes; m++) {
-        const int run = m == modes;
-        fp_button(run ? FB_LIST : FB_MODE0 + m, 520, b, run ? "Continue a run" : k_fp_mode[m], 40);
+    for (int m = 0; m <= modes + fin; m++) {
+        const int run = m >= modes;
+        fp_button(m > modes ? FB_FIN : run ? FB_LIST : FB_MODE0 + m, 520, b, m > modes ? "Completed runs" : run ? "Continue a run" : k_fp_mode[m], 40);
         float *r = g_fp_hit[g_fp_nb - 1];  /* the lines below belong to the button, for the mouse and the finger */
         r[2] = 1500; r[3] = b + (run ? 56 : 90);
-        for (int l = 0; l < (run ? 1 : 2); l++) bp_text(520, b + 42 + 34 * (float)l, run ? t : what[m][l], z, FC_SOFT, 0);
-        b += run ? 116 : 150;
+        for (int l = 0; l < (run ? 1 : 2); l++) bp_text(520, b + 42 + 34 * (float)l, m > modes ? tf : run ? t : what[m][l], z, FC_SOFT, 0);
+        b += run ? last : step;
     }
     fp_message(y + h - 80);
     fp_button(FB_BACK, 920, y + h - 36, "Back", 40);
@@ -697,16 +752,37 @@ static void fp_draw_ready(void) {
     fp_wrap(y + 210, a, fp_fit(a, 34, 1080), 42, FC_WHITE);
     bp_text(960, y + 296, leave ? "Your run is kept. You can continue it any time." : "Your normal saves are not touched.", 30, FC_SOFT, 1);
     if (g_fp_msg[0]) fp_message(y + 370);
-    else if (in) { static const char w[] = "Save first: progress since your last save will be lost."; bp_text(960, y + 356, w, fp_fit(w, 30, 1080), FC_BAD, 1); }
+    else if (in) { static const char w[] = "Save first: progress since your last save will be lost."; bp_text(960, y + 356, w, fp_fit(w, 30, 1080), FC_BAD, 1);
+        const datadir_run_t *r = datadir_run_info();
+        char t[120];
+        if (leave && r && sl_left_text(&r->set, &r->used, g_fp_st.chapter, t, sizeof t)) bp_text(960, y + 394, t, fp_fit(t, 30, 1080), FC_SOFT, 1);
+    }
     static const int id[2] = {FB_GO, FB_LATER};
     const char *const tx[2] = {!can ? "Close the game" : leave ? "Leave the rift" : "Open the rift", leave ? "Stay" : "Not yet"};
     fp_buttons(id, tx, 2, y + 450);
 }
+#include "settings_runpic.inc"
+static void fp_draw_resume(void) {
+    const int place = g_fp_have & SAVES_PLACE;
+    const float h = place ? 500 : 430, y = fp_window("Resume", h);
+    float b = y + 206;
+    char t[60];
+    if (g_fp_left_n < 0) snprintf(t, sizeof t, "Quick Save");
+    else snprintf(t, sizeof t, "Quick Save (%d %s left)", g_fp_left_n, g_fp_left_n == 1 ? "load" : "loads");
+    const float x = 960 - bp_text_width(t, 42) / 2;
+    if (place) { fp_button(FB_PLACE, x, b, "Where you were", 42); b += 74; }
+    fp_button(FB_QUICK, x, b, t, 42); b += 74;
+    fp_button(FB_BACK, x, b, "Back", 42);
+    if (g_fp_left_n >= 0) bp_text(960, y + h - 46, "Loading the Quick Save uses up one load.", 28, FC_SOFT, 1);
+}
 static void fp_draw_in(void) {
+    if (g_fp == FP_RESUME) { fp_draw_resume(); return; }
     if (g_fp == FP_HOME) { fp_draw_home(); return; }
     if (g_fp == FP_RUN) { fp_draw_run(datadir_run_info(), 1); return; }
     if (g_fp == FP_INFO) { fp_draw_run(&g_fp_run[g_fp_one], 0); return; }
     if (g_fp == FP_FIVE) { fp_draw_five(); return; }
+    if (g_fp == FP_PIC) { fp_pic_draw(); return; }
+    if (g_fp == FP_ASK) { fp_pic_ask(); return; }
     if (g_fp == FP_PICK) { fp_draw_pick(); return; }
     if (g_fp == FP_SURE) { fp_draw_sure(); return; }
     if (g_fp == FP_NEW) {
@@ -715,23 +791,25 @@ static void fp_draw_in(void) {
         fj_settings_t s = g_fp_set;
         fj_normal(&s);
         const char *why = fj_validate(&s);
-        char t[760], jobs[480], rules[240];
+        char t[900], jobs[480], rules[240], saves[200];
         if (g_fp_mode == FM_SHUFFLE && s.nodraw == FJ_ANY_JOB) snprintf(t, sizeof t, "Play through the game in a shuffled world.");
         else if (s.nodraw == FJ_OWN_CHOICE) { const int n = fj_jobs_count(s.jobs); snprintf(t, sizeof t, "Play through the game with the %s you picked.", n == 1 ? "one job" : "jobs"); }
-        else if (s.nodraw) snprintf(t, sizeof t, "Play through the game with your own rules and any job.");
+        else if (s.nodraw) snprintf(t, sizeof t, "Play through the game with your own rules. The story gives you the jobs.");
         else if (!s.njobs) snprintf(t, sizeof t, "Play through the game with everyone %s.", fp_job(1));
         else snprintf(t, sizeof t, "Play through the game with %s%s.", num[s.njobs], s.shared ? ", the same for both sides" : " for each side");
         bp_text(960, y + 172, t, fp_fit(t, 34, 1080), FC_WHITE, 1);
         const char *const when = s.nodraw == FJ_OWN_CHOICE ? "Each job comes when the story gives it. A run has its own saves." : !fj_has_draw(&s) ? "Your normal saves are not touched." : s.njobs == 1 ? "It comes in the Prologue. A run has its own saves."
                                           : "One job in the Prologue, then one per chapter. A run has its own saves.";
-        bp_text(960, y + 212, when, fp_fit(when, 28, 1080), FC_SOFT, 1);
-        if (g_fp_mode != FM_SHUFFLE) bp_text(960, y + 250, "Inspired by the Four Job Fiesta, but not part of that event.", 24, FC_SOFT, 1);
+        const float wz = fp_fit(when, 28, 1080);
+        bp_text(960, y + 212, when, wz, FC_SOFT, 1);
+        if (g_fp_mode != FM_SHUFFLE) bp_text(960, y + 250, "Inspired by the Four Job Fiesta, but not part of that event.", fminf(24, wz), FC_SOFT, 1);  /* (never bigger than the line above it: a pixel font has few sizes) */
         fp_codebox(y + 270, g_fp_code, &s);
         fp_what(&s, jobs, sizeof jobs);
         game_rules_text(&s, rules, sizeof rules);
         const int std = !strcmp(rules, "standard.");
-        if (jobs[0] || !std) {
-            snprintf(t, sizeof t, "Options: %s%s%s", jobs, jobs[0] && !std ? ", " : "", std ? "" : rules);
+        fo_save_text(&s, saves, sizeof saves);
+        if (jobs[0] || !std || saves[0]) {
+            snprintf(t, sizeof t, "Options: %s%s%s%s%s", jobs, jobs[0] && !std ? ", " : "", std ? "" : rules, saves[0] && (jobs[0] || !std) ? ", " : "", saves);
             float z = fp_fit(t, 26, 1060);
             if (bp_text_width(t, z) > 1060) { snprintf(t, sizeof t, "Options: many are changed, see Run options."); z = 26; }
             bp_text(960, y + 396, t, z, FC_SOFT, 1);
@@ -754,20 +832,48 @@ static void fp_draw_in(void) {
         return;
     }
     if (g_fp == FP_OPT) { fp_draw_opt(); return; }
+    if (g_fp == FP_FIN) {
+        const int show = 7;
+        const float h = 326 + 62 * (float)(g_fp_nfin < 3 ? 3 : g_fp_nfin > show ? show : g_fp_nfin);
+        float y = fp_window("Completed runs", h);
+        if (g_fp_focus >= g_fp_top + show && g_fp_focus < g_fp_nfin) g_fp_top = g_fp_focus - show + 1;
+        if (g_fp_focus < g_fp_top) g_fp_top = g_fp_focus;
+        for (int i = 0; i < g_fp_nfin; i++) {
+            char t[40];
+            const datadir_run_t *r = &g_fp_run[g_fp_fin[i]];
+            const float b = i < g_fp_top || i >= g_fp_top + show ? -4000 : y + 196 + 62 * (float)(i - g_fp_top);  /* (as in the list below) */
+            const char *m = k_fp_mode[fp_mode_of(&r->set)];
+            rc_day(r->count.day, t, sizeof t);
+            fp_button(FB_RUN0 + i, 520, b, t, 34);
+            bp_text(800, b, m, fp_fit(m, 32, 470), FC_SOFT, 0);
+            rc_time(r->count.play, t, sizeof t);
+            bp_text(1480, b, t, fp_fit(t, 32, 190), FC_SOFT, 2);
+            g_fp_hit[g_fp_nb - 1][2] = 1500;  /* the whole row, for the mouse and the finger */
+        }
+        if (g_fp_nfin > show) { char t[40]; snprintf(t, sizeof t, "%d-%d of %d", g_fp_top + 1, g_fp_top + show, g_fp_nfin); bp_text(1480, y + 90, t, 28, FC_SOFT, 2); }
+        fp_button(FB_BACK, 920, y + h - 54, "Back", 40);
+        return;
+    }
     if (g_fp == FP_LIST) {
         const int show = 7;
         float y = fp_window("Continue a run", 760);
         if (g_fp_focus >= g_fp_top + show && g_fp_focus < g_fp_n) g_fp_top = g_fp_focus - show + 1;
         if (g_fp_focus < g_fp_top) g_fp_top = g_fp_focus;
+        static const char *const mode[3] = {"Job Fiesta", "Shuffle", "Job Fiesta and Shuffle"};
+        float mx = 840, mz = 0;  /* mz: one size for the names and the codes of all rows (a pixel font has few sizes and gets much smaller at once), 0 = each its own */
+        if (font_custom_on) {
+            mx = fmaxf(840, 520 + bp_text_width("2026-12-24 12:00", 34) + 24);
+            mz = fp_fit(mode[2], 32, 1480 - bp_text_width("FFD-6BCN-6RV4 ...", 32) - 24 - mx);
+        }
         for (int i = 0; i < g_fp_n; i++) {
             char t[120];
             const datadir_run_t *r = &g_fp_run[i];
             float b = i < g_fp_top || i >= g_fp_top + show ? -4000 : y + 196 + 62 * (float)(i - g_fp_top);  /* (off the page: still a stop for the hand) */
             fp_button(FB_RUN0 + i, 520, b, r->created[0] ? r->created : r->id, 34);
-            if (r->state == DATADIR_RUN_OK) { static const char *const m[3] = {"Job Fiesta", "Shuffle", "Job Fiesta and Shuffle"}; bp_text(840, b, m[fp_mode_of(&r->set)], fp_fit(m[fp_mode_of(&r->set)], 32, 330), FC_SOFT, 0); }
+            if (r->state == DATADIR_RUN_OK) { const char *const m = mode[fp_mode_of(&r->set)]; bp_text(mx, b, m, mz > 0 ? mz : fp_fit(m, 32, 330), FC_SOFT, 0); }
             snprintf(t, sizeof t, "%s", r->state == DATADIR_RUN_OK ? r->code : r->state == DATADIR_RUN_NEWER ? "needs a newer version" : r->state == DATADIR_RUN_DAMAGED ? "damaged code" : "cannot be read");
             if (r->state == DATADIR_RUN_OK && strlen(t) > 18) snprintf(t, sizeof t, "%.13s ...", r->code);  /* a long code: its start */
-            bp_text(1480, b, t, fp_fit(t, 32, r->state == DATADIR_RUN_OK ? 290 : 460), r->state == DATADIR_RUN_OK ? FC_SOFT : FC_BAD, 2);
+            bp_text(1480, b, t, fp_fit(t, mz > 0 && r->state == DATADIR_RUN_OK ? mz : 32, r->state == DATADIR_RUN_OK ? 290 : 460), r->state == DATADIR_RUN_OK ? FC_SOFT : FC_BAD, 2);
             if (r->state == DATADIR_RUN_OK && b > 0) fp_info_dot(i, b);
         }
         if (g_fp_n > show) { char t[40]; snprintf(t, sizeof t, "%d-%d of %d", g_fp_top + 1, g_fp_top + show, g_fp_n); bp_text(1480, y + 90, t, 28, FC_SOFT, 2); }
@@ -791,6 +897,7 @@ static void fp_draw_in(void) {
         g_fp_grey = g_fp_no != NULL;
         fp_buttons(id, tx, 4, y + 450);
         g_fp_grey = 0;
+        if (r->state == DATADIR_RUN_OK) fp_pic_entry(y);
         return;
     }
     const int twice = g_fp == FP_TWICE;
@@ -846,6 +953,14 @@ static void fp_draw(int w, int h) {
     }
     /* (slots 1 and 2: the settings menu, 3: the run's code in the corner) */
     if (!g_fp_type) { gl1_overlay_rgba_keep(keys.px, keys.w, keys.h, 0, h - keys.h, 5, keys_new); keys_new = 0; }  /* (the box has its own hint line) */
-    gl1_overlay_rgba_keep(box.px, box.w, box.h, (int)(ox + (float)FP_X0 * k), (int)(oy + (float)FP_Y0 * k), 4, anew);
+    const int bx = (int)(ox + (float)FP_X0 * k), by = (int)(oy + (float)FP_Y0 * k), below = h - keys.h;
+    if (g_fp_more) {  /* More info (bp_info) dims the box's part of the picture: the rest of it down to the key line the same, so it has no edge */
+        const float a = 128 / 255.f;
+        gl1_overlay_fill(0, 0, w, by, 0, 0, 0, a);
+        gl1_overlay_fill(0, by, bx, below - by, 0, 0, 0, a);
+        gl1_overlay_fill(bx + box.w, by, w - bx - box.w, below - by, 0, 0, 0, a);
+        gl1_overlay_fill(bx, by + box.h, box.w, below - by - box.h, 0, 0, 0, a);
+    }
+    gl1_overlay_rgba_keep(box.px, box.w, box.h, bx, by, 4, anew);
     if (g_fp_type) textbox_draw(w, h, 0);
 }

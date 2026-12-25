@@ -28,6 +28,7 @@
 #include "proto_game.h"
 #include "cmdlay.h"
 #include "../runtime/textwrap.h"
+#include "../runtime/font.h"  /* font_gen, font_reset_want */
 int ctrlui_active(void);  /* src/runtime/ctrlui.c */
 void ctrlui_battle_relayout(void);  /* src/runtime/ctrlui_hooks.c: rebuild the docked command / target lists (2.4) */
 #include "../gfx/gl1.h"
@@ -203,6 +204,17 @@ static int scr_draw(g32 *c, gaddr body, int nargs, int *in) {  /* MtxObjCtrl::Dr
     if (g_scr_tx != 0 || g_scr_ty != 0) { uint32_t t[4] = {gfx, fbits(g_scr_tx), fbits(g_scr_ty), 0}; g32_call(c, IMG32(0x72679), 4, t); }  /* Translate, after the scale */
     /* owner 12-19: the Coins box starts left of / above the original screen; clipped to the centred 640 x 384 (1.2.0 enhance.c) */
     int clip = (g_scr_tx != 0 || g_scr_ty != 0) && !getenv("FFD_NO_SCRFX_CLIP");
+    /* owner 12-23: an effect that tints the whole screen is no box (1.2.0 enhance.c) */
+    if (clip && body == IMG32(0x6f20f) && gld32(obj + 0x38) && gld32(obj + 0x44) && gld32(obj + 0xac)) {
+        const int t = ws_efc_tints((const uint8_t *)G2H(gld32(obj + 0x44)), (const uint8_t *)G2H(gld32(obj + 0xac)), (int)gld32(obj + 0x40));
+        const float k = t == 2 ? ws_efc_cover(640.0f + 2.0f * g_scr_tx) : 1.0f;
+        if (t) clip = 0;
+        if (k > 1.0f) {  /* around the view's centre, the pass's origin */
+            uint32_t tr[4] = {gfx, fbits((k - 1.0f) * g_scr_tx), fbits((k - 1.0f) * g_scr_ty), 0}, s[5] = {gfx, fbits(k), fbits(k), fbits(1.0f), fbits(1.0f)};
+            g32_call(c, IMG32(0x72679), 4, tr);
+            g32_call(c, IMG32(0x72711), 5, s);
+        }
+    }
     if (clip) { uint32_t a[5] = {gfx, 0, 0, 640, 384}; g32_call(c, IMG32(0x71ec5), 5, a); }  /* MtxGraphics3D::SetScissor */
     c->r[0] = obj; c->r[1] = gfx; c->r[2] = m;
     call_body(c, body, nargs, in);
@@ -531,9 +543,10 @@ int ctrlui_active(void);
 /* owner 12-14 (frame only, ORCH / W: victory windows etc. at 20:9): in battle, in the controller look, a window's own fill (GameClass::DrawWindow
  * 0xc2c10, its FillRect calls returning to 0xc2cc0 / 0xc2ce2) stays inside the frame: no edge bleed; full-screen fills (fades) keep it.
  * 1.2.0: enhance.c 0x3e1998. */
+static int g_in_bands;  /* menu_bands_fill draws DrawWindow's fill in bands: its calls come from there too, but g32_call gives them another return address */
 static int btl_window_fill(g32 *c) {
     uint32_t from = (c->r[14] & ~1u) - IMG32(0);
-    return g_in_battle && from >= 0xc2c10 && from < 0xc2d40;  /* owner 12-18: the touch look too (its panel's fill ran past the frames to the screen edges) */
+    return g_in_battle && (g_in_bands || (from >= 0xc2c10 && from < 0xc2d40));  /* owner 12-18: the touch look too (its panel's fill ran past the frames to the screen edges) */
 }  /* owner 12-14: the battle bottom message box's fill stops at its frame in the controller look (hk_ui_push 0x7fcc4 .. hk_ui_pop; 1.2.0 enhance.c) */
 static int edge_rule_ok(void) { return ((g_frame && g_fx > 640.0f) || ws_dy() || padui_menu_off_u()) && g_wide_now <= 1.0f && g_wide_now_y <= 1.0f && !g_in_money && !g_band_nobleed && !g_bmsg_nofill; }
 
@@ -542,8 +555,7 @@ static int edge_rule_ok(void) { return ((g_frame && g_fx > 640.0f) || ws_dy() ||
 static int g_dw_y, g_dw_h;
 static int menu_bands_fill(g32 *c) {
     uint32_t from = (c->r[14] & ~1u) - IMG32(0);
-    static int in_bands;  /* the nested FillRect may keep DrawWindow's return address (lr): it must not split again */
-    const uint32_t *b = !in_bands && (from == 0xc2cc0 || from == 0xc2ce2) ? pixpack_menu_bands() : NULL;
+    const uint32_t *b = !g_in_bands && (from == 0xc2cc0 || from == 0xc2ce2) ? pixpack_menu_bands() : NULL;
     if (!b) return 0;
     uint32_t sp = c->r[13], gfx = c->r[0], a = gld32(sp + 4) & 0xff;
     int32_t x = (int32_t)c->r[1], y = (int32_t)c->r[2], w = (int32_t)c->r[3], h = (int32_t)gld32(sp);
@@ -555,9 +567,9 @@ static int menu_bands_fill(g32 *c) {
         if (e > y + h) e = y + h;
         if (e <= t) continue;
         uint32_t col = b[i] | a, args[9] = {gfx, (uint32_t)x, (uint32_t)t, (uint32_t)w, (uint32_t)(e - t), col, col, col, col};
-        in_bands = 1;
+        g_in_bands = 1;
         g32_call(c, IMG32(0x73945), 9, args);
-        in_bands = 0;
+        g_in_bands = 0;
     }
     return 1;
 }
@@ -576,12 +588,21 @@ static int hk_frame113(g32 *c, gaddr pc, void *u) {
     for (int i = 0; i < 8; i++) for (int j = 0; j < 5; j++) gst16(t + 10u * (gaddr)(0x14 + i) + 2u * (gaddr)j, (uint16_t)r[i][j]);
     return G32_HOOK_CONTINUE;
 }
+static int g_party_wide;  /* DrawBorderWindow is drawing a party row that ws_party_row_w made wider (touch look, battle) */
 /* i-mode thick (ORCH option b; 1.2.0 enhance.c 0x3e9ce4): GameClass::DrawBorderWindow(gc, gfx, x, y, w [sp], h [sp + 4], ...) 0xc8924: a row
  * cell inside a window keeps clear of the window's 6 px frame */
 static int hk_border113(g32 *c, gaddr pc, void *u) {
     (void)pc; (void)u;
     int x = (int32_t)c->r[2], y = (int32_t)c->r[3], w = (int32_t)gld32(c->r[13]), h = (int32_t)gld32(c->r[13] + 4);
+    const uint32_t from = (c->r[14] & ~1u) - IMG32(0);
     if (pixpack_thick_clip(g_hook_frame, &x, &y, &w, &h)) { c->r[2] = (uint32_t)x; c->r[3] = (uint32_t)y; gst32(c->r[13], (uint32_t)w); gst32(c->r[13] + 4, (uint32_t)h); }
+    /* the touch look's party rows (1.2.0 enhance.c 0x3e9ce4, ws_party_row_w); after the trim, which knows the window at the game's own width */
+    g_party_wide = 0;
+    if (g_in_battle && !ctrlui_active() && (from == 0x820f6 || from == 0x81928)) {
+        const int to = ws_party_row_w(x, w, ws_dx());
+        g_party_wide = to > w;
+        gst32(c->r[13], (uint32_t)to);
+    }
     return G32_HOOK_CONTINUE;
 }
 /* FillRect(gfx, x, y, w, h): h [sp]. The x rule edits the registers in place (order A); the y rule (order B) calls the body with
@@ -630,6 +651,7 @@ static int hk_fill8(g32 *c, gaddr pc, void *u) {
         uint32_t from = (c->r[14] & ~1u) - IMG32(0);
         if (from == 0xc8bb4 || from == 0xc8bea) c->r[3] = (uint32_t)(586 + ws_dx() - 171 < 464 ? 586 + ws_dx() - 171 : 464);  /* never longer than the game's (Full) */
     }
+    if (g_party_wide && ((c->r[14] & ~1u) - IMG32(0) == 0xc8bb4 || (c->r[14] & ~1u) - IMG32(0) == 0xc8bea)) return G32_HOOK_CONTINUE;  /* a widened party row: its width is right, no edge rule */
     if (in || !edge_rule_ok()) return G32_HOOK_CONTINUE;
     int32_t x = (int32_t)c->r[1], y = (int32_t)c->r[2], w = (int32_t)c->r[3], dx = ws_full_dx(), dy = ws_dy() + padui_menu_off_u();  /* #9 */
     uint32_t sp = c->r[13], h = gld32(sp);
@@ -1065,6 +1087,8 @@ static void matrix_xy(g32 *c, gaddr fn, gaddr gfx, float tx, float ty);
 /* DrawMessage 0xae8d6 / DrawMessageSelect 0xaeed8 (field, gfx): F1 Dialog windows Large (fit box) / Lower (DrawMessage: a translate) */
 static void fm_follow(g32 *c, gaddr f), fm_yn_follow(gaddr f), fm_lines_free(g32 *c, gaddr arr, int n);  /* below, with the message hooks */
 static int fm_relay(g32 *c, gaddr f, int keep);
+static tw_font_t g_fm_ft;
+static float fm_font_scale(void) { gaddr app = gld32(IMG32(0x28c808)), font = app ? gld32(app + 4) : 0; uint32_t b = font ? gld32(font + 0xb8) : 0; float s; memcpy(&s, &b, 4); return s; }  /* App::initFont 0x9f1f6 */
 static int g_fm_laid = -1, g_yn_open;  /* the dx the open message's lines are wrapped for; a Yes / No list was opened for it */
 /* a bottom message is on screen: its right and bottom edge in window pixels; returns a game unit in pixels, 0 = none */
 static int g_msg_low;  /* the message drawn last is a bottom one */
@@ -1396,12 +1420,21 @@ static void layout_scope(int on) { cmdlay_scope(on, ws_dx()); }
 
 static int hk_dmm(g32 *c, gaddr pc, void *u) {  /* MenuClass::DrawMainMenu(this, gfx, int) */
     (void)pc; (void)u;
-    if (g_in_dmm || !cmdlay_wanted(ws_dx())) return G32_HOOK_CONTINUE;
-    layout_scope(1);
-    c->r[2] = (uint32_t)cmdlay_keep_begin((int)c->r[2]);  /* issue #20 */
+    if (g_in_dmm) return G32_HOOK_CONTINUE;
+    const gaddr menu = c->r[0];
+    const int lay = cmdlay_wanted(ws_dx());
+    const uint32_t grey = limit113_grey(menu);  /* limited saving */
+    if (!lay && !grey) return G32_HOOK_CONTINUE;
+    if (lay) {
+        layout_scope(1);
+        c->r[2] = (uint32_t)cmdlay_keep_begin((int)c->r[2]);  /* issue #20 */
+    }
     c->r[0] = call_body(c, IMG32(0xe1bcd), 3, &g_in_dmm);
-    cmdlay_keep_end();
-    layout_scope(0);
+    if (lay) {
+        cmdlay_keep_end();
+        layout_scope(0);
+    }
+    limit113_ungrey(menu, grey);
     return G32_HOOK_RETURN;
 }
 static int hk_imic(g32 *c, gaddr pc, void *u) {  /* MenuClass::InitMenuItemCtrl(this, int) */
@@ -1621,6 +1654,7 @@ static int hk_initfont(g32 *c, gaddr pc, void *u) {
     (void)pc; (void)u;
     if (gld32(c->r[5] + 0x4a4)) gst32(c->r[5] + 0x4a4, gld32(c->r[4] + 4));
     gaddr gc = gld32(c->r[4]), font = gld32(c->r[4] + 4);
+    gl1_window_size(&g_fm_ft.win_w, &g_fm_ft.win_h);
     if (gc && font) {
         const char *t = test_getenv("FFD_TEST_FONT_LANG");
         const int gl = (int32_t)gld32(gc + 8), was = (int32_t)gld32(font + 0x94), l = t && *t ? atoi(t) : font_lang_of(gl);
@@ -1788,11 +1822,12 @@ static int hk_turnmark(g32 *c, gaddr pc, void *u) {
     if (!(g_turnmark == 1 || (g_turnmark == 2 && ctrlui_active())) || c->r[2] != 1 || !c->r[1]) return G32_HOOK_CONTINUE;
     gaddr sp = c->r[13], g3d = c->r[1];
     float x = bitsf(gld32(sp)), y = bitsf(gld32(sp + 4)), s = tm_scale();
+    const int flip = (gld32(sp + 8) & 0xff) != 0;  /* a back attack */
     const float low = (float)(20 - ctrlui_battlefield_up());
     if (!g_tm_axis) { g_tm_axis = g_data_alloc(12, 4); gst32(g_tm_axis, fbits(0.0f)); gst32(g_tm_axis + 4, fbits(0.0f)); gst32(g_tm_axis + 8, fbits(1.0f)); }
     uint32_t a[5];
     a[0] = g3d; g32_call(c, IMG32(0x725a0) | 1u, 1, a);  /* PushMatrix */
-    a[0] = g3d; a[1] = fbits(x - 17.0f + s * low); a[2] = fbits(tm_head(y) + low);  /* owner 12-14: as enhance.c TM_DX / TM_DY / TM_UP */ a[3] = fbits(0.0f);
+    a[0] = g3d; a[1] = fbits(x + ws_tm_dx(flip) + s * low); a[2] = fbits(tm_head(y) + low);  /* owner 12-14: as enhance.c ws_tm_dx / TM_DY / TM_UP */ a[3] = fbits(0.0f);
     g32_call(c, IMG32(0x72678) | 1u, 4, a);  /* Translate(tip) */
     a[0] = g3d; a[1] = fbits(s); a[2] = fbits(s); a[3] = fbits(1.0f); a[4] = fbits(1.0f);
     g32_call(c, IMG32(0x72710) | 1u, 5, a);  /* Scale */
@@ -1903,6 +1938,14 @@ static int fm_ui_dx(void) {  /* owner 12-18, F1 Dialog windows: Compact = Fit's 
     int pk = ws_pixel_k(dw, dh);  /* (ws_dx: B FULLWIDTH-FIT) */
     return ws_win_dx(g_dlg_full, ws_large_in_use(g_dlg_large, dw, dh, pk, ws_full_dx(), g_fx, fy, 0), ws_full_dx(), g_fx, fy, ws_side_inset_u(dw, dh, pk));
 }
+/* a message that goes on with more lines than a page: moved up from the last line here (1.2.0 twin: enhance.c fm_lines_up). SetMessage's own loop
+ * (0xadf8c) copies its own copies then: lines lost, the others twice, and "guest free: not an allocated block" when fm_relay frees them */
+static int fm_lines_up(gaddr arr, int n) {
+    if (!arr || g_fm_per < 1 || n <= g_fm_per) return 0;
+    memmove(G2H(arr + 4u * (uint32_t)g_fm_per), G2H(arr), (size_t)n * 4);
+    g32_log("widetext: a message goes on with %d lines, %d per page\n", n, g_fm_per);
+    return 1;
+}
 static int fm_relay(g32 *c, gaddr f, int keep) {
     gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0, font = app ? gld32(app + 4) : 0, old = gld32(f + 0x338);
     int st = (int32_t)gld32(f + 0x308), nold = (int32_t)gld32(f + 0x334), per = g_fm_per;
@@ -1936,7 +1979,7 @@ static int fm_relay(g32 *c, gaddr f, int keep) {
     int pg = (int32_t)gld32(f + 0x31c), ln = st == 1 ? (int32_t)gld32(f + 0x320) : 0;
     tw_place(lo, g_fm_append ? per : 0, nold, lw, n, per, st != 1, g_yn_open && (pg + 1) * per >= nold, &pg, &ln);
     if (st == 5 && (pg + 1) * per < n) st = 3;
-    if (!keep) { fm_lines_free(c, old, nold); g_fm_append = 0; }
+    if (!keep) { fm_lines_free(c, old, nold); g_fm_append = 0; g_fm_ft.scale = fm_font_scale(); g_fm_ft.gen = font_gen; }
     gst32(f + 0x338, arr); gst32(f + 0x334, (uint32_t)n); gst32(f + 0x31c, (uint32_t)pg); gst32(f + 0x320, (uint32_t)ln); gst32(f + 0x324, 0);
     gst32(f + 0x308, (uint32_t)st); gst32(f + 0x30c, (uint32_t)st);
     g_fm_laid = g_fm_dx;
@@ -1949,8 +1992,9 @@ static int fm_want(void) {  /* the box a message gets now: its dx, -1 = the orig
 }
 static void fm_follow(g32 *c, gaddr f) {
     if (g_fm_prev) return;
-    int want = fm_want(), was = g_fm_dx, cui = g_fm_cui;
-    if (want != was) {
+    int want = fm_want(), was = g_fm_dx, cui = g_fm_cui, ww = 0, wh = 0;
+    gl1_window_size(&ww, &wh);
+    if (tw_font_due(&g_fm_ft, want != was, want >= 0, fm_font_scale(), font_gen, font_reset_want, ww, wh)) {
         g_fm_dx = want; g_fm_cui = ctrlui_active();
         if (!fm_relay(c, f, 0)) { g_fm_dx = was; g_fm_cui = cui; return; }
     }
@@ -2018,6 +2062,7 @@ static int hk_fmsg(g32 *c, gaddr pc, void *u) {
         g_fm_dx = fm_want();
         g_fm_w0 = (int32_t)c->r[3];
         g_fm_laid = g_fm_dx;
+        g_fm_ft.scale = fm_font_scale(); g_fm_ft.gen = font_gen - (font_reset_want != 0);
         g_yn_open = 0;
         g_fm_append = (int)(c->r[5] & 1);  /* ([sp+0x14] gets it after this call) */
         free(g_fm_src);
@@ -2036,10 +2081,16 @@ static int hk_fmsg(g32 *c, gaddr pc, void *u) {
     case 0xadf3e: if (g_fm_test_name) c->r[0] = g_fm_test_name; return G32_HOOK_CONTINUE;  /* TEST: the speaker */
     case 0xadf70: {  /* after CreateStrParseMessage: the lines at *[sp+0x44] (field +0x338), count [sp+0x48]; [sp+0x14] = append */
         fm_word_guard_end();
-        if (g_fm_dx < 0) return G32_HOOK_CONTINUE;
         gaddr sp = c->r[13], slot = gld32(sp + 0x44), arr = gld32(slot);
         const gaddr was = arr;
-        int n = (int)gld32(sp + 0x48), m = fm_lines_fix(c, &arr, n, !gld32(sp + 0x14));  /* appended to a message: as it is */
+        int n = (int)gld32(sp + 0x48);
+        if (gld32(sp + 0x14)) {  /* it goes on from the open message */
+            if (g_fm_dx >= 0) fm_lines_fix(c, &arr, n, 0);
+            if (fm_lines_up(arr, n)) gst32(sp + 0x48, 0);  /* (the count of its loop only; the total is at [sp+0x3c]) */
+            return G32_HOOK_CONTINUE;
+        }
+        if (g_fm_dx < 0) return G32_HOOK_CONTINUE;
+        int m = fm_lines_fix(c, &arr, n, 1);
         if (m == n && arr == was) return G32_HOOK_CONTINUE;
         gst32(slot, arr);
         gst32(sp + 0x48, (uint32_t)m);

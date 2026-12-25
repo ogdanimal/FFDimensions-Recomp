@@ -198,7 +198,7 @@ Risks:
 What was built differs from the plan above in one point: following B105, the import writes every image at the **1.2.0 texture size**
 with the 2010 pixels at 2x nearest (no half-size GPU textures), so the engine needs no UV or size changes except the monster override.
 
-**Import** (`src/host/pix2010.c`; `ffd --pixel-import FOLDER`, the last first-run page, or Settings > Pixel Mode > Add pixel art; desktop pages: `bluepage.c`):
+**Import** (`src/host/pix2010.c`; `ffd --pixel-import FOLDER`, the last first-run page, or Settings > Pixel Mode > Import pixel art; desktop pages: `bluepage.c`):
 - Reads the player's Keitai World folder (every `*.sp`; the version from the jar's SHA-256, else the `.jam` AppVer), the 1.2.0 main.obb
   (sizes, colours, maps). Players import their downloads alone (owner 12-16): no search for an extra pack and no question about one. For our own
   tests `--pixel-import FOLDER PACK_ASSETS [STANDINS]` still layers a Jorsal1-format pack and our stand-ins in.
@@ -248,7 +248,7 @@ with 2010 monsters and party, Fit / Pixel-perfect / Sharp filter (`battle-scalin
 
 ## v0.7.0 additions (W, 12-18 / 12-19)
 
-- **One import** for the i-mode downloads, custom art and fonts: Settings > Pixel Mode > "Add pixel art..." and the
+- **One import** for the i-mode downloads, custom art and fonts: Settings > Pixel Mode > "Import pixel art..." and the
   desktop first start; `src/host/pixassets.c`. Details, accepted formats and tests: [CUSTOM-ASSETS-PLAN.md](CUSTOM-ASSETS-PLAN.md).
 - **Custom art** over the i-mode pack (`custom/art`), per-map **variants** (LoadChipImage hint: 1.2.0 0x3bb5e0 via +0xdab0 + 16 slot,
   1.1.3 hk_loadchip via +0xbdc8 + 16 slot) and **menu styles** (Original 1.2.0 / i-mode thin / i-mode thick, latched when sysimg0_0
@@ -277,8 +277,15 @@ with 2010 monsters and party, Fit / Pixel-perfect / Sharp filter (`battle-scalin
   cactus on mc50_1 / mc50_2, a wall and a pillar on mc23_1) or, in Mixed, from Jorsall1's sheet (olive rock on mc61_3), and "own" = no recoloured copy, because it lost the drawing (mc32_2, mc49_2, mc42_0).
 - A set's picture also beats a conversion with guessed colours (manifest source `derived`).
 - A picture that can't be read or has the wrong size gives way to the next one in the order.
-- Settings > Pixel Mode > **Art**: Mixed, each other set, Original i-mode, Custom. The rows per kind of picture show under Custom only. Saved as
-  `pixel_source_<kind>=set:<id>|imode|original|pixel`.
+- Settings > Pixel Mode > **Art pack** (owner 12-24): Mixed, each other pack, Original i-mode; it sets every kind. Saved as `pixel_source_<kind>=set:<id>|imode|original|pixel`.
+- **Customize...** opens "How should your game look?" (`lookpage.c`, `settings_look.inc`: All pixel art; Pixel heroes, HD world; All HD). Its "Customize..." opens the list "Customize Pixel Mode"
+  (`custpage.c` draws it, `settings_cust.inc` fills it in): a row for each kind the art has pictures of, with HD, Mixed, each pack that has some, Original i-mode, and a picture of the player's own
+  game (`lookpic.h`). Both stand on the window of `menukit.h`, in the menu's style, colour and font. B goes back the same way. The row stays with Pixel mode off.
+- When the kinds differ, Art pack says "Custom", or "Pixel heroes" while exactly that look is set (`look_now`).
+  Neither is a choice there: a step goes to a pack and gives it to every kind.
+- **Mixed** is called "Pixel Mix" for players. Its list may name any set as its default (0.9.1: `jorsall1`); what that set lacks comes from the first set, then the conversion, then 1.2.0.
+- **The FFLegends pack** (`complete`, with that name) is not offered beside its Mixed, only a source of it; a setting that names it shows Pixel Mix. Alone it is "Pixel art".
+- **Remove pixel art...** is the one way in for removing: with one thing to remove its question, else a window with "Remove an art pack" and "Remove the kept download".
 
 **The kept files and the rebuild** (`src/host/packkeep.c`). After an import with i-mode downloads the game keeps the zip (`pack/pack.zip`, size and SHA-256 in `pack.txt`; of a
 folder only the download files; nothing over 200 MB). When a later version has a better converter (`PIX2010_CONVERTER`), the i-mode part is made again from it at a start,

@@ -1,5 +1,6 @@
 /* Battle reward rates: the state shared by both engines (rewards.h). The engine hooks: rewards.c (1.2.0), src/v113/rewards113.c. */
 #include "rewards.h"
+#include "saves.h"
 #include "testhooks.h"
 #include "runtime.h"
 #include "../host/settings.h"
@@ -170,4 +171,12 @@ int howto_skip(int op, int scenario, int map, int event, int line) {
     const int skip = line == (op == 0x76 ? at : at - 1) && at >= 0 && !test_getenv("FFD_TEST_HOWTO");
     if (op == 0x76) rt_log("help: a script opens Help (scenario %d, map %d, event %d, line %d)%s\n", scenario, map, event, line, skip ? ": How to Play, left out" : "");
     return skip;
+}
+
+void (*battle_ended_note)(unsigned, unsigned, int);
+void battle_ended(unsigned result, unsigned flags, int next) {  /* rewards.h */
+    if (result & BATTLE_LOST) saves_over(next == BATTLE_NEXT_FIELD ? SAVES_ON : SAVES_OVER);  /* limited saving */
+    rt_log("battle end: %s%s%s%s, result %#x flags %#x, next mode %d%s\n", result & BATTLE_WON ? "won" : "", result & BATTLE_LOST ? "lost" : "", result & BATTLE_ESCAPED ? "escaped" : "",
+           result & (BATTLE_WON | BATTLE_LOST | BATTLE_ESCAPED) ? "" : "none", result, flags, next, result & BATTLE_LOST && next != BATTLE_NEXT_FIELD ? ": GAME OVER" : "");
+    if (battle_ended_note) battle_ended_note(result, flags, next);
 }

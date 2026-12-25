@@ -25,6 +25,9 @@
 #include <unistd.h>
 #endif
 #include "runfile.h"
+#ifndef FFD_APP_VERSION  /* CMakeLists: the release's number */
+#define FFD_APP_VERSION "dev"
+#endif
 #include "testhooks.h"  /* test_getenv: compiled out of release builds (Fable 6.3) */
 
 /* D8: move old root game/ + ffd-data/ into v120/ at start, on every platform (Android since 12-10, once the device tools learned v120/:
@@ -343,6 +346,13 @@ static int outside_save_ok(const unsigned char *b) {
     SDL_Log("datadir: this save cannot be played: %s", why ? why : "?");
     return 0;
 }
+/* .. and its Quick Save's back part (savecheck.h save_place_wrong). Only for what comes in: an own file is never refused for it */
+static int outside_place_ok(const unsigned char *b) {
+    const uint8_t *s = save_slot(b, SAVE_SLOTS - 1);
+    const char *why = save_slot_whole(s) ? save_place_wrong(s) : NULL;
+    if (why) SDL_Log("datadir: this Quick Save cannot be played: %s", why);
+    return !why;
+}
 static void datadir_import_one(const char *dir, const char *sdir) {  /* sdir: the saves folder it goes to */
     char src[1300], rej[1320];
     snprintf(src, sizeof src, "%s/save.bin", dir);
@@ -555,6 +565,18 @@ static int path_inside(const char *in, const char *dir) {  /* in is a folder som
     if (li <= ld || !path_sep(in[ld])) return 0;
     for (size_t i = 0; i < ld; i++) if (!path_ceq(in[i], dir[i])) return 0;
     return 1;
+}
+/* The system's own limit for a whole path: Windows 259 letters (we don't ask for more), elsewhere 1023 bytes and our buffers. in_use: 0 = a new folder, which
+ * must leave room for the longest path inside (custom.sets, a run, the copy's .ffd-moving); 1 = the one in use: the longest that can play at all, so a
+ * folder that worked in v0.9.0 goes on working (Windows: 220, then \v120\game\lib\arm64-v8a\libjniproxy.so, 39 letters, ends at 259; tried 12-24: with 221
+ * the game's files are "not imported"; 1.1.3's pack has a longer name and ends at 187); 2 = the one in use when a run is played: room for the run's save */
+static int too_long(const char *root, int in_use) {
+#ifdef _WIN32
+    static const size_t most[3] = {150, 220, 210};
+    return SDL_utf8strlen(root) > most[in_use];
+#else
+    return strlen(root) > (in_use ? 850u : 800u);
+#endif
 }
 static int usable_dir(const char *p) {  /* exists and a file can be created in it */
     if (!is_dir(p)) return 0;
@@ -808,6 +830,7 @@ int datadir_move_status(int *pct, char *msg, size_t n) {
 int datadir_move_start(const char *new_root) {
     int st = SDL_GetAtomicInt(&g_mv_state);
     if (st == DM_RUNNING || st == DM_DONE) return -1;
+    datadir_run_wait();
     SDL_SetAtomicInt(&g_mv_state, DM_IDLE);
     g_mv_total = g_mv_done = 0;
     char nw[1024];
@@ -815,11 +838,13 @@ int datadir_move_start(const char *new_root) {
     strip_slash(nw);
 #define REFUSE(...) do { snprintf(g_mv_msg, sizeof g_mv_msg, __VA_ARGS__); SDL_Log("datadir: move: refused: %s", g_mv_msg); SDL_SetAtomicInt(&g_mv_state, DM_FAILED); return -1; } while (0)
     if (g_env_root) REFUSE("FFD_DATA_DIR is set; it decides the data folder");
+    if (strlen(new_root) >= sizeof nw || too_long(nw, 0)) REFUSE("this folder's path is too long. Choose a shorter one.");
     /* checked on the given path first (nothing created yet), and again on the full path (Windows: _fullpath, ".." and relative parts) */
     if (path_inside(nw, g_root) || path_inside(g_root, nw)) REFUSE("one folder is inside the other");
     if (!is_dir(nw) && !SDL_CreateDirectory(nw)) REFUSE("cannot create %s", nw);
     char *r = realpath(nw, NULL);
     if (r) { snprintf(nw, sizeof nw, "%s", r); free(r); strip_slash(nw); }
+    if (too_long(nw, 0)) REFUSE("this folder's path is too long. Choose a shorter one.");  /* (behind a link) */
     char rootr[1024];  /* Fable 1.5: both sides resolved (a link or ".." in the data folder's own path) */
     snprintf(rootr, sizeof rootr, "%s", g_root);
     { char *rr = realpath(g_root, NULL); if (rr) { snprintf(rootr, sizeof rootr, "%s", rr); free(rr); strip_slash(rootr); } }
@@ -1184,10 +1209,14 @@ int datadir_run_played(const char *id) {
     char p[1300];
     size_t m = 0;
     if (!run_id_ok(id)) return -1;
-    snprintf(p, sizeof p, "%s/runs/%s/saves/files/save.bin", g_root, id);
-    unsigned char *b = is_file(p) ? read_all(p, &m) : NULL;
-    const int t = b && m == IMPORT_SAVE_SIZE ? save_played(b) : -1;
-    free(b);
+    int t = -1;
+    for (int i = 0; i < 2; i++) {  /* place.bin: where the player is, in a run with limited saving */
+        snprintf(p, sizeof p, "%s/runs/%s/saves/files/%s.bin", g_root, id, i ? "place" : "save");
+        unsigned char *b = is_file(p) ? read_all(p, &m) : NULL;
+        const int k = b && m == IMPORT_SAVE_SIZE ? save_played(b) : -1;
+        if (k > t) t = k;
+        free(b);
+    }
     return t;
 }
 int datadir_backup_list(datadir_backup_t *out, int max) {
@@ -1215,7 +1244,7 @@ int datadir_save_stage(const unsigned char *b, size_t n, char *msg, size_t mn) {
     if (n != IMPORT_SAVE_SIZE) { snprintf(msg, mn, "Not a Final Fantasy Dimensions save: it has %zu bytes, a save has 260000.", n); return -1; }
     int slots = import_valid_slots(b);
     if (!slots) { snprintf(msg, mn, "This save has no readable slot (every slot is empty or damaged)."); return -1; }
-    if (!outside_save_ok(b)) { snprintf(msg, mn, "This file is damaged."); return -1; }
+    if (!outside_save_ok(b) || !outside_place_ok(b)) { snprintf(msg, mn, "This file is damaged."); return -1; }
     char dir[1200], dst[1300];
     snprintf(dir, sizeof dir, "%s/import", g_root);
     mkdir(dir, 0755);
@@ -1265,6 +1294,13 @@ void datadir_run_aside(void) {
     datadir_migrate_saves();  /* what datadir_open does for a normal start */
     datadir_import_save();
     datadir_backup_save();
+}
+static void long_box(int run) {  /* (its own box: this runs before host_errors_init) */
+    char text[1500];
+    snprintf(text, sizeof text, "The path of the data folder is too long%s:\n%s\n\nMove the folder to a place with a shorter path, or give it a shorter name. Then start the "
+             "game again. Your saves are not affected.", run ? " for your run of Dimensional Rifts" : "", g_root);
+    fprintf(stderr, "ERROR: %s\n", text);
+    if (!rt_no_dialogs()) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "FFDimensions: the data folder's path is too long", text, NULL);
 }
 int datadir_open(void) {
     static int opened;  /* once per process (launcher_app, then import_prepare) */
@@ -1326,12 +1362,17 @@ int datadir_open(void) {
             }
         }
     }
+    if (too_long(g_root, 1)) { long_box(0); return quit = 1; }
     size_t L = strlen(g_root);
     while (L > 1 && g_root[L - 1] == '/') g_root[--L] = 0;
     snprintf(g_settings, sizeof g_settings, "%s/settings.ini", g_root);
     const char *m = getenv("FFD_DATADIR_MIGRATE");
     g_migrate = m && *m ? atoi(m) != 0 : DATADIR_MIGRATE_DEFAULT;
     if (g_migrate) datadir_migrate();
+    {   /* a run's saves lie deeper: its own, lower limit, only when a run is what this start plays */
+        char id[128];
+        if (datadir_run_pending(id, sizeof id) && too_long(g_root, 2)) { long_box(1); return quit = 1; }
+    }
     if (runs_latch(0)) { SDL_Log("datadir: quit (Dimensional Rifts run)"); return quit = 1; }  /* before anything looks at a save */
     if (!datadir_run()[0]) datadir_migrate_saves();
     datadir_import_save();  /* after the migration: an imported save replaces the shared one */

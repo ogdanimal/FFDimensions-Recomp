@@ -197,8 +197,8 @@ void jni_edit_close(const char *result) {
 typedef union { uint64_t i; double d; } jv;
 static jv java_call(const char *name, const char *sig, jv *a) {
     jv r = {0};
-    if (!strcmp(name, "getDataPathBytes")) r.i = jpath(g_files_dir);
-    else if (!strcmp(name, "getStoragePathBytes") || !strcmp(name, "getStoragePath")) r.i = jpath(g_obb_dir);
+    if (!strcmp(name, "getDataPathBytes")) r.i = jpath(saves_dir_for_game(0, g_files_dir));
+    else if (!strcmp(name, "getStoragePathBytes") || !strcmp(name, "getStoragePath")) r.i = jpath(saves_dir_for_game(1, g_obb_dir));
     else if (!strcmp(name, "getPackFileName")) r.i = jpath(g_obb_name);
     else if (!strcmp(name, "getLanguage")) r.i = (uint64_t)g_language;
     else if (!strcmp(name, "getTotalMemory") || !strcmp(name, "getMaxMemory")) r.i = 512ull << 20;

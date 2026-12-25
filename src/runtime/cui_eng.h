@@ -45,6 +45,15 @@
     X(CUI_BATTLE_6E70, 0x6e70, 0x6428)  /* #16 B5: the equip change's menu holder (DrawBattleMenuEquipChange: its MenuWidget at +EQMENU_W) */ \
     X(CUI_EQMENU_W, 0x190, 0x104)  /* #16 B5: ... the MenuWidget inside it */ \
     X(CUI_EQLIST_HAND, 0xb0, 0x98)  /* its current hand (0 R, 1 L) */ \
+    X(CUI_EQLIST_ACT, 0xa8, 0x94)  /* issue #24: the character (BTLACT pointer) */ \
+    X(CUI_BTLACT_EQUIP, 0x164, 0x160)  /* issue #24: its items in hand (int, R / L), 0 = none */ \
+    X(CUI_GAME_ITEMS, 0x25380, 0x243d8)  /* issue #24: the item table (GetItemData), its stride, the flags' low byte: bit 2 = can be used in a battle */ \
+    X(CUI_ITEMDATA_SIZE, 0x60, 0x58) \
+    X(CUI_ITEMDATA_FLAGS, 0x20, 0x18) \
+    X(CUI_EQMENU_CUR, 0x198, 0x108)  /* issue #24: the equip change's menu holder: its current widget (the list or the header) */ \
+    X(CUI_EQLIST_ROWS, 0x5a0, 0x528)  /* issue #24: the equip change's item list in the battle's lists (CUI_BATTLE_6E50) */ \
+    X(CUI_ROW_SIZE, 0x18, 0x14)  /* issue #24: a list row's size, its item id */ \
+    X(CUI_ROW_ID, 0x10, 0xc) \
     X(CUI_EQLIST_TX, 0x58, 0x4c)  /* #16 B5: its TouchUp's tap x (item-local float) */ \
     X(CUI_MIITEM_LOOK, 0xa4, 0x94)  /* #16: JobsMenuMemberInfoItem's look (0 DrawMemberInfo, 1 Sub, 2 Sub2) */ \
     X(CUI_BATTLE_6E20, 0x6e20, 0x63f8)  /* 1 */ \
@@ -174,6 +183,7 @@
     X(CUI_MENU_10, 0x10, 0x10)  /* 21 */ \
     X(CUI_MENU_14, 0x14, 0x14)  /* 2 */ \
     X(CUI_MENU_20, 0x20, 0x20)  /* W v0.1.5: the main menu's selected entry (DrawMainMenu's pick title; fields below 0x300 match, B50) */ \
+    X(CUI_MENU_24, 0x24, 0x24)  /* shop: the row in the list */ \
     X(CUI_MENU_28, 0x28, 0x28)  /* 1 */ \
     X(CUI_MENU_30, 0x30, 0x30)  /* issue #6: the field target pick's keypad cursor (member index; checked on both engines) */ \
     X(CUI_MENU_38, 0x38, 0x38)  /* 1 */ \
@@ -182,7 +192,12 @@
     X(CUI_MENU_2B4, 0x2b4, 0x2b4)  /* 1 */ \
     X(CUI_MENU_2BC, 0x2bc, 0x2bc)  /* 1 */ \
     X(CUI_MENU_2C4, 0x2c4, 0x2c4)  /* 1 */ \
+    X(CUI_MENU_NAME_DEF, 0x5d8, 0x5d8)  /* the naming scene (Set_NameInputData 0x409c30): the default name */ \
+    X(CUI_MENU_NAME_WHO, 0x5e0, 0x5dc)  /* whose */ \
+    X(CUI_MENU_NAME_TEXT, 0x5e8, 0x5e4)  /* the description */ \
+    X(CUI_MENU_300, 0x300, 0x300)  /* shop: 1 = there is something to sell */ \
     X(CUI_MENU_88C, 0x88c, 0x7f8)  /* 3 */ \
+    X(CUI_MENU_BB0, 0xbb0, 0xb1c)  /* the touch zone that is held */ \
     X(CUI_MENU_890, 0x890, 0x7fc)  /* 3 */ \
     X(CUI_MENU_ZONES, 0x8a4, 0x810)  /* 4 */ \
     X(CUI_MENU_BE4, 0xbe4, 0xb50)  /* 1 */ \

@@ -13,6 +13,12 @@
 #define HEROES 24
 #define NAME_MAX 47
 #define JOBS 33            /* with the guests' own ones */
+/* the Quick Save only, behind the save: where everybody stood (SAVES.md 3). 64 figures of 64 bytes each, then their 64 lists of steps (32 bytes each), then the
+ * figure the camera follows */
+#define FIGURES 64
+#define FIGURE_SIZE 64
+#define FIGURE_STEPS 26    /* which list of steps is this figure's */
+#define STEPS_SIZE 32
 
 const uint8_t *save_slot(const uint8_t *file, int n) { return file + SLOT0 + n * SLOT_SIZE; }
 int save_slot_whole(const uint8_t *s) {
@@ -54,6 +60,12 @@ const char *save_slot_wrong(const uint8_t *s, int how) {
         if (!name_ok(r)) return "a name that is no text";
         if (r[0x30] >= JOBS) return "no such job";
     }
+    return NULL;
+}
+const char *save_place_wrong(const uint8_t *s) {
+    const uint8_t *p = s + SLOT_SIZE;
+    for (int i = 0; i < FIGURES; i++) if (p[i * FIGURE_SIZE + FIGURE_STEPS] >= FIGURES) return "no such list of steps";
+    if (p[FIGURES * (FIGURE_SIZE + STEPS_SIZE)] >= FIGURES) return "the camera follows nobody";
     return NULL;
 }
 int save_file_ok(const uint8_t *file, size_t n, const char **why) {

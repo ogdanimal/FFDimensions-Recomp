@@ -14,6 +14,8 @@
 #pragma once
 #include <stddef.h>
 #include "../runtime/fourjob.h"
+#include "runcount.h"
+#include "../runtime/savelimit.h"  /* sl_state_t */
 
 typedef enum { FFD_V120 = 0, FFD_V113 = 1, FFD_NVER } ffd_ver_t;
 
@@ -106,8 +108,8 @@ const char *datadir_save_path(void);  /* <root>/saves/files/save.bin (Export sav
  * is fixed in datadir_open; start, continue and leave change only what the next start plays. Backups, Restore and Export act on the folder being
  * played; Import save refuses in a run. */
 enum { DATADIR_RUN_OK, DATADIR_RUN_UNREADABLE, DATADIR_RUN_DAMAGED, DATADIR_RUN_NEWER };
-typedef struct { char id[24], code[FJ_CODE_SIZE], created[32], imported[32]; fj_settings_t set; int state, final; uint32_t five; uint64_t shuffle; } datadir_run_t;  /* final: the final part was reached; five: the jobs chosen for it (bit = id);
-                                                                       * shuffle: ov_digest of its first start, 0 = none yet */
+typedef struct { char id[24], code[FJ_CODE_SIZE], created[32], imported[32]; fj_settings_t set; int state, final; uint32_t five; uint64_t shuffle; run_count_t count; sl_state_t used; } datadir_run_t;  /* final: the final part was reached; five: the jobs chosen for it (bit = id);
+                                                                       * shuffle: ov_digest of its first start, 0 = none yet; used: limited saving, what is used up */
 const char *datadir_run(void);                 /* the run being played; "" = the normal game */
 const datadir_run_t *datadir_run_info(void);   /* NULL = the normal game */
 int datadir_run_choose_five(uint32_t jobs);   /* the run being played, once: 0 ok, -1 = refused or not written */
@@ -116,7 +118,12 @@ const char *datadir_run_trouble(const fj_settings_t *s, uint64_t shuffle);  /* N
 void datadir_run_starting(void);                /* the run being played, just before the engine starts: noted in its folder until datadir_run_started */
 void datadir_run_started(void);                 /* the title is there, or the program ends in order: the note goes (any time, any number of times) */
 void datadir_run_shuffled(uint64_t digest);    /* the run being played, once the engine has started: ov_digest(), kept in its run.txt */
+int datadir_run_used(sl_state_t *st);     /* the run being played: the saves and loads used, kept in its run.txt; 0 ok */
 void datadir_run_reached_final(void);          /* the run being played: kept in its run.txt for good */
+/* the run being played, for its picture (runcount.h). ended: the end of a battle; finished: the end of the story (the heroes by number, job 0 = not there) */
+void datadir_run_battle(unsigned result, unsigned flags, int next);
+void datadir_run_finished(int play, const uint8_t job[8], const uint8_t level[8]);
+void datadir_run_wait(void);                    /* the counts of the last battle are on the disk (they are written beside the game); before the process ends */
 void datadir_run_aside(void);                   /* before a host starts: the run this process opened is not played after all; the normal game, from now on */
 int datadir_run_pending(char *id, size_t n);   /* what the next start plays; 1 = a run */
 int datadir_run_set_active(const char *id);    /* NULL = the normal game; 0 ok */

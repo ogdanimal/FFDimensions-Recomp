@@ -96,15 +96,34 @@ static void scan(void) {
     if (t) {
         for (char *l = t; l && *l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) if (sscanf(l, " default = %23[a-z0-9-]", def) == 1) break;
         g_mixed = has(def);
+        /* the FFLegends pack beside its Mixed: only a source of it (owner 12-24). Whoever chose it before sees Mixed */
+        for (int i = 0; g_mixed && i < g_n; i++) if (!strcmp(g_sets[i].id, PXSET_FIRST) && !strcmp(g_sets[i].name, "FFLegends pack")) g_sets[i].hidden = 1;
         SDL_free(t);
     }
 }
 int artsets(const artset_t **list) { scan(); if (list) *list = g_sets; return g_n; }
-int artsets_choice(void) { int n = 0; scan(); for (int i = 0; i < g_n; i++) n += !g_sets[i].hidden; return n > 1; }
+static int shown(void) { int n = 0; scan(); for (int i = 0; i < g_n; i++) n += !g_sets[i].hidden; return n; }
+int artsets_choice(void) { return shown() + g_mixed > 1; }
+int artsets_several(void) { return shown() > 1; }
 int artset_mixed(void) { scan(); return g_mixed; }
+int artset_mix_uses(const char *id) {  /* Mixed.txt as pixpack.c reads it: "default=<id>" (none: the first set), then "<picture>=<id>" */
+    char p[1400];
+    snprintf(p, sizeof p, "%s/custom.sets/" PXSET_MIXED "/Mixed.txt", datadir_root());
+    char *t = SDL_LoadFile(p, NULL);
+    if (!t) return 0;
+    int uses = 0, def = 0;
+    for (char *l = t; l && *l && !uses; l = strchr(l, '\n'), l = l ? l + 1 : NULL) {
+        char nm[40], set[PXSET_ID];
+        if (sscanf(l, " %39[a-z0-9_] = %23[a-z0-9-]", nm, set) != 2 || !strcmp(nm, "id") || !strcmp(nm, "name")) continue;
+        def |= !strcmp(nm, "default");
+        uses = !strcmp(set, id);
+    }
+    SDL_free(t);
+    return uses || (!def && !strcmp(id, PXSET_FIRST));
+}
 const char *artset_name(const char *id) {
     scan();
-    if (!strcmp(id, PXSET_MIXED)) return "Mixed";
+    if (!strcmp(id, PXSET_MIXED)) return "Pixel Mix";
     if (!strcmp(id, PXSET_IMODE)) return "i-mode";
     for (int i = 0; i < g_n; i++) if (!strcmp(g_sets[i].id, id)) return g_sets[i].name;
     return "";

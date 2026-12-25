@@ -205,7 +205,7 @@ public class TouchOverlayView extends View {
             return;
         }
         this.editing = editing;
-        pad.setFaceHidden(faceHidden && !editing);
+        pad.setBattle(editing ? 0 : battle);
         // Leaving any held button behind would be sent to the game for as long as the
         // editor is open.
         pad.clear();
@@ -236,15 +236,15 @@ public class TouchOverlayView extends View {
         }
     }
 
-    private boolean faceHidden;
+    private int battle;
 
-    /** BACKLOG #14: hide A/B/X/Y in a touch-look battle (never while the layout editor is open: it edits them). */
-    public void setFaceHidden(boolean hidden) {
-        if (faceHidden == hidden) {
+    /** What a touch-look battle leaves out ({@link TouchPad#setBattle}); never while the layout editor is open: it edits every control. */
+    public void setBattle(int state) {
+        if (battle == state) {
             return;
         }
-        faceHidden = hidden;
-        pad.setFaceHidden(hidden && !editing);
+        battle = state;
+        pad.setBattle(editing ? 0 : state);
         pushState();
         invalidate();
     }
@@ -431,6 +431,19 @@ public class TouchOverlayView extends View {
         e.recycle();
     }
 
+    /** The control a new finger presses, or null: in a touch-look battle and on the name entry page the game's own buttons win over a control on them (owner 12-24), and a button that does nothing on the game's page lets the tap through. */
+    private TouchControl controlUnder(float x, float y) {
+        TouchControl c = pad.controlAt(x, y);
+        if (c != null && getWidth() > 0 && getHeight() > 0
+                && NativeTouch.overGameButton(x / getWidth(), y / getHeight())) {
+            return null;
+        }
+        if (c != null && c.sdlButton != TouchControl.Sdl.NONE && NativeTouch.pageIgnores(c.sdlButton)) {
+            return null;
+        }
+        return c;
+    }
+
     private boolean handlePlayTouch(MotionEvent event) {
         int action = event.getActionMasked();
 
@@ -440,7 +453,7 @@ public class TouchOverlayView extends View {
         // map). The cost the note above describes -- a finger resting on the picture
         // keeps that gesture's later fingers away from the pad -- is the right trade
         // for a game whose own screens are touch screens.
-        if (action == MotionEvent.ACTION_DOWN && pad.controlAt(event.getX(), event.getY()) == null) {
+        if (action == MotionEvent.ACTION_DOWN && controlUnder(event.getX(), event.getY()) == null) {
             return false;
         }
 
@@ -451,10 +464,13 @@ public class TouchOverlayView extends View {
                 int id = event.getPointerId(index);
                 float x = event.getX(index);
                 float y = event.getY(index);
-                if (action == MotionEvent.ACTION_POINTER_DOWN && fwdId == -1 && pad.controlAt(x, y) == null) {
-                    fwdId = id;  // Fable S6: off the controls, the game's finger
-                    forward(event, MotionEvent.ACTION_DOWN, index);
-                } else if (pad.controlAt(x, y) == TouchControl.MENU) {
+                TouchControl under = controlUnder(x, y);
+                if (under == null) {
+                    if (action == MotionEvent.ACTION_POINTER_DOWN && fwdId == -1) {
+                        fwdId = id;  // Fable S6: off the controls, the game's finger
+                        forward(event, MotionEvent.ACTION_DOWN, index);
+                    }
+                } else if (under == TouchControl.MENU) {
                     // The handle NEVER reaches the pad -- it is routed through
                     // request_menu_toggle instead. Tested before the menuPointerId
                     // guard so that a second finger landing on the handle is dropped

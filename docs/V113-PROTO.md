@@ -149,7 +149,7 @@ inline in `CallSVC`; single-step blocks are not hooked; `FFD113_NO_HOOKS=1` igno
   calls = ~39 hooked calls a frame): about 1 us per observe-hook call, mostly the register copy; p99 1.11 -> 1.20 ms.
 
 ### P2 (12-09): test shortcuts as guest calls, focus pause
-src/v113/script113.c: `--map N:id[:x:y:dir]`, `--battle N:formation`, `--flag` / `--var N:type:index:value`, `--mode N:mode` in ffd113-proto,
+src/v113/script113.c: `--map N:id[:x:y:dir]` (the player lands at the map's entrance, not at x,y: docs/SAVEEDIT.md), `--battle N:formation`, `--flag` / `--var N:type:index:value`, `--mode N:mode` in ffd113-proto,
 the same guest calls as src/host/game.c with FieldClass = GameClass+0x32c08, BattleClass = GameClass+0x40518 (SetMapChange 0xa0cd1,
 SetNextMode 0xa1ee7, SetFlag 0xb3609, SetVariable 0xb3841, InitDropData 0x92729, InitAppearEnemy 0x7de2d, LoadFormation 0x9d4e9). Not ported:
 the scenario switch (needs var5[3], FieldClass+0xe464 in 1.2.0, not located in 1.1.3) and the battle-win option. ffd113-win: focus lost ->

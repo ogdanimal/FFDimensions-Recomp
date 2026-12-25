@@ -32,4 +32,10 @@ void tw_place(char *const *old, int from, int nold, char *const *nw, int n, int 
  * getLanguage does: 6, 7, 8 for the last three */
 static inline int font_lang_of(int game) { return game >= 3 && game <= 5 ? game + 3 : game == 0 || game == 2 ? game : 1; }
 
+/* When an open message is wrapped again: its box got another width, or the game's font another size (a size change of the window makes a new font one
+ * step after the box; before 12-24 the text was measured with the old one, and lines broke a word early or late) or the player another font. With the
+ * font still to come it waits one draw, so one change = one wrap, measured right. The caller keeps one of these, all 0 at the start */
+typedef struct { float scale; int gen, win_w, win_h, waited; } tw_font_t;  /* what the lines were measured with (font scale, font_gen); the window the game's font was made for */
+int tw_font_due(tw_font_t *t, int box, int follow, float scale, int gen, int pending, int win_w, int win_h);  /* 1 = wrap now. box: another width; follow: a wide box;
+                                                                                                          * pending: the player's new font is not in use yet */
 #endif

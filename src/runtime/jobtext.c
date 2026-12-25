@@ -1,5 +1,6 @@
 /* jobtext.h: the texts of the story's job gifts when the jobs come in another order. */
 #include "jobtext.h"
+#include "savelimit.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -53,13 +54,43 @@ int jobtext_start(const uint8_t now[19], uint8_t *(*read)(void *u, const char *n
     return 0;
 }
 
+/* limited saving: that page's heading, "Quick save data", becomes "Resume"; two of the game's texts say that Resume deletes the Quick Save. In such a run that is not so: the question before a Quick Save says how
+ * often it can be loaded (the owner's sentence, 12-24; no native speaker has read the translations), the one on the title's Resume page keeps only its own
+ * last sentence. Known by the CRC of the game's text; columns: Japanese, English (Spanish with its language pack), French, Chinese (simplified,
+ * traditional), Korean */
+static const char *limit_text(const uint8_t *s, size_t n, int lang) {
+    static const uint32_t ask[NLANG] = {0xd6ccdfc2, 0x4e35944f, 0x37898831, 0x88777165, 0x6cc58a20, 0x1d7fc606}, go[NLANG] = {0x21f4ad38, 0x977e7328, 0x14a6969c, 0x979feda8, 0xdfc5067c, 0x63408f84},
+                                 head[NLANG] = {0x8f3df754, 0x2be7ba41, 0xe83cf87e, 0xec71dc53, 0x74966317, 0xf9af3eb1};
+    static const char *const name[NLANG + 1] = {"再開", "Resume", "Continuer", "继续", "繼續", "이어하기", "Reanudar"};  /* the game's own word on the title */
+    static const char *const times[NLANG + 1] = {"この中断データは%d回まで再開できます。", "You can load this Quick Save %d times.", "Vous pouvez charger cette \nsauvegarde rapide %d fois. \nVoulez-vous continuer ?",
+                                                 "这个中断存档可以继续%d次。", "這個中斷存檔可以繼續%d次。", "이 중단 데이터로 %d번 이어할 수 있습니다.", "Puedes cargar este guardado rápido %d veces."};
+    static const char *const any[NLANG + 1] = {"この中断データは何回でも再開できます。", "You can load this Quick Save as often as you like.",
+                                               "Vous pouvez charger cette \nsauvegarde rapide autant de fois \nque vous voulez. \nVoulez-vous continuer ?", "这个中断存档可以无限次继续。", "這個中斷存檔可以無限次繼續。",
+                                               "이 중단 데이터로 몇 번이든 이어할 수 있습니다.", "Puedes cargar este guardado rápido sin límite."};
+    static const char *const resume[NLANG + 1] = {"再開しますか？", "Resume game?", "Voulez-vous continuer ?", "确认要继续吗？", "確認要繼續嗎？", "이어서 플레이하시겠습니까?", "¿Reanudar la partida?"};
+    static char o[NLANG][200];
+    if (!sl_on() || n < 12 || n > 400) return NULL;
+    uint32_t c = 0xffffffffu;
+    for (size_t i = 0; i < n; i++) { c ^= s[i]; for (int k = 0; k < 8; k++) c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1; }
+    c = ~c;
+    const int l = lang == 1 && langpack_active() ? NLANG : lang, max = sl_quick_max();
+    if (c == go[lang]) return resume[l];
+    if (c == head[lang]) return name[l];
+    if (c != ask[lang]) return NULL;
+    if (max < 0) return any[l];
+    if (max == 1 && l == 1) return "You can load this Quick Save 1 time.";
+    if (max == 1 && l == NLANG) return "Puedes cargar este guardado rápido 1 vez.";
+    snprintf(o[lang], sizeof o[lang], times[l], max);
+    return o[lang];
+}
 static const str_t *other(const uint8_t *s, size_t n, int lang) {  /* the text that stands there in this run, NULL = as it is */
     for (int j = 0; j < NJOB; j++)
         if (g_now[j] != j && g_text[j][lang].n == n && !memcmp(g_text[j][lang].s, s, n)) return &g_text[g_now[j]][lang];
     return NULL;
 }
 static uint8_t *swap_texts(const uint8_t *t, size_t limit, int per, int nlang, size_t *out_len) {
-    if (!g_on || per != 2 || nlang != NLANG || limit < 2) return NULL;
+    const int jobs = g_on && per == 2, lim = sl_on() && per == 1;  /* (the message tables have two strings for each language, the menu's texts one) */
+    if ((!jobs && !lim) || nlang != NLANG || limit < 2) return NULL;
     const long strings = (long)(t[0] << 8 | t[1]) * per * nlang;
     size_t r = 2, w = 2;
     int hits = 0;
@@ -74,7 +105,9 @@ static uint8_t *swap_texts(const uint8_t *t, size_t limit, int per, int nlang, s
             if (r + 3 > limit) { free(o); return NULL; }
             const size_t n = (size_t)t[r] << 8 | t[r + 1];
             if (n > limit - r - 3) { free(o); return NULL; }
-            const str_t *x = i % 2 ? NULL : other(t + r + 2, n, (int)(i / 2 % NLANG));
+            const char *own = lim ? limit_text(t + r + 2, n, (int)(i % NLANG)) : NULL;
+            const str_t mine = {(uint8_t *)(uintptr_t)own, own ? (uint16_t)strlen(own) : 0};
+            const str_t *x = own ? &mine : !jobs || i % 2 ? NULL : other(t + r + 2, n, (int)(i / 2 % NLANG));
             if (pass && x) { o[w] = (uint8_t)(x->n >> 8); o[w + 1] = (uint8_t)x->n; memcpy(o + w + 2, x->s, x->n); o[w + 2 + x->n] = 0; }
             else if (pass) memcpy(o + w, t + r, n + 3);
             else hits += x != NULL;
@@ -83,10 +116,10 @@ static uint8_t *swap_texts(const uint8_t *t, size_t limit, int per, int nlang, s
         }
     }
     *out_len = w;
-    rt_log("jobtext: %d texts of job gifts changed\n", hits);
+    rt_log("jobtext: %d texts changed (%s)\n", hits, lim ? "limited saving" : "job gifts");
     return o;
 }
-int text_patch_on(void) { return g_on || langpack_active(); }
+int text_patch_on(void) { return g_on || sl_on() || langpack_active(); }
 uint8_t *text_patch(const uint8_t *t, size_t limit, int per, int nlang, int lang, size_t *out_len) {
     size_t n = 0;
     uint8_t *a = swap_texts(t, limit, per, nlang, &n), *b = langpack_patch(a ? a : t, a ? n : limit, per, nlang, lang, out_len);
