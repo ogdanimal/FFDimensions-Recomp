@@ -119,11 +119,62 @@ static uint8_t *swap_texts(const uint8_t *t, size_t limit, int per, int nlang, s
     rt_log("jobtext: %d texts changed (%s)\n", hits, lim ? "limited saving" : "job gifts");
     return o;
 }
-int text_patch_on(void) { return g_on || sl_on() || langpack_active(); }
+/* Place names the game left empty (owner 12-25, "Fix those too"). The Challenge Dungeon has its names only in Japanese and French, and "Challenge
+ * B1F / B2F / B3F" in English; the other columns are empty strings. Four maps show the plain name on entering (2:1400, 2:1401, 3:1600, 6:2000),
+ * two more the B1F / B2F ones: the game then draws its place-name bar with nothing in it. Our words stand in where, and only where, the game's own
+ * string is empty; a language pack that fills one wins (it has run before). An entry is known by the CRC of its Japanese name, not by its number.
+ * NOTE: the Chinese and Korean words are OURS. The game has no wording at all for this place in these languages (not in its messages either), so
+ * a native speaker is welcome to correct them. Spanish follows the pack's "Desafio S1" for "Challenge B1F". */
+static uint8_t *place_names(const uint8_t *t, size_t limit, int per, int nlang, size_t *out_len) {
+    static const struct { uint32_t ja; const char *own[NLANG + 1]; } k[] = {  /* ja, en, fr, zh-Hans, zh-Hant, ko, es (in the English column with the pack on) */
+        {0x6ffecae1, {NULL, "Challenge Dungeon", NULL, "挑战迷宫", "挑戰迷宮", "챌린지 던전", "Desafío"}},
+        {0x9e131727, {NULL, NULL, NULL, "挑战迷宫 Ｂ１", "挑戰迷宮 Ｂ１", "챌린지 던전  B1F", NULL}},  /* (the game's own style: "雷鸣洞窟 Ｂ５", "뇌명의 동굴  B5F") */
+        {0x8ca6b8c9, {NULL, NULL, NULL, "挑战迷宫 Ｂ２", "挑戰迷宮 Ｂ２", "챌린지 던전  B2F", NULL}},
+        {0x341adfac, {NULL, NULL, NULL, "挑战迷宫 Ｂ３", "挑戰迷宮 Ｂ３", "챌린지 던전  B3F", NULL}},
+    };
+    if (per != 1 || nlang != NLANG || limit < 2) return NULL;
+    const int count = t[0] << 8 | t[1];
+    size_t r = 2, w = 2;
+    int hits = 0;
+    uint8_t *o = NULL;
+    for (int pass = 0; pass < 2; pass++) {  /* measure, then write */
+        if (pass) {
+            if (!hits || !(o = malloc(w + 16))) return NULL;
+            memcpy(o, t, 2);
+        }
+        r = w = 2;
+        for (int e = 0; e < count; e++) {
+            int which = -1;
+            for (int l = 0; l < NLANG; l++) {
+                if (r + 3 > limit) { free(o); return NULL; }
+                const size_t n = (size_t)t[r] << 8 | t[r + 1];
+                if (n > limit - r - 3) { free(o); return NULL; }
+                if (!l && n >= 30 && n <= 42) {  /* (the four names are 30 or 42 bytes long) */
+                    uint32_t c = 0xffffffffu;
+                    for (size_t i = 0; i < n; i++) { c ^= t[r + 2 + i]; for (int b = 0; b < 8; b++) c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1; }
+                    for (int q = 0; q < (int)(sizeof k / sizeof k[0]); q++) if (k[q].ja == ~c) which = q;
+                }
+                const char *own = which >= 0 && !n ? k[which].own[l == 1 && langpack_active() ? NLANG : l] : NULL;
+                const size_t m = own ? strlen(own) : n;
+                if (pass && own) { o[w] = (uint8_t)(m >> 8); o[w + 1] = (uint8_t)m; memcpy(o + w + 2, own, m); o[w + 2 + m] = 0; }
+                else if (pass) memcpy(o + w, t + r, n + 3);
+                else hits += own != NULL;
+                w += m + 3;
+                r += n + 3;
+            }
+        }
+    }
+    *out_len = w;
+    rt_log("jobtext: %d empty place names filled (the Challenge Dungeon)\n", hits);
+    return o;
+}
+int text_patch_on(void) { return 1; }  /* (the place names: always) */
 uint8_t *text_patch(const uint8_t *t, size_t limit, int per, int nlang, int lang, size_t *out_len) {
-    size_t n = 0;
+    size_t n = 0, m = 0;
     uint8_t *a = swap_texts(t, limit, per, nlang, &n), *b = langpack_patch(a ? a : t, a ? n : limit, per, nlang, lang, out_len);
-    if (b) { free(a); return b; }
+    if (b) { free(a); a = b; n = *out_len; }
+    uint8_t *c = place_names(a ? a : t, a ? n : limit, per, nlang, &m);
+    if (c) { free(a); *out_len = m; return c; }
     if (a) *out_len = n;
     return a;
 }

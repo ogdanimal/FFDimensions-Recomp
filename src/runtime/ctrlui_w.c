@@ -10,6 +10,7 @@
 #include "cmdlay.h"
 #include "fourjob.h"
 #include "testhooks.h"
+#include "font.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -51,7 +52,24 @@ static int title_pitch(int n) { return 28 + 20 / (n / 2 > 1 ? n / 2 : 1); }
  * much wider to the right: the labels, centred in them, move away from it by half, the hand stays clear of the logo */
 enum { TITLE_RUN_WIDER = 28 };
 static int g_title_wider;
-static int title_lift(int n) { return TITLE_LIFT + TITLE_WIN_Y - title_win_y(n); }
+/* the controller look in such a run (0.9.2): the hand stands 5.5 units further right, and "Resume Quick Save" would touch it. The window and its rows are this
+ * much wider, the lines stay in the middle */
+enum { TITLE_RUN_WIDE = 12 };
+static int g_title_wide;
+static int title_win_w(void) { return TITLE_WIN_W + g_title_wide; }
+/* 0.9.2 (owner 12-25): the logo at 95 % of its size above the compact menu, about 14 px under the top edge and 18 px over the window at 1280x720 (five
+ * entries: it touched the top edge, 10 px over the window). One size for three, four and five entries; the word "Recomp" follows the logo's corners
+ * (gl1.cpp title_word). The logo's box is 48..292 at the game's place: its middle is at 170 - the lift, and it is made smaller about that middle */
+#define TITLE_LOGO_SCALE 0.95f
+#define TITLE_LOGO_SCALE_JA 0.88f
+enum { TITLE_LOGO_MID = 170, TITLE_HAND_DX10 = 55 /* the hand 5.5 units (10 px at 1280x720) further right: inside the window's frame */ };
+static int title_lift(int n) { return TITLE_LIFT + TITLE_WIN_Y - title_win_y(n) - 2; }
+static uint64_t g_logo_gfx;   /* the logo draw runs with our matrix */
+static int g_cp_mid2 = -1;    /* the copyright plate's middle x, doubled, as its first FillRect was asked this frame */
+static float g_cp_ink;        /* the copyright words' drawn width (the frame before), 0 = not known yet */
+static int g_cp_img = -1;     /* the (C) image's width + the gap of 2 before the words (the frame before) */
+static float g_cp_x;          /* the image's x this frame */
+static int g_cp_tc;
 
 /* the menu of the title as it is built now, in game units (x, y, w, h): the window of the compact rows, or the touch look's column; its rows, 0 = no menu */
 int ctrlui_title_menu_box(int r[4]) {
@@ -59,7 +77,7 @@ int ctrlui_title_menu_box(int r[4]) {
     if (!gc || g_title_built < 0 || cui_rd32(gc + O(CUI_GAME_175F8)) != 1 || cui_rd32(gc + O(CUI_GAME_17634)) != 3 || !cui_rd_ptr(gc + O(CUI_GAME_169E8))) return 0;
     const int n = g_title_built ? g_title_n : (int)cui_rd32(gc + O(CUI_GAME_17654));
     if (n < 1 || n > 5) return 0;
-    if (g_title_built) { r[0] = 320 - TITLE_WIN_W / 2; r[1] = title_win_y(n); r[2] = TITLE_WIN_W; r[3] = title_win_h(n); }
+    if (g_title_built) { r[0] = 320 - title_win_w() / 2; r[1] = title_win_y(n); r[2] = title_win_w(); r[3] = title_win_h(n); }
     else { r[0] = 448 + g_title_wider / 2; r[1] = 336 - n * title_pitch(n); r[2] = 144; r[3] = n * title_pitch(n); }
     return n;
 }
@@ -146,6 +164,9 @@ static int shop_y(int y) { return y - g_shop_k * (SHOP_ROW0 - g_shop_p) - (SHOP_
 static int g_svm_lines;        /* finding 8: lines of the save message still to draw (gl1_text_centre per line) */
 static int g_dlg_msg;          /* finding 18b: DialogDraw's message is the next DrawStringMultiLine */
 static int g_dlg_tc;           /* finding 18: a popup Yes / No label is being drawn centred */
+static int g_title_tc;         /* 0.9.2: a title menu line is */
+static int g_title_run;        /* the host: a Rift run is on (its sign stands on the title's window) */
+void padui_title_run(int on) { g_title_run = on; }
 static uint64_t g_dlg_title;   /* its title (drawn by us after the fitted window), 0 = none */
 static int g_dlg_tx, g_dlg_ty; /* the title's own x / y (DialogDraw 0x3dc180) */
 
@@ -341,15 +362,16 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
 #endif
         }
         g_title_wider = !g_title_built && saved && fj_lock_on() ? TITLE_RUN_WIDER : 0;
+        g_title_wide = g_title_built && saved && fj_lock_on() ? TITLE_RUN_WIDE : 0;
         if (!g_title_built) {
             if (g_title_wider) cui_hook_set_arg(c, 7, (uint32_t)(144 + g_title_wider));
             cui_hook_set_arg(c, 6, (uint32_t)(336 - (n - k) * title_pitch(n)));
             return 1;
         }
         g_title_n = n;
-        cui_hook_set_arg(c, 5, (uint32_t)(320 - TITLE_ITEM_W / 2));
+        cui_hook_set_arg(c, 5, (uint32_t)(320 - (TITLE_ITEM_W + g_title_wide) / 2));
         cui_hook_set_arg(c, 6, (uint32_t)(title_win_y(n) + TITLE_PAD + k * title_row(n)));
-        cui_hook_set_arg(c, 7, (uint32_t)TITLE_ITEM_W);
+        cui_hook_set_arg(c, 7, (uint32_t)(TITLE_ITEM_W + g_title_wide));
 #ifdef FFD_V113
         cui_hook_set_arg(c, 8, (uint32_t)title_row(n));
 #else
@@ -378,6 +400,72 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
     case 0x3dc000:  /* TitleSceneDraw's ret: the game's own logo position back (its animation keeps running) */
         if (g_title_saved) { cui_wrf(g_title_p, g_title_pos[0]); cui_wrf(g_title_p + 4, g_title_pos[1]); g_title_saved = 0; }
         return 1;
+    case 0x3db9e4:  /* the logo: MtxEfcCtrl::Draw(efc, gfx x1, 0) */
+        if (g_title_n && !(test_getenv("FFD_TEST_TITLE_LOGO") && *test_getenv("FFD_TEST_TITLE_LOGO") == '0')) {
+            g_logo_gfx = cui_hook_arg(c, 1);
+            const float cy = (float)(TITLE_LOGO_MID - title_lift(g_title_n));
+            float k = TITLE_LOGO_SCALE, up = 0.0f;
+            /* the Japanese logo (FINAL FANTASY LEGENDS with its second title) is taller in the same sheet: 133 units above and 137 below the middle (the
+             * English one: 122 and 124), no wider. ORCH 12-25: its own size, so that its top is not cut (about 14 px under the edge with five entries)
+             * and it ends 8 px over the window */
+            const int ja = font_language == 0;
+            if (ja) { k = TITLE_LOGO_SCALE_JA; up = 0.4f; }
+            /* in a Rift run the host puts a green sign with the run's name on the window's top edge (rifts_title.c sign: 12 % of the window's width high).
+             * Nothing may cover the logo (owner): it ends 8 px (4.3 units) above the sign, smaller for that: about 87 % (Japanese 79 %). A run begins and
+             * ends with a new start of the program, so the size never changes while the title is in view */
+            if (g_title_run) {
+                const float below = ja ? 137.3f : 124.0f;  /* the logo's lower end under its middle, at full size */
+                k = ja ? 0.79f : 0.87f;
+                up = 126.0f - 0.12f * (float)title_win_w() - 4.3f - below * k;  /* (the middle is at the window's top - 126) */
+            }
+            const char *t = test_getenv("FFD_TEST_TITLE_LOGO");  /* TEST: "<percent>[,<units down>]" */
+            if (t && atoi(t) > 0) { k = (float)atoi(t) * 0.01f; if (strchr(t, ',')) up = (float)atof(strchr(t, ',') + 1); }
+            cui_gfx_matrix(c, g_logo_gfx, 0, 0);
+            cui_gfx_translate(c, g_logo_gfx, 320.0f * (1.0f - k), cy * (1.0f - k) + up);
+            cui_gfx_scale(c, g_logo_gfx, k, k);
+        }
+        return 1;
+    case 0x3db9e8:
+        if (g_logo_gfx) { cui_gfx_matrix(c, g_logo_gfx, 2, 0); g_logo_gfx = 0; }
+        return 1;
+    /* 0.9.2 (owner 12-25): the copyright words in the middle of their plate, both looks. The game lays the plate out by its own measure of the
+     * words, which is wider than the drawn letters: (C) and the words stood 15 px left of the plate's middle at 1280x720. The plate stays; the
+     * image and the words are placed about its middle by the drawn width (known from the frame before; the first frame keeps the game's place) */
+    case 0x3dbad8:  /* the plate's first FillRect(gfx, x w1, y, w w3, ...) */
+        g_cp_mid2 = 2 * (int)(int32_t)cui_hook_arg(c, 1) + (int)(int32_t)cui_hook_arg(c, 3);
+        return 1;
+    case 0x3dbbb4: {  /* the (C) image: DrawUVData(anm, gfx, tex, 0xa8, vector3 &pos x4, ...) */
+        const uint64_t pos = cui_hook_arg(c, 4);
+        g_cp_x = pos ? cui_rdf(pos) : -1.0f;
+        if (pos && g_cp_mid2 >= 0 && g_cp_ink > 1.0f && g_cp_img > 0 && g_cp_x > -700.0f && g_cp_x < 700.0f && !(test_getenv("FFD_TEST_TITLE_COPYRIGHT") && *test_getenv("FFD_TEST_TITLE_COPYRIGHT") == '0'))
+            cui_wrf(pos, floorf((float)g_cp_mid2 * 0.5f - ((float)g_cp_img + g_cp_ink) * 0.5f + 0.5f));
+        return 1;
+    }
+    case 0x3dbc14: {  /* the words: drawString(gc, str x1, x w2, y w3) */
+        const int x = (int)(int32_t)cui_hook_arg(c, 2);
+        if (g_cp_mid2 < 0 || g_cp_x < -700.0f || (test_getenv("FFD_TEST_TITLE_COPYRIGHT") && *test_getenv("FFD_TEST_TITLE_COPYRIGHT") == '0')) return 1;
+        const int img = x - (int)g_cp_x;  /* the image's width + 2 */
+        if (img > 0 && img < 64) g_cp_img = img;
+        int mid;
+        if (g_cp_ink > 1.0f && g_cp_img > 0) mid = (int)lroundf(floorf((float)g_cp_mid2 * 0.5f - ((float)g_cp_img + g_cp_ink) * 0.5f + 0.5f) + (float)g_cp_img + g_cp_ink * 0.5f);
+        else { const int m = cui_str_width(c, cui_hook_arg(c, 1)); mid = x + (m > 0 ? m : 0) / 2; }
+        cui_hook_set_arg(c, 2, (uint64_t)(uint32_t)mid);
+        padui_centre_text(1); g_cp_tc = 1;
+        return 1;
+    }
+    case 0x3dbc18:
+        if (g_cp_tc) { g_cp_tc = 0; const float w = padui_centre_text(0); if (w > 1.0f && w < 640.0f) g_cp_ink = w; }
+        g_cp_mid2 = -1;
+        return 1;
+    case 0x3dbddc: {  /* the menu's hand: DrawUVData(.., vector3 &pos x4, ..), x = the item's x - 16 + its little movement */
+#ifdef FFD_V113  /* 1.1.3 0xbe610: its hand draw takes x and y by value, as whole numbers (r1, r2) */
+        if (g_title_n) { const int x = (int)(int32_t)cui_hook_arg(c, 1); if (x > 0 && x < 640) cui_hook_set_arg(c, 1, (uint32_t)(x + (TITLE_HAND_DX10 + 5) / 10)); }
+#else
+        const uint64_t pos = cui_hook_arg(c, 4);
+        if (g_title_n && pos) { const float x = cui_rdf(pos); if (x > 0.0f && x < 640.0f) cui_wrf(pos, x + (float)TITLE_HAND_DX10 * 0.1f); }
+#endif
+        return 1;
+    }
     case 0x3db9c4:  /* the full-screen FillRect (gfx x0, 0, 0, 640, 384) with gfx+0x4ac = the fade-to-white colour: black instead */
         if (g_title_n) cui_wr32(cui_hook_arg(c, 0) + O(CUI_GFX_4AC), 0xff);
         return 1;
@@ -441,9 +529,15 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
         g_dlg_tc = padui_dialog_lab_on() != 0;
         if (g_dlg_tc) { cui_hook_set_arg(c, 3, (uint64_t)(uint32_t)padui_dialog_lab_x()); padui_centre_text(1); }  /* the game passes its own left x (half
                                                                                                                * the width - half its measure): the centre instead */
+        else {
+            const int x = padui_title_lab_x();  /* 0.9.2: the title's menu lines the same way, in both looks */
+            if (test_getenv("FFD_LABEL_LOG")) padui_label_log(cui_cstr(cui_hook_arg(c, 2)), (int)(int32_t)cui_hook_arg(c, 3));
+            if (x >= 0 && !(test_getenv("FFD_TEST_TITLE_CENTRE") && *test_getenv("FFD_TEST_TITLE_CENTRE") == '0')) { cui_hook_set_arg(c, 3, (uint64_t)(uint32_t)x); padui_centre_text(1); g_title_tc = 1; }
+        }
         return 1;
     case 0x3ac78c:  /* after it (1.1.3 0x9e1e6) */
         if (g_dlg_tc) { g_dlg_tc = 0; padui_dialog_ink(padui_centre_text(0)); }
+        if (g_title_tc) { g_title_tc = 0; padui_centre_text(0); }
         return 1;
     case 0x40db14: case 0x407fc4:  /* owner finding 14: DrawMagic's title / DrawShopBg's shop name (record 0x14f, centred) DrawString(gc, str x1,
                                     * x w2, y w3, anchor w4) (1.1.3 0xe4876 / 0xe028c): in the title window */
@@ -502,7 +596,7 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
     }
     case 0x3dbd4c: {  /* MenuWidget::Draw(the title menu x0, gfx x1): the window behind the compact rows first */
         if (!g_title_n) return 1;
-        uint64_t a[7] = {0, cui_hook_arg(c, 1), (uint64_t)(uint32_t)(320 - TITLE_WIN_W / 2), (uint64_t)(uint32_t)title_win_y(g_title_n), (uint64_t)TITLE_WIN_W,
+        uint64_t a[7] = {0, cui_hook_arg(c, 1), (uint64_t)(uint32_t)(320 - title_win_w() / 2), (uint64_t)(uint32_t)title_win_y(g_title_n), (uint64_t)(uint32_t)title_win_w(),
                          (uint64_t)(uint32_t)title_win_h(g_title_n), 0xff};
         a[0] = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)));  /* the GameClass (g_myApplet) */
         cui_call_nested(c, CUI_FN_DRAW_WINDOW, 7, a);

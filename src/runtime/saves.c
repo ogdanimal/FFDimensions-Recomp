@@ -201,8 +201,20 @@ enum { DIR_AS_IT_IS = 120 };
 static char g_long_dir[2][1100];
 const char *saves_dir_for_game(int slot, const char *dir) {
     static const char *const alias[2] = {"/ffd-dir-0", "/ffd-dir-1"};
-    if (strlen(dir) <= DIR_AS_IT_IS || strlen(dir) >= sizeof g_long_dir[0]) return dir;
-    if (strcmp(g_long_dir[slot], dir)) { snprintf(g_long_dir[slot], sizeof g_long_dir[slot], "%s", dir); rt_log("[save] %s is long: the game knows it as %s\n", dir, alias[slot]); }
+    size_t n = strlen(dir);
+    if (n <= DIR_AS_IT_IS || n >= sizeof g_long_dir[0]) return dir;
+    /* The folder is kept without the slashes at its end: the games put their own slash between it and a file's name, and 1.1.3's pack
+     * folder comes as ".../assets/". The doubled slash made the pack's path one letter longer than the import had checked: with a data
+     * folder of exactly 187 letters it was 260, one more than Windows opens, and 1.1.3 stopped at its start (12-25) */
+    while (n > 1 && (dir[n - 1] == '/'
+#ifdef _WIN32
+                     || dir[n - 1] == '\\'
+#endif
+                     )) n--;
+    if (strlen(g_long_dir[slot]) != n || strncmp(g_long_dir[slot], dir, n)) {
+        snprintf(g_long_dir[slot], sizeof g_long_dir[slot], "%.*s", (int)n, dir);
+        rt_log("[save] %s is long: the game knows it as %s\n", g_long_dir[slot], alias[slot]);
+    }
     return alias[slot];
 }
 const char *saves_real_path(const char *path, char *buf, size_t n) {

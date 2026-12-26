@@ -93,6 +93,30 @@ public final class NativeTouch {
         }
     }
 
+    /** "Buttons in menus" (0.9.2): what to do with A / B / X / Y while a menu page is up ({@link TouchPad#setMenuRow}); 0 with an older library. */
+    public static int menuRow() {
+        if (!available()) {
+            return 0;
+        }
+        try {
+            return nativeGetMenuRow();
+        } catch (UnsatisfiedLinkError ignored) {
+            return 0;
+        }
+    }
+
+    /** Where the row of buttons under a menu page begins, 0..1 of the surface's width (0 = no row). */
+    public static void setMenuRowLeft(float left) {
+        if (!available()) {
+            return;
+        }
+        try {
+            nativeSetMenuRowLeft(left);
+        } catch (UnsatisfiedLinkError ignored) {
+            // an older library: its prompt line stays where it is
+        }
+    }
+
     /** Whether one of the game's own buttons (Back, the member's name, the target list's small ones; the name entry page's) is at x, y (0..1 of the surface) in the touch look. */
     public static boolean overGameButton(float x, float y) {
         if (!available()) {
@@ -239,6 +263,8 @@ public final class NativeTouch {
 
     private static native boolean nativeIsMenuOpen();
     private static native int nativeGetBattle();
+    private static native int nativeGetMenuRow();
+    private static native void nativeSetMenuRowLeft(float left);
     private static native boolean nativeOverGameButton(float x, float y);
     private static native boolean nativePageIgnores(int sdlButton);
 

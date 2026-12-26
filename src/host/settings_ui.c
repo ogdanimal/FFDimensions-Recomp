@@ -54,7 +54,7 @@
 
 enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_VOLUME, R_PAUSE, R_MUSRES, R_SOUNDS, R_RUNCODE, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE, R_PIXEL, R_MSTYLE,
        R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE,  /* battle reward rates, encounter rate (owner 12-11) */
-       R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_ANYJOB, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_FFMODE, R_TURNMARK, R_WINR, R_WING, R_WINB, R_FONT, R_PXPRESET, R_PXSRC0, R_PXSRC_LAST = R_PXSRC0 + 9, R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXCOLOURS, R_PXVARIANTS,  /* issue #17 (W 12-20): Pixel mode art source rows */  /* owner 12-18: custom font / art (value rows) */  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
+       R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_ANYJOB, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_FFMODE, R_TURNMARK, R_WINR, R_WING, R_WINB, R_FONT, R_PXPRESET, R_PXSRC0, R_PXSRC_LAST = R_PXSRC0 + 9, R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS,  /* issue #17 (W 12-20): Pixel mode art source rows */  /* owner 12-18: custom font / art (value rows) */  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
        R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_PXCUST, R_PXRM, R_SHORTCUT, R_LOGDIR, R_TITLE, R_FOLLY, R_REFILL, R_ADDGIL, R_REMAP, R_WINRESET, R_WINPOP, R_CHEATS, R_BACK, R_TITLE_B, R_QUIT, R_COUNT };  /* R_TITLE_B: Return to title again, between Back and Quit (the owner, 12-23) */  /* R_WINPOP / R_CHEATS: the new menu's pop-ups (settings_menu.inc) */  /* R_IMPORT on: action rows */
 
 static settings_host_t g_host;
@@ -63,6 +63,7 @@ int settings_ui_save_file(const char *name, unsigned char *b, size_t *n, char *m
 static int g_help_armed[2], g_help_result[2];  /* owner 12-12 cheat rows: armed (press again), result 1 done / 0 not now / -1 failed / 2 none yet */
 static datadir_backup_t g_bk[10];
 static int g_bk_n, g_bk_sel, g_bk_armed, g_bk_staged;
+static int px_no_diff(void);  /* settings_menu.inc: Pixel Mode's Pixel-perfect display gives the same picture On and Off here (0 = it does not) */
 static int g_pix_w, g_pix_h;  /* owner finding 21: the window's drawable size (settings_ui_draw), for the pixel-perfect note on the size row */
 static int g_boot_lang, g_boot_ws, g_open, g_sel, g_title_armed, g_quit_armed, g_remove_armed, g_remove_failed, g_version;  /* g_version: the Game version row's choice */
 static int g_held[PB_COUNT];
@@ -97,7 +98,7 @@ static const struct { const char *name; int rows[20]; } k_groups[] = {  /* rows 
     {"Gameplay", {R_EXP, R_GIL, R_JP, R_ENC, R_TURNMARK, R_BSPEED, R_INVINCIBLE, R_ANYJOB, R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_REFILL, R_ADDGIL, R_WINR, R_WING, R_WINB, R_WINRESET, -1}},  /* owner 12-15: the turn marker + menu colour moved here from Display */
     {"Display", {R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_FZOOM, -1}},  /* owner 12-18: the dialog rows, a dup of the battle rows */
     {"Picture", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_PIXEL, R_MSTYLE, R_MOTION, -1}},
-    {"Controls", {R_CUI, R_GLYPH, R_FF, R_FFMODE, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_REMAP, -1}},
+    {"Controls", {R_CUI, R_GLYPH, R_FF, R_FFMODE, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_REMAP, -1}},
     {"Sound", {R_VOLUME, R_SOUNDS, R_MUSRES, R_PAUSE, -1}},
 };
 #ifdef __clang__
@@ -641,7 +642,7 @@ static void pg_failed(int rc) {
     pg_show(PG_FAILED, t, rc);
 }
 static void pg_open(int where) {  /* AF_ADD, AF_UPDATE */
-    if (!datadir_ready(FFD_V120)) { pg_failed(3); return; }
+    if (!pix2010_game_ready()) { pg_failed(3); return; }
     look_import(1, NULL);
     af_open(where, NULL);
     g_pg = PG_FLOW; g_pg_focus = 0; g_pg_x = g_pg_y = -1;
@@ -768,7 +769,7 @@ static void pg_draw(int w, int h) {
  * this process), over the title */
 static void first_open(int browser) {
     bp_page_t p = {.title = "Your game is ready"};
-    bp_line(&p, BP_BODY, datadir_ready(FFD_V113) ? "Versions 1.2.0 and 1.1.3 were imported." : "Version 1.2.0 was imported.", NULL);
+    bp_line(&p, BP_BODY, !datadir_ready(FFD_V120) ? "Version 1.1.3 was imported." : datadir_ready(FFD_V113) ? "Versions 1.2.0 and 1.1.3 were imported." : "Version 1.2.0 was imported.", NULL);
     bp_line(&p, BP_NOTE, "Press Back at any time for the settings.", NULL);
     settings_ui_open();
     pg_open(AF_FIRST);
@@ -786,14 +787,14 @@ static void art_update_poll(void) {
         unsetenv("FFD_FIRST_IMPORT");
         char mk[1300];  /* asked once per data folder: a later import of the game's files does not ask again */
         snprintf(mk, sizeof mk, "%s/.pixel-offered", datadir_root());
-        if (!datadir_ready(FFD_V120) || pix2010_ready() || custom_ready() || SDL_GetPathInfo(mk, NULL)) return;  /* (its shapes are those of 1.2.0's files / there already) */
+        if (!pix2010_game_ready() || pix2010_ready() || custom_ready() || SDL_GetPathInfo(mk, NULL)) return;  /* (its shapes are those of the game's files, either version's: pix2010.h / there already) */
         SDL_IOStream *mf = SDL_IOFromFile(mk, "wb");
         if (mf) SDL_CloseIO(mf);
         first_open(0);
         return;
     }
     if (frames == 60) {  /* Android ended the app while the player was in the browser: the same page again */
-        int where = datadir_ready(FFD_V120) ? af_left() : -1;
+        int where = pix2010_game_ready() ? af_left() : -1;
         if (where >= 0) {
             done = 1;
             if (where == AF_FIRST) first_open(1);
@@ -807,7 +808,7 @@ static void art_update_poll(void) {
 #endif
     if (g_pg || g_fp) return;  /* a page of ours is open (the look question after a first import, frame 60): this one comes after it, not over it (B's review 12-24) */
     done = 1;
-    if (!g_settings.pixel_mode || !pix2010_ready() || !datadir_ready(FFD_V120)) return;
+    if (!g_settings.pixel_mode || !pix2010_ready() || !pix2010_game_ready()) return;
     char mk[1400];
     int have = pix2010_converter();
     if (have < PIX2010_CONVERTER && pk_rebuild()) return;  /* made again from the kept zip, without a word (-1: a later start) */
@@ -836,7 +837,14 @@ void settings_ui_poll(void) {  /* every frame: on Android the import can end whi
     int over = g_open && (g_pg || g_fp);  /* a page over the game: its own Menu and Save buttons are not drawn beside it (touch look) */
 #ifdef __ANDROID__
     pix_poll();
-    over |= SDL_GetBooleanProperty(SDL_GetGlobalProperties(), "ffd.touch_pad", false);  /* nor under the on-screen gamepad (touch_android.c nativeSetActive) */
+    const bool tpad = SDL_GetBooleanProperty(SDL_GetGlobalProperties(), "ffd.touch_pad", false);
+    over |= tpad;  /* nor under the on-screen gamepad (touch_android.c nativeSetActive) */
+    ctrlui_host_row(tpad ? SDL_GetFloatProperty(SDL_GetGlobalProperties(), "ffd.touch_row_left", 0.0f) : 0.0f);  /* 0.9.2: its row under a menu page (nativeSetMenuRowLeft) */
+#else
+    {  /* TEST FFD_TEST_TOUCH_ROW=0.63: the prompt line as beside Android's row of on-screen buttons, in a desktop build */
+        const char *e = test_getenv("FFD_TEST_TOUCH_ROW");
+        if (e && *e) { over = 1; ctrlui_host_row((float)atof(e)); }
+    }
 #endif
     ctrlui_host_pad(over);
 }
@@ -844,7 +852,7 @@ static void pix_import_start(void) {
     if (g_pix_thread) return;
 #ifdef __ANDROID__
     if (dd_state() == DM_RUNNING || dd_state() == DM_DONE) return;  /* the data folder is moving: the copy would go to the old one */
-    if (!datadir_ready(FFD_V120)) { snprintf(g_pix_line, sizeof g_pix_line, "Import the 1.2.0 game files first: pixel mode builds its images in their shapes."); return; }
+    if (!pix2010_game_ready()) { snprintf(g_pix_line, sizeof g_pix_line, "Import the game files first: pixel mode builds its images in their shapes."); return; }
     snprintf(g_pix_folder, sizeof g_pix_folder, "%s/pix-src", datadir_root());
 #else
     if (!datadir_pick_folder(g_pix_folder, sizeof g_pix_folder)) return;
@@ -882,7 +890,7 @@ static int row_visible(int r) {
     if (r == R_RESTORE) return datadir_root()[0] != 0;
     if (r == R_FPS) return g_host.display_rates != NULL;  /* v0.5.0: the window hosts (and Android) */
 #ifndef __ANDROID__
-    if (r == R_TOUCH || r == R_TSIZE || r == R_TMOVE || r == R_TBATTLE) return test_getenv("FFD_TEST_TOUCH_ROWS") != NULL;  /* the on-screen gamepad is Android's (FfdActivity) */
+    if (r == R_TOUCH || r == R_TSIZE || r == R_TMOVE || r == R_TBATTLE || r == R_TMENUS) return test_getenv("FFD_TEST_TOUCH_ROWS") != NULL;  /* the on-screen gamepad is Android's (FfdActivity) */
 #endif
     if (r == R_SAVEIMP) return g_host.save_import != NULL && datadir_root()[0] != 0;
     if (r == R_PIXIMP) return datadir_root()[0] != 0;
@@ -985,7 +993,22 @@ static int rule_row(int r) {
 }
 /* Pixel-perfect is set, but the window is too small for it: the picture is Fit's (ws_pixel_k_for) */
 static const char k_like_fit[] = "Makes no difference at this window size: it is too small for Pixel-perfect.";
-static int wp_like_fit(void) { return g_settings.scaling == SC_PIXEL && !ws_pixel_k_for(1, g_pix_w, g_pix_h); }
+/* the dialog rows' help ends with "An open message changes at once." Not while a Picture size change waits for that message: its box keeps the old
+ * size then, and the row's note says so (owner 12-25) */
+int rt_msg_shown(void);
+static const char *dlg_help(const char *t) {
+    static char b[2][400];
+    static int k;
+    static const char tail[] = " An open message changes at once.";
+    const size_t n = strlen(t), m = sizeof tail - 1;
+    if (!(rt_msg_shown() && gl1_pixel_pending()) || n < m || n - m >= sizeof b[0] || strcmp(t + n - m, tail)) return t;
+    k ^= 1;
+    memcpy(b[k], t, n - m); b[k][n - m] = 0;
+    return b[k];
+}
+static int wp_like_fit(void) { return settings_scaling(&g_settings) == SC_PIXEL && !ws_pixel_k_for(1, g_pix_w, g_pix_h); }
+/* Pixel mode's own Pixel-perfect is what makes the picture pixel-perfect now (Display says Fit) */
+static int px_perfect_rules(void) { return g_settings.scaling != SC_PIXEL && settings_scaling(&g_settings) == SC_PIXEL; }
 static const char *row_off(int r) {
     const settings_t *S = &g_settings;
     if (game_rules_locked()) {  /* a run: its rules are fixed until it is left (runtime/gamerules.h) */
@@ -1010,17 +1033,18 @@ static const char *row_off(int r) {
         return wp_no_change(r, g_pix_w, g_pix_h, ctrlui_active()) ? "Makes no difference at this window size: the message window already sits at the bottom." : NULL;
     case R_BWIDTH: case R_DWIDTH: {
         int lg = r == R_BWIDTH ? S->battle_large : S->dialog_large;
-        if (lg && S->scaling == SC_PIXEL && wp_large_works(r == R_BWIDTH, g_pix_w, g_pix_h)) return r == R_BWIDTH ? "Needs battle Size: Standard." : "Needs dialog Size: Standard.";
-        return !wp_no_change(r, g_pix_w, g_pix_h, ctrlui_active()) ? NULL : S->scaling != SC_PIXEL ? "Makes no difference with Picture size: Fit." : wp_like_fit() ? k_like_fit
+        if (lg && settings_scaling(S) == SC_PIXEL && wp_large_works(r == R_BWIDTH, g_pix_w, g_pix_h)) return r == R_BWIDTH ? "Needs battle Size: Standard." : "Needs dialog Size: Standard.";
+        return !wp_no_change(r, g_pix_w, g_pix_h, ctrlui_active()) ? NULL : settings_scaling(S) != SC_PIXEL ? "Makes no difference with Picture size: Fit." : wp_like_fit() ? k_like_fit
              : "Makes no difference at this window size: the windows already reach the edges.";
     }
     case R_BSIZE: case R_DSIZE:
-        if (S->scaling != SC_PIXEL) return "Needs Picture size: Pixel-perfect (Display).";
+        if (settings_scaling(S) != SC_PIXEL) return settings_pixel_zoom(S) ? "Needs Pixel-perfect: Pixel Mode > Pixel-perfect display, or Display > Picture size." : "Needs Picture size: Pixel-perfect (Display).";
         return wp_large_works(r == R_BSIZE, g_pix_w, g_pix_h) ? NULL : wp_like_fit() ? k_like_fit : "Makes no difference at this window size: Large is not larger than Standard.";
     case R_LOWLAT: return gl1_low_latency_available() == 0 ? "This display has no Mailbox mode: pictures are shown as with VSync." : !S->vsync ? "Needs VSync on." : NULL;
     case R_SIZE: return S->window_mode == WM_BORDERLESS ? "Borderless fullscreen fills the desktop. The window size is set in a window (Window mode)." : NULL;
-    case R_TSIZE: case R_TMOVE: case R_TBATTLE: return S->touch_controls == 0 ? "Needs Touch controls on." : NULL;
+    case R_TSIZE: case R_TMOVE: case R_TBATTLE: case R_TMENUS: return S->touch_controls == 0 ? "Needs Touch controls on." : NULL;
     case R_FZOOM: return settings_pixel_zoom(S) ? "Pixel mode has its own zoom. You find it in Pixel Mode > Field zoom in Pixel mode." : NULL;
+    case R_SCALING: return px_perfect_rules() ? "Pixel mode has its own switch, and it is on. You find it in Pixel Mode > Pixel-perfect display." : NULL;
     default: return NULL;
     }
 }
@@ -1075,6 +1099,7 @@ static void change(int d) {
         if (g_sel == R_PXMISSING) g_settings.pix_missing = !g_settings.pix_missing;
         else if (g_sel == R_PXGRID) g_settings.pix_smooth = !g_settings.pix_smooth;
         else if (g_sel == R_PXZOOM) g_settings.pix_zoom = (g_settings.pix_zoom + d + FZ_COUNT) % FZ_COUNT;
+        else if (g_sel == R_PXPERFECT) g_settings.pix_perfect = !g_settings.pix_perfect;
         else if (g_sel == R_PXCOLOURS) g_settings.pix_c120 = !g_settings.pix_c120;
         else g_settings.pix_novariants = !g_settings.pix_novariants;
         apply_settings();
@@ -1231,6 +1256,7 @@ static void change(int d) {
         break;
     }
     case R_TBATTLE: g_settings.touch_battle = !g_settings.touch_battle; apply_settings(); break;  /* (ctrlui_battle_all) */
+    case R_TMENUS: g_settings.touch_menus = !g_settings.touch_menus; apply_settings(); break;  /* (ctrlui_menus_all; the overlay polls padui_menu_row) */
     case R_TMOVE: g_settings.touch_dpad = !g_settings.touch_dpad; break;  /* issue #7: polled by the overlay (touch_android.c) */
     case R_DEADZONE: remap_deadzone_pct = remap_deadzone_pct + 5 * d < 10 ? 10 : remap_deadzone_pct + 5 * d > 50 ? 50 : remap_deadzone_pct + 5 * d;
         apply_settings(); break;
@@ -1618,6 +1644,7 @@ static const char *row_label(int r) {
     if (r == R_PXMISSING) return "Missing art";
     if (r == R_PXGRID) return "Pixel grid";
     if (r == R_PXZOOM) return "Field zoom in Pixel mode";
+    if (r == R_PXPERFECT) return "Pixel-perfect display";
     if (r == R_PXCOLOURS) return "Colours";
     if (r == R_PXVARIANTS) return "Map variants";
     switch (r) {  /* owner 12-11: no two rows called "Scaling"; "Display" was the window mode */
@@ -1655,7 +1682,7 @@ static const char *row_label(int r) {
     case R_DPOS: return "Dialog window position";
     case R_DSIZE: return "Dialog window size";
     case R_FZOOM: return "Field zoom";
-    case R_TURNMARK: return "Turn marker";
+    case R_TURNMARK: return "Active turn marker";
     case R_WINR: return "Menu colour: red";  /* owner 12-15: "Window" read as the PC window; these colour the in-game menus */
     case R_WING: return "Menu colour: green";
     case R_WINB: return "Menu colour: blue";
@@ -1680,6 +1707,7 @@ static const char *row_label(int r) {
     case R_TSIZE: return "Touch controls size";
     case R_TMOVE: return "Touch movement";
     case R_TBATTLE: return "Buttons in battle";
+    case R_TMENUS: return "Buttons in menus";
     case R_DEADZONE: return "Stick dead zone";
     case R_REMAP: return "Remap buttons...";
     case R_WINRESET: return "Reset menu colour";
@@ -1752,6 +1780,7 @@ static void row_value(int r, char *out, size_t n) {
     if (r == R_PXMISSING) { snprintf(out, n, "%s", g_settings.pix_missing ? "Half size" : V2_HD " as is"); return; }
     if (r == R_PXGRID) { snprintf(out, n, "%s", g_settings.pix_smooth ? "Smooth" : "Sharp"); return; }
     if (r == R_PXZOOM) { snprintf(out, n, "%s", k_fzoom_words[g_settings.pix_zoom]); return; }
+    if (r == R_PXPERFECT) { snprintf(out, n, "%s", g_settings.pix_perfect ? "On" : "Off"); return; }
     if (r == R_PXCOLOURS) { snprintf(out, n, "%s", g_settings.pix_c120 ? V2_HD " colours" : "i-mode"); return; }
     if (r == R_PXVARIANTS) { snprintf(out, n, "%s", g_settings.pix_novariants ? "Off" : "On"); return; }
     if (r == R_CUSTRM) { const char *id = rmset_id(); snprintf(out, n, "%s", *id ? artset_name(id) : "All of it"); return; }
@@ -1787,7 +1816,7 @@ static void row_value(int r, char *out, size_t n) {
         int bl = g_settings.window_mode == WM_BORDERLESS && g_pix_w > 0 && g_pix_h > 0;
         int sw = bl ? g_pix_w : g_settings.width, sh = bl ? g_pix_h : g_settings.height;
         int k = 0, adj = 0;
-        if (g_settings.scaling == SC_PIXEL && g_pix_w > 0 && g_pix_h > 0) {
+        if (settings_scaling(&g_settings) == SC_PIXEL && g_pix_w > 0 && g_pix_h > 0) {
             k = g_pix_w / 640 < g_pix_h / 384 ? g_pix_w / 640 : g_pix_h / 384;
             adj = k < 2 || (g_pix_w != 640 * k && g_pix_h != 384 * k);
         }
@@ -1820,7 +1849,7 @@ static void row_value(int r, char *out, size_t n) {
     case R_SS: snprintf(out, n, "%s", g_settings.supersample == 2 ? "2x" : "Off"); break;
     case R_POST: { static const char *v[3] = {"Off", "CRT-lite", "Sharp pixels"}; snprintf(out, n, "%s", v[g_settings.post]); break; }
     case R_WS: { static const char *v[WS_COUNT] = {"Off", "16:9", "21:9", "Fit window"}; snprintf(out, n, "%s", v[g_settings.widescreen]); break; }
-    case R_SCALING: snprintf(out, n, "%s", g_settings.scaling == SC_PIXEL ? "Pixel-perfect" : "Fit"); break;
+    case R_SCALING: snprintf(out, n, "%s", settings_scaling(&g_settings) == SC_PIXEL ? "Pixel-perfect" : "Fit"); break;  /* (the size in use: Pixel mode's own switch may set it, the row is greyed then and its help says so; "Pixel-perfect (pixel mode)" was too long for the value's place) */
     case R_BWIDTH: snprintf(out, n, "%s", g_settings.battle_full ? "Full" : "Compact"); break;
     case R_BPOS: snprintf(out, n, "%s", g_settings.battle_lower ? "Lower" : "Standard"); break;
     case R_BSIZE: snprintf(out, n, "%s", g_settings.battle_large ? "Large" : "Standard"); break;
@@ -1853,6 +1882,7 @@ static void row_value(int r, char *out, size_t n) {
     case R_TSIZE: snprintf(out, n, "%d %%", g_settings.touch_size); break;
     case R_TMOVE: snprintf(out, n, "%s", g_settings.touch_dpad ? "D-pad" : "Stick"); break;
     case R_TBATTLE: snprintf(out, n, "%s", g_settings.touch_battle ? "All" : "Auto"); break;
+    case R_TMENUS: snprintf(out, n, "%s", g_settings.touch_menus ? "All" : "Auto"); break;
     case R_DEADZONE: snprintf(out, n, "%d %%", remap_deadzone_pct); break;
 
     case R_CUI: { static const char *v[3] = {"Off", "Auto", "On"}; snprintf(out, n, "%s", v[g_settings.controller_ui]); break; }
@@ -1867,6 +1897,8 @@ static const char *row_help(int r) {
     if (r == R_PXMISSING) return pinv_missing_help(-1);
     if (r == R_PXGRID) return "Sharp: with Motion smoothing, characters move in whole pixel-art pixels, so they never sit half a pixel off the map. Smooth: every in-between step.";
     if (r == R_PXZOOM) return "Shows more of the map while Pixel mode is on. Off keeps every pixel the same size.";
+    if (r == R_PXPERFECT) return gl1_pixel_pending() ? "The open message keeps its size: the change shows when it closes."
+                                 : "On: every pixel is the same size, so the art looks sharp and even. You also see more of the game around the edges. Off: Pixel Mode uses the Picture size from Display.";
     if (r == R_PXCOLOURS) return fs_colours_made() ? "i-mode: the 2010 colours. HD Redrawn colours: the pixel art recoloured to the HD Redrawn colours where the two games differ (the black mage's robe turns blue)."
                                                         : "HD Redrawn colours needs the pixel art imported again (Import pixel art): the import makes the recoloured pictures.";
     if (r == R_PXVARIANTS) return "Your map sheets made for one map only (custom/variants). Off: those maps use the shared sheet. From the next map.";
@@ -1920,17 +1952,17 @@ static const char *row_help(int r) {
     case R_BWIDTH: return "Compact: the battle windows keep Fit's layout, centred. Full: they reach the screen edges. Only changes something with Pixel-perfect and Size Standard.";
     case R_BPOS: return "Lower: the battle windows sit closer to the bottom edge. Only changes the Controller look's battle windows.";
     case R_BSIZE: return "Large: the battle windows about as big as with Fit, with a margin (the battle stays pixel-perfect). Only changes something with Pixel-perfect where Fit is larger.";
-    case R_DWIDTH: return "Compact: the message window keeps Fit's width, centred. Full: it reaches the screen edges. Only changes something with Pixel-perfect and Size Standard. An open message changes at once.";
+    case R_DWIDTH: return dlg_help("Compact: the message window keeps Fit's width, centred. Full: it reaches the screen edges. Only changes something with Pixel-perfect and Size Standard. An open message changes at once.");
     case R_DPOS: return "Lower: a message at the bottom sits closer to the bottom edge. Messages at the top stay.";
-    case R_DSIZE: return "Large: the message window about as big as with Fit, with a margin (the game stays pixel-perfect). Only changes something with Pixel-perfect where Fit is larger. An open message changes at once.";
+    case R_DSIZE: return dlg_help("Large: the message window about as big as with Fit, with a margin (the game stays pixel-perfect). Only changes something with Pixel-perfect where Fit is larger. An open message changes at once.");
     case R_SCALING: return gl1_pixel_pending() ? "The open message keeps its size: the change shows when it closes."
                                                : "Pixel-perfect: whole-number scale, more of the game around the edges. Needs 1280x768 or larger.";
     case R_WINRESET: return "Back to the classic blue (7, 10, 25).";
     case R_WINPOP: return "The colour of the game's menus and this settings menu in the controller look: red, green and blue sliders, as the classic games' Config.";
     case R_CHEATS: return "Refill HP / MP and add 10,000 Gil. Only on the field, with no event, menu or battle running.";
     case R_WINR: case R_WING: case R_WINB: return "The colour of the game's menus and this settings menu in the controller look (red, green and blue, 0 to 31 each; 7, 10, 25 is the classic blue).";
-    case R_TURNMARK: return "The battle marker on the member whose turn it is: Auto (above the head with a controller, the original with touch), "
-                             "Side (the original, a triangle to their left) or Above head (pointing down, smaller, as in the older Final Fantasy games).";
+    case R_TURNMARK: return "A small arrow shows whose turn it is in battle. Auto: above the head with a controller, at the side with touch. "
+                             "Side: left of the member, as in the original. Above head: it points down, as in older Final Fantasy games.";
     case R_FZOOM: return "Shows more of towns, dungeons and the world map around you. Menus, battles and buttons keep their size.";
     case R_PIXEL: return pix_available() ? "Draws the Final Fantasy Legends (i-mode) art you imported: map tiles, characters and monsters, 2x and sharp. Maps this art "
                                            "does not cover keep the HD Redrawn art."
@@ -1961,11 +1993,16 @@ static const char *row_help(int r) {
     case R_TOUCH: return "An on-screen gamepad over the game. Auto: shown until a gamepad is used, back at the next touch. Hold its menu button (three lines) "
                          "for opacity, vibration and moving the buttons.";
     case R_TSIZE: return "The size of the on-screen gamepad.";
+    case R_TMENUS: return "Which on-screen buttons stay in the menus. Auto: only the ones you need. All: A, B, X and Y stay on every page.";
     case R_TBATTLE: return "Which on-screen buttons stay in a battle. Auto: the ones you need, you tap the rest. All: every button, and the battle has the controller look.";
     case R_TMOVE: return "What the on-screen gamepad moves with. Stick: an analog stick. D-pad: four direction buttons; slide your thumb "
                          "between two for a diagonal.";
     case R_DEADZONE: return "How far the stick must move before it counts (walking, and the stick as a d-pad in menus). 25 % is the default.";
+#ifdef __ANDROID__  /* (owner 12-24: only what exists there; More info, settings_more.inc, says the same) */
+    case R_REMAP: return "Choose the gamepad button and the keyboard keys of every action. The gamepad's Back button always opens this menu.";
+#else
     case R_REMAP: return "Choose the gamepad button and the keyboard keys of every action. F1 and the gamepad's Back button always open this menu.";
+#endif
     case R_ANYJOB: return "Cheat: the Warriors of Light can take the Dark jobs, and the other way round. Turn it off and save before you use the save in another version.";
     case R_RUN: return "Off: hold the left trigger or Shift to walk twice as fast on the field and the world map (not on the chocobo "
                        "or the airship). On: always walk that fast.";
@@ -2099,6 +2136,14 @@ static const char *row_value_help(int r) {
     case R_PXCOLOURS: if (!fs_colours_made()) return NULL;
         return S->pix_c120 ? "HD Redrawn colours: the pixel art recoloured to the HD Redrawn colours where the two games differ (the black mage's robe turns blue, the red sea brown). Shapes stay."
                            : "i-mode: the pixel art in its own 2010 colours.";
+    case R_PXPERFECT: if (gl1_pixel_pending()) return NULL;
+        switch (px_no_diff()) {  /* for both values: what the switch does at this window, from the two real sizes (M, a 1280x960 screen: Fit is a whole 2 there) */
+        case 3: return "Picture size in Display is Pixel-perfect already: this changes nothing now.";
+        case 2: return k_like_fit;
+        case 1: return "Makes no difference at this window size: every pixel already has the same size.";
+        }
+        return S->pix_perfect ? "On: every pixel is the same size, so the art looks sharp and even. You also see more of the game around the edges."
+                              : "Off: Pixel Mode uses the Picture size from Display.";
     case R_PXZOOM: return S->pix_zoom ? "Shows more of the map around you. The pixels get a bit smaller and uneven."
                                       : "Off: the map at its normal size. Every pixel has the same size.";
     case R_PXVARIANTS: return S->pix_novariants ? "Off: maps with sheets of their own (custom/variants) use the shared sheet. From the next map."
@@ -2133,7 +2178,7 @@ static const char *row_value_help(int r) {
                     : S->widescreen == 2 ? "21:9: an even wider picture on the field, world map, menus and battles."
                                          : "Fit window: the picture as wide as the window, on the field, world map, menus and battles.";
     case R_SCALING: if (gl1_pixel_pending()) return NULL;
-        return S->scaling == SC_PIXEL ? "Pixel-perfect: whole-number scale, more of the game around the edges. Needs 1280x768 or larger." : "Fit: the picture as large as the window allows.";
+        return settings_scaling(S) == SC_PIXEL ? "Pixel-perfect: whole-number scale, more of the game around the edges. Needs 1280x768 or larger." : "Fit: the picture as large as the window allows.";
     case R_FZOOM: if (settings_pixel_zoom(S)) return NULL;
         return S->field_zoom ? "Shows more of towns, dungeons and the world map around you. Menus, battles and buttons keep their size." : "Off: the field at the game's own size.";
     case R_BWIDTH: return S->battle_full ? "Full: the battle windows reach the screen edges. Only changes something with Pixel-perfect and Size Standard."
@@ -2142,14 +2187,14 @@ static const char *row_value_help(int r) {
                                         : "Standard: the battle windows where the game puts them.";
     case R_BSIZE: return S->battle_large ? "Large: the battle windows about as big as with Fit, with a margin (the battle stays pixel-perfect). Only changes something with Pixel-perfect where Fit is larger."
                                          : "Standard: the battle windows at the game's own size.";
-    case R_DWIDTH: return S->dialog_full ? "Full: the message window reaches the screen edges. Only changes something with Pixel-perfect and Size Standard. An open message changes at once."
-                                         : "Compact: the message window keeps Fit's width, centred. An open message changes at once.";
+    case R_DWIDTH: return S->dialog_full ? dlg_help("Full: the message window reaches the screen edges. Only changes something with Pixel-perfect and Size Standard. An open message changes at once.")
+                                         : dlg_help("Compact: the message window keeps Fit's width, centred. An open message changes at once.");
     case R_DPOS: return S->dialog_lower ? "Lower: a message at the bottom sits closer to the bottom edge. Messages at the top stay." : "Standard: messages where the game puts them.";
-    case R_DSIZE: return S->dialog_large ? "Large: the message window about as big as with Fit, with a margin (the game stays pixel-perfect). Only changes something with Pixel-perfect where Fit is larger. An open message changes at once."
-                                         : "Standard: the message window at the game's own size. An open message changes at once.";
-    case R_TURNMARK: return S->turn_marker == 1 ? "Above head: the turn marker points down over the member whose turn it is, smaller, as in the older Final Fantasy games."
-                          : S->turn_marker == 0 ? "Side: the original turn marker, a triangle to the left of the member whose turn it is."
-                                                : "Auto: the turn marker above the head with a controller, the original with touch.";
+    case R_DSIZE: return S->dialog_large ? dlg_help("Large: the message window about as big as with Fit, with a margin (the game stays pixel-perfect). Only changes something with Pixel-perfect where Fit is larger. An open message changes at once.")
+                                         : dlg_help("Standard: the message window at the game's own size. An open message changes at once.");
+    case R_TURNMARK: return S->turn_marker == 1 ? "Above head: a small arrow points down at the member whose turn it is, as in older Final Fantasy games."
+                          : S->turn_marker == 0 ? "Side: a small arrow stands left of the member whose turn it is, as in the original game."
+                                                : "Auto: the arrow is above the head with a controller, and at the side with touch.";
     case R_MOTION: return S->motion_smoothing ? "On: smooth movement on the map and in battles, up to your Frame rate (the game steps at 30); one step of display lag."
                                               : "Off: everything moves in the game's own 30 steps a second.";
     case R_CUI: return S->controller_ui == 2 ? "On: the gamepad and keyboard look: button prompts, no touch buttons. Applies at once."
@@ -2173,6 +2218,7 @@ static const char *row_value_help(int r) {
                                                 : "Auto: the on-screen gamepad is shown until a gamepad is used, and back at the next touch. Hold its menu button (three lines) for opacity, vibration and moving the buttons.";
     case R_FFMODE: return S->ff_mode ? "Toggle: each press turns fast-forward on or off. Opening this menu turns it off."
                                      : "Hold: fast-forward while the button is held.";
+    case R_TMENUS: return S->touch_menus ? "All: A, B, X and Y stay on every menu page." : "Auto: only the on-screen buttons you need stay in the menus.";
     case R_TBATTLE: return S->touch_battle ? "All: every on-screen button stays in a battle. The battle has the controller look." : "Auto: in a battle only the on-screen buttons you need stay.";
     case R_TMOVE: return S->touch_dpad ? "D-pad: four direction buttons; slide your thumb between two for a diagonal." : "Stick: the on-screen gamepad moves with an analog stick.";
     default: return NULL;

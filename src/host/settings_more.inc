@@ -277,6 +277,13 @@ static const char *const k_row_more[R_COUNT] = {
         "How much of the map do you see in Pixel mode?\n"
         "• Off: every pixel is the same size\n"
         "• 1.25x or 1.5x: more of the map, less even pixels",
+    [R_PXPERFECT] =
+        "Should every pixel have the same size?\n"
+        "• On: each pixel is made of the same number of screen dots\n"
+        "• Things look a little smaller, and you see more at the edges\n"
+        "• Needs a window of 1280x768 or larger\n"
+        "• Off: Pixel Mode uses the Picture size from Display\n"
+        "Only in Pixel Mode. HD Redrawn keeps Display's Picture size.",
     [R_PXCOLOURS] =
         "Which colours should the pixel art have?\n"
         "• i-mode: the old colours from 2010\n"
@@ -380,6 +387,11 @@ static const char *const k_row_more[R_COUNT] = {
         "• Auto: the ones you need, you tap the rest\n"
         "• All: every button. The battle has the controller look\n"
         "Example: you play with your thumbs on the buttons? Choose All.",
+    [R_TMENUS] =
+        "Which buttons stay on the screen in the menus?\n"
+        "• Auto: only the ones you need, in a row under the menu\n"
+        "• All: A, B, X and Y on every page\n"
+        "Example: you tap the menu's rows with a finger? Keep Auto.",
     [R_VOLUME] =
         "How loud is the game?\n"
         "• It changes everything: music and sounds\n"

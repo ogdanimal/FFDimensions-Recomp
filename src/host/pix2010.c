@@ -2531,6 +2531,19 @@ static void btlbg_mark(const char *dir, int n) {  /* the backgrounds are done fo
 }
 const char *pix2010_dir(void);
 /* a pack imported before the backgrounds existed (v0.6.x): they are made once, into the pack folder, before Pixel mode starts */
+int pix2010_game_ready(void) { return datadir_ready(FFD_V120) || datadir_ready(FFD_V113); }
+void *pix2010_game_obb(void) {
+    static const ffd_ver_t order[2] = {FFD_V120, FFD_V113};  /* (1.2.0 first: with it the result is the one of before 12-25; a 1.2.0 whose .obb cannot be opened does not stand in 1.1.3's way) */
+    for (int i = 0; i < 2; i++) {
+        ffd_paths_t pth;
+        if (!datadir_ready(order[i])) continue;
+        datadir_paths(order[i], &pth);
+        void *obb = ffobb_open(pth.obb);
+        if (obb) return obb;
+        SDL_Log("pix2010: the %s game files are imported, but their .obb cannot be opened", order[i] == FFD_V120 ? "1.2.0" : "1.1.3");
+    }
+    return NULL;
+}
 void pix2010_topup(void) {
     if (datadir_open() != 0 || !pix2010_ready()) return;
     char p[1300], q[1300];
@@ -2539,9 +2552,7 @@ void pix2010_topup(void) {
     snprintf(q, sizeof q, "%s/feimg-1.txt", pix2010_dir());
     const int bg = !SDL_GetPathInfo(p, &pi), fe = !SDL_GetPathInfo(q, &pi);
     if (!bg && !fe) return;
-    ffd_paths_t pth;
-    datadir_paths(FFD_V120, &pth);
-    void *obb = datadir_ready(FFD_V120) ? ffobb_open(pth.obb) : NULL;
+    void *obb = pix2010_game_obb();
     if (!obb) return;
     snprintf(g_out, sizeof g_out, "%s", pix2010_dir());
     uint64_t t0 = SDL_GetTicks();
@@ -2572,9 +2583,7 @@ uint8_t *pix2010_sheet(int v113, const char *name, int *w, int *h) {
 }
 int pix2010_btlbg(const char *outdir) {
     if (datadir_open() != 0) return -2;
-    ffd_paths_t pth;
-    datadir_paths(FFD_V120, &pth);
-    void *obb = datadir_ready(FFD_V120) ? ffobb_open(pth.obb) : NULL;
+    void *obb = pix2010_game_obb();
     if (!obb) return -3;
     snprintf(g_out, sizeof g_out, "%s", outdir);
     SDL_CreateDirectory(g_out);
@@ -2756,10 +2765,8 @@ static int import_inner(const char *folder, char *msg, size_t n) {
     g_msg = msg; g_msgn = n; g_msgl = 0; g_nused = 0;
     if (msg && n) msg[0] = 0;
     if (datadir_open() != 0) { say("no data folder"); return 2; }
-    ffd_paths_t pth;
-    datadir_paths(FFD_V120, &pth);
-    void *obb = datadir_ready(FFD_V120) ? ffobb_open(pth.obb) : NULL;
-    if (!obb) { say("Import the 1.2.0 game files first: pixel mode builds its images in their shapes."); return 3; }
+    void *obb = pix2010_game_obb();
+    if (!obb) { say("Import the game files first: pixel mode builds its images in their shapes."); return 3; }
     found_t *fd = calloc(1, sizeof *fd);
     chap_t *ch = calloc(MAX_CH, sizeof *ch);
     if (!fd || !ch) { ffobb_close(obb); free(fd); free(ch); return 4; }
@@ -2815,7 +2822,7 @@ static int import_inner(const char *folder, char *msg, size_t n) {
         for (int k = 0; k < ne; k++) { uint32_t s0, e0; pack_ent(c->chpk.d, k, &s0, &e0); nchar += e0 > s0; }
         for (int k = 0; k < nm; k++) { uint32_t s0, e0; pack_ent(c->ene.d, k, &s0, &e0); nmon += e0 > s0; }
         say("%s (%d.%d.%d): %s, %d of %d maps; %d tile sheets, %d character sheets, %d monsters", c->label, c->ver / 100, c->ver / 10 % 10, c->ver % 10,
-            best >= 0 ? k_scen[best] : "no 1.2.0 chapter", bestn, mine->n, x ? x->n : 0, nchar, nmon);
+            best >= 0 ? k_scen[best] : "no chapter of the game", bestn, mine->n, x ? x->n : 0, nchar, nmon);
         free(x);
     }
     free(sc); free(mine);
@@ -3212,8 +3219,8 @@ static int colours_pass(void *obb, SDL_IOStream *mf) {
 }
 
 const char *pix2010_failed(int rc, const char **text) {
-    *text = rc == 6 || rc == 5 ? "Choose the folder that holds your downloads." : rc == 3 ? "Import the game files of version 1.2.0 first." : rc == 9 ? NO_SWAP : NO_WRITE;
-    return rc == 6 || rc == 5 ? NO_FILES : rc == 3 ? "Version 1.2.0 is needed" : "The import did not work";
+    *text = rc == 6 || rc == 5 ? "Choose the folder that holds your downloads." : rc == 3 ? "Import the game files first." : rc == 9 ? NO_SWAP : NO_WRITE;
+    return rc == 6 || rc == 5 ? NO_FILES : rc == 3 ? "The game files are needed" : "The import did not work";
 }
 
 /* ---- the pages ---- */

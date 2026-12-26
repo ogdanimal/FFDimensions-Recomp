@@ -52,6 +52,7 @@ typedef struct {
     int pix_preset;      /* owner 12-19 / issue #17: 0 Full (all Auto), 1 Characters (field + party pixel, the rest 1.2.0), 2 Custom */
     int pix_src[11];     /* owner 12-20: per category (pixpack.h PXC_*) PXS_AUTO = Pixel art (your art, else i-mode), PXS_ORIG = 1.2.0 */
     char pix_set[11][24];  /* 12-22: with PXS_SET: the art set's id (artsets.h; "mixed", "imode"), "" else */
+    int pix_perfect;     /* owner 12-25: 1 = whole-number pixels while Pixel mode draws with its art, whatever Display's Picture size says (settings_scaling) */
     int pix_missing, pix_smooth, pix_zoom, pix_novariants, pix_c120;  /* pix_c120: Colours "1.2.0 where they differ" (owner 12-20) */  /* owner 12-19 rule rows: map switch rule 0..2, half size, smooth motion (no 2-unit grid), the field zoom in Pixel mode (FZ_*, owner 12-23: its own, not Display's), variants off */
     int menu_style;      /* owner 12-19: 0 Original 1.2.0, 1 i-mode thin, 2 i-mode thick (custom/styles, from Import custom assets; Pixel mode; next start) */
     int font_custom;     /* owner 12-18: 1 = the game's text in the player's imported font (<data dir>/custom/fonts), from the next start */
@@ -64,6 +65,7 @@ typedef struct {
     int touch_controls;  /* v0.1.2 (owner): Android on-screen gamepad, 0 off / 1 auto (default: until a pad is used) / 2 on (docs/TOUCH-CONTROLS.md) */
     int touch_size;      /* its size in percent: 70, 85, 100 (default), 115, 130, 150 */
     int touch_dpad;      /* v0.3.0 (issue #7): its movement control, 0 the analog stick (default), 1 a d-pad (real d-pad buttons) */
+    int touch_menus;     /* owner 12-25 (0.9.2): Buttons in menus, 0 auto (default: on a menu page only the on-screen buttons it needs; none in the touch look), 1 all */
     int touch_battle;    /* owner 12-24: Buttons in battle, 0 auto (default: in the touch look only the ones a battle needs), 1 all (battles in the controller look) */
     int frame_rate;      /* v0.5.0: frames per second the host presents: 60 (default), 90, 120, 144, 165, 240, or 0 = the display's rate */
     int low_latency;     /* 1 / 0: with vsync, the Mailbox present mode where the display offers it (owner 12-12, gl1.h); default
@@ -75,6 +77,7 @@ extern const char *const k_fzoom_tags[FZ_COUNT];
 extern const float k_fzoom_factor[FZ_COUNT];
 int settings_pixel_zoom(const settings_t *s);  /* 1 = Pixel mode draws with its art: its own zoom (pix_zoom) counts */
 int settings_field_zoom(const settings_t *s);  /* the zoom that counts, FZ_* */
+int settings_scaling(const settings_t *s);  /* the Picture size that counts, SC_*: Display's, or pixel with Pixel mode's own "Pixel-perfect" on (pix_perfect) */
 enum { UP_OFF, UP_2X, UP_3X, UP_XBR4X, UP_XBRZ3X, UP_XBRZ4X, UP_COUNT };  /* xBRZ: owner 12-12 (GPL-3.0, src/third_party/xbrz) */
 enum { WS_OFF, WS_16_9, WS_21_9, WS_FIT, WS_COUNT };
 enum { SC_FIT, SC_PIXEL, SC_COUNT };

@@ -1,8 +1,13 @@
 #!/bin/bash
 # check-release-apk.sh (worker M, owner 12-11): the last gate before an Android APK goes to players.
-# usage: tools/android/check-release-apk.sh APK [EXPECTED_CERT_SHA256 | --any-cert]
+# usage: tools/android/check-release-apk.sh APK [EXPECTED_CERT_SHA256 | --any-cert | --worker-build]
 #   The expected certificate defaults to the owner's release key (RELEASE_CERT below = DIGEST in sign-release-apk.sh; public);
 #   --any-cert accepts any v2/v3 signer (test keys only: never for a package that goes to players).
+#   --worker-build (M 12-25): a worker's own release-type build (gradlew assembleRecompRelease without the key, release/pack-source.txt emptied):
+#     it may be unsigned (a signer, if there is one, is not compared), and the "New pixel art" words in packnews.h are not held against the
+#     emptied address. Everything else is checked as always. The libraries must say "pack-download: off" and the APK must not ask for the
+#     internet: a package with the download is refused, so this flag can never pass one that goes to players. The last line says
+#     "PASS (worker build, not for players)". Without the flag nothing is different.
 #   FFD_EXPECT_VERSION_CODE / FFD_EXPECT_VERSION_NAME override the expected version (default: defaultConfig in android/app/build.gradle).
 # Exit 0 + "PASS ..." when the APK is fit to publish; otherwise one "FAIL: ..." line per problem and exit 1 (exit 2 = cannot run).
 # Checks:
@@ -25,10 +30,12 @@
 set -u
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 APK=${1:-}; CERT=${2:-}
-[ -n "$APK" ] && [ -f "$APK" ] || { echo "usage: $0 APK [EXPECTED_CERT_SHA256 | --any-cert]" >&2; exit 2; }
+[ -n "$APK" ] && [ -f "$APK" ] || { echo "usage: $0 APK [EXPECTED_CERT_SHA256 | --any-cert | --worker-build]" >&2; exit 2; }
+WORKER=0
 # Fable 4.1: without a second argument the release key is required (before, any certificate passed)
 RELEASE_CERT=91:6F:8D:79:B8:79:A4:66:BC:5C:9F:E9:A8:FB:51:01:BF:DF:65:46:F2:D3:D7:0D:22:AD:87:3C:7F:1D:94:88
-if [ "$CERT" = "--any-cert" ]; then CERT=""; echo "note: --any-cert: the signer is not checked against the release key (test keys only)"; elif [ -z "$CERT" ]; then CERT=$RELEASE_CERT; fi
+if [ "$CERT" = "--worker-build" ]; then WORKER=1; CERT=""; echo "note: --worker-build: unsigned or any signer, emptied pack address; never for a package that goes to players"
+elif [ "$CERT" = "--any-cert" ]; then CERT=""; echo "note: --any-cert: the signer is not checked against the release key (test keys only)"; elif [ -z "$CERT" ]; then CERT=$RELEASE_CERT; fi
 BT=${FFD_BUILD_TOOLS:-}
 if [ -z "$BT" ]; then for d in "$HOME/Android/build-tools"/*/ "$HOME/Android/Sdk/build-tools"/*/ "${ANDROID_HOME:-/nonexistent}/build-tools"/*/; do [ -x "$d/aapt2" ] && BT=${d%/}; done; fi
 # FFD_BUILD_TOOLS may name a version only (e.g. 37.0.0): look it up under the SDKs above
@@ -61,7 +68,10 @@ VN=$(echo "$BADGE" | sed -n "s/.* versionName='\([^']*\)'.*/\1/p")
 
 # signature
 SIG=$("$APKSIGNER" verify -v --print-certs "$APK" 2>&1); SIGRC=$?
-if [ $SIGRC -ne 0 ]; then
+GOT=
+if [ $SIGRC -ne 0 ] && [ $WORKER = 1 ]; then
+  echo "note: not signed (worker build)"
+elif [ $SIGRC -ne 0 ]; then
   fail "not signed / signature does not verify ($(echo "$SIG" | grep -m1 -i 'error\|does not' | cut -c1-120))"
 else
   echo "$SIG" | grep -qE 'Verified using v(2|3) scheme.*: true' || fail "not signed with APK Signature Scheme v2 or v3"
@@ -94,8 +104,10 @@ for so in lib/arm64-v8a/libmain.so lib/arm64-v8a/libffd113.so; do
   [ -f "$TMP/x/$so" ] && ! LC_ALL=C grep -aqF 'this build has no test hooks (FFD_TEST_HOOKS=OFF)' "$TMP/x/$so" &&
     fail "$so was built with the test hooks ON (no FFD_TEST_HOOKS=OFF message): not a release build"
 done
+[ $WORKER = 1 ] && export FFD_PACK_WORKER=1
 MARK=$("$ROOT/tools/pack/check-marker.sh" "$TMP/x/lib/arm64-v8a/libmain.so" "$TMP/x/lib/arm64-v8a/libffd113.so" 2>&1) || fail "pixel art download: $(echo "$MARK" | head -1)"
 NET=$("$AAPT2" dump permissions "$APK" 2>/dev/null | grep -c "name='android.permission.INTERNET'")
+[ $WORKER = 1 ] && case "$MARK" in "pack-download: on "*) fail "--worker-build, but this package has the pixel art download: check it without the flag" ;; esac
 case "$MARK" in
   "pack-download: off") [ "$NET" = 0 ] || fail "asks for the internet, but has no download" ;;
   "pack-download: on "*) [ "$NET" = 1 ] || fail "has the download, but no internet permission" ;;
@@ -160,4 +172,9 @@ fi
 for n in ${NOTES[@]+"${NOTES[@]}"}; do echo "note: $n"; done
 if [ $FAILS -gt 0 ]; then echo "check-release-apk: $FAILS problem(s) in $(basename "$APK")"; exit 1; fi
 SCHEMES=$(echo "$SIG" | sed -n 's/^Verified using \(v[0-9]\) scheme.*: true/\1/p' | tr '\n' ' ')
+if [ $WORKER = 1 ]; then
+  SG="not signed"; [ -z "$GOT" ] || SG="signed ${SCHEMES}cert $GOT"
+  echo "PASS (worker build, not for players) $(basename "$APK"): $ID $VN ($VC), $SG, $(echo "$LIST" | grep -c '\.so$') libs, $(du -k "$APK" | cut -f1) KiB"
+  exit 0
+fi
 echo "PASS $(basename "$APK"): $ID $VN ($VC), signed ${SCHEMES}cert $GOT, $(echo "$LIST" | grep -c '\.so$') libs, $(du -k "$APK" | cut -f1) KiB"

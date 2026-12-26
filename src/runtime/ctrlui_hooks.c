@@ -2,6 +2,7 @@
  * ctrlui_active(). Hide = skip the draw only; hit tests and the items' visible byte are never touched (B31 Q2/Q6/Q8).
  * The generator emits `if (g_cui_on && rt_ctrlui(c, off)) return;` / `if (g_cui_on) rt_ctrlui_pre(c, addr);` (CTRLUI_HOOKS, CTRLUI_PRE);
  * g_cui_on is 0 with controller_ui=off, so the default game path is unchanged. */
+#include "win32.h"  /* clock_gettime on Windows; before runtime.h */
 #include "runtime.h"
 #include "cui_eng.h"
 #include "wsaxis.h"
@@ -12,6 +13,7 @@
 
 #include <math.h>
 #include <stdlib.h>
+#include <time.h>
 #include <string.h>
 
 #ifdef FFD_V113  /* 1.1.3: the same cases, a g32 call hook per address (cui_eng113.c); ffd_rt.h declares the 1.2.0 ctx_t signatures */
@@ -213,6 +215,16 @@ int ctrlui_btl_hidden(uint64_t item) { return btl_hidden_pill(item); }
  * the acting member's head top relative to its anim point = min over the parts of frame 0 of its current anim of (part y + the first opaque
  * row of the part's rect in the paletted sheet). 0 = not found (the caller keeps its fixed offset). */
 int ctrlui_battlefield_up(void) { return ctrlui_active() ? band_up() : 0; }  /* how far the 0x37ba38 group below draws the battlefield higher */
+/* savedpics.c (the Active turn marker row's pictures): the party slot of the member whose turn it is, 0 = the one standing highest (nobody
+ * stands over its head); -1 = none, or not a party member */
+int ctrlui_actor_slot(void) {
+    uint64_t f = field_class();
+    if (!f) return -1;
+    const uint64_t bc = f - O(CUI_GAME_FIELD) + O(CUI_GAME_BATTLE), who = cui_rd_ptr(bc + O(CUI_BATTLE_6E20)), acts = bc + O(CUI_BATTLE_ACTS);
+    if (!who || who < acts || (who - acts) % O(CUI_BTLACT_SIZE)) return -1;
+    const uint64_t i = (who - acts) / O(CUI_BTLACT_SIZE);
+    return i < 5 ? (int)i : -1;
+}
 int ctrlui_actor_head_top(int *top) {
     uint64_t f = field_class();
     if (!f) return 0;
@@ -609,6 +621,7 @@ static void pr_layout(int *o) {
     o[PR_MPL] = o[PR_HPM] + g; o[PR_MP] = o[PR_MPL] + 59; o[PR_SL2] = o[PR_MP] + 3; o[PR_MPM] = o[PR_SL2] + 35;
     o[PR_GAUGE] = o[PR_MPM] + g;
 }
+static int g_hp_wait, g_hp_y;
 static void pr_text(cui_hook_t c, const char *t, int x, int y, int right) {
     uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)));
     if (!gc) return;
@@ -625,7 +638,11 @@ static void pr_col(cui_hook_t c, int k, int n, uint64_t mxa) {
     int y = (int)(int32_t)cui_hook_arg(c, 4), o[PR_N];
     pr_layout(o);
     const int xs[4] = {o[PR_HP], o[PR_SL], o[PR_HPM], o[PR_MP]};
-    if (k == 1) { pr_text(c, "HP", n + o[PR_HPL], y, 0); pr_text(c, "MP", n + o[PR_MPL], y, 0); }
+    if (k == 1) {
+        if (n == 180) { g_hp_wait = 1; g_hp_y = y; }  /* the normal window's "HP" is drawn at the row's end: it steps aside for ailments that need its room (ail_row) */
+        else pr_text(c, "HP", n + o[PR_HPL], y, 0);
+        pr_text(c, "MP", n + o[PR_MPL], y, 0);
+    }
     if (k == 3 && mxa) {
         char t[16];
         int mx = (int)cui_rd32(mxa);
@@ -650,7 +667,7 @@ static int gauge_pad(void) {
 #define ST_SCALE 0.6f
 static uint8_t g_st_has[8];  /* per party row */
 static int g_st_row, g_st_pushed;
-static uint64_t g_st_gfx, g_st_m;  /* the BTLACT at the last call */
+static uint64_t g_st_gfx, g_st_m, g_st_this;  /* the BTLACT at the last call; the BattleClass */
 static int g_st_y, g_st_fit;
 static int st_any(uint64_t m) {  /* the BTLACT has an icon to show */
 #ifdef FFD_V113
@@ -666,6 +683,7 @@ static void st_icons(cui_hook_t c, int name_x, int x0) {  /* at the call: args g
     pr_layout(o);
     if (x0 == 478 && g_st_row > 0 && g_st_row <= 8) g_st_has[g_st_row - 1] = (uint8_t)st_any(cui_hook_arg(c, 2));  /* (the row's gauge was drawn before) */
     g_st_gfx = cui_hook_arg(c, 1); g_st_pushed = 1; g_st_m = cui_hook_arg(c, 2); g_st_y = (int)(int32_t)cui_hook_arg(c, 4);
+    g_st_this = cui_hook_arg(c, 0);
     cui_gfx_matrix(c, g_st_gfx, 0, 0);
     cui_gfx_translate(c, g_st_gfx, (float)(name_x + o[PR_GAUGE] - gauge_pad()) - ST_SCALE * (float)x0, (1 - ST_SCALE) * (float)(int32_t)cui_hook_arg(c, 4));
     cui_gfx_scale(c, g_st_gfx, ST_SCALE, ST_SCALE);
@@ -707,6 +725,125 @@ static void st_ailments(cui_hook_t c, int word) {  /* word 0: before the icon lo
     }
     cui_gfx_translate(c, g_st_gfx, x - sx * (float)(374 + (first < 7 ? first : 0) * 14), 10.0f + (1 - ST_SCALE) * (float)g_st_y);
     cui_gfx_scale(c, g_st_gfx, sx, ST_SCALE);
+}
+/* Owner 12-25 (0.9.2, "place A"): a party row's ailments as full-size signs between the name and "HP"; nothing else in the row moves. All fit: they
+ * stand still. Too many for the room after that name: as many as fit, the next ones 1.5 s later, and round again; every ailment that is a
+ * word (Berserk, ...) takes a turn of its own (ORCH 12-25: Doom must not hide behind another word), made smaller when the room is less. KO shows
+ * only KO. The turns go by the clock, not by game frames (the same pace with fast-forward and battle speed), and every row turns at the same
+ * moment. Beside a very long name a single sign is made smaller too; the name is never cut. Target select keeps its own small line (st_ailments).
+ * Drawn with the game's own two functions on a made-up BTLACT that holds only the bits wanted: DrawPlayerErrorStatusIcon puts sign i at x + 14 i
+ * (it reads the status word only), DrawPlayerErrorStatus2Msg writes the first word of its order (status word and flags only).
+ * TEST FFD_TEST_AILMENTS=<status hex>[:<flags hex>][,<the next row's>...] the rows have these (the last entry for the rest); FFD_TEST_AIL_TURN=<n> the turn, in place of the clock */
+#ifdef FFD_V113
+enum { AIL_ST = 0xb0, AIL_FL = 0xb4, AIL_IDX = 0xc, AIL_NAMES = 0x19208 };
+#else
+enum { AIL_ST = 0xb4, AIL_FL = 0xb8, AIL_IDX = 0x10, AIL_NAMES = 0x1a180 };
+#endif
+enum { AIL_STEP = 14, AIL_W = 16, AIL_GAP = 5, AIL_GAP_MIN = 3, AIL_SEP = 4, AIL_NWORD = 9, AIL_TURN_MS = 1500,
+       AIL_HP_ROOM = 25 /* "HP" and its gap, up to a number of four digits */ };  /* the game's own step and sign width; the room left
+                                                                                                              * free beside the name and "HP"; between signs and a word */
+static int ail_turn(void) {  /* one clock for every row: they all change at the same moment, 1.5 s a turn, in real time (fast-forward and battle speed move
+                               * the game's clock, not this one; the bar is drawn while the menu is open too) */
+    static int test = -2;
+    if (test == -2) { const char *e = test_getenv("FFD_TEST_AIL_TURN"); test = e && *e ? atoi(e) : -1; }
+    if (test >= 0) return test;
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    const int64_t ms = (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+    const int turn = (int)(ms / AIL_TURN_MS % 30030);
+    if (help_log()) { static int last = -1; static int64_t at; if (turn != last) { rt_log("ail: turn %d, %lld ms after the one before, clock speed %d\n", turn, last < 0 ? 0LL : (long long)(ms - at), rt_ff_factor()); last = turn; at = ms; } }  /* TEST */
+    return turn;  /* (30030: a multiple of every number of turns up to 16) */
+}
+static void ail_call(cui_hook_t c, int fn, uint32_t st, uint32_t fl, int x, int y) {  /* the game's draw on a BTLACT of these two words */
+    uint64_t sp = cui_hook_sp(c), buf = (sp - 0x40) & ~(uint64_t)15;
+    cui_wr32(buf, (int32_t)st); cui_wr32(buf + (AIL_FL - AIL_ST), (int32_t)fl);
+    cui_hook_set_sp(c, buf - 0x40);
+    uint64_t a[5] = {g_st_this, g_st_gfx, buf - AIL_ST, (uint64_t)(uint32_t)x, (uint64_t)(uint32_t)y};
+    cui_call_nested(c, fn, 5, a);
+    cui_hook_set_sp(c, sp);
+}
+static void ail_word(cui_hook_t c, uint32_t st, uint32_t fl, int x, int y, int w, int room) {  /* one word, made smaller when the room is less than its width */
+    const float sx = w > room && room > 0 ? (float)room / (float)w : 1.0f;
+    if (sx < 1.0f) gl1_text_fit(sx, sx < 0.8f ? (sx > 0.48f ? sx / 0.8f : 0.6f) : 1.0f, 0);  /* a little narrower first, then smaller as a whole */
+    ail_call(c, CUI_FN_ERR_WORD, st, fl, x, y);
+    if (sx < 1.0f) gl1_text_fit_off();
+}
+static int ail_row(cui_hook_t c) {  /* 1 = the row's "HP" label gives its place */
+    static const uint8_t k_bit[7] = {64, 2, 1, 4, 8, 16, 32};  /* the game's order (0x418740) */
+    static const struct { uint32_t st, fl; int id; } k_word[AIL_NWORD] = {  /* DrawPlayerErrorStatus2Msg's order; it writes the first one it finds, so one bit a call */
+        {0x80, 0, 0x11f}, {0, 1, 0x127}, {0x1000, 0, 0x124}, {0x800, 0, 0x123}, {0x200, 0, 0x121}, {0x4000, 0, 0x126}, {0x400, 0, 0x122}, {0x100, 0, 0x120}, {0, 0x40, 0x152}};
+    if (!ctrlui_active() || !g_st_m || !g_st_gfx || !g_st_this) return 0;
+    uint32_t st = (uint32_t)cui_rd32(g_st_m + AIL_ST), fl = (uint32_t)cui_rd32(g_st_m + AIL_FL);
+    { static int test = -1; static uint32_t ts[8], tf[8];  /* TEST: a list by row, the last entry for the rows after it */
+      if (test < 0) {
+          const char *e = test_getenv("FFD_TEST_AILMENTS");
+          test = 0;
+          while (e && *e && test < 8) { char *q; ts[test] = (uint32_t)strtoul(e, &q, 16); tf[test] = *q == ':' ? (uint32_t)strtoul(q + 1, &q, 16) : 0; test++; e = *q == ',' ? q + 1 : NULL; }
+      }
+      if (test) { const int r = g_st_row >= 1 && g_st_row <= test ? g_st_row - 1 : test - 1; st = ts[r]; fl = (fl & ~0x41u) | tf[r]; } }
+    int ic[7], n = 0, wd[AIL_NWORD], nwd = 0, ww[AIL_NWORD];
+    for (int i = 0; i < 7; i++) if (st & k_bit[i]) ic[n++] = i;
+    for (int i = 0; i < AIL_NWORD; i++) if ((st & k_word[i].st) || (fl & k_word[i].fl)) wd[nwd++] = i;
+    if (st & 0x80) { n = 0; nwd = 1; }  /* ORCH 12-25: KO shows only KO, nothing takes turns with it */
+    if (!n && !nwd) return 0;
+    uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)));
+    if (!gc) return 0;
+    const int32_t idx = (int32_t)cui_rd32(g_st_m + AIL_IDX);
+    int nw = idx >= 0 && idx < 64 ? cui_str_width(c, gc + AIL_NAMES + 0x4c4u * (uint64_t)idx) : 0;
+    if (nw <= 0) nw = 48;  /* (not measured: a name of six letters) */
+    int o[PR_N];
+    pr_layout(o);
+    const int y = g_st_y;
+    int free_w = o[PR_HPL] - nw, wide = 0;  /* from the name's end to "HP" */
+    uint64_t tab = cui_rd_ptr(field_class() - O(CUI_GAME_FIELD) + O(CUI_GAME_4DE00));
+    int total = n ? AIL_STEP * (n - 1) + AIL_W : 0;
+    for (int k = 0; k < nwd; k++) {
+        uint64_t s = tab ? cui_rd_ptr(tab + cui_ptr_size * (uint64_t)k_word[wd[k]].id) : 0;
+        ww[k] = s ? cui_str_width(c, s) : 0;
+        if (ww[k] <= 0) ww[k] = 56;
+        total += (total ? AIL_SEP : 0) + ww[k];
+        if ((float)(free_w - 2 * AIL_GAP_MIN) < 0.55f * (float)ww[k]) wide = 1;
+    }
+    /* ORCH 12-25: a sign that would be under 70 % or a word under 55 % of its size (six wide letters; "Petrificacion lenta") gets the "HP" label's
+     * place too. Steady: for as long as the member has such an ailment, not coming and going with the turns. Nothing is made smaller than the room
+     * then asks for */
+    if (n && (float)(free_w - 2 * AIL_GAP_MIN) < 0.7f * (float)AIL_W) wide = 1;
+    if (wide) free_w += AIL_HP_ROOM;
+    if (help_log()) { static int said; if (!said) { said = 1; char t[160]; int q = 0;  /* TEST: every word's width in this language */
+        for (int k = 0; k < AIL_NWORD && tab; k++) { uint64_t w = cui_rd_ptr(tab + cui_ptr_size * (uint64_t)k_word[k].id); q += snprintf(t + q, sizeof t - (size_t)q, " %d", w ? cui_str_width(c, w) : -1); }
+        rt_log("ail: word widths%s (KO, flag 1, 0x1000, 0x800, 0x200, 0x4000, 0x400, 0x100, flag 0x40); a sign is %d\n", t, AIL_W); } }
+    /* the room: AIL_GAP free on both sides when that costs no sign, AIL_GAP_MIN at the least */
+    int cap = free_w - 2 * AIL_GAP_MIN >= AIL_W ? (free_w - 2 * AIL_GAP_MIN - AIL_W) / AIL_STEP + 1 : 1;
+    const int turns = total <= free_w - 2 * AIL_GAP_MIN ? 1 : (n + cap - 1) / cap + nwd, turn = turns > 1 ? ail_turn() % turns : 0;
+    int from = 0, to = n, wfrom = 0, wto = nwd;
+    if (turns > 1) {
+        const int icon_turns = (n + cap - 1) / cap;
+        if (turn < icon_turns) { from = turn * cap; to = from + cap < n ? from + cap : n; wto = 0; }
+        else { to = 0; wfrom = turn - icon_turns; wto = wfrom + 1; }
+    }
+    int used = to > from ? AIL_STEP * (to - from - 1) + AIL_W : 0;
+    for (int k = wfrom; k < wto; k++) used += (used ? AIL_SEP : 0) + ww[k];
+    const int gap = free_w - used >= 2 * AIL_GAP ? AIL_GAP : free_w - used >= 2 * AIL_GAP_MIN ? (free_w - used) / 2 : AIL_GAP_MIN;
+    const int x0 = 180 + nw + gap, room = free_w - 2 * gap;
+    int x = x0;
+    if (help_log()) { static int said; if (said < 24) { said++; rt_log("ail: member %d name %d free %d%s gap %d room %d signs %d words %d cap %d turn %d of %d: signs %d..%d words %d..%d, %d wide\n", (int)idx, nw, free_w, wide ? " (with HP's place)" : "", gap, room, n, nwd, cap, turn, turns, from, to, wfrom, wto, used); } }
+    if (to > from) {
+        const float s = used > room && to - from == 1 && room > 0 ? (float)room / (float)AIL_W : 1.0f;  /* one sign beside a very long name: smaller */
+        if (s < 1.0f) {
+            cui_gfx_matrix(c, g_st_gfx, 0, 0);
+            cui_gfx_translate(c, g_st_gfx, (float)x0, (1.0f - s) * (float)(y + AIL_W / 2));
+            cui_gfx_scale(c, g_st_gfx, s, s);
+            ail_call(c, CUI_FN_ERR_ICONS, k_bit[ic[from]], 0, -AIL_STEP * ic[from], y);
+            cui_gfx_matrix(c, g_st_gfx, 2, 0);
+        } else
+            for (int j = from; j < to; j++) ail_call(c, CUI_FN_ERR_ICONS, k_bit[ic[j]], 0, x0 + AIL_STEP * (j - from) - AIL_STEP * ic[j], y);
+        x = x0 + AIL_STEP * (to - from - 1) + AIL_W + AIL_SEP;
+    }
+    for (int k = wfrom; k < wto; k++) {
+        ail_word(c, k_word[wd[k]].st, k_word[wd[k]].fl, x, y, ww[k], wto - wfrom == 1 ? x0 + room - x : ww[k]);
+        x += ww[k] + AIL_SEP;
+    }
+    return wide;
 }
 static int st_gauge_dy(void) { return g_st_row > 0 && g_st_row <= 8 && g_st_has[g_st_row - 1] ? 5 : 0; }
 
@@ -861,6 +998,7 @@ static int field_button(uint64_t f, uint64_t item) {
 int rt_ctrlui(cui_hook_t c, uint64_t off) {
     uint64_t item = cui_hook_arg(c, 0), f = field_class();
     if (off == 0x3921f8) return item ? bcmd_hook(c, off, item) : 0;  /* issue #16 (every look: the widget's mode decides) */
+    if (off == 0x3ac178 && item) padui_button_draw(item);  /* JobsMenuButton::Draw, every look: whose label the DrawString hook 0x3ac788 centres (ctrlui_w.c) */
     if (off == 0x397850) return target_hand(c, off, f);
     if (off == 0x419458 && ctrlui_pad_hidden()) return item == cui_rd_ptr(f + O(CUI_FIELD_FBE0));  /* ctrlui_hide_pad (ctrlui.c) */
     if (off == 0x3ac178 && f && item && ctrlui_host_pad_on() && field_button(f, item)) return 1;  /* ctrlui_host_pad */
@@ -1845,7 +1983,17 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         break;
     case 0x388048: st_icons(c, 180, 478); break;  /* `bl DrawPlayerMagicStatusIcon` of a party row; target select's */
     case 0x387b30: st_icons(c, 12, 278); break;
-    case 0x38804c: case 0x387820: st_pop(c); break;  /* after it; after the ailment word */
+    case 0x38804c: {
+        st_pop(c);
+        const int wide = ail_row(c);
+        g_st_m = 0;
+        if (g_hp_wait) {  /* the row's "HP" (pr_col), white as the game set it for the "/" */
+            g_hp_wait = 0;
+            uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)));
+            if (!wide && gc) { int o[PR_N]; pr_layout(o); uint64_t col[2] = {gc, 0xffffffffu}; cui_call_nested(c, CUI_FN_SET_COLOR, 2, col); pr_text(c, "HP", 180 + o[PR_HPL], g_hp_y, 0); }
+        }
+        break; }  /* after it: the row's ailments (0.9.2); an empty slot comes here without the call before */
+    case 0x387820: st_pop(c); break;  /* after the ailment word */
     case 0x387b34: st_ailments(c, 0); break;  /* after target select's: the ailment icons follow */
     case 0x38781c: st_ailments(c, 1); break;  /* `bl DrawPlayerErrorStatus2Msg` */
     /* the party row columns (normal window: member x20, name 180; target mode: member x27, name 12) */

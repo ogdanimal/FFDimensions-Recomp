@@ -559,10 +559,25 @@ bool map_canvas(uint32_t start, uint32_t n, DrawCmd &d) {
     };
     std::vector<Vtx> src(g_verts.begin() + start, g_verts.begin() + start + n);
     g_verts.resize(start);
-    // the map cell grid (canvas units): the first quad's corner and size (every quad of a map draw is one cell)
-    double cell_x = 1e9, cell_y = 1e9, cell_x1 = -1e9, cell_y1 = -1e9;
-    for (uint32_t i = 0; i < 6 && i < n; i++) { cell_x = std::min(cell_x, u[i]); cell_x1 = std::max(cell_x1, u[i]); cell_y = std::min(cell_y, v[i]); cell_y1 = std::max(cell_y1, v[i]); }
-    const double cell_w = cell_x1 - cell_x, cell_h = cell_y1 - cell_y;
+    // the map cell grid (canvas units): the first quad's corner, and its size divided by the number of sheet cells it shows.
+    // The game draws a run of tiles that follow each other on the sheet as ONE wide quad (DrawMapChips), so a first quad may be two or
+    // more cells wide. Until 12-25 its whole size was taken as the cell. A layer with such a first quad then had a grid twice as wide:
+    // at every second tile edge it kept the smooth filter while the layer under it, cleared there by the erase draws, cut hard, and the
+    // first pixel column inside the covered cell showed the upper tile at part strength over whatever lay below: a thin dark line one
+    // pixel wide and one tile high, at most window sizes, coming and going with the scroll (a player's report on v0.9.0, the snow village)
+    double cell_x = 1e9, cell_y = 1e9, cell_x1 = -1e9, cell_y1 = -1e9, cell_u0 = 1e9, cell_u1 = -1e9, cell_v0 = 1e9, cell_v1 = -1e9;
+    for (uint32_t i = 0; i < 6 && i < n; i++) {
+        cell_x = std::min(cell_x, u[i]); cell_x1 = std::max(cell_x1, u[i]); cell_y = std::min(cell_y, v[i]); cell_y1 = std::max(cell_y1, v[i]);
+        cell_u0 = std::min(cell_u0, (double)src[i].uv[0]); cell_u1 = std::max(cell_u1, (double)src[i].uv[0]);
+        cell_v0 = std::min(cell_v0, (double)src[i].uv[1]); cell_v1 = std::max(cell_v1, (double)src[i].uv[1]);
+    }
+    // (a map sheet is 16 x 16 cells, and the UVs are on the full cell range since map_tiles)
+    const double cells_x = std::max(1.0, std::round((cell_u1 - cell_u0) * 16.0)), cells_y = std::max(1.0, std::round((cell_v1 - cell_v0) * 16.0));
+    const double cell_w = (cell_x1 - cell_x) / cells_x, cell_h = (cell_y1 - cell_y) / cells_y;
+    static const int log_at = getenv("FFD_MAPSEAM_FRAME") ? atoi(getenv("FFD_MAPSEAM_FRAME")) : -1;  // FFD_MAPSEAM_LOG: the layers of this frame
+    // FFD_MAPSEAM_LOG: every layer whose cell is not the usual 32 x 32 canvas units (a sheet that is not 16 x 16 cells, a flipped or odd first quad)
+    if (log && (cell_w != 32.0 || cell_h != 32.0)) { static int c; if (c++ < 5000) fprintf(stderr, "maplayer: ODD CELL %g x %g: frame %d tex %u, first quad %g x %g, uv %g..%g %g..%g, sheet %u x %u\n", cell_w, cell_h, g_frame_no, S.bound, cell_x1 - cell_x, cell_y1 - cell_y, cell_u0, cell_u1, cell_v0, cell_v1, t.w, t.h); }
+    if (log && g_frame_no == log_at) { fprintf(stderr, "maplayer: frame %d tex %u: first quad %g x %g at %g %g (%g x %g cells: a cell is %g x %g); %u quads; k %d target at %g %g size %g x %g\n", g_frame_no, S.bound, cell_x1 - cell_x, cell_y1 - cell_y, cell_x, cell_y, cells_x, cells_y, cell_w, cell_h, n / 6, k, tx, ty, TW, TH); }
     static const bool g_no_celledge = test_getenv("FFD_NO_CELLEDGE") != nullptr;  // TEST: the composite's cell edges as before 12-19
     // erase draws: this layer's texels that are fully opaque are cleared out of every EARLIER layer target of the frame with the same
     // geometry (colour half and weight of the mask half), so that lower layer neither draws nor bleeds colour that this layer covers.
@@ -646,30 +661,87 @@ bool map_canvas(uint32_t start, uint32_t n, DrawCmd &d) {
     // that rectangle inside the layer target, and mc clamps the sample to its edge texel centres (hard map edge, as the game)
     auto cxp = [&](double x) { return (float)((X.a * x + X.b) * X.sx + X.ox); };
     auto cyp = [&](double y) { return (float)((X.c * (ydir * y) + X.d) * X.sy + X.oy); };
-    double cx0 = ox + offu, cx1 = ox + W + offu, cy0 = oy + offv, cy1 = oy + H + offv;
-    float qx[6] = {cxp(cx0), cxp(cx1), cxp(cx0), cxp(cx1), cxp(cx1), cxp(cx0)}, qy[6] = {cyp(cy0), cyp(cy0), cyp(cy1), cyp(cy0), cyp(cy1), cyp(cy1)};
     const float u0 = (float)((ox - tx) / TW), u1 = (float)((ex - tx) / TW), v0 = (float)((oy - ty) / TH * 0.5), v1 = (float)((ey - ty) / TH * 0.5);  // layer = upper half of the target
-    float qu[6] = {u0, u1, u0, u1, u1, u0}, qv[6] = {v0, v0, v1, v0, v1, v1};
     uint32_t cstart = (uint32_t)g_verts.size();
-    for (int i = 0; i < 6; i++) {
-        Vtx a{};
-        a.pos[0] = qx[i]; a.pos[1] = qy[i]; a.pos[2] = 0.5f; a.pos[3] = 1.0f;
-        a.col[0] = a.col[1] = a.col[2] = a.col[3] = 1.0f;
-        a.uv[0] = qu[i]; a.uv[1] = qv[i]; a.fog = 1;
-        a.mc[0] = u0; a.mc[1] = v0; a.mc[2] = u1; a.mc[3] = v1;
-        g_verts.push_back(a);
+    auto rect = [&](double xa, double xb, double ya, double yb) {  // canvas units of the layer
+        const float x0 = cxp(xa + offu), x1 = cxp(xb + offu), y0 = cyp(ya + offv), y1 = cyp(yb + offv);
+        const float ua = (float)((xa - tx) / TW), ub = (float)((xb - tx) / TW), va = (float)((ya - ty) / TH * 0.5), vb = (float)((yb - ty) / TH * 0.5);
+        const float qx[6] = {x0, x1, x0, x1, x1, x0}, qy[6] = {y0, y0, y1, y0, y1, y1}, qu[6] = {ua, ub, ua, ub, ub, ua}, qv[6] = {va, va, vb, va, vb, vb};
+        for (int i = 0; i < 6; i++) {
+            Vtx a{};
+            a.pos[0] = qx[i]; a.pos[1] = qy[i]; a.pos[2] = 0.5f; a.pos[3] = 1.0f;
+            a.col[0] = a.col[1] = a.col[2] = a.col[3] = 1.0f;
+            a.uv[0] = qu[i]; a.uv[1] = qv[i]; a.fog = 1;
+            a.mc[0] = u0; a.mc[1] = v0; a.mc[2] = u1; a.mc[3] = v1;
+            g_verts.push_back(a);
+        }
+    };
+    rect(ox, ex, oy, ey);
+    // With the cell grid on, a strip one canvas unit wide goes around the map's rectangle, on every side where the target has room.
+    // Which layer draws a pixel is then never decided by where the quad ends, only by the frame's one cell grid: a quad edge exactly
+    // through a pixel's middle left that pixel to nobody (the layer below, erased under this layer's tile, took the cell above the
+    // edge; this quad did not reach the pixel: cave map 900, one black row a tile long, 12-25). In the strips the shader takes the
+    // cell's own hard sample (mc stays the map's rectangle; outside it the target is empty), so nothing is drawn there but such a
+    // pixel. The strips are quads of their own with the rectangle's own corner numbers: the rectangle's pixels are computed as before
+    const bool grid_on = cell_w > 0 && cell_h > 0 && !g_no_celledge;
+    if (grid_on) {
+        const double px0 = ox - 1 >= tx ? 1 : 0, px1 = ex + 1 <= tx + TW ? 1 : 0, py0 = oy - 1 >= ty ? 1 : 0, py1 = ey + 1 <= ty + TH ? 1 : 0;
+        if (px0 > 0) rect(ox - 1, ox, oy - py0, ey + py1);
+        if (px1 > 0) rect(ex, ex + 1, oy - py0, ey + py1);
+        if (py0 > 0) rect(ox, ex, oy - 1, oy);
+        if (py1 > 0) rect(ox, ex, ey, ey + 1);
     }
     DrawCmd cd = d;
     cd.key.src = GL_ONE; cd.key.dst = GL_ONE_MINUS_SRC_ALPHA;  // premultiplied SRC_ALPHA / 1-SRC_ALPHA
     cd.tex = ld.ltex;
-    cd.first = cstart; cd.count = 6;
+    cd.first = cstart; cd.count = (uint32_t)g_verts.size() - cstart;
     {
         Uniforms cu{};
         cu.tex_on = 1; cu.env_mode = 0; cu.alpha_func = 7; cu.flags = 32u;  // 32: normalise by the cell mask
-        if (cell_w > 0 && cell_h > 0 && !g_no_celledge) {  // 256: cell edges as the game (shader); env_color = the cell grid in target texels
+        if (grid_on) {  // 256: cell edges as the game (shader); env_color = the cell grid in target texels
             cu.flags |= 256u;
-            cu.env_color[0] = (float)((cell_x - tx) * k); cu.env_color[1] = (float)((cell_y - ty) * k);
+            // The grid's origin is the same for every layer of a frame (their first quads differ by whole cells), and WHICH cell a pixel is
+            // in comes from the pixel's own whole number in the render target: fog_color = cells per pixel (xy) and the cell coordinate of
+            // pixel 0 (zw), the same numbers bit for bit in every layer of the frame (see ONE grid below). Until 12-25 each layer took the
+            // cell from its own texture coordinate. Where a tile edge passed exactly through a pixel's middle (every few frames of a
+            // scroll at a scale that is no whole number) the layer above and the layer under it, cleared there by the erase draws, could
+            // round to different sides: each said "the other's cell", neither drew, and a row or column one pixel thick stayed black for
+            // that frame (M, 12-25).
+            const double gx = cell_x - std::floor(cell_x / cell_w) * cell_w, gy = cell_y - std::floor(cell_y / cell_h) * cell_h;
+            cu.env_color[0] = (float)((gx - tx) * k); cu.env_color[1] = (float)((gy - ty) * k);
             cu.env_color[2] = (float)(cell_w * k); cu.env_color[3] = (float)(cell_h * k);
+            const double au = (mx(g_rw) - mx(0)) / g_rw, bu = mx(0) - offu;                  // canvas unit u of a pixel x: au * x + bu
+            const double av = ydir * (my(g_rh) - my(0)) / g_rh, bv = ydir * my(0) - offv;    // .. and v of a pixel y (downwards)
+            // (zw: of the pixel's middle, so the shader can work from the whole pixel number)
+            // A pixel whose middle lies exactly on a cell edge belongs to the cell right of / under the edge, as the graphics system's own
+            // rule for two quads that meet there: the cell is read a 512th of a pixel right of and under the middle. Not more: the
+            // graphics systems place a quad's edge on 256ths of a pixel (8 bits below the pixel: Direct3D's rule, and what Vulkan and
+            // Metal drivers offer in practice; a system may place finer, then an edge less than a 512th right of a middle is read as
+            // "left" there and "right" here: one pixel of a hard edge, no hole, since no layer's drawing depends on where a quad ends).
+            // An edge that lies one 256th right of the middle leaves the pixel to the left quad. (With a 128th, at field zoom 1.5,
+            // pillars' edges near the middle of the picture came out one pixel wide of the game's own drawing: the picture is
+            // 1280.5 / 1280 wide of the canvas, so edges miss the middles by little)
+            const double tie = 0.5 + 1.0 / 512.0;
+            float grid[4] = {(float)(au / cell_w), (float)(av / cell_h), (float)((bu + tie * au - gx) / cell_w), (float)((bv + tie * av - gy) / cell_h)};
+            // ONE grid for the frame. Each layer measures its sub-unit offset from its own vertices, so the numbers above differ between
+            // layers in their last bits (seen 12-25: -0x1.85fffep+2 against -0x1.86p+2), and a pixel exactly on an edge could still fall
+            // to different sides. The first layer's numbers are handed, as they are, to every later layer of the frame whose own agree
+            // with them to a ten-thousandth of a cell. A layer that scrolls at its own pace (clouds, far water) has another grid and
+            // keeps its own numbers.
+            struct FrameGrid { int frame; float f[4]; };
+            static std::vector<FrameGrid> grids;
+            if (!grids.empty() && grids[0].frame != g_frame_no) grids.clear();
+            bool shared = false;
+            for (const FrameGrid &G : grids)
+                if (std::fabs(G.f[0] - grid[0]) <= 1e-5f * std::fabs(G.f[0]) && std::fabs(G.f[1] - grid[1]) <= 1e-5f * std::fabs(G.f[1]) &&
+                    std::fabs(G.f[2] - grid[2]) < 1e-4f && std::fabs(G.f[3] - grid[3]) < 1e-4f) { memcpy(grid, G.f, sizeof grid); shared = true; break; }
+            if (!shared) {
+                FrameGrid G; G.frame = g_frame_no; memcpy(G.f, grid, sizeof grid); grids.push_back(G);
+                if (log && grids.size() > 1) { static int c; if (c++ < 5000) fprintf(stderr, "maplayer: SECOND GRID: frame %d tex %u, grid %zu of the frame: per pixel %g %g, pixel 0 at %g %g (the first: %g %g, %g %g); cell %g x %g, off %.4f %.4f\n", g_frame_no, S.bound, grids.size(), grid[0], grid[1], grid[2], grid[3], grids[0].f[0], grids[0].f[1], grids[0].f[2], grids[0].f[3], cell_w, cell_h, offu, offv); }
+            }
+            memcpy(cu.fog_color, grid, sizeof grid);
+            if (log && g_frame_no == log_at) fprintf(stderr, "maplayer: frame %d tex %u grid: per pixel %a %a, pixel 0 at %a %a; origin %g %g; texel origin %g %g; quad %g..%g x %g..%g\n", g_frame_no, S.bound,
+                                                     cu.fog_color[0], cu.fog_color[1], cu.fog_color[2], cu.fog_color[3], gx, gy, cu.env_color[0], cu.env_color[1], ox, ex, oy, ey);
         }
         if (g_filter == GL1_FILTER_SHARP || (t.pack && g_filter != GL1_FILTER_NEAREST)) { cu.flags |= 8u; cu.tex_size[0] = (float)lw; cu.tex_size[1] = (float)(2 * lh); }
         cd.uniform = push_uniform_copy(cu);
@@ -1336,19 +1408,29 @@ fn alpha_pass(f: u32, a: f32, r: f32) -> bool {
   // between two opaque cells the smooth filter stays (no seams). env_color = cell origin x / y and size w / h in target texels
   let dimc = vec2f(textureDimensions(tex));
   let tcx = select(uv, suv, (u.mode.w & 8u) != 0u) * dimc;
-  let cel = floor((tcx - u.env_color.xy) / max(u.env_color.zw, vec2f(1.0)));
+  // (the cell of this pixel: from the pixel's place, the same in every layer of the frame; see map_canvas)
+  let cel = floor(floor(i.pos.xy) * u.fog_color.xy + u.fog_color.zw);
   let clo = u.env_color.xy + cel * u.env_color.zw + 0.5;
   let uvc = clamp(tcx, clo, clo + max(u.env_color.zw, vec2f(1.0)) - 1.0) / dimc;
   let tc = textureSample(tex, smp, uvc);
   let mlc = 1.0 - textureSample(tex, smp, uvc + vec2f(0.0, 0.5)).r;
-  let cedge = (u.mode.w & 256u) != 0u && abs(tc.a - t.a) > 0.02;
+  // (the composite quad's added strip around the map's rectangle, see map_canvas: always the cell's own sample)
+  let strip = i.mc.z > i.mc.x && (any(i.uv < i.mc.xy) || any(i.uv > i.mc.zw));
+  // The edge is hard only where the layer's OWN art changes its alpha there: own alpha = what is left in the target + what a later
+  // layer's erase draws took (they take opaque texels only; the lower half of the target holds how much). Until 12-25 the alpha
+  // left in the target was compared, so a layer also cut hard where a later layer had merely erased it. Whenever that later layer
+  // then did not cover the pixel fully (its grid twice as wide, its cell rounded to the other side, the end of its quad, a grid
+  // shifted against this one), the pixel fell on an erased texel here, nothing was drawn and the dark behind showed: the thin dark
+  // lines and black rows of 12-25. An erased part is filled smoothly from the texels that are not covered (below)
+  let uvm = select(uv, suv, (u.mode.w & 8u) != 0u) + vec2f(0.0, 0.5);
+  let mls = 1.0 - textureSample(tex, smp, uvm).r;
+  let cedge = (u.mode.w & 256u) != 0u && (abs((tc.a + 1.0 - mlc) - (t.a + 1.0 - mls)) > 0.02 || strip);
   if (cedge) { t = tc; }
   if ((u.mode.w & 32u) != 0u) {
     // map layer composite (Graphics B step 1c): the lower half of the target holds, in r, how much of each texel a LATER layer
     // covers opaquely (erase draws). Those texels carry no colour; the filtered layer is divided by the filtered weight 1 - r
     // (normalised convolution), so a pixel next to a covered texel takes its colour from the uncovered ones only
-    let uvm = select(uv, suv, (u.mode.w & 8u) != 0u) + vec2f(0.0, 0.5);
-    let ml = select(1.0 - textureSample(tex, smp, uvm).r, mlc, cedge);
+    let ml = select(mls, mlc, cedge);
     t = clamp(t / max(ml, 0.01), vec4f(0.0), vec4f(1.0));
   }
   var c = i.col;

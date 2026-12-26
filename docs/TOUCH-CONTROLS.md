@@ -15,7 +15,7 @@ apply; this file covers what is different in FFD.
 | `FfdActivity` | Attaches the overlay over SDL's surface in `onCreate`; `onResume` / `onPause`, focus loss releases every button; `dispatchKeyEvent` / `dispatchGenericMotionEvent` tell it a gamepad was used (Auto mode). |
 | `src/host/touch_android.c` (libmain) | The JNI: each change of the pad state becomes **SDL gamepad events** (`SDL_PushEvent`, thread-safe) with their own joystick id. Mode, size and "F1 open" come from the engine that is running. |
 | `src/v113/main_win.c` `ffd113_touch_info` | The same answers from libffd113 while 1.1.3 plays; `launcher.c` hands it to touch_android.c (`touch_set_info`) around `ffd113_main`. |
-| Settings (`settings.ini`) | `touch_controls=off|auto|on` (default auto), `touch_size=70|85|100|115|130|150` (default 100), `touch_movement=stick|dpad` (default stick, v0.3.0), `touch_battle=auto|all` (default auto); F1 > Controls rows "Touch controls" / "Touch controls size" / "Touch movement" / "Buttons in battle" (Android only). |
+| Settings (`settings.ini`) | `touch_controls=off|auto|on` (default auto), `touch_size=70|85|100|115|130|150` (default 100), `touch_movement=stick|dpad` (default stick, v0.3.0), `touch_battle=auto|all` (default auto), `touch_menus=auto|all` (default auto, 0.9.2); F1 > Controls rows "Touch controls" / "Touch controls size" / "Touch movement" / "Buttons in battle" (Android only). |
 
 ## What is different from the N64 version
 
@@ -61,6 +61,25 @@ apply; this file covers what is different in FFD.
   - Native: `padui_touch_battle()` 0 nothing, 1 the title (only A/B/X/Y), 2 a battle, 3 a battle with a list open, via TOUCH_INFO_FACEHIDE /
     `NativeTouch.battle()`, polled with the menu flag. The layout editor always shows every control. `FFD_TEST_TOUCH_ROWS=1` shows the
     Android rows in a desktop build and lets `touch_battle=all` work there.
+
+- **Menus (0.9.2, owner 12-25 "Buttons in menus").** On a menu page A / B / X / Y lay on the menu's words (4:3 and 16:9: Y on
+  "Magic / Skills", X on "Equipment" and "Status", on the Item page on the list). `touch_menus=auto|all` (default auto), F1 > Controls >
+  "Buttons in menus", under "Buttons in battle".
+  - **Controller look:** the four stand as a row X Y A B in the strip under the page, at the right (the page draws in virtual y 0..336;
+    336..384 is the touch look's button row, empty in this look). A and B always have the two right places. Auto: X and Y only when the
+    page's prompt line names them (`padui_prompts` + `padui_prompt_item_rule`, the one source: main menu A B, Item page X A B; between two
+    pages the last line's buttons are held for 12 ticks so nothing flashes; a page without a line gets the four). All: the four on every page.
+    The strip is as high as a button at 4:3; at 16:9 it is lower, so the row is smaller there (about 83 %, `TouchLayout.menuRow`); under
+    60 % the row is not used. No press area reaches above the page's bottom edge (`Geometry.minY`). A button that moves or goes while a
+    finger is on it is let go (`TouchPad.resolve`). The prompt line ends left of the row (`nativeSetMenuRowLeft` -> SDL global property
+    `ffd.touch_row_left` -> `ctrlui_host_row`, both engines; `promptbar_draw`), and a line too long for the room is drawn smaller, down to 70 %.
+  - **Touch look:** Auto leaves the four out while a menu page is up, as in a touch-look battle: its strip holds the game's own buttons across
+    the whole width (Use, Discard, Organize, Back), and every row is tapped. All: the diamond stays where it is, as before 0.9.2.
+  - Not on the name entry page (as before: the game's own buttons win there) and not while F1 is open (the pad hides). A diamond the player
+    moved in the layout editor stays as it is. With a real gamepad in use (Touch controls Auto) there is no pad and the line is at its place.
+  - Native: `padui_menu_row()` (set each tick by `menu_row_step`): low 15 bits = the page's bottom edge in 1/16383 of the surface's height
+    + 1 (a row), bits 16..19 = A, B, X, Y, `PADUI_ROW_HIDE` = left out; TOUCH_INFO_MENUROW / `NativeTouch.menuRow()`, polled with the menu
+    flag. Log: "padui: buttons in menus: ...". TEST `FFD_TEST_TOUCH_ROW=0.63` moves the prompt line in a desktop build.
 
 - **D-pad (v0.3.0, issue #7, asbel12).** F1 > Controls > Touch movement = D-pad draws a d-pad in the stick's place (same position,
   edit layout and size): a cross in the buttons' style (dark body, light outline, an arrow per arm, the held arms lit). It sends

@@ -48,6 +48,7 @@ void settings113_init(void);          /* settings113.c: load settings.ini (FFD_S
 /* src/runtime/ff.c: fast-forward (shared with 1.2.0, engine side in settings113.c) */
 void rt_ff_set_speed(int k);        /* 2..4 (settings.c) */
 void rt_ff_set_mode(int toggle);      /* owner 12-13: 0 hold (default), 1 toggle (ff.c) */
+void rt_turnmark_preview(int v);    /* the settings' Preview pictures (savedpics.c): 0 side, 1 above for the next frames, -1 the setting again */
 void rt_turnmark_set(int above);     /* owner 12-13 (BACKLOG #10): the battle turn marker above the head (enhance.c / enhance113.c) */
 void rt_ff_press(int on);            /* a fast-forward input went down / up: holds, or flips in toggle mode */
 int rt_ff_active(void);              /* fast-forward is on now */

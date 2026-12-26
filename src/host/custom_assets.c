@@ -300,7 +300,6 @@ int custom_recolour(int check) {
     char d[1300], a[1400], c[1400], nw[1410];
     int n = 0;
     void *obb = NULL;
-    ffd_paths_t pth;
     sets_list(&l);
     for (int i = -1; i < l.n; i++) {
         if (i >= 0 && strchr(l.id[i], '.')) continue;
@@ -309,7 +308,7 @@ int custom_recolour(int check) {
         if (!check) as_recover(c, custom_rm_tree);
         if (!colours_old(d)) continue;
         if (check) return 1;
-        if (!obb && (!datadir_ready(FFD_V120) || (datadir_paths(FFD_V120, &pth), !(obb = ffobb_open(pth.obb))))) return 0;
+        if (!obb && !(obb = pix2010_game_obb())) return 0;
         snprintf(a, sizeof a, "%s/art", d);
         snprintf(nw, sizeof nw, "%s.new", c);
         custom_rm_tree(nw);
@@ -868,10 +867,8 @@ static int import_set(const char *src, const char *pick, int inner, custom_repor
     if (inner && !further) { list_free(&fl); return fail(r, "An art set inside the pack has no usable Set.txt."); }
     artset_dir(further ? id->id : PXSET_FIRST, setd, sizeof setd);
     snprintf(tmp, sizeof tmp, "%s.new", setd);
-    ffd_paths_t pth;
-    datadir_paths(FFD_V120, &pth);
-    void *obb = ffobb_open(pth.obb);
-    if (!obb) { list_free(&fl); return fail(r, "The 1.2.0 game files could not be read."); }
+    void *obb = pix2010_game_obb();
+    if (!obb) { list_free(&fl); return fail(r, "The game files could not be read."); }
     rm_tree(tmp);
     snprintf(p, sizeof p, "%s/art", tmp);
     SDL_CreateDirectory(p);
@@ -1112,7 +1109,7 @@ int custom_import_part(const char *pick, custom_report_t *r) {
     pct(0);
     if (!pick || !*pick) return fail(r, "Nothing was chosen.");
     if (datadir_open() != 0) return fail(r, "The data folder could not be opened.");
-    if (!datadir_ready(FFD_V120)) return fail(r, "Import the 1.2.0 game files first: the import checks each picture against them.");
+    if (!pix2010_game_ready()) return fail(r, "Import the game files first: the import checks each picture against them.");
     const char *root = datadir_root();
     char src[1300], unz[1300], err[300] = "";
     snprintf(unz, sizeof unz, "%s/custom.unzip", root);

@@ -59,6 +59,7 @@ int touch_info_local(int what) {
     case TOUCH_INFO_FF: return rt_ff_active();
     case TOUCH_INFO_FACEHIDE: return padui_touch_battle();  /* #14 */
     case TOUCH_INFO_DPAD: return g_settings.touch_dpad;  /* issue #7 */
+    case TOUCH_INFO_MENUROW: return padui_menu_row();  /* 0.9.2: Buttons in menus */
     default: return -1;
     }
 }
@@ -182,6 +183,18 @@ JNIEXPORT jboolean JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_native
 JNIEXPORT jboolean JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativePageIgnores(JNIEnv *env, jclass cls, jint button) {
     (void)env; (void)cls;
     return button >= 0 && button < SDL_GAMEPAD_BUTTON_COUNT && info(TOUCH_INFO_IDLE | button) > 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+/* 0.9.2 "Buttons in menus" (owner 12-25): what the overlay does with A / B / X / Y while a menu page is up (runtime.h padui_menu_row). Polled with the menu flag. */
+JNIEXPORT jint JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeGetMenuRow(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    int r = info(TOUCH_INFO_MENUROW);
+    return r > 0 ? r : 0;
+}
+/* the overlay's row of buttons under a menu page begins here (0..1 of the surface's width; 0 = no row): the prompt line of both engines ends before it (settings_ui_poll) */
+JNIEXPORT void JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeSetMenuRowLeft(JNIEnv *env, jclass cls, jfloat left) {
+    (void)env; (void)cls;
+    SDL_SetFloatProperty(SDL_GetGlobalProperties(), "ffd.touch_row_left", left > 0.0f && left < 1.0f ? left : 0.0f);
 }
 
 /* issue #7: Settings > Controls > Touch movement is D-pad: the stick's place shows a d-pad that sends d-pad buttons. Polled with the size. */

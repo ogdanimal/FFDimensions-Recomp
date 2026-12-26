@@ -181,7 +181,7 @@ void pa_page(bp_page_t *p, int which, const char *btn, const pa_report_t *r, int
         bp_line(p, BP_MID, t2, NULL);
         if (r->pick[0]) bp_line(p, BP_PATH, r->pick, NULL);
         p->btn[0] = "Choose again"; p->btn[1] = p->esc = "Back"; p->nbtn = 2;
-        if (r->imode && r->imode_rc == 3) { p->btn[0] = p->esc; p->nbtn = 1; }  /* the 1.2.0 game files first */
+        if (r->imode && r->imode_rc == 3) { p->btn[0] = p->esc; p->nbtn = 1; }  /* the game files first */
         return;
     }
     (void)ingame;  /* (one page for both since 12-22) */

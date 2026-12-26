@@ -161,12 +161,20 @@ public final class TouchLayout {
         /** Half-height. Equal to {@link #rx} for everything but SHOULDER. */
         public final float ry;
 
+        /** No press above this line, whatever the slop: a button of the row under a menu page never takes a tap meant for the page's last row. */
+        public final float minY;
+
         Geometry(TouchControl control, float cx, float cy, float rx, float ry) {
+            this(control, cx, cy, rx, ry, Float.NEGATIVE_INFINITY);
+        }
+
+        Geometry(TouchControl control, float cx, float cy, float rx, float ry, float minY) {
             this.control = control;
             this.cx = cx;
             this.cy = cy;
             this.rx = rx;
             this.ry = ry;
+            this.minY = minY;
         }
 
         /**
@@ -179,6 +187,9 @@ public final class TouchLayout {
          * to play does this; the artwork is the label, not the hitbox.
          */
         public boolean hit(float x, float y, float slop) {
+            if (y < minY) {
+                return false;
+            }
             float dx = (x - cx) / (rx * slop);
             float dy = (y - cy) / (ry * slop);
             return dx * dx + dy * dy <= 1.0f;
@@ -354,6 +365,52 @@ public final class TouchLayout {
         float k = Math.min(1f, (right - left) / (g.rx * (1f + slop)));
         float start = insetLeft + 0.69f * Math.max(1f, w - insetLeft - insetRight);
         return new Geometry(g.control, Math.min(start, right - g.rx * k * slop), g.cy, g.rx * k, g.ry * k);
+    }
+
+    /** {@link #menuRow}: the bits of its mask, and the smallest size (of the button's own) at which the row is still used. */
+    public static final int ROW_A = 1, ROW_B = 2, ROW_X = 4, ROW_Y = 8;
+    private static final float MENU_ROW_MIN = 0.6f;
+
+    /**
+     * "Buttons in menus" (0.9.2, owner 12-25): on a menu page of the controller look A / B / X / Y lay on the menu's words (4:3 and 16:9: Y
+     * on "Magic / Skills", X on "Equipment" and "Status", on the Item page on the list). There they stand as a row in the strip under the
+     * page, at the right: X Y A B. A and B always have the two right places; X and Y stand left of them when {@code mask} has them (Auto:
+     * what the page's prompt line names; All: the four). The strip runs from {@code top} (the page's bottom edge, from the game:
+     * padui_menu_row) to the surface's bottom; where it is lower than a button the row is smaller (16:9: about 83 %), and below 60 % it
+     * is not used. No press area reaches above {@code top}. A diamond the player put somewhere else stays as it is (as {@link #battleFf}).
+     *
+     * @return the row's buttons, or null when the diamond stays
+     */
+    public Map<TouchControl, Geometry> menuRow(int mask, float top, float w, float h, float insetLeft, float insetTop,
+                                               float insetRight, float insetBottom) {
+        Geometry anchor = geometry(TouchControl.Y, w, h, insetLeft, insetTop, insetRight, insetBottom);
+        if (placed && !atNormalPlace(anchor, w, h, insetLeft, insetTop, insetRight, insetBottom)) {
+            return null;
+        }
+        float room = h - insetBottom - top, m = 0.004f * h, r = 0f;
+        for (TouchControl c : TouchControl.FACE) {
+            r = Math.max(r, geometry(c, w, h, insetLeft, insetTop, insetRight, insetBottom).rx);
+        }
+        if (r <= 0f || room <= 0f) {
+            return null;
+        }
+        float k = Math.min(1f, (room - 2f * m) / (2f * r));
+        if (k < MENU_ROW_MIN) {
+            return null;
+        }
+        float pitch = 2f * r * k * 1.19f, cx = w - insetRight - Math.max(m, 0.02f * h) - r * k, cy = top + room / 2f;
+        Map<TouchControl, Geometry> row = new EnumMap<>(TouchControl.class);
+        TouchControl[] order = {TouchControl.B, TouchControl.A, TouchControl.Y, TouchControl.X};  /* from the right */
+        int[] bit = {ROW_B, ROW_A, ROW_Y, ROW_X};
+        for (int i = 0; i < order.length; i++) {
+            if ((mask & bit[i]) == 0 || !isVisible(order[i])) {
+                continue;
+            }
+            float cr = geometry(order[i], w, h, insetLeft, insetTop, insetRight, insetBottom).rx * k;
+            row.put(order[i], new Geometry(order[i], cx, cy, cr, cr, top));
+            cx -= pitch;
+        }
+        return row;
     }
 
     private boolean atNormalPlace(Geometry g, float w, float h, float insetLeft, float insetTop, float insetRight, float insetBottom) {

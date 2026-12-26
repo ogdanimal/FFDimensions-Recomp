@@ -223,10 +223,10 @@ static int start(int what) {
     if (!g_th) SDL_SetAtomicInt(&g_state, 0);
     return g_th != NULL;
 }
-int pk_recolour(void) { return !g_th && datadir_ready(FFD_V120) && custom_recolour(1) && !battery_low() && start(0); }
+int pk_recolour(void) { return !g_th && pix2010_game_ready() && custom_recolour(1) && !battery_low() && start(0); }
 int pk_recolouring(void) { return g_th && !g_what; }
 int pk_rebuild(void) {
-    if (g_th || !pk_size() || !datadir_ready(FFD_V120)) return 0;
+    if (g_th || !pk_size() || !pix2010_game_ready()) return 0;
     if (battery_low()) return -1;
     int n = tried_n();
     if (n >= 2) return 0;

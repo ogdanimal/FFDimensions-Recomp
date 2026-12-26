@@ -28,6 +28,7 @@ int import_pixel_added(void);  /* the first run also imported the 2010 pixel art
  * again, so a folder may be left out then ("progress 1 Already set up" when nothing was imported), unless an older importer generation made
  * that import (config.txt import_gen=, import.c IMPORT_GEN) and its folder is given: then it is imported again once (v0.5.0: the icon). */
 int import_rl(const char *game_dir, const char *v113_dir);
+int import_judge(int n, char **path);  /* test builds only: `ffd --import-judge FILE...`, the contents check on many files in one start (import.c) */
 
 /* F1 "Import game files..." (FFD_WITH_V113 builds): folder picker, then the import of every version in it except `running` (a ffd_ver_t). */
 void import_more(int running);

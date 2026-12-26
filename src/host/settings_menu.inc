@@ -17,7 +17,7 @@ typedef struct { const char *name, *help; v2_group_t g[V2_NG]; } v2_cat_t;
 #endif
 static const v2_cat_t k_cats[] = {  /* SETTINGS-REDESIGN-DRAFT.md: every existing row (R_CUSTIMP is gone: one import); owner 12-23: Gameplay is part of Game (8 categories) */
     {"Game", "Version, language, ways to play, challenge and rewards.",
-     {{"", {R_TITLE, R_VER, R_LANG, R_FOLLY, R_RUNCODE, -1}}, {"Challenge", {R_DIFF, R_FOLLOW, R_LVCAP, R_ENC, R_BSPEED, R_TURNMARK, R_RUN, -1}},
+     {{"", {R_TITLE, R_VER, R_LANG, R_FOLLY, R_RUNCODE, -1}}, {"Challenge", {R_DIFF, R_FOLLOW, R_LVCAP, R_ENC, R_BSPEED, R_RUN, -1}},
       {"Rewards", {R_EXP, R_GIL, R_JP, -1}}, {"Help", {R_INVINCIBLE, R_ANYJOB, R_CHEATS, -1}}}},
     {"Saves & Data", "Save backups, importing and exporting saves, the game files and the data folder.",
      {{"Saves", {R_RESTORE, R_SAVEIMP, R_SAVEEXP, -1}}, {"Game files", {R_IMPORT, R_REMOVE, -1}}, {"Data", {R_DATADIR, R_SHORTCUT, R_LOGDIR, -1}}}},
@@ -25,12 +25,12 @@ static const v2_cat_t k_cats[] = {  /* SETTINGS-REDESIGN-DRAFT.md: every existin
     {"Graphics", "Filters, supersampling, the art upscaler and motion smoothing.", {{"", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_MOTION, -1}}}},
     {"Pixel Mode", "The pixel art, the menu style and the font.",
      {{"", {R_PIXEL, R_PXPRESET, R_PXCUST, R_PIXIMP, R_PXRM, -1}},
-      {"Rules", {R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXCOLOURS, R_PXVARIANTS, -1}},
+      {"Rules", {R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS, -1}},
       {"Look", {R_MSTYLE, R_FONT, -1}}}},
-    {"Interface", "The controller look, the menu colour and the battle and dialog windows.",
-     {{"Look", {R_CUI, R_GLYPH, R_WINPOP, -1}}, {"Battle windows", {R_BWIDTH, R_BPOS, R_BSIZE, -1}}, {"Dialog windows", {R_DWIDTH, R_DPOS, R_DSIZE, -1}}}},
+    {"Interface", "The controller look, the menu colour, the turn marker and the battle and dialog windows.",
+     {{"Look", {R_CUI, R_GLYPH, R_WINPOP, -1}}, {"Battle", {R_TURNMARK, -1}}, {"Battle windows", {R_BWIDTH, R_BPOS, R_BSIZE, -1}}, {"Dialog windows", {R_DWIDTH, R_DPOS, R_DSIZE, -1}}}},
     {"Controls", "Buttons and keys, fast-forward and the touch controls.",
-     {{"Buttons", {R_REMAP, R_DEADZONE, -1}}, {"Fast-forward", {R_FF, R_FFMODE, -1}}, {"Touch", {R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, -1}}}},
+     {{"Buttons", {R_REMAP, R_DEADZONE, -1}}, {"Fast-forward", {R_FF, R_FFMODE, -1}}, {"Touch", {R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, -1}}}},
     {"Sound", "Volume, menu sounds and music.", {{"", {R_VOLUME, R_SOUNDS, R_MUSRES, R_PAUSE, -1}}}},
 };
 #define NCATS (int)(sizeof k_cats / sizeof k_cats[0])
@@ -115,16 +115,22 @@ static int v2_saved_battle(void) {
     return have;
 }
 static int v2_preview_row(int r);
+static int v2_turn_pics(void) {  /* the two close views of the last battle (savedpics.c turn_take) */
+    static int have = -1, age;
+    if (have < 0 || age++ >= 60) { char p[1300]; age = 0; have = savedpics_path("turn-side", p, sizeof p) && savedpics_path("turn-above", p, sizeof p); }
+    return have;
+}
 static int v2_has_preview(int r) {
     if (!v2_preview_row(r)) return 0;
+    if (r == R_TURNMARK) return v2_turn_pics();
     if (r == R_BWIDTH || r == R_BPOS || r == R_BSIZE || r == R_DWIDTH || r == R_DPOS || r == R_DSIZE) return 1;  /* (their own condition, below) */
     if (v2_battle_row(r)) return padui_scene() == 4 || savedpics_replay_possible() || v2_saved_battle();
     return v2_live_scene();
 }
 static int v2_preview_row(int r) {  /* the rows that can show a picture */
-    return r == R_WS || r == R_SCALING || r == R_FZOOM || r == R_PIXEL || r == R_FONT || r == R_MSTYLE || r == R_PXPRESET || (r >= R_PXSRC0 && r <= R_PXVARIANTS && r != R_PXGRID && r != R_PXVARIANTS) ||
+    return r == R_WS || r == R_SCALING || r == R_FZOOM || r == R_TURNMARK || r == R_PIXEL || r == R_FONT || r == R_MSTYLE || r == R_PXPRESET || (r >= R_PXSRC0 && r <= R_PXVARIANTS && r != R_PXGRID && r != R_PXVARIANTS) ||
            ((r == R_BWIDTH || r == R_BPOS || r == R_BSIZE) && (padui_scene() == 4 || v2_winprev_has(r))) ||
-           ((r == R_DWIDTH || r == R_DPOS || r == R_DSIZE) && (rt_msg_shown() || v2_winprev_has(r)));  /* live, else the saved pictures (settings_winprev.inc) */
+           ((r == R_DWIDTH || r == R_DPOS || r == R_DSIZE) && ((rt_msg_shown() && !gl1_pixel_pending()) || v2_winprev_has(r)));  /* live, else the saved pictures (settings_winprev.inc); a Picture size that waits for the open message: its box is of the old size, not live */
 }
 #define V2C(r, g, b) (0xff000000u | (uint32_t)(b) << 16 | (uint32_t)(g) << 8 | (uint32_t)(r))
 static const uint32_t V2_WHITE = V2C(255, 255, 255), V2_SOFT = V2C(190, 200, 232), V2_GROUP = V2C(130, 200, 255), V2_DIM = V2C(150, 158, 196),
@@ -319,7 +325,7 @@ static void v2_open(void) {
     g_v2_pop = g_v2_cf = g_v2_peek = g_v2_more = 0; g_v2_xt = 0;
     v2t_reset();
     v2_capture();  /* the frame the menu opens over, for the picture previews */
-    memcpy(g_v2_redraw_key, (int[16]){g_settings.widescreen, g_settings.scaling, settings_field_zoom(&g_settings), g_settings.battle_full, g_settings.battle_lower,
+    memcpy(g_v2_redraw_key, (int[16]){g_settings.widescreen, settings_scaling(&g_settings), settings_field_zoom(&g_settings), g_settings.battle_full, g_settings.battle_lower,
                                       g_settings.battle_large, g_settings.dialog_full, g_settings.dialog_lower, g_settings.dialog_large, g_settings.pixel_mode,
                                       g_settings.custom_assets, g_settings.font_custom, g_settings.menu_style, settings_language(), v2_pxkey(), ctrlui_host_pad_on()}, sizeof g_v2_redraw_key);
     g_v2_left = g_v2_cat;
@@ -784,7 +790,7 @@ static void v2_row_at(int r, float x0, float w0, float y, float rh, int hand) { 
 typedef struct { float s, vw, vh, zf; } v2_geo;
 static v2_geo v2_geo_of(const settings_t *st, int W, int H) {
     v2_geo g;
-    int pk = st->scaling == SC_PIXEL ? (W / 640 < H / 384 ? W / 640 : H / 384) : 0;
+    int pk = settings_scaling(st) == SC_PIXEL ? (W / 640 < H / 384 ? W / 640 : H / 384) : 0;
     if (pk < 2) pk = 0;
     g.s = pk ? (float)pk : fminf((float)W / 640, (float)H / 384);
     if (pk) { g.vw = (float)W; g.vh = (float)H; }  /* pixel-perfect: the view fills both axes */
@@ -798,18 +804,39 @@ static v2_geo v2_geo_of(const settings_t *st, int W, int H) {
     g.zf = k_fzoom_factor[settings_field_zoom(st)];
     return g;
 }
+/* Pixel Mode > Pixel-perfect display: does On give another picture than Off at this window? Worked out from the two layouts, not from a list of
+ * window sizes. 0 = yes. 1 = no: Fit's scale is a whole number here and its view the same. 2 = no: too small for a whole scale of 2 (the
+ * picture is Fit's). 3 = no: Display's Picture size is Pixel-perfect already */
+static int px_no_diff(void) {
+    if (g_settings.scaling == SC_PIXEL) return 3;
+    if (g_pix_w <= 0 || g_pix_h <= 0) return 0;
+    settings_t off = g_settings, on = g_settings;
+    off.pix_perfect = 0; on.pix_perfect = 1;
+    const v2_geo a = v2_geo_of(&off, g_pix_w, g_pix_h), b = v2_geo_of(&on, g_pix_w, g_pix_h);
+    if (a.s != b.s || a.vw != b.vw || a.vh != b.vh) return 0;
+    return ws_pixel_k_for(1, g_pix_w, g_pix_h) ? 1 : 2;
+}
 static settings_t g_v2_cap_set;  /* the settings the copied frame was drawn with */
 static int g_v2_cap_asked;
 static struct { uint8_t *px; int w, h, serial, key[6]; } g_v2_pv;
-static void v2_capture(void) { g_v2_cap_set = g_settings; gl1_capture_request(); g_v2_cap_asked = 1; }
+static void v2_capture(void) {
+    g_v2_cap_set = g_settings;
+    /* the size the game really drew with: a Picture size change waits while a field message is open (gl1_pixel_pending). v0.9.1 noted the chosen
+     * one, so the Preview laid a Fit frame out as a Pixel-perfect one (owner 12-25) */
+    g_v2_cap_set.scaling = gl1_pixel_on() ? SC_PIXEL : SC_FIT; g_v2_cap_set.pix_perfect = 0;  /* (settings_scaling: the copy's size is the drawn one alone) */
+    gl1_capture_request(); g_v2_cap_asked = 1;
+}
 /* B 12-20: a draw-only frame (game_redraw) re-lays out the picture with the live settings; the menu asks for one after a change to a row
  * the picture depends on, and copies that frame for the preview */
+static Uint64 g_cust_at;  /* settings_cust.inc: when the last value was changed that the game does not show yet; 0 = none */
 static int g_v2_redraw, g_v2_redraw_key[16];
 int settings_ui_take_redraw(void) {
     if (!g_open || !v2_on()) return 0;
-    int key[16] = {g_settings.widescreen, g_settings.scaling, settings_field_zoom(&g_settings), g_settings.battle_full, g_settings.battle_lower,
+    int key[16] = {g_settings.widescreen, settings_scaling(&g_settings), settings_field_zoom(&g_settings), g_settings.battle_full, g_settings.battle_lower,
                    g_settings.battle_large, g_settings.dialog_full, g_settings.dialog_lower, g_settings.dialog_large, g_settings.pixel_mode, g_settings.custom_assets, g_settings.font_custom, g_settings.menu_style, settings_language(), v2_pxkey(), ctrlui_host_pad_on()};
-    if (memcmp(key, g_v2_redraw_key, sizeof key)) { memcpy(g_v2_redraw_key, key, sizeof key); g_v2_redraw = 1; }
+    /* Customize: a choice the game's pictures don't follow yet asks for no draw (it would show the choice before); cust_apply asks when they do */
+    const int waits = g_pg == PG_CUST && g_cust_at;
+    if (memcmp(key, g_v2_redraw_key, sizeof key)) { memcpy(g_v2_redraw_key, key, sizeof key); if (!waits) g_v2_redraw = 1; }
     int r = g_v2_redraw;
     g_v2_redraw = 0;
     if (r) v2_capture();  /* this frame's picture, drawn with these settings */
@@ -824,6 +851,8 @@ static int v2_battle_row(int r) {
  * M's RP5 pass 12-20: the other battle art rows (Party in battle, Monsters, Effects) before any battle of this run (no replay, the title
  * screen): that saved battle too, rather than the live title (v2_mini tries the replay first) */
 static const char *v2_saved_name(void) {
+    /* owner 12-25: the Active turn marker row: the member whose turn it was in the last battle, close, with the marker of the chosen value */
+    if (g_sel == R_TURNMARK) return g_settings.turn_marker == 1 || (g_settings.turn_marker == 2 && ctrlui_active()) ? "turn-above" : "turn-side";
     if (v2_battle_row(g_sel) && padui_scene() != 4)
         return g_settings.pix_src[PXC_BTLBG] == PXS_ORIG ? "battle-orig" : "battle";
     return NULL;
@@ -888,7 +917,7 @@ static void v2_mini(ov_canvas *c, float bx, float by, float bw, float bh) {
     bp_rect(cx - W * f / 2, top, W * f, H * f, 0, V2C(0, 0, 0), V2C(0, 0, 0), 1);
     if (!cap || cw != W || ch != H) return;
     int pw = (int)(W * f * k + .5f), ph = (int)(H * f * k + .5f), X0 = (int)(g_v2_ox + cx * k - pw / 2.f + .5f), Y0 = (int)(g_v2_oy + top * k + .5f);
-    int key[6] = {g_settings.widescreen, g_settings.scaling, settings_field_zoom(&g_settings), g_settings.pixel_mode, W, H};
+    int key[6] = {g_settings.widescreen, settings_scaling(&g_settings), settings_field_zoom(&g_settings), g_settings.pixel_mode, W, H};
     if (!g_v2_pv.px || g_v2_pv.w != pw || g_v2_pv.h != ph || g_v2_pv.serial != serial || memcmp(key, g_v2_pv.key, sizeof key)) {
         free(g_v2_pv.px);
         g_v2_pv.px = malloc((size_t)pw * ph * 4);
@@ -934,7 +963,7 @@ static const char *v2_more_title(int r) {
     if (r == R_DATADIR) return "Data folder";  /* (its label is the path) */
     if (r == R_KEEPRM) return "Kept download";
     const char *const w = r == R_BWIDTH || r == R_BPOS || r == R_BSIZE ? "Battle windows: " : r == R_DWIDTH || r == R_DPOS || r == R_DSIZE ? "Dialog windows: " :
-                          r == R_FF || r == R_FFMODE ? "Fast-forward: " : r == R_TSIZE || r == R_TMOVE || r == R_TBATTLE ? "Touch controls: " : "";  /* (these labels need their group's name) */
+                          r == R_FF || r == R_FFMODE ? "Fast-forward: " : r == R_TSIZE || r == R_TMOVE || r == R_TBATTLE || r == R_TMENUS ? "Touch controls: " : "";  /* (these labels need their group's name) */
     snprintf(t, sizeof t, "%s%s", w, v2_label(r));
     const size_t n = strlen(t);
     if (n > 3 && !strcmp(t + n - 3, "...")) t[n - 3] = 0;
@@ -1222,8 +1251,9 @@ static void v2_low_draw(ov_canvas *c, v2_low_t *L, int parts) {  /* parts: 1 the
             { int c2; char t[6][640]; v2_wrap_n(hs, hz, pv ? BOXX - PX - 48 - 40 : HW - 96, t, 6, &c2); fit = !c2 && hn <= 6; for (int i = 0; i < hn; i++) if (bp_text_width(hl[i], hz) > (pv ? BOXX - PX - 48 - 40 : HW - 96) + 1) fit = 0; }
             if ((g_nt && g_nt <= g_hb) || (g_nt ? g_nt : g_hb) >= g_wb - 8) fit = 0;  /* overlap / clip: help bottom < note top < window bottom */
             if (g_v2_col == 1 && g_sel >= 0 && g_sel < R_COUNT && !seen[g_sel]++)
-                rt_log("settings: row reached: %s / %s (help %s: size %.0f, %d lines, note %s; help bottom %.0f, note top %.0f, window bottom %.0f)\n",
-                       k_cats[g_v2_cat].name, row_label(g_sel), pv ? "preview" : "window", hz, hn, pv ? (shownote ? "shown" : "dropped") : note[0] ? "shown" : "none", g_hb, g_nt, g_wb);
+                rt_log("settings: row reached: %s / %s (help %s: size %.0f, %d lines, note %s; help bottom %.0f, note top %.0f, window bottom %.0f)%s%s | help: %s | preview line: %s\n",
+                       k_cats[g_v2_cat].name, row_label(g_sel), pv ? "preview" : "window", hz, hn, pv ? (shownote ? "shown" : "dropped") : note[0] ? "shown" : "none", g_hb, g_nt, g_wb,
+                       note[0] ? " note: " : "", note, hs, pv && shownote ? v2_pv_note() : "");
             if (!fit && g_sel >= 0 && g_sel < R_COUNT && !cutl[g_sel]++) rt_log("settings: help cut: %s (%zu characters)\n", row_label(g_sel), strlen(hs));
         }
     }

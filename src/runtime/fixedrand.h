@@ -5,9 +5,11 @@
 #define FFD_FIXEDRAND_H
 #include <stdint.h>
 #include <stdlib.h>
+#include "testhooks.h"
 
+/* test builds only (ORCH 12-25: until v0.9.1 a release package took the variable too): a player's dice are never the fixed ones */
 static inline int rt_rand_fixed_on(const char *env) {
-    const char *v = getenv(env);
+    const char *v = test_getenv(env);
     return v && v[0] == '1';
 }
 

@@ -263,6 +263,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "pixel_missing_art")) s->pix_missing = !ci_cmp(v, "half");
         else if (!strcmp(k, "pixel_grid")) s->pix_smooth = !ci_cmp(v, "smooth");
         else if (!strcmp(k, "pixel_field_zoom")) s->pix_zoom = !ci_cmp(v, "allowed") ? -1 : tag_index(v, k_fzoom_tags, FZ_COUNT, FZ_OFF);  /* (until v0.8.1: locked, or allowed = as field_zoom) */
+        else if (!strcmp(k, "pixel_mode_pixel_perfect")) s->pix_perfect = !ci_cmp(v, "on");
         else if (!strcmp(k, "pixel_map_variants")) s->pix_novariants = !ci_cmp(v, "off");
         else if (!strcmp(k, "pixel_colours")) s->pix_c120 = !ci_cmp(v, "1.2.0");
         else if (!strcmp(k, "pixel_preset")) s->pix_preset = tag_index(v, k_pxpreset_tags, 3, 0);
@@ -281,6 +282,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "touch_controls")) s->touch_controls = tag_index(v, k_cui_tags, 3, 1);  /* off / auto / on */
         else if (!strcmp(k, "touch_movement")) s->touch_dpad = !ci_cmp(v, "dpad");
         else if (!strcmp(k, "touch_battle")) s->touch_battle = !ci_cmp(v, "all");
+        else if (!strcmp(k, "touch_menus")) s->touch_menus = !ci_cmp(v, "all");
         else if (!strcmp(k, "touch_size")) { int p = atoi(v); s->touch_size = p == 70 || p == 85 || p == 115 || p == 130 || p == 150 ? p : 100; }
         else if (!strcmp(k, "low_latency")) s->low_latency = tag_index(v, k_onoff_tags, 2, LOW_LATENCY_DEFAULT);
         else if (!strcmp(k, "frame_rate")) s->frame_rate = !ci_cmp(v, "display") ? 0 : frame_rate_valid(atoi(v)) ? atoi(v) : 60;
@@ -433,8 +435,10 @@ int settings_save(void) {
                "# touch_movement (Android): stick (default: the on-screen analog stick), dpad (an on-screen d-pad: real d-pad presses, 8 ways)\n"
                "touch_movement=%s\n"
                "# touch_battle (Android): auto (default: in a battle in the touch look only the on-screen buttons it needs), all (every button; battles have the controller look)\n"
-               "touch_battle=%s\n", k_difficulty_tags[s->difficulty], s->level_cap, k_onoff_tags[s->always_run], k_fzoom_tags[s->field_zoom],
-            k_onoff_tags[s->low_latency], frame_rate_tag(s->frame_rate), s->turn_marker == 1 ? "above" : s->turn_marker == 0 ? "side" : "auto", s->ff_mode ? "toggle" : "hold", k_cui_tags[s->touch_controls], s->touch_size, s->touch_dpad ? "dpad" : "stick", s->touch_battle ? "all" : "auto");
+               "touch_battle=%s\n"
+               "# touch_menus (Android): auto (default: on a menu page only the on-screen buttons it needs, in a row under the page; none in the touch look), all (A, B, X and Y on every menu page)\n"
+               "touch_menus=%s\n", k_difficulty_tags[s->difficulty], s->level_cap, k_onoff_tags[s->always_run], k_fzoom_tags[s->field_zoom],
+            k_onoff_tags[s->low_latency], frame_rate_tag(s->frame_rate), s->turn_marker == 1 ? "above" : s->turn_marker == 0 ? "side" : "auto", s->ff_mode ? "toggle" : "hold", k_cui_tags[s->touch_controls], s->touch_size, s->touch_dpad ? "dpad" : "stick", s->touch_battle ? "all" : "auto", s->touch_menus ? "all" : "auto");
     fprintf(f, "# pixel_mode: off (default), on (W41: the Final Fantasy Legends (i-mode) art you imported, where it covers the HD Redrawn art)\n"
                "pixel_mode=%s\n", k_onoff_tags[s->pixel_mode]);
     fprintf(f, "# font: game (default), custom (the game's text in the font you imported; characters it lacks use the game's font; from the next start)\n"
@@ -451,10 +455,11 @@ int settings_save(void) {
     fprintf(f, "# pixel_missing_art: original (default: the HD Redrawn art as it is), half (half-size HD Redrawn stand-ins)\npixel_missing_art=%s\n"
                "# pixel_grid: sharp (default: moves in whole pixel-art pixels), smooth\npixel_grid=%s\n"
                "# pixel_field_zoom: off (default), 1.25, 1.5 (the field zoom while Pixel mode is on; field_zoom is not used then)\npixel_field_zoom=%s\n"
+               "# pixel_mode_pixel_perfect: off (default: Pixel mode uses scaling), on (whole-number pixels while Pixel mode is on, as scaling=pixel; the HD Redrawn art keeps scaling)\npixel_mode_pixel_perfect=%s\n"
                "# pixel_map_variants: on (default), off\npixel_map_variants=%s\n"
                "# pixel_colours: imode (default: the 2010 colours), 1.2.0 (the HD Redrawn art's colours where they differ; made by the pixel art import)\npixel_colours=%s\n",
-            s->pix_missing ? "half" : "original", s->pix_smooth ? "smooth" : "sharp", k_fzoom_tags[s->pix_zoom], s->pix_novariants ? "off" : "on",
-            s->pix_c120 ? "1.2.0" : "imode");
+            s->pix_missing ? "half" : "original", s->pix_smooth ? "smooth" : "sharp", k_fzoom_tags[s->pix_zoom], s->pix_perfect ? "on" : "off",
+            s->pix_novariants ? "off" : "on", s->pix_c120 ? "1.2.0" : "imode");
     remap_write(f);
     if (fflush(f) != 0) { fclose(f); remove(tmp); return -1; }
 #ifdef _WIN32
@@ -483,6 +488,11 @@ int settings_field_zoom(const settings_t *s) {
     const int z = settings_pixel_zoom(s) ? s->pix_zoom : s->field_zoom;
     return z > 0 && z < FZ_COUNT ? z : FZ_OFF;
 }
+/* owner 12-25 ("a way to enable pixel perfect in pixel mode kinda like the zoom feature"): Pixel mode's own switch. On = pixel while Pixel mode draws
+ * with its art (the zoom's condition); the HD Redrawn art keeps Display's Picture size. Everything that lays the picture out asks here */
+int settings_scaling(const settings_t *s) {
+    return s->scaling == SC_PIXEL || (s->pix_perfect && settings_pixel_zoom(s)) ? SC_PIXEL : SC_FIT;
+}
 void settings_apply_enhancements(void) {
     const settings_t *s = &g_settings;
     gl1_set_image_options(s->filter, s->supersample, s->post);
@@ -491,7 +501,7 @@ void settings_apply_enhancements(void) {
     gl1_set_field_zoom(k_fzoom_factor[settings_field_zoom(s)]);
     gl1_set_low_latency(s->low_latency);  /* before the aspect too: the zoom needs the hooks with widescreen off */
     rt_turnmark_set(s->turn_marker);  /* before the aspect: rt_widescreen_set turns the hooks on for it too */
-    gl1_set_pixel(s->scaling == SC_PIXEL);  /* before the aspect: rt_widescreen_set turns the hooks on for pixel too */
+    gl1_set_pixel(settings_scaling(s) == SC_PIXEL);  /* before the aspect: rt_widescreen_set turns the hooks on for pixel too */
     pixpack_custom(s->custom_assets);
     for (int c = 1; c < PXC_COUNT; c++) {  /* issue #17: live (pixpack_refresh) */
         pixpack_source(c, s->pix_src[c], settings_art_set(s, c));
@@ -516,5 +526,6 @@ void settings_apply_enhancements(void) {
 #else
     ctrlui_battle_all(s->touch_battle && s->touch_controls && test_getenv("FFD_TEST_TOUCH_ROWS"));
 #endif
+    ctrlui_menus_all(s->touch_menus);
     ctrlui_window_color(s->window_color);
 }

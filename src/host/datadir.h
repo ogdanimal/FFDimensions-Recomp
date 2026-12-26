@@ -34,6 +34,10 @@ void datadir_env_clean(void);  /* first thing in main: what an outer game told i
 int datadir_open(void);
 long long datadir_free_bytes(const char *path);  /* free space on its drive; -1 = unknown */
 const char *datadir_root(void);
+/* One game per data folder (0.9.2, datadir_lock.inc): datadir_open holds a system lock on a file in the folder; a second start says
+ * "already open" and ends. unlock: this process lets go now (Windows: before its next game starts). in_use: 1 = that is why datadir_open failed. */
+void datadir_unlock(void);
+int datadir_in_use(void);
 
 /* Paths for a version, with the fallback reader for 1.2.0's old root layout. */
 void datadir_paths(ffd_ver_t v, ffd_paths_t *p);

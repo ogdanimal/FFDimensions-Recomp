@@ -631,6 +631,7 @@ static int app_main(int argc, char **argv) {
         return import_rl(rl_dir[0], rl_dir[1]);
     }
 #if FFD_TEST_HOOKS
+    if (argc >= 3 && !strcmp(argv[1], "--import-judge")) return import_judge(argc - 2, argv + 2);  /* tests only (tools/smoke/import-repack.sh) */
     if (argc >= 3 && !strcmp(argv[1], "--folly-run")) {  /* tests only (tools/smoke/folly-runs.sh): list | new CODE | active ID or - | delete ID | world CODE | .. */
         if (datadir_open() != 0) return 1;
         const char *a = argc > 3 ? argv[3] : "";
@@ -687,7 +688,7 @@ static int app_main(int argc, char **argv) {
     }
 #endif
     /* Pixel mode (docs/PIXEL-MODE-ENGINE.md): `ffd --pixel-import FOLDER` converts the player's FF Legends (2010) downloads into the data
-     * folder's pixel2010/ (pix2010.c) with no window and exits; the 1.2.0 game files must be imported first */
+     * folder's pixel2010/ (pix2010.c) with no window and exits; the game files must be imported first (either version's) */
     if (argc >= 3 && !strcmp(argv[1], "--pixel-btlbg")) {  /* tests only: the i-mode battle backgrounds alone into a folder (pix2010.c) */
         int n = pix2010_btlbg(argv[2]);
         printf("btlbg: %d\n", n);

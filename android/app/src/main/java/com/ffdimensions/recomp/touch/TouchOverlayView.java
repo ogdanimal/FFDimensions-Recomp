@@ -206,6 +206,7 @@ public class TouchOverlayView extends View {
         }
         this.editing = editing;
         pad.setBattle(editing ? 0 : battle);
+        pad.setMenuRow(editing ? 0 : menuRow);
         // Leaving any held button behind would be sent to the game for as long as the
         // editor is open.
         pad.clear();
@@ -233,6 +234,27 @@ public class TouchOverlayView extends View {
             pushState();
             invalidate();
             syncActive();
+        }
+    }
+
+    private int menuRow;
+    private float rowLeftSent = -1f;
+
+    /**
+     * "Buttons in menus" ({@link TouchPad#setMenuRow}), polled; never while the layout editor is open. Tells the game where the row begins
+     * whenever that changes (a new size or layout too), so its prompt line ends before it.
+     */
+    public void setMenuRow(int state) {
+        if (menuRow != state) {
+            menuRow = state;
+            pad.setMenuRow(editing ? 0 : state);
+            pushState();
+            invalidate();
+        }
+        float left = getWidth() > 0 ? pad.menuRowLeft() / getWidth() : 0f;
+        if (left != rowLeftSent) {
+            rowLeftSent = left;
+            NativeTouch.setMenuRowLeft(left);
         }
     }
 

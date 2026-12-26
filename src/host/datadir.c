@@ -604,7 +604,8 @@ static SDL_EnumerationResult SDLCALL names_cb(void *ud, const char *dir, const c
     return SDL_ENUM_CONTINUE;
 }
 static int list_dir(const char *p, names_t *l) { l->n = l->cap = 0; l->name = NULL; return SDL_EnumerateDirectory(p, names_cb, l) ? 0 : -1; }
-static int is_root_meta(const char *name) { return !strcmp(name, POINTER_NAME) || !strcmp(name, MOVING_NAME) || !strcmp(name, MOVING_DIR) || !strncmp(name, POINTER_NAME ".", sizeof POINTER_NAME); }
+#include "datadir_lock.inc"
+static int is_root_meta(const char *name) { return !strcmp(name, POINTER_NAME) || !strcmp(name, MOVING_NAME) || !strcmp(name, MOVING_DIR) || !strncmp(name, POINTER_NAME ".", sizeof POINTER_NAME) || !strcmp(name, LOCK_ROOT) || !strcmp(name, LOCK_DEFAULT); }  /* (the lock files: never copied, moved or counted) */
 
 /* a symlink or junction is never followed (SDL_GetPathInfo / SDL_EnumerateDirectory follow them). Windows: a name-surrogate reparse point
  * (junction, symlink, mount point); OneDrive-style cloud placeholders are reparse points too but hold the file itself, so they are not links.
@@ -799,6 +800,7 @@ static int SDLCALL move_worker(void *ud) {
         char a[1400]; join(a, sizeof a, old, l.name[i]);
         if (remove_tree(a)) left = 1;
     }
+    lock_moved();  /* the old folder's lock file goes, so an empty folder can go; the new one is held since the move began */
     if (!same_path(old, g_default)) SDL_RemovePath(old);  /* only when empty */
     if (!left) remove(marker);
     free(l.name);
@@ -813,6 +815,7 @@ fail_stage:
 fail_l:
     free(l.name);
 fail:
+    lock_drop(LK_NEW, 1);  /* the folder it did not move to is not ours */
     SDL_Log("datadir: move: failed, the data folder stays %s: %s", old, g_mv_msg);
     SDL_SetAtomicInt(&g_mv_state, DM_FAILED);
     return 0;
@@ -852,18 +855,19 @@ int datadir_move_start(const char *new_root) {
     if (path_inside(nw, g_root) || path_inside(g_root, nw) || path_inside(nw, rootr) || path_inside(rootr, nw)) REFUSE("one folder is inside the other");
     char cfg[1200];
     join(cfg, sizeof cfg, nw, CONFIG_NAME);
+    if (lock_take(LK_NEW, nw, LOCK_ROOT, NULL, 0) == 0) REFUSE("%s is open in another window of the game. Close that window first.", nw);
     if (is_file(cfg)) {  /* already a data folder (another computer, an earlier move): use it as it is, copy nothing, delete nothing */
         char ptr[1200], t[1100];
         join(ptr, sizeof ptr, g_default, POINTER_NAME);
         snprintf(t, sizeof t, "%s\n", nw);
-        if (same_path(nw, g_default) ? (remove(ptr), 0) : write_atomic(ptr, t)) REFUSE("cannot write %s", ptr);
+        if (same_path(nw, g_default) ? (remove(ptr), 0) : write_atomic(ptr, t)) { lock_drop(LK_NEW, 0); REFUSE("cannot write %s", ptr); }
         snprintf(g_mv_msg, sizeof g_mv_msg, "%s", nw);
         SDL_Log("datadir: move: %s already holds a data folder: using it as it is (nothing copied); %s is left as it is", nw, g_root);
         SDL_SetAtomicInt(&g_mv_state, DM_DONE);
         return 0;
     }
     names_t l;
-    if (list_dir(nw, &l)) REFUSE("cannot read %s", nw);
+    if (list_dir(nw, &l)) { lock_drop(LK_NEW, 1); REFUSE("cannot read %s", nw); }
     int other = 0;
     for (int i = 0; i < l.n; i++) {
         if (!strcmp(l.name[i], MOVING_DIR) || !strcmp(l.name[i], ".DS_Store") || is_root_meta(l.name[i])) continue;
@@ -874,12 +878,12 @@ int datadir_move_start(const char *new_root) {
         other = 1;
     }
     free(l.name);
-    if (other && !same_path(nw, g_default)) REFUSE("%s is not empty; choose an empty folder or create a new one", nw);
-    if (!usable_dir(nw)) REFUSE("cannot write in %s", nw);
+    if (other && !same_path(nw, g_default)) { lock_drop(LK_NEW, 1); REFUSE("%s is not empty; choose an empty folder or create a new one", nw); }
+    if (!usable_dir(nw)) { lock_drop(LK_NEW, 1); REFUSE("cannot write in %s", nw); }
     snprintf(g_mv_new, sizeof g_mv_new, "%s", nw);
     SDL_SetAtomicInt(&g_mv_state, DM_RUNNING);
     SDL_Thread *t = SDL_CreateThread(move_worker, "datadir-move", NULL);
-    if (!t) { SDL_SetAtomicInt(&g_mv_state, DM_IDLE); REFUSE("cannot start the copy (%s)", SDL_GetError()); }
+    if (!t) { SDL_SetAtomicInt(&g_mv_state, DM_IDLE); lock_drop(LK_NEW, 1); REFUSE("cannot start the copy (%s)", SDL_GetError()); }
     SDL_DetachThread(t);
     return 0;
 #undef REFUSE
@@ -908,6 +912,7 @@ static void finish_move(void) {
                 left |= remove_tree(a) != 0;
             }
             free(l.name);
+            if (!left && !same_path(old, g_default)) { char lf[1400]; join(lf, sizeof lf, old, LOCK_ROOT); remove(lf); }  /* (the lock file of the game that was moving) */
             if (!same_path(old, g_default)) SDL_RemovePath(old);
         }
         SDL_Log("datadir: move: finished an interrupted move: the old copy %s %s", old, left ? "could not be deleted completely" : "is deleted");
@@ -916,6 +921,7 @@ static void finish_move(void) {
         char st[1200];
         join(st, sizeof st, nw, MOVING_DIR);
         remove_tree(st);
+        { char lf[1400]; join(lf, sizeof lf, nw, LOCK_ROOT); remove(lf); }  /* (the lock file of the game that was moving) */
         SDL_Log("datadir: move: an interrupted move to %s was undone (its partial copy removed); the data folder is still %s", nw, cur);
     }
     remove(marker);
@@ -1283,7 +1289,7 @@ static const char *saves_root(void) {
     return g_saves_root;
 }
 
-void datadir_env_clean(void) { unsetenv("FFD_DATADIR_ROOT"); unsetenv("FFD_DATADIR_DEFAULT"); unsetenv("FFD_DATADIR_RUN"); }
+void datadir_env_clean(void) { unsetenv("FFD_DATADIR_ROOT"); unsetenv("FFD_DATADIR_DEFAULT"); unsetenv("FFD_DATADIR_RUN"); unsetenv("FFD_DATADIR_LOCKS"); }  /* (LOCKS: an address in the process that set it) */
 void datadir_run_aside(void) {
     if (!g_run.id[0]) return;
     SDL_Log("datadir: the run %s is put aside: the normal game", g_run.id);
@@ -1315,6 +1321,7 @@ int datadir_open(void) {
             snprintf(g_default, sizeof g_default, "%s", d);
             snprintf(g_settings, sizeof g_settings, "%s/settings.ini", g_root);
             g_env_root = env_root() != NULL;
+            lock_adopt();  /* the locks are the first module's (datadir_lock.inc) */
             runs_latch(1);
             opened = 1;
             return 0;
@@ -1349,6 +1356,7 @@ int datadir_open(void) {
     strip_slash(g_default);
     snprintf(g_root, sizeof g_root, "%s", g_default);
     if (!g_env_root) {  /* 12-11: FFD_DATA_DIR > the pointer (datafolder.txt) > the default */
+        if (lock_gate(LK_DEFAULT, g_default, LOCK_DEFAULT)) return quit = 1;  /* (datadir_lock.inc; before a move is finished here) */
         finish_move();
         char ptr[1200], to[1024];
         join(ptr, sizeof ptr, g_default, POINTER_NAME);
@@ -1366,6 +1374,7 @@ int datadir_open(void) {
     size_t L = strlen(g_root);
     while (L > 1 && g_root[L - 1] == '/') g_root[--L] = 0;
     snprintf(g_settings, sizeof g_settings, "%s/settings.ini", g_root);
+    if (lock_gate(LK_ROOT, g_root, LOCK_ROOT)) return quit = 1;  /* one game per data folder (datadir_lock.inc): before anything in it is read or changed */
     const char *m = getenv("FFD_DATADIR_MIGRATE");
     g_migrate = m && *m ? atoi(m) != 0 : DATADIR_MIGRATE_DEFAULT;
     if (g_migrate) datadir_migrate();
@@ -1380,6 +1389,7 @@ int datadir_open(void) {
     opened = 1;
     setenv("FFD_DATADIR_ROOT", g_root, 1);  /* Fable 1.7: for a second module's datadir_open (see the top) */
     setenv("FFD_DATADIR_DEFAULT", g_default, 1);
+    lock_publish();
     winlog_dir(g_root);  /* owner 12-21: Windows: logs\last-run.txt here from now on (winlog.c) */
     const char *tm = getenv("FFD_TEST_MOVE_TO");  /* tests: one move at start, wait for it, log the result, exit (0 done, 2 failed) */
     if (tm && *tm) {

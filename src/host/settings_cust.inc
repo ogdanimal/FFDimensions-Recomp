@@ -25,12 +25,12 @@ void settings_ui_customize(void) {
 /* The game's own pictures follow a value once the player pauses or leaves the list, not at every step: loading them takes several frames (RP5, 12-24).
  * The page's picture and the settings themselves change at once */
 #define CUST_PAUSE_MS 600
-static Uint64 g_cust_at;  /* when the last value was changed that the game does not show yet; 0 = none */
 static int g_cust_filed;  /* it is in the file already */
 static void cust_apply(void) {
     if (!g_cust_at) return;
     g_cust_at = 0;
     settings_apply_enhancements();
+    g_v2_redraw = 1;  /* the game draws once, now that its pictures follow the choice (settings_ui_take_redraw; v0.9.1 asked at the change, 600 ms too early) */
     rt_log("settings: customize page, the game shows the choice\n");
 }
 static void cust_keep(void) {  /* leaving: the game shows the last choice, and Art pack what the kinds make now */

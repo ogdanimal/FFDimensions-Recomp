@@ -7,8 +7,6 @@ A native port of **Final Fantasy Dimensions** for **Windows, Linux, macOS and An
 
 ![The title screen with the classic menu and Dimensional Rifts](docs/images/rifts-title.jpg)
 
-<a href="https://recomplauncher.com/game/ffdimensions-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
-
 ## Bring your own copy
 
 **No game files are included.**
@@ -21,6 +19,8 @@ This is an unofficial fan project, not affiliated with or endorsed by Square Eni
 ## Download
 
 Get your platform's package from [Releases](../../releases). Each one has a README.txt with its steps.
+
+<a href="https://recomplauncher.com/game/ffdimensions-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 | Platform | Needs |
 |---|---|
@@ -66,12 +66,14 @@ Final Fantasy Dimensions began in 2010 as **Final Fantasy Legends: Warriors of L
 - **Customize:** mix these three and HD yourself, for each kind of picture. An example shows you every choice
 - **Filling the gaps:** only part of the phone game was preserved (Chapters 1, 3, 4 and 5 and the Gladiators' Hall). Both packs fill in the rest in the same style. The new art in the FFLegends pack was made with Astra 6.3
 - **Get the pixel art:** Settings > Pixel Mode > **Import pixel art.** The game can securely download it from Google Drive and set it up for you (optional), or you import your own files
+- **Pixel-perfect display:** every pixel has the same size, for a sharp and even picture *(default Off)*
 - **Switch any time** between pixel art and HD. Your art stays
 
 #### Classic Final Fantasy menus
 - Console-style menus with a gamepad or keyboard, instead of the touch UI
 - One cursor, button prompts, no touch buttons
-- **Naming your heroes:** the hero, the name and all letters on one page
+- **Naming your heroes:** letters, numbers and accents, each on their own page
+- **Ailments in battle:** big signs beside the name show who is poisoned, blinded and more
 - **Equipment in battle:** change it as easily as you use an item. Weapons with magic can be used right there
 - Menu colour sliders
 - **Controller look:** Auto *(default)*, On or Off
@@ -118,7 +120,7 @@ New ways to play, right from the title menu. Every run has its own saves, so you
 #### Controls
 - A gamepad plays the whole game; several can be connected
 - Rebind every button and key
-- **Android:** on-screen gamepad, with a layout editor. In battle, choose between only the buttons you need and all of them
+- **Android:** on-screen gamepad, with a layout editor. In battle and in menus, choose between only the buttons you need and all of them
 
 #### Saves
 - One save for both versions

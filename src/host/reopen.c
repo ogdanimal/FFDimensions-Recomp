@@ -69,6 +69,24 @@ char *reopen_test_args(int k) {
     return p;
 }
 void reopen_frame(SDL_Window *win) {
+    {   /* TEST FFD_TEST_MOVE_AT=MS:AGAIN:FOLDER: the data folder moves to FOLDER from the running game (as the settings page does it: by THIS
+         * module's copy of datadir.c), then the game ends, or with AGAIN 1 opens again by itself. For the data folder's lock (tools/smoke/one-window.sh) */
+        static int mv;  /* 0 not yet, 1 moving, 2 over */
+        const char *m = mv < 2 ? test_getenv("FFD_TEST_MOVE_AT") : NULL;
+        int at = 0, again = 0, used = 0;
+        if (m && !reopen_again() && sscanf(m, "%d:%d:%n", &at, &again, &used) >= 2 && used) {
+            if (!mv && SDL_GetTicks() >= (Uint64)at) { mv = 1; datadir_move_start(m + used); }
+            if (mv == 1) {
+                char msg[1400];
+                const int st = datadir_move_status(NULL, msg, sizeof msg);
+                if (st == DM_DONE || st == DM_FAILED) {
+                    mv = 2;
+                    rt_log("reopen: test move: %s: %s\n", st == DM_DONE ? "done" : "failed", msg);
+                    if (again && st == DM_DONE) reopen_request(); else if (g_quit) g_quit();
+                }
+            }
+        } else mv = 2;
+    }
     static int asked;
     const char *e = asked ? NULL : test_getenv("FFD_TEST_REOPEN");
     int ms = 0, n = 0;

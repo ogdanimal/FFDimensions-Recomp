@@ -361,6 +361,115 @@ static int import_icon(zip_t *z, const char *want, const char *game_dir) {
     return 0;
 }
 
+/* ---- 1.2.0 judged by what is inside (issue 26, 0.9.2) ----
+ * Google Play makes several variants of base.apk and of the code split from one release, by the phone (stored or packed entries, alignment, the
+ * signing block): the game inside is the same, the file's own SHA-256 is not. A file whose own hash is not ours is therefore judged by the
+ * parts the import uses (IMPORT_CONTENTS, config/ffd-1.2.0-contents.txt): the library, main.obb, and base.apk's res/raw files. Each must be
+ * in the zip's list exactly once, with our size, and its UNPACKED bytes must have our SHA-256. Nothing else of the file is read, no name
+ * from it becomes a path (the parts are written under our list's names), and no part is unpacked past our size: a changed part, another app
+ * or a made-up zip is refused as before, and before a file of an import that stands is touched. */
+#define CONTENTS_MAX_ENTRIES 20000  /* a zip list longer than this is no file of the game (base.apk has 238) */
+static void contents_dest(int c, const char *game, char *out, size_t on) {  /* where part c goes: only our own list's words */
+    const char *q = IMPORT_CONTENTS[c].path;
+    if (!strncmp(q, "res/raw/", 8)) snprintf(out, on, "%s/raw/%s", game, q + 8);
+    else snprintf(out, on, "%s/%s", game, q);
+}
+/* A look at the zip's list only: is every part of `split` there once, with our size and CRC-32? 0 = yes. Else 1 and why (one line a part,
+ * at most three). The list is what the file claims: contents_unpack decides. */
+static int contents_look(const zip_t *z, const char *split, char *why, size_t wn) {
+    size_t used = 0;
+    int bad = 0, parts = 0;
+    if (why && wn) why[0] = 0;
+    if (z->n > CONTENTS_MAX_ENTRIES) { if (why) snprintf(why, wn, "   its list of files is too long (%d entries)\n", z->n); return 1; }
+    for (int c = 0; c < N_ARR(IMPORT_CONTENTS); c++) {
+        if (strcmp(IMPORT_CONTENTS[c].split, split)) continue;
+        parts++;
+        int at = -1, n = 0;
+        for (int i = 0; i < z->n; i++) if (!strcmp(z->e[i].name, IMPORT_CONTENTS[c].path)) { at = i; n++; }
+        char line[400] = "";
+        if (n == 0) snprintf(line, sizeof line, "   inside it there is no %s\n", IMPORT_CONTENTS[c].path);
+        else if (n > 1) snprintf(line, sizeof line, "   inside it %s is listed %d times\n", IMPORT_CONTENTS[c].path, n);
+        else if (z->e[at].usize != IMPORT_CONTENTS[c].size || z->e[at].crc != IMPORT_CONTENTS[c].crc)
+            snprintf(line, sizeof line, "   inside it %s differs: %u bytes, CRC-32 %08x (expected %u bytes, %08x)\n", IMPORT_CONTENTS[c].path,
+                     (unsigned)z->e[at].usize, (unsigned)z->e[at].crc, IMPORT_CONTENTS[c].size, IMPORT_CONTENTS[c].crc);
+        if (!line[0]) continue;
+        if (why && bad < 3 && used < wn) used += (size_t)snprintf(why + used, wn - used, "%s", line);
+        bad++;
+    }
+    if (why && bad > 3 && used < wn) snprintf(why + used, wn - used, "   (and %d more parts)\n", bad - 3);
+    return bad || !parts;
+}
+/* which needed 1.2.0 file a zip is by its list (for a file known by neither hash nor name: a part of an .apks file, a file from Android's
+ * picker), or -1. Only a first sorting: import120 checks it in full */
+static int contents_kind(const zip_t *z) {
+    for (int i = 0; i < N_ARR(IMPORT_SPLITS); i++) {
+        const char *nm = IMPORT_SPLITS[i].name;
+        if (!strcmp(nm, "base.apk") || !strcmp(nm, "split_asset_pack.apk") || !strcmp(nm, "split_config.arm64_v8a.apk"))
+            if (contents_look(z, nm, NULL, 0) == 0) return i;
+    }
+    return -1;
+}
+/* the same by the names in the list alone, for a file that contents_kind does not know: it looks like one of the three, so import120 can
+ * say what inside it differs. The library's place = the code split; main.obb's = the asset pack; an app's code with one of our raw files and
+ * no library of its own = base.apk (1.1.3's one APK has its library inside). -1 = nothing of ours */
+static int contents_kind_loose(const zip_t *z) {
+    int lib = 0, obb = 0, dex = 0, raw = 0, anylib = 0;
+    for (int i = 0; i < z->n; i++) {
+        const char *nm = z->e[i].name;
+        lib |= !strcmp(nm, "lib/arm64-v8a/libjniproxy.so"); obb |= !strcmp(nm, "assets/main.obb"); dex |= !strcmp(nm, "classes.dex"); anylib |= !strncmp(nm, "lib/", 4);
+        for (int c = 0; c < N_ARR(IMPORT_CONTENTS); c++) raw |= !strcmp(IMPORT_CONTENTS[c].split, "base.apk") && !strcmp(nm, IMPORT_CONTENTS[c].path);
+    }
+    const char *as = lib && !dex ? "split_config.arm64_v8a.apk" : obb && !dex ? "split_asset_pack.apk" : dex && raw && !anylib ? "base.apk" : NULL;
+    for (int i = 0; as && i < N_ARR(IMPORT_SPLITS); i++) if (!strcmp(IMPORT_SPLITS[i].name, as)) return i;
+    return -1;
+}
+/* *exact = 1: its list holds our parts with our sizes; 0: it only looks like the file (import120 will refuse it and say why) */
+static int contents_kind_file(const char *path, int *exact) {
+    zip_t z;
+    *exact = 0;
+    if (zip_open(&z, path)) return -1;
+    int k = contents_kind(&z);
+    *exact = k >= 0;
+    if (k < 0) k = contents_kind_loose(&z);
+    zip_close(&z);
+    return k;
+}
+static void contents_clean(const char *game) {  /* the checked parts that were not put in place: our own names with .tmp */
+    char dest[2100], tmp[2110];
+    for (int c = 0; c < N_ARR(IMPORT_CONTENTS); c++) { contents_dest(c, game, dest, sizeof dest); snprintf(tmp, sizeof tmp, "%s.tmp", dest); remove(tmp); }
+    static const char *const dirs[] = {"raw", "assets", "lib/arm64-v8a", "lib"};  /* and the folders made for them, where they are empty (no import stands) */
+    for (int i = 0; i < N_ARR(dirs); i++) { snprintf(dest, sizeof dest, "%s/%s", game, dirs[i]); rmdir(dest); }
+    rmdir(game);  /* (a refused first import leaves the data folder as it was) */
+}
+/* The check itself: every part of `split` is unpacked to <its place>.tmp and its SHA-256 compared with ours. The .tmp files stay for
+ * import120 (nothing in place is touched). 0 = all ours, 1 = not (why), 2 = the user quit, 3 = this computer's disk (why) */
+static int contents_unpack(zip_t *z, const char *split, const char *game, char *why, size_t wn) {
+    char dest[2100], tmp[2110], got[65], e[600], a[16], b[16];
+    for (int c = 0; c < N_ARR(IMPORT_CONTENTS); c++) {
+        if (strcmp(IMPORT_CONTENTS[c].split, split)) continue;
+        int at = -1;
+        for (int i = 0; i < z->n; i++) if (!strcmp(z->e[i].name, IMPORT_CONTENTS[c].path)) at = i;
+        if (at < 0 || z->e[at].usize != IMPORT_CONTENTS[c].size) { snprintf(why, wn, "   inside it %s is not as its list says\n", IMPORT_CONTENTS[c].path); return 1; }
+        contents_dest(c, game, dest, sizeof dest);
+        snprintf(tmp, sizeof tmp, "%s.tmp", dest);
+        e[0] = 0;
+        int r = zip_extract(z, at, dest, e, sizeof e);
+        if (r == -2) return 2;
+        if (r == -3 || (r && !strncmp(e, "cannot write", 12))) { snprintf(why, wn, "%s", e); return 3; }  /* this computer's disk or folder, not the file */
+        if (r) { snprintf(why, wn, "   inside it %s cannot be unpacked: the file is damaged or was changed\n", IMPORT_CONTENTS[c].path); return 1; }
+        r = sha_file(tmp, got);
+        if (r == -2) { remove(tmp); return 2; }
+        if (r || strcmp(got, IMPORT_CONTENTS[c].sha)) {
+            remove(tmp);
+            if (r) { snprintf(why, wn, "Cannot read %s", tmp); return 3; }
+            snprintf(why, wn, "   inside it %s differs: %u bytes, SHA-256 %s (expected %s)\n", IMPORT_CONTENTS[c].path, IMPORT_CONTENTS[c].size,
+                     short_hash(got, a), short_hash(IMPORT_CONTENTS[c].sha, b));
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int g_split_st[8];  /* the last import's 1.2.0 splits: 0 missing, 1 there, 2 not the right file (the first-run screen lists them) */
 static int g_seen113;      /* and what v113_scan saw */
 
@@ -466,6 +575,7 @@ static int import120(const char *dir, char *err, size_t en) {
         return 1;
     }
     static char hashes[8][65];
+    int inside[N_ARR(IMPORT_SPLITS)] = {0};  /* 1 = the file's own SHA-256 is not ours: judged by the parts we use (contents_unpack) */
     g_ph = 0;
     g_phase = "checking files";
     if (!g_rl && !g_pw && !FR_ACTIVE) g_pw = SDL_CreateWindow("Importing game files...", 480, 72, 0);  /* Fable S2: never with --rl-import (no event pump) */
@@ -478,16 +588,7 @@ static int import120(const char *dir, char *err, size_t en) {
         if (r == -2) return 2;
         if (r != 0) { snprintf(err, en, "Cannot read %s", path); return 1; }
         snprintf(hashes[i], 65, "%s", got);
-        if (strcmp(got, IMPORT_SPLITS[i].sha)) {
-            used += (size_t)snprintf(err + used, en - used, "Wrong file: %s\n   expected SHA-256 %s, got %s\n", IMPORT_SPLITS[i].name,
-                                     short_hash(IMPORT_SPLITS[i].sha, a), short_hash(got, b));
-            g_split_st[i] = 2;
-            mismatch++;
-        }
-    }
-    if (mismatch) {
-        snprintf(err + used, en - used, "\nin %s\n\n" NEED, dir);
-        return 1;
+        if (strcmp(got, IMPORT_SPLITS[i].sha)) { inside[i] = 1; mismatch++; }  /* not our file as it is: judged by what it holds, below */
     }
 
     /* open the three zips and size the extraction */
@@ -496,37 +597,91 @@ static int import120(const char *dir, char *err, size_t en) {
     snprintf(pb, sizeof pb, "%s/base.apk", dir);
     snprintf(pa, sizeof pa, "%s/split_config.arm64_v8a.apk", dir);
     snprintf(po, sizeof po, "%s/split_asset_pack.apk", dir);
-    if (zip_open(&zb, pb) || zip_open(&za, pa) || zip_open(&zo, po)) { snprintf(err, en, "Cannot read the zip structure of the APK files in %s", dir); return 1; }
-    int il = zip_find(&za, "lib/arm64-v8a/libjniproxy.so"), io = zip_find(&zo, "assets/main.obb");
+    const int ob = zip_open(&zb, pb) == 0, oa = zip_open(&za, pa) == 0, oo = zip_open(&zo, po) == 0;  /* (a failed one is left closed and empty) */
+    char dl[2100], dobb[2100], draw[2100];
+    ffd_paths_t vp;
+    datadir_paths(FFD_V120, &vp);
+    snprintf(dl, sizeof dl, "%s/lib/arm64-v8a", vp.game);
+    snprintf(dobb, sizeof dobb, "%s/assets", vp.game);
+    snprintf(draw, sizeof draw, "%s/raw", vp.game);
     int rc = 1;
+    /* (in IMPORT_SPLITS' order, the order the messages always named the files in: tools/ci/host-checks.sh reads the launcher's line) */
+    struct { const char *name; zip_t *z; int open, i; } part[3] = {{"base.apk", &zb, ob, -1}, {"split_asset_pack.apk", &zo, oo, -1}, {"split_config.arm64_v8a.apk", &za, oa, -1}};
+    for (int k = 0; k < 3; k++) for (int i = 0; i < N_ARR(IMPORT_SPLITS); i++) if (!strcmp(part[k].name, IMPORT_SPLITS[i].name)) part[k].i = i;
+    const int in_base = inside[part[0].i], in_obb = inside[part[1].i], in_lib = inside[part[2].i];
+    if (mismatch) {  /* issue 26: another packing of the same game? First what each file's list says, for all of them, then the parts themselves */
+        char why[1300];
+        int bad = 0;
+        for (int k = 0; k < 3; k++) {
+            const int i = part[k].i;
+            if (!inside[i]) continue;
+            why[0] = 0;
+            if (!part[k].open) snprintf(why, sizeof why, "   it is not an APK file: its list of files cannot be read\n");
+            else if (!contents_look(part[k].z, part[k].name, why, sizeof why)) continue;
+            if (used < en) used += (size_t)snprintf(err + used, en - used, "Wrong file: %s\n   expected SHA-256 %s, got %s\n%s", part[k].name,
+                                                    short_hash(IMPORT_SPLITS[i].sha, a), short_hash(hashes[i], b), why);
+            g_split_st[i] = 2;
+            bad++;
+        }
+        if (!bad) {
+            mkdirs(dl); mkdirs(dobb); mkdirs(draw);
+            for (int k = 0; k < 3; k++) for (int c = 0; c < N_ARR(IMPORT_CONTENTS); c++)
+                if (inside[part[k].i] && !strcmp(IMPORT_CONTENTS[c].split, part[k].name)) g_total[0] += 2 * (uint64_t)IMPORT_CONTENTS[c].size;  /* unpacked, then hashed */
+            g_phase = "checking what is inside";
+            for (int k = 0; k < 3 && !bad; k++) {
+                const int i = part[k].i;
+                if (!inside[i]) continue;
+                why[0] = 0;
+                const int r = contents_unpack(part[k].z, part[k].name, vp.game, why, sizeof why);
+                if (!r) continue;
+                contents_clean(vp.game);
+                if (r == 2) { rc = 2; goto done; }
+                if (r == 3) { snprintf(err, en, "%s", why); goto done; }
+                if (used < en) used += (size_t)snprintf(err + used, en - used, "Wrong file: %s\n   expected SHA-256 %s, got %s\n%s", part[k].name,
+                                                        short_hash(IMPORT_SPLITS[i].sha, a), short_hash(hashes[i], b), why);
+                g_split_st[i] = 2;
+                bad++;
+            }
+        }
+        if (bad) {
+            if (used < en) snprintf(err + used, en - used, "\nin %s\n\n" NEED, dir);
+            goto done;
+        }
+        for (int k = 0; k < 3; k++) if (inside[part[k].i])
+            fprintf(stderr, "import: %s accepted by its contents (another packing of the same game files: its own SHA-256 is %s, not %s)\n", part[k].name,
+                    short_hash(hashes[part[k].i], a), short_hash(IMPORT_SPLITS[part[k].i].sha, b));
+    }
+    if (!ob || !oa || !oo) { snprintf(err, en, "Cannot read the zip structure of the APK files in %s", dir); goto done; }
+    int il = zip_find(&za, "lib/arm64-v8a/libjniproxy.so"), io = zip_find(&zo, "assets/main.obb");
     if (il < 0 || io < 0) { snprintf(err, en, "The engine library or main.obb is missing inside the APK files.\n\n" NEED); goto done; }
-    g_total[1] = za.e[il].usize + zo.e[io].usize;
-    for (int i = 0; i < zb.n; i++)
+    g_total[1] = (in_lib ? 0 : za.e[il].usize) + (in_obb ? 0 : zo.e[io].usize);  /* (a part checked by its contents is unpacked already) */
+    for (int i = 0; i < zb.n && !in_base; i++)
         if (!strncmp(zb.e[i].name, "res/raw/", 8) && zb.e[i].name[8] && zb.e[i].name[strlen(zb.e[i].name) - 1] != '/') g_total[1] += zb.e[i].usize;
 
     g_ph = 1;
     g_phase = "unpacking";
-    char dl[2100], dobb[2100], draw[2100];
-    ffd_paths_t vp;
-    datadir_paths(FFD_V120, &vp);
     g_was = datadir_imported(FFD_V120);
     g_repl = 0;
     g_cleared = 1;
     if (datadir_set_imported(FFD_V120, 0)) { snprintf(err, en, "Cannot write config.txt in %s", datadir_root()); goto done; }  /* a half-finished import never counts */
-    snprintf(dl, sizeof dl, "%s/lib/arm64-v8a", vp.game);
-    snprintf(dobb, sizeof dobb, "%s/assets", vp.game);
-    snprintf(draw, sizeof draw, "%s/raw", vp.game);
     mkdirs(dl); mkdirs(dobb); mkdirs(draw);
 
     struct { zip_t *z; int idx; char dir[2100]; const char *want; } jobs[2] = {{&za, il, "", IMPORT_EXTRACTED[0].sha}, {&zo, io, "", IMPORT_EXTRACTED[1].sha}};
     snprintf(jobs[0].dir, sizeof jobs[0].dir, "%s/libjniproxy.so", dl);
     snprintf(jobs[1].dir, sizeof jobs[1].dir, "%s/main.obb", dobb);
     for (int j = 0; j < 2; j++) {
+        char tmp[2110];
+        snprintf(tmp, sizeof tmp, "%s.tmp", jobs[j].dir);
+        if (j ? in_obb : in_lib) {  /* unpacked to .tmp and checked by contents_unpack: only put in place */
+            if (replace_file(tmp, jobs[j].dir)) { snprintf(err, en, "Cannot write %s", jobs[j].dir); goto done; }
+#ifndef __ANDROID__
+            if (j == 1 && fr_active()) titlemusic_start(jobs[j].dir);
+#endif
+            continue;
+        }
         int r = zip_extract(jobs[j].z, jobs[j].idx, jobs[j].dir, err, en);
         if (r == -2) { rc = 2; goto done; }
         if (r) goto done;
-        char tmp[2110];
-        snprintf(tmp, sizeof tmp, "%s.tmp", jobs[j].dir);
         g_ph = 2;  /* hashing the result: not counted in the bar */
         if (sha_file(tmp, got) != 0 || strcmp(got, jobs[j].want)) {
             snprintf(err, en, "Extracted %s does not match the expected SHA-256 (expected %s, got %s).\n\n" NEED,
@@ -540,7 +695,14 @@ static int import120(const char *dir, char *err, size_t en) {
         if (j == 1 && fr_active()) titlemusic_start(jobs[j].dir);
 #endif
     }
-    for (int i = 0; i < zb.n; i++) {
+    for (int c = 0; c < N_ARR(IMPORT_CONTENTS) && in_base; c++) {  /* base.apk by its contents: exactly our list's files, checked, under our names */
+        if (strcmp(IMPORT_CONTENTS[c].split, "base.apk")) continue;
+        char dest[2100], tmp[2110];
+        contents_dest(c, vp.game, dest, sizeof dest);
+        snprintf(tmp, sizeof tmp, "%s.tmp", dest);
+        if (replace_file(tmp, dest)) { snprintf(err, en, "Cannot write %s", dest); goto done; }
+    }
+    for (int i = 0; i < zb.n && !in_base; i++) {
         const char *nm = zb.e[i].name;
         size_t L = strlen(nm);
         if (strncmp(nm, "res/raw/", 8) || !nm[8] || nm[L - 1] == '/') continue;
@@ -567,6 +729,7 @@ static int import120(const char *dir, char *err, size_t en) {
     if (datadir_set_import_gen(FFD_V120, IMPORT_GEN)) { snprintf(err, en, "Cannot write config.txt in %s", datadir_root()); goto done; }
     rc = 0;
 done:
+    if (rc && mismatch) contents_clean(vp.game);  /* checked parts that did not get into place */
     if (rc && g_cleared && g_was && !g_repl) datadir_set_imported(FFD_V120, 1);  /* Fable N12: nothing replaced: the old 1.2.0 stands */
     g_cleared = 0;
     zip_close(&zb); zip_close(&za); zip_close(&zo);
@@ -1008,9 +1171,8 @@ static int first_run(void) {  /* 0 imported, 1 the player quit */
         bp_line(&p, BP_NOTE, part, NULL);
     }
     bp_line(&p, BP_NOTE, "Press F1 at any time for the settings.", NULL);
-    if (g_imported & 1 << FFD_V120) return first_run_ready(&p);  /* (the art is built in the shapes of 1.2.0's files) */
-    p.btn[0] = "Start game"; p.nbtn = 1;
-    return fr_box(&p) < 0;  /* the window's close button: the files stay imported */
+    return first_run_ready(&p);  /* with either version (issue 27, 0.9.2: the art is built in the shapes of the game's files, 1.1.3's too); the loop
+                                  * above ends only after a good import, so one of them is there */
 }
 #endif
 
@@ -1130,6 +1292,17 @@ static int android_stage(const char *tmp, char *err, size_t en) {
                     if (replace_file(part, dest)) { snprintf(err, en, "Cannot write %s", dest); return 1; }
                 }
 #endif
+            if (!bit) {  /* issue 26: another packing of one of the 1.2.0 files? Known by what it holds: the picker gives no names */
+                int exact = 0;
+                const int ck = contents_kind_file(part, &exact);
+                char cdest[2200];
+                if (ck >= 0) snprintf(cdest, sizeof cdest, "%s/%s", tmp, IMPORT_SPLITS[ck].name);
+                if (ck >= 0 && (exact || !file_exists(cdest))) {  /* (one that only looks like it never takes a good one's place) */
+                    if (replace_file(part, cdest)) { snprintf(err, en, "Cannot write %s", cdest); return 1; }
+                    found[ck] = 1;
+                    continue;
+                }
+            }
             if (!bit) {  /* an .apks file that could only be read from start to end: from the copy */
                 const int pr = android_apks(fopen(part, "rb"), tmp, err, en);
                 const int cut = pr < 0 && d.n == 1 && cut_zip(part);
@@ -1318,7 +1491,7 @@ int import_rl(const char *game_dir, const char *v113_dir) {
 #else
     setenv("FFD_NO_DIALOGS", "1", 1);
 #endif
-    if (datadir_open() != 0) { rl_line("wrong-input", "game", "The data folder cannot be opened."); return 2; }
+    if (datadir_open() != 0) { rl_line("wrong-input", "game", datadir_in_use() ? "Final Fantasy Dimensions is already open. Close it first." : "The data folder cannot be opened."); return 2; }
     const char *dirs[2] = {game_dir, v113_dir}, *ids[2] = {"game", "v113"};
     char err[2048];
     /* The launcher runs this step again after every release, and without the player's folders once they are gone (keeps_copy): a version
@@ -1377,6 +1550,44 @@ int import_rl(const char *game_dir, const char *v113_dir) {
     fflush(stdout);
     return 0;
 }
+
+#if FFD_TEST_HOOKS
+/* tests only (tools/smoke/import-repack.sh): `ffd --import-judge FILE...`: what the import would say about each file by its contents alone
+ * (the file's own hash is not looked at), many files in one start. One line a file on stdout:
+ *   judge <n> <file's name>: <split> accepted | <split> refused: <why> | not a file of the game | no zip
+ * The parts are unpacked into <data folder>/judge-tmp and removed again. Returns 0. */
+int import_judge(int n, char **path) {
+    g_rl = 1;
+    if (datadir_open() != 0) { printf("judge: the data folder cannot be opened\n"); return 2; }
+    char game[1300], d[1400], why[1300];
+    snprintf(game, sizeof game, "%s/judge-tmp", datadir_root());
+    g_phase = "judging";
+    for (int k = 0; k < n; k++) {
+        zip_t z;
+        snprintf(d, sizeof d, "%s/lib/arm64-v8a", game); mkdirs(d);  /* (contents_clean takes the empty folders away again) */
+        snprintf(d, sizeof d, "%s/assets", game); mkdirs(d);
+        snprintf(d, sizeof d, "%s/raw", game); mkdirs(d);
+        const char *nm = path[k];
+        for (const char *q = path[k]; *q; q++) if (*q == '/' || *q == '\\') nm = q + 1;
+        if (zip_open(&z, path[k])) { printf("judge %d %s: no zip\n", k, nm); contents_clean(game); continue; }
+        int i = contents_kind(&z);
+        const int exact = i >= 0;
+        if (i < 0) i = contents_kind_loose(&z);
+        if (i < 0) { printf("judge %d %s: not a file of the game\n", k, nm); zip_close(&z); contents_clean(game); continue; }
+        why[0] = 0;
+        int r = contents_look(&z, IMPORT_SPLITS[i].name, why, sizeof why);
+        if (!r) r = contents_unpack(&z, IMPORT_SPLITS[i].name, game, why, sizeof why);
+        contents_clean(game);
+        zip_close(&z);
+        for (char *q = why; *q; q++) if (*q == '\n' || *q == '\r') *q = ' ';
+        if (r) printf("judge %d %s: %s refused%s:%s\n", k, nm, IMPORT_SPLITS[i].name, exact ? "" : " (it only looks like it)", why);
+        else printf("judge %d %s: %s accepted\n", k, nm, IMPORT_SPLITS[i].name);
+        fflush(stdout);
+    }
+    rmdir(game);
+    return 0;
+}
+#endif
 
 int import_save_file(char *msg, size_t mn) {
     sfd_t d = {0};

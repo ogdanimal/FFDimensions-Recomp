@@ -7,7 +7,9 @@ enum { WPK_CMD, WPK_ENEMY, WPK_PARTY, WPK_MSG, WPK_YN };
 typedef struct { int n, kind[4]; float s, ox, oy, r[4][4]; } wp_lay;  /* rects in game units; s, ox, oy: units -> window pixels */
 static int wp_battle_row(int r) { return r == R_BWIDTH || r == R_BPOS || r == R_BSIZE; }
 static int wp_dialog_row(int r) { return r == R_DWIDTH || r == R_DPOS || r == R_DSIZE; }
-static int wp_drawn(int r) { return (wp_battle_row(r) && padui_scene() != 4) || (wp_dialog_row(r) && !rt_msg_shown()); }
+/* the row's Preview is a saved picture (else the live game). Dialog rows with a Picture size change that waits for the open message (gl1_pixel_pending):
+ * the game still draws the old size, so the live picture would show these rows for a size that is on its way out: a saved one of the new size, or a note */
+static int wp_drawn(int r) { return (wp_battle_row(r) && padui_scene() != 4) || (wp_dialog_row(r) && (!rt_msg_shown() || gl1_pixel_pending())); }
 
 /* the windows of a battle (battle = 1) or a bottom message with its Yes / No list, for the settings S at a dw x dh window */
 static wp_lay wp_layout(const settings_t *S, int battle, int dw, int dh, int cui) {
@@ -15,7 +17,7 @@ static wp_lay wp_layout(const settings_t *S, int battle, int dw, int dh, int cui
     wp_lay L;
     memset(&L, 0, sizeof L);
     if (dw <= 0 || dh <= 0) return L;
-    int pk = ws_pixel_k_for(S->scaling == SC_PIXEL, dw, dh);
+    int pk = ws_pixel_k_for(settings_scaling(S) == SC_PIXEL, dw, dh);
     ws_axes_t ax = ws_axes_k(asp[S->widescreen >= 0 && S->widescreen < WS_COUNT ? S->widescreen : 0], dw, dh, pk);
     float fx = ax.w > 640 ? ax.fx : 0, fy = ax.fy > 0 ? ax.fy : 384;
     int dxc = ax.w > 640 && fx > 640 ? (int)ceilf((fx - 640) * .5f) : 0;  /* enhance.c ws_dx */
@@ -82,7 +84,7 @@ void settings_win_values(int battle, int combo) {
     if (battle) { g_bui_full = a.battle_full != 0; g_bui_lower = a.battle_lower != 0; g_bui_large = a.battle_large != 0; }
     else { g_dlg_full = a.dialog_full != 0; g_dlg_lower = a.dialog_lower != 0; g_dlg_large = a.dialog_large != 0; }
 }
-void settings_win_key(char *out, size_t n) { snprintf(out, n, "look %d scaling %d ws %d", ctrlui_active(), g_settings.scaling, g_settings.widescreen); }
+void settings_win_key(char *out, size_t n) { snprintf(out, n, "look %d scaling %d ws %d", ctrlui_active(), settings_scaling(&g_settings), g_settings.widescreen); }
 
 /* the two values of the row give the same windows on this screen (B: Width without pixel scaling, Size where Large is not larger,
  * Position for the touch look's battle windows) */
@@ -99,7 +101,7 @@ static int wp_no_change(int r, int dw, int dh, int cui) {
 static int wp_large_works(int battle, int dw, int dh) {
     settings_t a = g_settings;
     if (battle) a.battle_large = 1; else a.dialog_large = 1;
-    int pk = ws_pixel_k_for(a.scaling == SC_PIXEL, dw, dh);
+    int pk = ws_pixel_k_for(settings_scaling(&a) == SC_PIXEL, dw, dh);
     return pk > 0 && fabsf(wp_layout(&a, battle, dw, dh, 1).s - (float)pk) > .001f;
 }
 static const char *v2_pv_note(void) {  /* the line under the Preview's help */
@@ -115,13 +117,16 @@ static const char *v2_pv_note(void) {  /* the line under the Preview's help */
         }
         return have ? "Your last saved battle. Fight one to see changes." : "Fight a battle once to see this here.";
     }
+    if (g_sel == R_TURNMARK) return "From your last battle.";
+    if (g_sel == R_PXPERFECT && px_no_diff()) return "";  /* (the help says it makes no difference here: no "changes with the value") */
     return "The picture changes with the value.";  /* short: one line in a pixel font too, at every window size */
 }
 /* no picture yet for this screen: the help says where to get one */
 static void v2_window_note(int r, char *note, size_t n) {
     if (wp_battle_row(r)) snprintf(note, n, "Open this in a battle once.");
+    else if (wp_dialog_row(r) && rt_msg_shown() && gl1_pixel_pending()) snprintf(note, n, "The open message keeps the old picture size. Close it, then look here.");
     else if (wp_dialog_row(r)) snprintf(note, n, "Open this while a message is shown once.");
-    else if (v2_battle_row(r)) snprintf(note, n, "Fight a battle once to see this here.");  /* owner 12-21: no picture yet: no Preview */
+    else if (v2_battle_row(r) || r == R_TURNMARK) snprintf(note, n, "Fight a battle once to see this here.");  /* owner 12-21: no picture yet: no Preview */
     else if (v2_preview_row(r)) snprintf(note, n, "Play a little to see a preview here.");
 }
 
@@ -135,7 +140,7 @@ static const uint8_t *wp_pic(int r, int *W, int *H) {
     char name[16], want[96], key[64];
     snprintf(name, sizeof name, "%s-%d", battle ? "bwin" : "dwin", settings_win_canon(battle, wp_combo_now(battle), dw, dh));
     settings_win_key(key, sizeof key);
-    snprintf(want, sizeof want, "%d %d %s", dw, dh, key);
+    snprintf(want, sizeof want, "%d %d %s%s", dw, dh, key, battle ? "" : SAVEDPICS_DWIN_WORD);  /* (dialog pictures of v0.9.0 / v0.9.1 lack the word: not used) */
     if (strcmp(g_wp_pic.name, name) || g_wp_pic.age++ >= 60) {
         g_wp_pic.age = 0;
         char path[1300], tp[1310];

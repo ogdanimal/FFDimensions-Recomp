@@ -140,6 +140,14 @@ int padui_game_button_at(float x, float y) {
 /* a button that does nothing on the page up now (x_idle): on Android a tap on it is the game's, so the row under it is picked. Set each tick, read on the UI thread */
 static _Atomic int g_idle_x;
 int padui_idle_button(int pb) { return pb == PB_X && g_idle_x; }
+/* 0.9.2 (owner 12-25, "Buttons in menus": the on-screen A / B / X / Y lay on the menu's words): what Android's overlay does with them while
+ * a menu or save page is up (menu_row_step). 0 = as on the field (the diamond). Controller look: the low 15 bits = the page's bottom edge on
+ * the surface in 1/16383 of its height, + 1: the buttons stand as a row X Y A B in the strip under the page (virtual y 336..384, the touch
+ * look's button row, empty in this look; wsaxis.h ws_menu_off_px); bits 16..19 = which of A, B, X, Y are in it (Auto: A, B and what the
+ * page's prompt line names; All: the four). Touch look, Auto: PADUI_ROW_HIDE, they are left out (every row and the game's own Back are
+ * tapped, as in a touch-look battle); All: 0. The name entry page: 0 in both looks. Set each tick, read on the UI thread */
+static _Atomic int g_menu_row;
+int padui_menu_row(void) { return g_menu_row; }
 static int g_list_open;  /* battle: an item, magic / ability or equipment list is up (touch_battle_step) */
 static uint64_t game_ptr(void);
 /* owner 12-14 ("can we replace Change with Row?"): the battle command that swaps a member's row is command-ability 4 "Change" (チェンジ);
@@ -2385,6 +2393,7 @@ static int g_reveal;  /* a touch-only screen just opened: its focused row is scr
 static char g_last_log[128];  /* padui_frame's input line: a held direction auto-repeats every 5 ticks, so a line is logged only when it
                                * says something new (cleared when nothing is held: the next press logs again) */
 static void item_discard_step(int *p);
+static void menu_row_step(void);
 void ctrlui_off_shift(int on);
 void padui_frame(void) {
     rt_freed_frame();  /* freed.c */
@@ -2409,6 +2418,7 @@ void padui_frame(void) {
     }
 
     name_step();
+    if (padui_modal && g_menu_row) menu_row_step();  /* (a host box: the row goes with the prompt line) */
     if (padui_modal) {  /* name entry keyboard (textbox.c): every pulse goes there, directions auto-repeat */
         for (int b = 0; b < PB_COUNT; b++)
             if (pulse_of(b) && padui_modal) padui_modal(b);
@@ -2417,6 +2427,7 @@ void padui_frame(void) {
     int cx = classify();
     touch_battle_step(cx);
     g_idle_x = x_idle();
+    menu_row_step();
     if (g_log > 2 && game_ptr()) {  /* FFD_PADUI_LOG=3: MenuClass touch zones whenever they change */
         uint64_t g = game_ptr();
         static char last[2048];
@@ -2795,6 +2806,36 @@ void padui_config_row(void *ctx, uint64_t item) {
         x += w + CFG_GAP - 2.f * CFG_PAD;
     }
 }
+/* 0.9.2 (owner 12-25): the title's menu lines are centred by their drawn width, as the popup's Yes / No (finding 18). JobsMenuButton::Draw
+ * places a centred label at half the button's width less half the game's own measure, which is wider than the drawn letters (more with every
+ * letter and space), so the lines stood 1 to 4 units left of the middle: "Dimensional Rifts" most. Both looks. */
+static uint64_t g_btn_item;
+static int g_btn_title, g_btn_type;
+void padui_button_draw(uint64_t item) {  /* (the controller look draws its frameless buttons a second time from inside, with the type field 0 for that draw) */
+    const int type = cui_rd32(item + cui_off(CUI_ITEM_A4));
+    uint64_t w;
+    if (item == g_btn_item && !type) return;
+    g_btn_item = item; g_btn_type = type;
+    g_btn_title = type == 4 && title_menu_up(&w) && widget_has(w, item);
+}
+void padui_label_log(const char *text, int game_x) {  /* TEST FFD_LABEL_LOG: every centred JobsMenuButton label: where the game puts its left end */
+    if (!g_btn_item) return;
+    uint64_t g = game_ptr();
+    rt_log("label: \"%s\" type %d id %#x width %.0f game x %d (scene %d, menu %d page %d, battle %d, title row %d)\n", text, g_btn_type, (unsigned)cui_rd32(g_btn_item + cui_off(CUI_ITEM_8)),
+           cui_rdf(g_btn_item + cui_off(CUI_ITEM_30)), game_x, g ? (int)cui_rd32(g + cui_off(CUI_GAME_175F8)) : -1, g ? cui_rd8(g + cui_off(CUI_GAME_MENU)) : -1,
+           g ? (int)cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_10)) : -1, g ? cui_rd8(g + cui_off(CUI_GAME_4DEF0)) : -1, g_btn_title);
+}
+int padui_title_lab_x(void) {  /* the centre (button-local) of the title row being drawn, -1 = not one */
+    if (!g_btn_item || !g_btn_title) return -1;
+    if (test_getenv("FFD_LABEL_LOG")) {  /* TEST (tools/smoke/title-centre.sh): the row's box in window pixels */
+        const float x = cui_rdf(g_btn_item + cui_off(CUI_ITEM_28)), y = cui_rdf(g_btn_item + cui_off(CUI_ITEM_2C));
+        float l, t, r, b;
+        to_window(x, y, &l, &t);
+        to_window(x + cui_rdf(g_btn_item + cui_off(CUI_ITEM_30)), y + cui_rdf(g_btn_item + cui_off(CUI_ITEM_34)), &r, &b);
+        rt_log("title row: id %d box %.2f %.2f %.2f %.2f\n", (int)cui_rd32(g_btn_item + cui_off(CUI_ITEM_8)), l, t, r, b);
+    }
+    return (int)lroundf(cui_rdf(g_btn_item + cui_off(CUI_ITEM_30)) * 0.5f);
+}
 int padui_frameless_button(uint64_t item) {
     uint64_t g = game_ptr(), w;
     if (!g || !ctrlui_active()) return 0;
@@ -3139,6 +3180,57 @@ int padui_prompts(padui_prompt_t *out, int max) {
     }
     return n;
 #undef ADD
+}
+
+/* the classic Item page (owner 12-14): A = Use, X = Discard (item_discard_step), no LB / RB modes: "A Use  X Discard  B Back  = Organize". The
+ * host's prompt line and the on-screen row (menu_row_step) both take the entries through this */
+int padui_prompt_item_rule(padui_prompt_t *p, int n, int max) {
+    const int mode = padui_item_mode();
+    if (padui_scene() == 4 || mode < 0 || mode == 1 || n >= max || !padui_sysmsg(121) || !padui_sysmsg(123)) return n;
+    for (int i = 0; i < n; i++)
+        if (p[i].button == PB_A) {
+            p[i].sysmsg = 121; p[i].text = NULL;
+            memmove(p + i + 2, p + i + 1, sizeof p[0] * (size_t)(n - i - 1));
+            p[i + 1] = (padui_prompt_t){PB_X, 123, 0, NULL};
+            return n + 1;
+        }
+    return n;
+}
+
+static void menu_row_step(void) {
+    int v = 0;
+    const uint64_t g = game_ptr();
+    const int w = cui_surface_w(), h = cui_surface_h();
+    if (g && w > 0 && h > 0 && !padui_modal && cui_rd32(g + cui_off(CUI_GAME_175F8)) != 4 && !padui_name_mode() &&
+        (cui_rd8(g + cui_off(CUI_GAME_MENU)) || cui_rd8(g + cui_off(CUI_GAME_4E0C8)))) {  /* a menu or save page (padui_menu_page), in either look */
+        const int all = ctrlui_menus_all_on();
+        if (!ctrlui_active()) v = all ? 0 : PADUI_ROW_HIDE;
+        else {
+            float oy;
+            const float s = ws_box(w, h, NULL, &oy), bottom = oy + (float)ws_menu_off_px(w, h) + 336.0f * s;
+            if (bottom > 0.0f && bottom < (float)h) {
+                int mask = 15;
+                if (!all) {
+                    static int quiet, held = 3;  /* ticks without a prompt line; the buttons of the last line */
+                    padui_prompt_t p[16];
+                    const int n = padui_prompt_item_rule(p, padui_prompts(p, 16), 16);
+                    if (!(g_menu_row & 0x7fff)) { quiet = 0; held = 3; }  /* a page opens: A and B, they are always there (the two right places never change) */
+                    if (n > 0) {
+                        held = 3; quiet = 0;
+                        for (int i = 0; i < n; i++) held |= (p[i].button == PB_X || (p[i].flags & PP_PLUS_X) ? 4 : 0) | (p[i].button == PB_Y ? 8 : 0);
+                        mask = held;
+                    } else if (++quiet < 12) mask = held;  /* between two pages the line is away for a tick or two: X and Y must not flash. A page
+                                                            * without a line (a question over the page) gets the four after that */
+                }
+                v = ((int)(bottom * 16383.0f / (float)h) + 1) | mask << 16;
+            }
+        }
+    }
+    if (v != g_menu_row) {
+        rt_log("padui: buttons in menus: %s%s%s%s%s, frame %d\n", !v ? "as on the field" : v & PADUI_ROW_HIDE ? "A B X Y left out" : "a row under the page:",
+               v & 4 << 16 ? " X" : "", v & 8 << 16 ? " Y" : "", v & 1 << 16 ? " A" : "", v & 2 << 16 ? " B" : "", g_hook_frame);
+        g_menu_row = v;
+    }
 }
 
 /* ---- focus frame: a thin light outline over the focused target (one overlay image; gl1 takes up to 256 per frame, NOTES "Controller UI step 1a") */

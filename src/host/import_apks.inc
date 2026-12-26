@@ -1,6 +1,7 @@
 /* One-file import (issue #11): an .apks file, the export a backup app (SAI and others) makes of the installed game: a zip with the game's split
  * APKs in it. Included by import.c. The parts are unpacked into <data folder>/import-apks-tmp and imported from there by import_from, with every
- * check it does on a folder. Nothing inside the file is trusted: a part is known by its SHA-256, never by its name or size; no name from the file
+ * check it does on a folder. Nothing inside the file is trusted: a part is known by its SHA-256, or (0.9.2, another packing of a 1.2.0 file)
+ * by the parts it holds, which import120 then checks by their own SHA-256; never by its name or size alone; no name from the file
  * ever becomes a path; entries, sizes and their number have limits; a part's name only serves to say which one is wrong or damaged.
  * Version 1.1.3 (one APK and its data file) works the same way if an export holds both. */
 #define APKS_MAX_PARTS 32                    /* APKs looked at in one file (an export of the game has five) */
@@ -68,7 +69,14 @@ static int apks_unpack(zip_t *z, const char *st, const char *file, char *err, si
         for (int k = 0; k < N_ARR(IMPORT_SPLITS) && !as; k++) if (!strcmp(got, IMPORT_SPLITS[k].sha)) as = IMPORT_SPLITS[k].name;
         for (int k = 0; k < N_ARR(IMPORT_V113) && !as; k++) if (!strcmp(got, IMPORT_V113[k].sha)) as = IMPORT_V113[k].name;
         int right = as != NULL;
+        if (!as) {  /* issue 26: another packing of one of the 1.2.0 files, whatever the entry is called: known by what it holds */
+            int exact = 0;
+            const int ck = contents_kind_file(tmp, &exact);
+            if (ck >= 0 && (exact || !want)) { as = IMPORT_SPLITS[ck].name; right = exact; }
+        }
         if (!as) as = want;  /* not the right file: import120 says so by its name */
+        if (!as && !strcmp(base_name(t->name), "split_config.xhdpi.apk")) as = "split_config.xhdpi.apk";  /* another packing of the icon's split: kept for
+                                                                                                            * import_icon, which goes by the picture's own hash */
         snprintf(dest, sizeof dest, "%s/%s", st, as ? as : "");
         if (!as || (!right && file_exists(dest))) { remove(tmp); continue; }
         remove(dest);

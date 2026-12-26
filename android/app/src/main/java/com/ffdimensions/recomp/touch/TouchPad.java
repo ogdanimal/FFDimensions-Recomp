@@ -192,8 +192,38 @@ public final class TouchPad {
         resolve();
     }
 
+    /**
+     * "Buttons in menus" (0.9.2, owner 12-25), from the game (padui_menu_row): 0 = as on the field. Low 15 bits: the bottom edge of the
+     * menu page that is up, in 1/16383 of the surface's height, + 1: A / B / X / Y stand as a row under it ({@link TouchLayout#menuRow});
+     * bits 16..19: which of A, B, X, Y. {@link #MENU_HIDE}: the touch look's menus, the four are left out.
+     */
+    private int menuRow;
+    public static final int MENU_HIDE = 1 << 20;
+    /** The row as resolved, or null: the diamond. */
+    private java.util.Map<TouchControl, TouchLayout.Geometry> row;
+
+    public void setMenuRow(int state) {
+        if (state == menuRow) {
+            return;
+        }
+        menuRow = state;
+        resolve();
+    }
+
+    /** Where the row under a menu page begins (pixels from the left), or 0 without one: the game's prompt line ends before it. */
+    public float menuRowLeft() {
+        float left = 0f;
+        if (row != null) {
+            for (TouchLayout.Geometry g : row.values()) {
+                left = left == 0f ? g.cx - g.rx : Math.min(left, g.cx - g.rx);
+            }
+        }
+        return left;
+    }
+
     private boolean isLeftOut(TouchControl c) {
-        return battle >= 1 && c.isFace()
+        return (menuRow & MENU_HIDE) != 0 && c.isFace()
+                || battle >= 1 && c.isFace()
                 || battle >= 2 && (c == TouchControl.RUN || c == TouchControl.START || c == TouchControl.R)
                 || battle >= 3 && c == TouchControl.STICK;
     }
@@ -215,6 +245,10 @@ public final class TouchPad {
 
     private void resolve() {
         List<TouchLayout.Geometry> list = new ArrayList<>();
+        int top = menuRow & 0x7fff;
+        row = top > 0 && height > 0f
+                ? layout.menuRow(menuRow >> 16 & 15, (top - 1) / 16383f * height, width, height, insetLeft, insetTop, insetRight, insetBottom)
+                : null;
         for (TouchControl c : TouchControl.values()) {
             if (layout.isVisible(c) && !isLeftOut(c)) {
                 TouchLayout.Geometry g = layout.geometry(c, width, height,
@@ -222,11 +256,36 @@ public final class TouchPad {
                 if (c == TouchControl.FF && ffMoved) {
                     g = layout.battleFf(g, width, height, insetLeft, insetTop, insetRight, insetBottom, PRESS_SLOP);
                 }
+                if (row != null && c.isFace()) {
+                    g = row.get(c);
+                    if (g == null) {
+                        continue;  // not on this page
+                    }
+                }
                 list.add(g);
             }
         }
         list.sort((a, b) -> Float.compare(a.rx * a.ry, b.rx * b.ry));
+        // a button that moved or went while a finger was on it is let go: that finger pressed what was there before (A at its old place as
+        // a menu opens, B in the row as the menu closes)
+        List<TouchLayout.Geometry> before = resolved;
         resolved = list;
+        if (before != null && pointers.values().removeIf(p -> moved(p.control, before))) {
+            recompute();
+        }
+    }
+
+    private boolean moved(TouchControl c, List<TouchLayout.Geometry> before) {
+        TouchLayout.Geometry now = geometryFor(c), was = null;
+        for (TouchLayout.Geometry g : before) {
+            if (g.control == c) {
+                was = g;
+            }
+        }
+        if (was == null) {
+            return false;
+        }
+        return now == null || Math.abs(now.cx - was.cx) > 1f || Math.abs(now.cy - was.cy) > 1f;
     }
 
     /** Resolved geometry for drawing, in hit-test order. */

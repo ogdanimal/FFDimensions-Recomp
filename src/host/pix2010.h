@@ -1,6 +1,7 @@
 /* Pixel mode import (docs/PIXEL-MODE-ENGINE.md, job W41): the player's own FF Legends (2010 i-mode) downloads -> 1.2.0-shaped images in
  * <data dir>/pixel2010/ (one PNG per 1.2.0 file name, the 2010 pixels at 2x nearest) + manifest.txt. Nothing of the 2010 game is
- * shipped: the import reads only the player's files. Needs the 1.2.0 game files imported first (the converter reads their sizes). */
+ * shipped: the import reads only the player's files. Needs the game's files imported first (the converter reads their sizes): 1.2.0's or
+ * 1.1.3's, see pix2010_game_obb. */
 #pragma once
 #include <stddef.h>
 #include "bluepage.h"
@@ -31,6 +32,12 @@ int pix2010_remove(void);            /* owner 12-20 (Remove pixel art): deletes 
 const char *pix2010_source(int i);  /* the .sp files the last import used, by their paths; NULL after the last (packkeep.c) */
 int pix2010_converter(void);        /* the imported pack's; 0 = none, or from before 0.7.6 */
 void pix2010_recover(void);         /* at start, before pix2010_ready: an import that was cut off between its two renames (artstore.h) */
+/* The game files that art is made from and checked against (public issue 27, 12-25): 1.2.0's when they are imported, else 1.1.3's. Either
+ * will do, and nothing is made again when the other version comes later: every picture and every map file of 1.1.3's .obb is in 1.2.0's
+ * byte for byte (compared 12-25: 2,132 pictures; 1.2.0 has five more, its screen border and a title cloud, which no art code reads). With
+ * 1.2.0 there the result is the one of before, byte for byte. */
+int pix2010_game_ready(void);       /* 1 = a version's game files are imported */
+void *pix2010_game_obb(void);       /* their .obb, opened (ffobb_close); NULL = no version is imported, or none can be read */
 int pix2010_ready(void);            /* <data dir>/pixel2010/manifest.txt exists */
 const char *pix2010_dir(void);      /* <data dir>/pixel2010 */
 

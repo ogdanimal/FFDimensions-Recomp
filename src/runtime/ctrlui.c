@@ -127,6 +127,13 @@ void ctrlui_host_pad(int on) {
     hooks_on();
 }
 int ctrlui_host_pad_on(void) { return g_host_pad; }
+/* 0.9.2 "Buttons in menus" (owner 12-25): the setting (0 Auto, 1 All), and where Android's row of on-screen buttons begins under a menu page */
+static int g_menus_all;
+static float g_host_row;
+void ctrlui_menus_all(int on) { g_menus_all = on != 0; }
+int ctrlui_menus_all_on(void) { return g_menus_all; }
+void ctrlui_host_row(float left) { g_host_row = left > 0.0f && left < 1.0f ? left : 0.0f; }
+float ctrlui_host_row_left(void) { return g_host_pad ? g_host_row : 0.0f; }
 int ctrlui_off_pad_on(void) { return g_mode == CTRLUI_OFF && !g_forced && (g_off_pad || g_off_shift); }
 /* controller_ui=off, and the picture has a margin above and below the 384 units (Pixel-perfect at most sizes, Fit in a 4:3 / 16:10 window): the battle
  * windows are drawn lower there, and the target hand has to be taken back up (ctrlui_hooks.c target_hand), so the hooks run as they do in the touch look

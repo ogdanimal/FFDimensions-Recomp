@@ -1,0 +1,10 @@
+d344f67e9e414b529be2ab6e449aac2f2fdc3b8ac28e4a03b05abbdfb8cdd5f9  4576056  684e0904  split_config.arm64_v8a.apk  lib/arm64-v8a/libjniproxy.so
+04646b37020e0764e8000543efb230b9bc53fa070ca4dc8d8bc360f9a3afb2b3  209496014  b1899383  split_asset_pack.apk  assets/main.obb
+4a43fd1cdfb93464258cc53020165040e66adb37626c95ca24bb8379c6d7eed7  4872  91a179d5  base.apk  res/raw/cancel.ogg
+f2dffaeb0ba903b4a753fc6b95fbf086674fe00ca06ef9f6e0b38e37dcd92a04  6728  1be640e4  base.apk  res/raw/failed.ogg
+4bf5122f344554c53bde2ebb8cd2b7e3d1600ad631c385a5d7cce23c7785459a  1  a505df1b  base.apk  res/raw/language.dat
+0e9d77553b0e5976478a401d18e6ab3aa44b757dcd9f451eba941ecc1657de66  8421  1ff24eaf  base.apk  res/raw/moogle.png
+0ebd8927af984a90c80a4ac0ee046247799b0aeb53fac645849f280d0baf2d22  4785  7de823b2  base.apk  res/raw/ok.ogg
+869560e8bc161dee8e3a7cd7a695729166bde8a2f699d1f3d4d16c25cd98bbf3  3760  a5c9c1ef  base.apk  res/raw/person.anmb2
+867410208cd0a6ecf043b4a2c3372d578bdad69af130d233480bc64fcfc42fdc  7633  59f83bcb  base.apk  res/raw/r_chocobo.png
+3980c16fd5ce98b9dd1a555ccaf1a53ea80c43e4e78f29e09f03141c114bf34c  8243  38b1b0b7  base.apk  res/raw/select.ogg

@@ -116,6 +116,13 @@ int padui_prompts(padui_prompt_t *out, int max);         /* returns the count (0
 int padui_help_focus(void);                              /* Help list in controller mode: 0 = game row has the focus, 1 = the host "Controls" row has it, -1 = not on the Help list (or a host box is up) */
 int padui_touch_battle(void);               /* padui.c, what Android's overlay leaves out: 0 nothing, 1 the title in the touch look (A/B/X/Y), 2 a battle in the
                                              * touch look (#14; owner 12-24: also Sprint, START, R), 3 the same with a list open that lies under the stick */
+int padui_menu_row(void);                   /* "Buttons in menus": what Android's overlay does with A / B / X / Y on a menu page (padui.c g_menu_row); any thread */
+enum { PADUI_ROW_HIDE = 1 << 20 };
+int padui_prompt_item_rule(padui_prompt_t *p, int n, int max);  /* the Item page's "A Use  X Discard" over padui_prompts' entries; returns the count */
+void ctrlui_menus_all(int on);              /* Settings > Controls > Buttons in menus = All (ctrlui.c) */
+int ctrlui_menus_all_on(void);
+void ctrlui_host_row(float left);           /* the left edge of Android's row of on-screen buttons under a menu page, 0..1 of the window's width; 0 = none: the prompt line ends before it */
+float ctrlui_host_row_left(void);
 int padui_idle_button(int pb);              /* the PB_* button does nothing on the page up now (X in the controller look's main menu); any thread */
 int padui_game_button_at(float x, float y); /* a battle or the name entry page in the touch look: one of the game's own buttons (Back / the name, the target list's small ones; Reset, Accept, the name line) is at x, y (0..1
                                              * of the surface); any thread */
@@ -161,6 +168,9 @@ void padui_save_label_ink(int id, float w);
 void padui_dialog_lab(uint64_t item);  /* padui.c, owner finding 18: the popup dialog's Yes / No label draw (its JobsMenuButton, 0 = none) */
 int padui_dialog_lab_on(void);   /* its id (1 / 2), 0 = none */
 int padui_dialog_lab_x(void);    /* its centre, button-local */
+void padui_button_draw(uint64_t item);  /* JobsMenuButton::Draw's button */
+void padui_label_log(const char *text, int game_x);
+int padui_title_lab_x(void);     /* a title menu row's centre, button-local; -1 = the button drawn is not one */
 void padui_dialog_ink(float w);
 int padui_dialog_btn(uint64_t item);
 int padui_dialog_fit(void);
@@ -208,6 +218,7 @@ int langpack_active(void);
 uint8_t *langpack_patch(const uint8_t *t, size_t limit, int per, int nlang, int lang, size_t *out_len);
 int padui_scene(void);                        /* GameClass+0x175f8: 1 title, 3 field, 4 battle; -1 before init */
 int padui_title_menu(void);                   /* 1 = the title's menu is up (not "press start") */
+void padui_title_run(int on);             /* the host, every frame: a Rift run is on (ctrlui_w.c: the logo leaves room for its sign) */
 int padui_title_rifts(void);                  /* 1, once = its "Dimensional Rifts" was chosen (ctrlui_w.c) */
 int padui_menu_page(void);                    /* #9: controller look on a menu / save page (not battle): the box moves down (wsaxis.h) */
 int padui_menu_off_px(int win_w, int win_h);  /* #9: that move in window pixels (0 elsewhere) */
@@ -253,6 +264,7 @@ extern int g_fixed_clock;
 /* Enhancements (enhance.c; docs/NOTES.md "Fast-forward", "Widescreen") */
 void rt_ff_set_speed(int k);        /* 2..4 */
 void rt_ff_set_mode(int toggle);      /* owner 12-13: 0 hold (default), 1 toggle (ff.c) */
+void rt_turnmark_preview(int v);    /* the settings' Preview pictures (savedpics.c): 0 side, 1 above for the next frames, -1 the setting again */
 void rt_turnmark_set(int above);     /* owner 12-13 (BACKLOG #10): the battle turn marker above the head (enhance.c / enhance113.c) */
 void rt_ff_press(int on);            /* a fast-forward input went down / up: holds, or flips in toggle mode */
 int rt_ff_active(void);              /* fast-forward is on now */

@@ -110,6 +110,7 @@ if(FFD_GENERATE)
   add_custom_command(OUTPUT "${FFD_GEN_DIR}/import_hashes.h"
     COMMAND "${CMAKE_SOURCE_DIR}/tools/mkhashes.sh" "${FFD_GEN_DIR}"
     DEPENDS "${CMAKE_SOURCE_DIR}/config/ffd-1.2.0.sha256" "${CMAKE_SOURCE_DIR}/config/ffd-1.2.0-extracted.sha256"
+            "${CMAKE_SOURCE_DIR}/config/ffd-1.2.0-contents.txt"
             "${CMAKE_SOURCE_DIR}/config/ffd-1.1.3.sha256" "${CMAKE_SOURCE_DIR}/config/ffd-1.1.3-extracted.sha256"
             "${CMAKE_SOURCE_DIR}/config/ffd-1.1.3.sizes"
             "${CMAKE_SOURCE_DIR}/tools/mkhashes.sh"
@@ -365,7 +366,7 @@ if(WIN32)
     if(EXISTS "${FFD_WIN_RES}/version.txt")
       file(STRINGS "${FFD_WIN_RES}/version.txt" FFD_VERSION LIMIT_COUNT 1)
     endif()
-    set(FFD_RELEASE_VERSION "0.9.1")  # owner 12-11: the first public release was 0.1.0; 0.1.1 = 12-13 fixes; 0.1.2 = 12-13 features; 0.1.3 = 12-13 hotfix; 0.1.4 = 12-14 controller look; 0.5.0 = 12-15 frame rates, pacing, look hold; 0.5.1 = 12-16 walk-in / smoothing fix, launcher follow-ups, review nits; 0.6.0 = pixel mode; 0.6.1 = Pixel-perfect input fixes, issue #14; 0.7.0 = one pixel assets import, custom art, menu styles, Coins / slot fixes; 0.7.5 = the new settings menu (touch + controller layouts), menu portraits, Colours for your art; 0.7.6 = hotfix: 1.1.3 exit crash, import one folder deeper, women's job sprites (#19), Pixel art order; 0.8.0 = pixel art download, several art sets, whole maps in pixel art; 0.8.1 = hotfix: the party jumped at a first turn, Linux on older processors; 0.9.0 = Dimensional Rifts, the menus (Android versionName / macOS bundle use the same number)
+    set(FFD_RELEASE_VERSION "0.9.2")  # owner 12-11: the first public release was 0.1.0; 0.1.1 = 12-13 fixes; 0.1.2 = 12-13 features; 0.1.3 = 12-13 hotfix; 0.1.4 = 12-14 controller look; 0.5.0 = 12-15 frame rates, pacing, look hold; 0.5.1 = 12-16 walk-in / smoothing fix, launcher follow-ups, review nits; 0.6.0 = pixel mode; 0.6.1 = Pixel-perfect input fixes, issue #14; 0.7.0 = one pixel assets import, custom art, menu styles, Coins / slot fixes; 0.7.5 = the new settings menu (touch + controller layouts), menu portraits, Colours for your art; 0.7.6 = hotfix: 1.1.3 exit crash, import one folder deeper, women's job sprites (#19), Pixel art order; 0.8.0 = pixel art download, several art sets, whole maps in pixel art; 0.8.1 = hotfix: the party jumped at a first turn, Linux on older processors; 0.9.0 = Dimensional Rifts, the menus (Android versionName / macOS bundle use the same number)
     string(REPLACE "." "," FFD_VER_NUM "${FFD_RELEASE_VERSION},0")
     set_property(SOURCE "${CMAKE_SOURCE_DIR}/src/host/winlog.c" APPEND PROPERTY COMPILE_DEFINITIONS  # the log file's first line (owner 12-21)
                  "FFD_LOG_RELEASE=\"${FFD_RELEASE_VERSION}\"" "FFD_LOG_BUILD=\"${FFD_VERSION}\"")

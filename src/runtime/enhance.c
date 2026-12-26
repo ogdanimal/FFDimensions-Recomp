@@ -114,7 +114,8 @@ static float tm_gap(void) {
 }
 void rt_turnmark_set(int mode) { g_turnmark = mode; if (mode) g_enh_on = 1; }
 /* the marker above the head: always (1), or in the controller look (2 auto, owner 12-14) */
-static int tm_above(void) { return g_turnmark == 1 || (g_turnmark == 2 && ctrlui_active()); }
+static int g_tm_force = -1;  /* rt_turnmark_preview: 0 side, 1 above for the hidden frames of the settings' Preview; -1 = the setting */
+static int tm_above(void) { return g_tm_force >= 0 ? g_tm_force : g_turnmark == 1 || (g_turnmark == 2 && ctrlui_active()); }
 
 static int g_fm_dx = -1;
 static char *g_fm_src;  /* the open message's text (fm_relay) */
@@ -123,13 +124,19 @@ static int g_fm_prev, g_yn_dx = -1, g_yn_low;  /* W 12-20 (A): a preview box fra
 static int g_fm_large = -1;  /* W 12-20: F1 dialog Size latched with the message's layout (SetMessage), as its width: -1 = none yet (the setting) */
 static int g_msg_frame = -100;  /* the last frame FieldClass::DrawMessage ran */
 int rt_msg_shown(void) { return g_hook_frame - g_msg_frame <= 1; }
+/* savedpics.c: how often a message was drawn (a hidden draw-only frame counts), and its state at the last draw of the field (0 closed, 1 opening,
+ * 2 page in, 3 waiting for a key, 4 closing, 5 timed). rt_msg_shown is still true one frame after the last one (v0.9.1 saved a Preview picture then) */
+static unsigned g_msg_draws; static int g_msg_state;
+unsigned rt_msg_draws(int *state) { if (state) *state = g_msg_state; return g_msg_draws; }
 static void enh_recompute(void) {
     /* Fable N1 (12-13): a wide field message laid out before Widescreen went Off keeps its hooks until the next message (its long lines
      * do not fit the game's 128-byte draw buffer, 0x3c5680) */
     g_enh_on = g_ws_aspect != 0 || gl1_pixel_on() || gl1_field_zoom() > 1.0f || g_turnmark || langpack_active() || font_custom_on || g_fm_dx >= 0 || g_fm_hold || pixpack_on() || g_interp_smooth;
     if (!g_enh_on) { free(g_fm_src); g_fm_src = NULL; }  /* without the hooks the next message is not seen: never wrap an old text */
 }
-void rt_enhance_recompute(void) { enh_recompute(); }  /* a language pack turned on / off live (game.c) */
+void rt_enhance_recompute(void) { enh_recompute(); }
+/* savedpics.c: one hidden frame with the marker at the side (0) or above the head (1), whatever the setting says; -1 = the setting again */
+void rt_turnmark_preview(int v) { g_tm_force = v; if (v > 0) g_enh_on = 1; else if (v < 0) enh_recompute(); }  /* a language pack turned on / off live (game.c) */
 void rt_widescreen_set(float aspect) {
     g_ws_aspect = aspect;
     enh_recompute();  /* + text fit (textfit.c) */  /* pixel scaling, the field zoom and the turn marker
@@ -1900,6 +1907,7 @@ int rt_enhance(ctx_t *c, uint64_t off) {
     }
     case 0x3f3a04: {  /* GameClass::DrawBtlIconAnime: anim 1 (the turn marker) above the head, pointing down */
         static int in_tm;
+        if (!in_tm && g_tm_force >= 0 && (int32_t)c->x[2] == 1) c->x[5] = 255;  /* the Preview's two pictures: the marker at full strength (the game draws it at 160 of 255), so it reads at a glance */
         if (in_tm || !tm_above() || (int32_t)c->x[2] != 1 || !c->x[1]) return 0;
         uint64_t g3d = c->x[1];
         float x = c->v[0].f[0], y = c->v[1].f[0], s = tm_scale();
@@ -2169,6 +2177,7 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         int *in = off == 0x3c5184 ? &in_dm : &in_ds;
         if (*in) return 0;
         uint64_t field = c->x[0], gfx = c->x[1];
+        if (off == 0x3c5184) { g_msg_state = (int)rd32(field + 0x340); if (g_msg_state) g_msg_draws++; }
         if (off == 0x3c5184 && rd32(field + 0x340) != 0) g_msg_frame = g_hook_frame;  /* a message is up (+0x340 the message state, 0 = none: B EVENTS.md; DrawMessage runs every field frame) */
         const int msg = off == 0x3c5184, up = rd32(field + 0x340) != 0;
         /* a hidden Preview frame (g_fm_prev) with another width: the text wrapped for it and the list moved, for this one draw */

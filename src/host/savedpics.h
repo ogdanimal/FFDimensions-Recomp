@@ -6,6 +6,9 @@
  * redraw = the host's draw-only frame (game_redraw / proto_redraw) */
 void savedpics_after_frame(int scene, int (*quiet_field)(void), int (*battle_state)(void), int msg, int (*redraw)(void));
 int savedpics_path(const char *name, char *out, size_t n);  /* 1 if <data>/previews/<name>.png exists */
+/* the end of a dialog picture's key (dwin-<n>.txt) since v0.9.2: the picture was saved only when its frame drew the open message box. v0.9.0 and
+ * v0.9.1 could save the field without it (owner 12-25); their pictures lack the word, and the dialog rows show their note until a new message */
+#define SAVEDPICS_DWIN_WORD " box"
 /* the last battle drawn again with today's art (key = the settings it depends on; a new key asks for a new picture): 960x540 RGBA or
  * NULL (no battle seen this run, or not ready yet); savedpics_menu_frame after each menu frame draws it */
 const uint8_t *savedpics_replay(int key, int *w, int *h);

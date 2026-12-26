@@ -6,6 +6,7 @@
 #include <windows.h>
 #include "reopen.h"
 #include "winlog.h"
+#include "datadir.h"  /* datadir_unlock */
 #include "../runtime/testhooks.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -131,6 +132,7 @@ int reopen_now(int rc) {
         static wchar_t k[2200];
         swprintf(k, 2200, L"\"%ls\" --reopen-keeper", g_exe);
         winlog_end(std);
+        datadir_unlock();  /* the next game takes the data folder's lock (datadir_lock.inc); this process only waits from here */
         HANDLE job = job_make();
         PROCESS_INFORMATION pi;
         if (start(k, env, s->cwd, std[0], std[1], job, &pi)) {

@@ -32,6 +32,11 @@ Match by content, never by file name (content URIs on Android carry no reliable 
    in plain words ("the 1.1.3 OBB is missing: main.113....obb, about 199 MB").
 4. Inside an APK, the library is checked again after extraction (`config/*-extracted.sha256`); 1.1.3's lib is `lib/armeabi/libjniproxy.so`
    (32-bit), 1.2.0's `lib/arm64-v8a/libjniproxy.so`. A mismatched lib = refuse with the expected hash (the current 1.2.0 message).
+   **0.9.2 (issue 26): a 1.2.0 file whose own hash is not in the table is judged by what the import uses of it** (`config/ffd-1.2.0-contents.txt`:
+   the library, `main.obb`, and `base.apk`'s eight `res/raw` files): each is in the zip's list once, with the pinned size and CRC-32, and its
+   unpacked bytes have the pinned SHA-256. Google Play makes several packings of `base.apk` and of the code split from one release, so their own
+   hashes differ from phone to phone. A `base.apk` with other code or another manifest but our raw files passes: nothing else of it is used; the
+   library and `main.obb` decide the version. Tests: `tools/smoke/import-repack.sh`.
 5. The OBB zip the owner has (`01329-...-cache1.zip`) is a third-party repackaging: accept it only if the OBB inside matches the pinned hash
    (zip reader exists in import.c).
 

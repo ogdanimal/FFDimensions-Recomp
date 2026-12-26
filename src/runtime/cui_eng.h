@@ -281,7 +281,8 @@ enum { CUI_FN_HAND_DRAW, CUI_FN_SET_VIEW_ENABLE_ITEM, CUI_FN_RESERVE_SE, CUI_FN_
        CUI_FN_SET_COLOR /* W v0.1.5 */, CUI_FN_DRAW_LAYOUT /* W v0.1.5 */, CUI_FN_JOB_MASTER /* W v0.1.5 */,
        CUI_FN_START_SELECT_COMMAND /* #16 */, CUI_FN_SET_SELECT_TARGET /* #16 */, CUI_FN_END_BATTLE_MENU /* #16 */,
        CUI_FN_CHECK_BTL_CMD /* #16 */,
-       CUI_FN_CREATE_JOB_LIST, CUI_FN_CHANGE_JOB, CUI_FN_EQUIP_FITS_BAG /* anyjob.c */, CUI_FN_COUNT };
+       CUI_FN_CREATE_JOB_LIST, CUI_FN_CHANGE_JOB, CUI_FN_EQUIP_FITS_BAG /* anyjob.c */,
+       CUI_FN_ERR_ICONS, CUI_FN_ERR_WORD /* 0.9.2: a party row's ailments */, CUI_FN_COUNT };
 #ifdef FFD_V113
 /* ---- 1.1.3 side (guest = flat 32-bit map at g_base, hooks = g32 *; implementations of the non-inline parts: src/v113/cui_eng113.c) */
 /* TD_*: the vtable slot holds the Thumb function address (bit 0 set; hookmap rows, V) */
@@ -393,6 +394,8 @@ static const uint32_t cui_fn120[CUI_FN_COUNT] = {
     0x3f907c,  /* MenuClass::CreateJobList(menu, member) */
     0x3e0f74,  /* GameClass::ChangeJob(gc, member, job): the equipment goes to the bag */
     0x4035c4,  /* MenuClass::IsEquipTakeOffAll(menu, member id): 1 = the bag has room */
+    0x396d38,  /* BattleClass::DrawPlayerErrorStatusIcon(B, gfx, BTLACT &, x, y): the ailment signs, 14 apart (the game never calls it) */
+    0x396de4,  /* BattleClass::DrawPlayerErrorStatus2Msg(B, gfx, BTLACT &, x, y): one ailment word */
 };
 /* call a guest function on the current guest thread; cui_call_nested from inside a hook: the registers are restored afterwards */
 static inline uint64_t cui_call(int fn, int nargs, const uint64_t *args) { return guest_call(ctx_current(), IMG(cui_fn120[fn]), nargs, args); }

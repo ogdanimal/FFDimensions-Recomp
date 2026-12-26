@@ -457,6 +457,9 @@ CTRLUI_PRE = {
     0x3db8f4, 0x3dc000,  # TitleSceneDraw entry / ret: the logo position held centred and lifted
     0x3db9c4,  # TitleSceneDraw: the full-screen fill stays black
     0x3dbd4c,  # TitleSceneDraw: MenuWidget::Draw of the title menu: the window behind it
+    0x3db9e4, 0x3db9e8,  # 0.9.2 TitleSceneDraw: the logo's MtxEfcCtrl::Draw and after it: a little smaller above the compact menu
+    0x3dbad8, 0x3dbbb4, 0x3dbc14, 0x3dbc18,  # 0.9.2: the copyright plate's first FillRect, its (C) image, its drawString and after it: the words in the plate's middle
+    0x3dbddc,  # 0.9.2: the title menu's hand (DrawUVData): inside the compact window's frame
     # W #11 P2: menu list row pitch (s_ListRowCountAdj, B58) set inside MenuClass::ResetWidget / DrawAbility / DrawItem / DrawMagic / DrawEquip
     0x3fae04, 0x40b7c4, 0x40c080, 0x40cf48, 0x40db44,  # entries
     0x3fc0cc, 0x40c078, 0x40ce10, 0x40ce34, 0x40db40, 0x40e7cc,  # exits (ret / tail b)

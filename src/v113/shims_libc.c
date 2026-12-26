@@ -308,6 +308,7 @@ FN(ceilf) { g32_retf(c, ceilf(F(0))); }
 FN(rintf) { g32_retf(c, rintf(F(0))); }
 FN(sqrtf) { g32_retf(c, sqrtf(F(0))); }
 uint64_t g32_rand_calls;  /* lrand48 calls so far (FFD113_HOOKS=probe log lines) */
+uint64_t rt_rand_calls(void) { return g32_rand_calls; }  /* savedpics.c (as imports_libc.c) */
 #ifdef _WIN32
 /* The CRT has no drand48 family: the POSIX 48-bit LCG (a = 0x5DEECE66D, c = 0xB) with glibc/bionic/macOS's state rules, so the
  * game's random numbers are the same sequence on every host (the route hashes depend on them). */

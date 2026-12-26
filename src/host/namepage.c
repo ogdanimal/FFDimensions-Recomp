@@ -19,24 +19,32 @@ static const uint32_t WHITE = RGB(255, 255, 255), SOFT = RGB(196, 206, 240), GRE
                       BACK = RGB(6, 8, 30), BAR = RGB(10, 14, 24), WORD = RGB(225, 230, 245), CAP = RGB(70, 80, 116);
 /* ---- the page: places in page units, y of a text = its baseline */
 static const struct { float x, y, w, h; } HERO = {60, 40, 300, 330}, ASK = {380, 40, 700, 100}, NAME = {380, 160, 700, 210}, TELL = {1100, 40, 760, 330}, KEYS = {60, 390, 1800, 610};
-enum { TOP = 470, PITCH = 94, ROWS = 6, COLS = 20, PLACES = 6, FOOT = 350, BAR_H = 54 };
+enum { TOP = 470, ROWS = 6, COLS = 20, PLACES = 6, FOOT = 350, BAR_H = 54 };
 static const float PLACE = 84;                          /* from one letter's place of the name to the next */
-typedef struct { float x, px, py, z; const char *row[ROWS]; } block_t;
+#define ROWP 117.5f                                     /* from one row to the next (five rows in the window) */
+/* a block of keys: x of its first column, the columns' and rows' pitch, the letters' size, its rows (a space = an empty place), its columns,
+ * the y of its first row (0 = TOP) */
+typedef struct { float x, px, py, z; const char *row[ROWS]; int n; float y0; } block_t;
 typedef struct { const char *name; block_t b[3]; } page_t;  /* name: what LB RB say when this is the next page */
-#define UPPER {170, 90, PITCH, 50, {"ABCDE", "FGHIJ", "KLMNO", "PQRST", "UVWXY", "Z"}}
-#define LOWER {640, 90, PITCH, 50, {"abcde", "fghij", "klmno", "pqrst", "uvwxy", "z"}}
-#define DIGITS {1110, 90, PITCH, 50, {"12345", "67890", "!?/:\"", "'-.,&"}}
-#define ACCENTS {{170, 90, PITCH, 50, {"ÀÁÂÄÃ", "ÇÈÉÊË", "ÌÍÎÏÑ", "ÒÓÔÖÕ", "ÙÚÛÜŸ", "ÆŒ"}}, {640, 90, PITCH, 50, {"àáâäã", "çèéêë", "ìíîïñ", "òóôöõ", "ùúûüÿ", "æœß"}}, \
-                 {1110, 90, PITCH, 50, {"#%+*=", "()<>~", "_@;$", "¿¡", "/:\",&"}}}
-static const page_t EN[] = {{"ABC", {UPPER, LOWER, DIGITS}}, {"More letters", ACCENTS}},
-    FR[] = {{"ABC", {UPPER, LOWER, {1110, 90, PITCH, 50, {"12345", "67890", "'-.!?", "àâçéè", "êëîïô", "ùûüœæ"}}}}, {"Autres lettres", ACCENTS}},
-    ES[] = {{"ABC", {UPPER, LOWER, {1110, 90, PITCH, 50, {"12345", "67890", "'-.,&", "!?¡¿", "áéíóú", "ñü"}}}}, {"Más letras", ACCENTS}},
-    HANS[] = {{"ABC", {UPPER, LOWER, DIGITS}}, {"更多字符", ACCENTS}}, HANT[] = {{"ABC", {UPPER, LOWER, DIGITS}}, {"更多字元", ACCENTS}}, KO[] = {{"ABC", {UPPER, LOWER, DIGITS}}, {"다른 문자", ACCENTS}},
-    JA[] = {{"かな", {{130, 71, 116, 44, {"あかさたなはまやらわ", "いきしちにひみゆりを", "うくすつぬふむよるん", "えけせてねへめーれ゛", "おこそとのほも・ろ小"}},
-                      {880, 71, 116, 44, {"アカサタナハマヤラワ", "イキシチニヒミユリヲ", "ウクスツヌフムヨルン", "エケセテネヘメーレ゛", "オコソトノホモ・ロ小"}}}},
-            {"英数字", {UPPER, LOWER, DIGITS}}, {"記号", ACCENTS}};
+/* Owner 12-25 (0.9.2): three pages by LB / RB. Letters: A to Z and a to z, six a row. Numbers: the 26 symbols left, the digits right as a dial pad, half a
+ * row lower (0 under the 8). More letters: the accents, one vowel a row. Japanese: the kana first, then these three. Everything the pages of v0.9.1 could
+ * type is still here (French and Spanish had their accents beside the digits: now on "More letters", their second page) */
+#define UPPER {205, 100, ROWP, 50, {"ABCDEF", "GHIJKL", "MNOPQR", "STUVWX", "YZ"}, 6, 0}
+#define LOWER {885, 100, ROWP, 50, {"abcdef", "ghijkl", "mnopqr", "stuvwx", "yz"}, 6, 0}
+#define SYMBOLS {205, 100, ROWP, 50, {"!?¡¿.,", ":;'\"-_", "()<>/&", "+*=%#~", "@$"}, 6, 0}
+#define DIALPAD {1035, 100, ROWP, 50, {"123", "456", "789", " 0"}, 3, TOP + ROWP / 2}
+#define ACC_UP {205, 100, ROWP, 50, {"ÀÁÂÄÃÆ", "ÈÉÊËÇ", "ÌÍÎÏÑ", "ÒÓÔÖÕŒ", "ÙÚÛÜŸ"}, 6, 0}
+#define ACC_LO {885, 100, ROWP, 50, {"àáâäãæ", "èéêëç", "ìíîïñ", "òóôöõœ", "ùúûüÿß"}, 6, 0}
+#define LATIN(abc, num, more) {abc, {UPPER, LOWER}}, {num, {SYMBOLS, DIALPAD}}, {more, {ACC_UP, ACC_LO}}
+/* French and Spanish (ORCH 12-25): the accents second, so the key line under the letters names them: names need é and ñ far more often than 7 */
+#define LATIN_ACCENTS(abc, num, more) {abc, {UPPER, LOWER}}, {more, {ACC_UP, ACC_LO}}, {num, {SYMBOLS, DIALPAD}}
+static const page_t EN[] = {LATIN("ABC", "Numbers", "More letters")}, FR[] = {LATIN_ACCENTS("ABC", "Chiffres", "Autres lettres")}, ES[] = {LATIN_ACCENTS("ABC", "Números", "Más letras")},
+    HANS[] = {LATIN("ABC", "数字", "更多字符")}, HANT[] = {LATIN("ABC", "數字", "更多字元")}, KO[] = {LATIN("ABC", "숫자", "다른 문자")},
+    JA[] = {{"かな", {{130, 71, 116, 44, {"あかさたなはまやらわ", "いきしちにひみゆりを", "うくすつぬふむよるん", "えけせてねへめーれ゛", "おこそとのほも・ろ小"}, 10, 0},
+                      {880, 71, 116, 44, {"アカサタナハマヤラワ", "イキシチニヒミユリヲ", "ウクスツヌフムヨルン", "エケセテネヘメーレ゛", "オコソトノホモ・ロ小"}, 10, 0}}},
+            LATIN("英字", "数字", "その他の文字")};
 enum { C_SPACE, C_DELETE, C_RESET, C_ACCEPT, C_COUNT };
-static const int CMD_ROW[C_COUNT] = {0, 1, 3, 5};
+static const int CMD_ROW[C_COUNT] = {0, 1, 3, 4};  /* the words stand beside these rows of the letters */
 /* our own words; those of the game are taken from it: 211 "Enter a name.", 492 "Reset to default", 112 "Accept" */
 typedef struct { int lang; const page_t *page; int np; const char *space, *del, *type, *ask, *reset, *accept; } words_t;
 #define PAGES(p) p, (int)(sizeof p / sizeof p[0])
@@ -56,6 +64,7 @@ static struct {
     int n;
     uint8_t hero[50 * 50 * 4];
     int has_hero, page, row, col;  /* col COLS = the words on the right, row = which */
+    struct { int ok, row, col, at_row, at_col, dx, dy; } back;  /* the hand left its row or column to reach a key: the opposite press from there goes back */
     unsigned gen;          /* +1 for every page opened */
     float k, ox, oy;       /* the last picture's */
     float key[2][4];       /* on the key line, for the mouse: "more letters" */
@@ -63,65 +72,99 @@ static struct {
 
 static const char *word(int id, const char *own) { const char *s = padui_sysmsg(id); return s && *s ? s : own; }
 static float cmd_x(void) { return P.w->lang == 0 ? 1650 : 1580; }
-/* ---- the letters: a grid of the page's blocks side by side */
+static float cmd_y(int i) { return TOP + ROWP * (float)CMD_ROW[i]; }
+/* ---- the letters: a grid of the page's blocks side by side; col counts through the blocks */
 static const block_t *key_at(int row, int col, char out[8], float *x, float *y) {  /* NULL = nothing there */
     const page_t *p = &P.w->page[P.page];
     out[0] = 0;
     for (int b = 0; b < 3 && p->b[b].z > 0; b++) {
-        const int wide = p->b[b].px < 80 ? 10 : 5;
-        if (col >= wide) { col -= wide; continue; }
-        const char *s = row < ROWS ? p->b[b].row[row] : NULL;
-        for (; s && *s; s += ov_utf8_len((unsigned char)*s)) {
-            if (col--) continue;
+        if (col >= p->b[b].n) { col -= p->b[b].n; continue; }
+        const char *s = row >= 0 && row < ROWS ? p->b[b].row[row] : NULL;
+        int c = 0;
+        for (; s && *s; s += ov_utf8_len((unsigned char)*s), c++) {
+            if (c < col) continue;
+            if (*s == ' ') return NULL;
             const int n = ov_utf8_len((unsigned char)*s);
             memcpy(out, s, (size_t)n); out[n] = 0;
-            const char *f = p->b[b].row[row];
-            int c = 0;
-            for (; f < s; f += ov_utf8_len((unsigned char)*f)) c++;
-            *x = p->b[b].x + p->b[b].px * (float)c; *y = TOP + p->b[b].py * (float)row;
+            *x = p->b[b].x + p->b[b].px * (float)c; *y = (p->b[b].y0 > 0 ? p->b[b].y0 : TOP) + p->b[b].py * (float)row;
             return &p->b[b];
         }
         return NULL;
     }
     return NULL;
 }
-static int is_key(int row, int col) { char t[8]; float x, y; return row >= 0 && row < ROWS && key_at(row, col, t, &x, &y) != NULL; }
+static int key_xy(int row, int col, float *x, float *y) { char t[8]; return key_at(row, col, t, x, y) != NULL; }
+static int is_key(int row, int col) { float x, y; return key_xy(row, col, &x, &y); }
 static int greyed(int cmd) { return cmd == C_RESET && !P.i.def[0]; }
-static int row_of_y(float y, int col) {  /* the letters' row next to y that has something in this column (col < 0: in any) */
-    int best = 0;
+static int block_of(int col, int *c0, int *c1) {  /* the block that holds this column and its columns c0 .. c1 - 1; -1 = none */
+    const page_t *p = &P.w->page[P.page];
+    for (int b = 0, at = 0; b < 3 && p->b[b].z > 0; at += p->b[b].n, b++) if (col < at + p->b[b].n) { *c0 = at; *c1 = at + p->b[b].n; return b; }
+    return -1;
+}
+static int blocks(void) { const page_t *p = &P.w->page[P.page]; int n = 0; while (n < 3 && p->b[n].z > 0) n++; return n; }
+static int block_rows(int c0, int c1) { int n = 0; for (int r = 0; r < ROWS; r++) for (int c = c0; c < c1; c++) if (is_key(r, c)) { n = r + 1; break; } return n; }  /* (rows are filled from the top) */
+static void go(int row, int col, int dx, int dy) {  /* to a key that is not the plain next one: the way back is kept */
+    P.back.ok = 1; P.back.row = P.row; P.back.col = P.col; P.back.at_row = row; P.back.at_col = col; P.back.dx = -dx; P.back.dy = -dy;
+    P.row = row; P.col = col;
+}
+/* into block b from the side (dx > 0: its first key of the row, else its last): the row nearest y; halfway between two rows the one numbered `same` */
+static int enter_block(int b, float y, int same, int dx) {
+    const page_t *p = &P.w->page[P.page];
+    int c0 = 0, best = -1, bc = 0;
     float d = 1e9f;
-    for (int r = 0; r < ROWS; r++) for (int c = col < 0 ? 0 : col; c < (col < 0 ? COLS : col + 1); c++) {
-        char t[8]; float kx, ky;
-        if (key_at(r, c, t, &kx, &ky) && fabsf(ky - y) < d) { d = fabsf(ky - y); best = r; }
+    for (int i = 0; i < b; i++) c0 += p->b[i].n;
+    for (int r = 0; r < ROWS; r++) {
+        int c = -1;
+        float kx, ky = 0;
+        for (int k = 0; k < p->b[b].n; k++) { const int q = dx > 0 ? c0 + k : c0 + p->b[b].n - 1 - k; if (key_xy(r, q, &kx, &ky)) { c = q; break; } }
+        if (c < 0) continue;
+        const float e = fabsf(ky - y) + (r == same ? 0 : .5f);
+        if (e < d) { d = e; best = r; bc = c; }
     }
-    return best;
+    if (best < 0) return 0;
+    go(best, bc, dx, 0);
+    return 1;
 }
 static void move(int dx, int dy) {
-    char t[8];
-    float x, y;
-    if (P.col == COLS) {
+    float x = 0, y = 0;
+    if (P.back.ok && P.back.at_row == P.row && P.back.at_col == P.col && P.back.dx == dx && P.back.dy == dy) { P.row = P.back.row; P.col = P.back.col; P.back.ok = 0; return; }
+    P.back.ok = 0;
+    if (P.col == COLS) {  /* the words */
         if (dy) { P.row = (P.row + dy + C_COUNT) % C_COUNT; return; }
-        P.row = row_of_y((float)(TOP + PITCH * CMD_ROW[P.row]), -1);
-        P.col = dx < 0 ? COLS - 1 : 0;
-        while (!is_key(P.row, P.col)) P.col += dx < 0 ? -1 : 1;
+        const int cmd = P.row, nb = blocks();
+        P.col = COLS;
+        for (int i = 0; i < nb; i++) if (enter_block(dx < 0 ? nb - 1 - i : i, cmd_y(cmd), CMD_ROW[cmd], dx)) { P.back.row = cmd; P.back.col = COLS; return; }
         return;
     }
-    if (dy) { do P.row = (P.row + dy + ROWS) % ROWS; while (!is_key(P.row, P.col)); return; }
-    key_at(P.row, P.col, t, &x, &y);
-    for (int c = P.col + dx; c >= 0 && c < COLS; c += dx) if (is_key(P.row, c)) { P.col = c; return; }
-    P.col = COLS;  /* past either end: the words. The nearest one; halfway between two it is not Reset */
+    int c0, c1;
+    const int b = block_of(P.col, &c0, &c1);
+    if (b < 0 || !key_xy(P.row, P.col, &x, &y)) return;
+    if (dy) {  /* the next row of this block, round and round; where it has no key in this column (0 under the 8, Y Z under S T), its nearest key */
+        const int nr = block_rows(c0, c1), r = (P.row + dy + nr) % nr;
+        if (is_key(r, P.col)) { P.row = r; return; }
+        int best = -1;
+        float d = 1e9f, kx, ky;
+        for (int c = c0; c < c1; c++) if (key_xy(r, c, &kx, &ky) && fabsf(kx - x) < d) { d = fabsf(kx - x); best = c; }
+        if (best >= 0) go(r, best, 0, dy);
+        return;
+    }
+    for (int c = P.col + dx; c >= c0 && c < c1; c += dx) if (is_key(P.row, c)) { P.col = c; return; }
+    for (int n = b + dx; n >= 0 && n < blocks(); n += dx) if (enter_block(n, y, P.row, dx)) return;
+    /* past either end: the words. The nearest one; halfway between two it is not Reset */
     float d = 1e9f;
     int best = 0;
-    for (int i = 0; i < C_COUNT; i++) { const float e = fabsf((float)(TOP + PITCH * CMD_ROW[i]) - y) + (i == C_RESET ? .5f : 0); if (e < d) { d = e; best = i; } }
-    P.row = best;
+    for (int i = 0; i < C_COUNT; i++) { const float e = fabsf(cmd_y(i) - y) + (i == C_RESET ? .5f : 0); if (e < d) { d = e; best = i; } }
+    go(best, COLS, dx, 0);
 }
-static void other_page(int d) {
+static void other_page(int d) {  /* the hand keeps the nearest place */
+    float x = 0, y = 0, kx, ky, best = 1e18f;
+    const int on_key = P.col < COLS && key_xy(P.row, P.col, &x, &y);
     P.page = (P.page + d + P.w->np) % P.w->np;
+    P.back.ok = 0;
     padui_sound(1);
-    if (P.col == COLS || is_key(P.row, P.col)) return;
-    while (P.col && !is_key(P.row, P.col)) { P.col--; if (!is_key(P.row, P.col)) for (int r = P.row; r >= 0; r--) if (is_key(r, P.col)) { P.row = r; break; } }
-    /* the first column: the new page may have fewer rows there (Japanese: "Z" in the sixth row, five rows of kana). The nearest row that has a key (review 12-24) */
-    for (int r = P.row; r >= 0 && !is_key(P.row, P.col); r--) if (is_key(r, P.col)) P.row = r;
+    if (!on_key) { if (P.col < COLS) { P.row = 0; P.col = 0; } return; }
+    for (int r = 0; r < ROWS; r++) for (int c = 0; c < COLS; c++)
+        if (key_xy(r, c, &kx, &ky) && (kx - x) * (kx - x) + (ky - y) * (ky - y) < best) { best = (kx - x) * (kx - x) + (ky - y) * (ky - y); P.row = r; P.col = c; }
 }
 /* ---- what the keys do */
 static void act(void) {
@@ -174,10 +217,10 @@ static void click(float wx, float wy) {
         char t[8];
         float kx, ky;
         const block_t *b = key_at(r, c, t, &kx, &ky);
-        if (b && fabsf(x - kx) <= b->px / 2 && fabsf(y - (ky - b->z * .38f)) <= b->py / 2) { P.row = r; P.col = c; act(); return; }
+        if (b && fabsf(x - kx) <= b->px / 2 && fabsf(y - (ky - b->z * .38f)) <= b->py / 2) { P.row = r; P.col = c; P.back.ok = 0; act(); return; }
     }
     if (x >= cmd_x() - 40 && x < KEYS.x + KEYS.w)
-        for (int i = 0; i < C_COUNT; i++) if (fabsf(y - (float)(TOP + PITCH * CMD_ROW[i] - 14)) <= PITCH / 2) { P.row = i; P.col = COLS; act(); return; }
+        for (int i = 0; i < C_COUNT; i++) if (fabsf(y - (cmd_y(i) - 14)) <= ROWP / 2) { P.row = i; P.col = COLS; P.back.ok = 0; act(); return; }
 }
 static int open_page(void) {
     padui_name_t i;
@@ -219,7 +262,7 @@ static void figure(ov_canvas *c) {
 }
 static void command(int i, uint32_t c) {
     const char *const s = i == C_SPACE ? P.w->space : i == C_DELETE ? P.w->del : i == C_RESET ? word(492, P.w->reset) : word(112, P.w->accept);
-    const float x = cmd_x(), y = (float)(TOP + PITCH * CMD_ROW[i]), room = KEYS.x + KEYS.w - 34 - x;
+    const float x = cmd_x(), y = cmd_y(i), room = KEYS.x + KEYS.w - 34 - x;
     float z = fit(s, 36, 28, room);
     if (bp_text_width(s, z) <= room) { bp_text(x, y, s, z, c, 0); return; }
     /* two lines: at the last space that fits, else where katakana ends (Japanese), else after the last letter that fits */
@@ -365,7 +408,7 @@ static void draw(int w, int h) {
     }
     if (moved) {
         char s[8];
-        float x = cmd_x(), y = (float)(TOP + PITCH * CMD_ROW[P.col == COLS ? P.row : 0]);
+        float x = cmd_x(), y = cmd_y(P.col == COLS ? P.row : 0);
         const block_t *b = P.col == COLS ? NULL : key_at(P.row, P.col, s, &x, &y);
         const int ja = b && b->px < 80;  /* the kana stand close: the hand below them */
         if (b) box(rh, &page, x - 110, y - b->z * .38f - 50, x + 50, y + 70); else box(rh, &page, x - 90, y - 60, KEYS.x + KEYS.w - 14, y + 64);

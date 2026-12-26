@@ -243,18 +243,7 @@ void promptbar_draw(int win_w, int win_h) {
     /* battle (owner 12-08): no bar, the band keeps the original layout; only the entries that are on (Auto, the Escape hold) show, as a badge at
      * the top right where the game's own AUTO pill was */
     int battle = padui_scene() == 4, dim[16] = {0};
-    {  /* owner 12-14 (classic item page): A = Use, X = Discard (padui item_discard_step), no LB / RB modes: "A Use  X Discard  B Back  = Organize" */
-        int mode = padui_item_mode();
-        if (!battle && mode >= 0 && mode != 1 && n <= 15 && padui_sysmsg(121) && padui_sysmsg(123))
-            for (int i = 0; i < n; i++)
-                if (p[i].button == PB_A) {
-                    p[i].sysmsg = 121; p[i].text = NULL;
-                    memmove(p + i + 2, p + i + 1, sizeof p[0] * (size_t)(n - i - 1));
-                    p[i + 1] = (padui_prompt_t){PB_X, 123, 0, NULL};
-                    n++;
-                    break;
-                }
-    }
+    if (!battle) n = padui_prompt_item_rule(p, n, 16);  /* owner 12-14 (classic item page): "A Use  X Discard  B Back  = Organize" */
     if (battle) {
         int k = 0;
         for (int i = 0; i < n; i++) if (p[i].flags & PP_ON) p[k++] = p[i];
@@ -294,17 +283,29 @@ void promptbar_draw(int win_w, int win_h) {
         gl1_overlay_rgba(g_cv.px, g_cv.w, g_cv.h, (int)(tr[0] + tr[2]) - cw0 - bh0 / 6, (int)(tr[1] + (tr[3] - bh0) * 0.5f));
     }
     if (n <= 0) return;
-    int bh = battle ? (win_h * 5 / 100 < 24 ? 24 : win_h * 5 / 100) : ws_hint_h(win_h);
-    int gh = bh * 3 / 4, style = ctrlui_glyph_style();
-    float ts = bh * 0.52f;
-    int gap = bh / 3, pad = bh / 2, between = bh;
+    const int bh0 = battle ? (win_h * 5 / 100 < 24 ? 24 : win_h * 5 / 100) : ws_hint_h(win_h), style = ctrlui_glyph_style();
+    int bl, br;
+    ui_box(win_w, win_h, &bl, &br);
+    /* 0.9.2 "Buttons in menus" (owner 12-25): on a menu page Android's on-screen A / B / X / Y stand as a row at the right of this strip
+     * (padui_menu_row); the line ends left of the row. A line too long for the room there is drawn smaller, down to 70 % */
+    const float rowl = battle ? 0.0f : ctrlui_host_row_left();
+    const int row_lim = rowl > 0.0f && (padui_menu_row() & 0x7fff) ? (int)(rowl * (float)win_w) - bh0 / 2 : 0;
+    int bh = bh0, gh, gap, pad, between;
+    float ts;
     /* widths first (right-aligned) */
-    int w[16], total = 0;
+    int w[16], total;
     const char *lab[16];
-    for (int i = 0; i < n; i++) {
-        lab[i] = p[i].text ? p[i].text : p[i].sysmsg ? padui_sysmsg(p[i].sysmsg) : NULL;
-        w[i] = ov_glyph_width(gh, style, ovg_of_pb(p[i].button)) + ((p[i].flags & PP_PLUS_R) ? gap + ov_glyph_width(gh, style, OVG_R) : 0) + ((p[i].flags & PP_PLUS_X) ? gap + ov_glyph_width(gh, style, OVG_X) : 0) + (lab[i] ? gap + ov_text_width(ts, lab[i]) : 0);
-        total += w[i] + (i ? between : 0);
+    for (int pass = 0;; pass++) {
+        gh = bh * 3 / 4; ts = bh * 0.52f; gap = bh / 3; pad = bh / 2; between = bh; total = 0;
+        for (int i = 0; i < n; i++) {
+            lab[i] = p[i].text ? p[i].text : p[i].sysmsg ? padui_sysmsg(p[i].sysmsg) : NULL;
+            w[i] = ov_glyph_width(gh, style, ovg_of_pb(p[i].button)) + ((p[i].flags & PP_PLUS_R) ? gap + ov_glyph_width(gh, style, OVG_R) : 0) + ((p[i].flags & PP_PLUS_X) ? gap + ov_glyph_width(gh, style, OVG_X) : 0) + (lab[i] ? gap + ov_text_width(ts, lab[i]) : 0);
+            total += w[i] + (i ? between : 0);
+        }
+        const int room = row_lim - bl - win_w / 100;
+        if (pass || row_lim <= 0 || total + 2 * pad <= room || room <= 0) break;
+        bh = bh * room / (total + 2 * pad);
+        if (bh < bh0 * 7 / 10) bh = bh0 * 7 / 10;
     }
     /* the title itself (scene 1, its lone unlabelled A: press start / the title menu; not its help screens): no bar and no A plate (owner 12-10:
      * the game's own line reads PRESS (A) TO START instead) */
@@ -314,8 +315,6 @@ void promptbar_draw(int win_w, int win_h) {
     if (cw > win_w) cw = win_w;
     ov_begin(&g_cv, cw, bh, plate ? 0xb8100c08u : 0);
     if (plate) ov_outline(&g_cv, 0, 0, cw, bh, 1, 0xff504838u);
-    int bl, br;
-    ui_box(win_w, win_h, &bl, &br);
     int x = pad;
     for (int i = 0; i < n; i++) {
         if (p[i].flags & PP_ON) ov_fill(&g_cv, x - gap / 2, 3, w[i] + gap, bh - 6, 0xc018a0e0u);  /* on (Auto): a gold plate behind the entry */
@@ -325,7 +324,8 @@ void promptbar_draw(int win_w, int win_h) {
         if (lab[i]) x += gap + (plate ? ov_text : text_outlined)(&g_cv, x + gap, (bh - ov_font_height(ts)) / 2, ts, lab[i], (p[i].flags & PP_ON) ? 0x70e8ff : dim[i] ? 0x909090 : 0xffffff);
         x += between;
     }
-    int right = br - (plate ? 0 : win_w / 100), top = battle ? bh / 3 : win_h - ws_hint_need(win_h) + (win_h / 100 + 2) / 2;
+    int right = br - (plate ? 0 : win_w / 100), top = battle ? bh / 3 : win_h - ws_hint_need(win_h) + (win_h / 100 + 2) / 2 + (bh0 - bh) / 2;
+    if (row_lim > 0 && right > row_lim) right = row_lim;
     float mr, mb, mu = battle ? 0.0f : rt_msg_edges(win_w, win_h, &mr, &mb);
     if (mu > 0.0f && (float)(top + bh * 7 / 8) > mb - 2.0f * mu && (float)(top + bh / 8) < mb) {  /* a question (owner 12-23, Lower): the line would cross the
                                                                                                 * message window's frame, so it goes inside its corner */

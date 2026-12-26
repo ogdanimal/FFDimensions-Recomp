@@ -136,7 +136,7 @@ int ffd113_touch_info(int what) {
         const int box = textbox_key_at(x, y);
         return box >= 0 ? box : padui_game_button_at(x, y);
     }
-    return what == 0 ? g_settings.touch_controls : what == 1 ? g_settings.touch_size : what == 2 ? settings_ui_active() || textbox_paged() : what == 3 ? rt_ff_active() : what == 4 ? padui_touch_battle() : what == 5 ? g_settings.touch_dpad : -1;  /* 4: #14; 5: issue #7 d-pad */
+    return what == 0 ? g_settings.touch_controls : what == 1 ? g_settings.touch_size : what == 2 ? settings_ui_active() || textbox_paged() : what == 3 ? rt_ff_active() : what == 4 ? padui_touch_battle() : what == 5 ? g_settings.touch_dpad : what == 6 ? padui_menu_row() : -1;  /* 4: #14; 5: issue #7 d-pad */
 }
 #ifdef __ANDROID__
 int ffd113_window_gone(int ms) { return gpu_surface_window_gone(ms); }  /* launcher.c: Java's surfaceDestroyed while 1.1.3 draws */

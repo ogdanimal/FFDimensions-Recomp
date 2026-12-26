@@ -742,6 +742,10 @@ static int g_fm_prev, g_yn_dx = -1, g_yn_low;  /* W 12-20 (A, 1.2.0 enhance.c): 
 static int g_fm_large = -1;  /* W 12-20: F1 dialog Size latched with the message's layout, as its width (1.2.0 enhance.c): -1 = none yet */
 static int g_msg_frame = -100;  /* the last frame FieldClass::DrawMessage ran */
 int rt_msg_shown(void) { return g_hook_frame - g_msg_frame <= 1; }
+/* savedpics.c: how often a message was drawn (a hidden draw-only frame counts), and its state at the last draw of the field (0 closed, 1 opening,
+ * 2 page in, 3 waiting for a key, 4 closing, 5 timed). rt_msg_shown is still true one frame after the last one (v0.9.1 saved a Preview picture then) */
+static unsigned g_msg_draws; static int g_msg_state;
+unsigned rt_msg_draws(int *state) { if (state) *state = g_msg_state; return g_msg_draws; }
 static int dlg_large_on(void) {
     if (!(g_fm_large >= 0 ? g_fm_large : g_dlg_large) || anch_scene() == 4) return 0;
     int dw = 0, dh = 0;
@@ -1102,6 +1106,7 @@ static int hk_dlg_fn(g32 *c, gaddr pc, void *u) {
     int k = pc == IMG32(0xae8d6) ? 0 : 1;
     if (in[k]) return G32_HOOK_CONTINUE;
     gaddr field = c->r[0], gfx = c->r[1];
+    if (k == 0) { g_msg_state = (int)gld32(field + 0x308); if (g_msg_state) g_msg_draws++; }
     if (k == 0 && gld32(field + 0x308) != 0) g_msg_frame = g_hook_frame;  /* a message is up (+0x308 the message state, 0 = none: DrawMessage runs every field frame) */
     /* a hidden Preview frame (g_fm_prev) with another width: the text wrapped for it and the list moved, for this one draw */
     const int up = gld32(field + 0x308) != 0;
@@ -1797,6 +1802,8 @@ static int hk_bmsg(g32 *c, gaddr pc, void *u) {
 static int g_turnmark, g_tm_pushed;
 static gaddr g_tm_axis, g_tm_g3d;
 void rt_turnmark_set(int mode) { g_turnmark = mode; }  /* 1 above, 2 auto (above in the controller look) */
+static int g_tm_force = -1;
+void rt_turnmark_preview(int v) { g_tm_force = v; }  /* (enhance.c) */
 static float tm_scale(void) {
     static float s = -1;
     if (s < 0) { const char *e = test_getenv("FFD_TURNMARK_SCALE"); s = e && *e ? (float)atof(e) : 0.75f; if (!(s > 0.2f && s < 3.0f)) s = 0.75f; }
@@ -1819,7 +1826,8 @@ static int hk_turnmark(g32 *c, gaddr pc, void *u) {
         if (g_tm_pushed) { uint32_t a0 = g_tm_g3d; g32_call(c, IMG32(0x725dc) | 1u, 1, &a0); g_tm_pushed = 0; }
         return G32_HOOK_CONTINUE;
     }
-    if (!(g_turnmark == 1 || (g_turnmark == 2 && ctrlui_active())) || c->r[2] != 1 || !c->r[1]) return G32_HOOK_CONTINUE;
+    if (g_tm_force >= 0 && c->r[2] == 1) gst32(c->r[13] + 12, 255);  /* the Preview's two pictures: full strength (enhance.c; the 7th argument, 160 in the game) */
+    if (!(g_tm_force >= 0 ? g_tm_force : g_turnmark == 1 || (g_turnmark == 2 && ctrlui_active())) || c->r[2] != 1 || !c->r[1]) return G32_HOOK_CONTINUE;
     gaddr sp = c->r[13], g3d = c->r[1];
     float x = bitsf(gld32(sp)), y = bitsf(gld32(sp + 4)), s = tm_scale();
     const int flip = (gld32(sp + 8) & 0xff) != 0;  /* a back attack */

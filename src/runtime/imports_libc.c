@@ -401,6 +401,7 @@ static void bsd_srandom(uint32_t seed) {
 }
 int (*g_rand_force)(ctx_t *c, uint32_t *out);  /* test hook (game.c --force-rand); NULL = the normal generator */
 uint64_t g_rand_calls;  /* libc rand() calls so far (FFD_HOOKS LoadMap log, the 1.1.3 RNG comparison) */
+uint64_t rt_rand_calls(void) { return g_rand_calls; }  /* savedpics.c: a hidden frame must not roll the game's dice */
 void imp_rand(ctx_t *c) {
     g_rand_calls++;
     if (!g_rand_seeded) bsd_srandom(1);

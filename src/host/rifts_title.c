@@ -199,6 +199,7 @@ static void draw(int win_w, int win_h, const datadir_run_t *r) {
 }
 void rifts_title_draw(int win_w, int win_h) {
     static int there;
+    padui_title_run(datadir_run_info() != NULL);
     if (!on_title()) { there = 0; return; }
     if (!there) { there = 1; left_read(); }
     datadir_run_started();

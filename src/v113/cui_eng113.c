@@ -47,6 +47,7 @@ static uint64_t cui_gcall(g32 *c, int fn, int nargs, const uint64_t *args) {
                   fn == CUI_FN_SET_COLOR ? 0x105c2d : fn == CUI_FN_DRAW_LAYOUT ? 0x1060fd : fn == CUI_FN_JOB_MASTER ? 0x10637d :
                   /* #16 (B, BATTLEMENU-B.md 4): StartSelectCommand 0x8bcb4, SetSelectTarget 0x8efe0, EndBattleMenu 0x82eac */
                   fn == CUI_FN_START_SELECT_COMMAND ? 0x8bcb5 : fn == CUI_FN_SET_SELECT_TARGET ? 0x8efe1 : fn == CUI_FN_END_BATTLE_MENU ? 0x82ead :
+                  fn == CUI_FN_ERR_ICONS ? 0x8e551 : fn == CUI_FN_ERR_WORD ? 0x8e5dd :  /* DrawPlayerErrorStatusIcon 0x8e550 / ...2Msg 0x8e5dc (symbols) */
                   fn == CUI_FN_CREATE_JOB_LIST ? 0xd3731 : fn == CUI_FN_CHANGE_JOB ? 0xc24f5 : fn == CUI_FN_EQUIP_FITS_BAG ? 0xdca11 :  /* anyjob.c */
                   fn == CUI_FN_CHECK_BTL_CMD ? 0x8a34d /* CheckBattleMenuCommand 0x8a34c (its hook runs: k_look) */ : 0;  /* GameClass::drawString(gc, str, x, y) 0x9ecd4 / MtxGraphics3D::GetFontSize(gfx) 0x72448 (Thumb, symbols) */  /* RESERVE_SE: SoundCtrlClass::ReserveSE(int) 0xeeef9 (V, hookmap) */  /* V: SetViewEnableItemID(list, cell), hookmap 0xd0995 (b1) */
     if (fn == CUI_FN_RESERVE_SE && nargs >= 2 && getenv("FFD_PADUI_LOG")) g32_log("cui: ReserveSE(this %#llx, id %d)\n", (unsigned long long)args[0], (int)args[1]);
@@ -268,6 +269,10 @@ static const pre_site_t k_pre[] = {
      * after its label colour store (item r4); TitleSceneDraw entry, its full-screen FillRect, the title menu's MenuWidget::Draw, its pop {.., pc} */
     {0x3e0ba8, 0xc2344, NOM, NOM}, {0x3e0bbc, 0xc2350, {{22, 4}, {-1, 0}, {-1, 0}}, NOM},
     {0x3db8f4, 0xbe244, NOM, NOM}, {0x3db9c4, 0xbe2ba, NOM, NOM}, {0x3dbd4c, 0xbe5ca, NOM, NOM}, {0x3dc000, 0xbe75e, NOM, NOM},
+    /* 0.9.2 TitleSceneDraw: the logo's MtxEfcCtrl::Draw(efc, gfx r1, 0) and after; the plate's FillRect(gfx, x r1, y, w r3, ..); the (C) image's and the hand's
+     * DrawUVData (position vector = the 5th argument, [sp]); the copyright drawString(gc, str, x r2, y) and after */
+    {0x3db9e4, 0xbe2e2, NOM, NOM}, {0x3db9e8, 0xbe2e6, NOM, NOM}, {0x3dbad8, 0xbe3ae, NOM, NOM}, {0x3dbbb4, 0xbe484, NOM, NOM},
+    {0x3dbc14, 0xbe4d2, NOM, NOM}, {0x3dbc18, 0xbe4d6, NOM, NOM}, {0x3dbddc, 0xbe610, NOM, NOM},
     /* W #11 P2: s_ListRowCountAdj (0x28c6e4) per page: MenuClass::ResetWidget / DrawAbility / DrawItem / DrawMagic / DrawEquip entries (this = r0)
      * and their pop {r4-r7, pc} exits (1.1.3 has no tail calls there; ResetWidget runs to 0xd612c, past its symbol's size) */
     {0x3fae04, 0xd4f80, NOM, NOM}, {0x40b7c4, 0xe2e00, NOM, NOM}, {0x40c080, 0xe3460, NOM, NOM}, {0x40cf48, 0xe3fec, NOM, NOM}, {0x40db44, 0xe48f4, NOM, NOM},
