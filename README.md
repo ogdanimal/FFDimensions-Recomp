@@ -20,14 +20,14 @@ This is an unofficial fan project, not affiliated with or endorsed by Square Eni
 
 Get your platform's package from [Releases](../../releases). Each one has a README.txt with its steps.
 
-<a href="https://recomplauncher.com/game/ffdimensions-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
-
 | Platform | Needs |
 |---|---|
 | Windows x64 | Windows 10 (1903+) or 11, Direct3D 12 |
 | Linux x86_64 | glibc 2.34+ (Ubuntu 22.04, Debian 12) |
 | macOS | Apple silicon, macOS 13+ |
 | Android | arm64, Android 10+, Vulkan 1.1 |
+
+<a href="https://recomplauncher.com/game/ffdimensions-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 ## Getting your game files
 
