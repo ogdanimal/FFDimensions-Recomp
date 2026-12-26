@@ -39,6 +39,8 @@ typedef struct {
     int (*run_file)(int write, const char *name, unsigned char *b, size_t *n, char *msg, size_t mn);  /* a run as a file: the picker and the bytes (import.c run_file_io) */
     int (*display_rates)(int out[], int max);  /* v0.5.0 Frame rate row: the rates this display can run (Hz); NULL = no row */
     float (*display_hz)(void);        /* the display's current refresh (Hz), 0 unknown */
+    int (*rate_every)(int rate);      /* how many refreshes one picture stays when that rate runs even here; 0 = uneven or unknown (winopts_rate_every) */
+    float (*held_hz)(void);           /* the rate the screen stays at although another was asked for (winopts_held_hz); 0 = none */
     float (*pixel_density)(void);     /* the window's drawable pixels per window unit (2 on a Retina display), 0 unknown */
     int (*game_helper)(int kind);     /* owner 12-12 cheats (HELPER_*): 1 done, 0 not now (only on the field, nothing else running), -1 failed */
     int (*title_state)(void);         /* back to the title screen: TITLE_* of runtime/rewards.h; NULL = not offered */

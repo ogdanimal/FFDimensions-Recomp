@@ -7,6 +7,7 @@
  * is the 1.1.3 side: pause = no render() (+ proto_suspend), window / vsync / volume / pause_unfocused / language from settings.ini.
  * Test keys (--key N:name:len, frame N of the loop): f1, f11, tab (fast-forward), up down left right a b (menu buttons), click-X-Y. */
 #include "proto_game.h"
+#include "floattest113.h"
 #include "../gfx/gl1.h"
 #include "../host/savedpics.h"
 #include "../host/prelude.h"
@@ -18,12 +19,14 @@ int rt_msg_shown(void);  /* enhance113.c */
 #include "../runtime/overlay.h"  /* ov_expect, ov_digest: Dimensional Shuffle */
 #include "../runtime/gamerules.h"
 #include "../host/gameicon.h"
+#include "../host/mouseidle.h"
 #include "../host/gpu_surface.h"
 #include "../host/hostfatal.h"
 #include "proto_script.h"
 #include "../host/longpress.h"
 #include "../host/touchq.h"
 #include "../host/winopts.h"
+#include "../host/bigcores.h"
 #include "../host/promptbar.h"
 #include "../host/textbox.h"
 #include "../host/namepage.h"
@@ -287,6 +290,8 @@ int main(int argc, char **argv) {
     }
     sh.display_rates = winopts_display_rates;  /* v0.5.0 Frame rate row */
     sh.display_hz = winopts_display_hz;
+    sh.rate_every = winopts_rate_every;
+    sh.held_hz = winopts_held_hz;
     sh.pixel_density = winopts_pixel_density;
     sh.folly_state = fourjob113_state;
     sh.title_state = proto_title_state; sh.title_go = proto_title_request;
@@ -357,6 +362,9 @@ int main(int argc, char **argv) {
     int stub_ms = slow_ms > 0 && getenv("FFD113_STUBTIME");  /* cpu.cpp times every import while FFD113_STUBTIME is set */
     while (g_running) {
         host_fatal_poll();
+#ifdef __ANDROID__
+        bigcores_tick();
+#endif
         for (int k = 0; k < g_nkeys; k++) {  /* script keys of this frame */
             if (g_keys[k].frame != frame) continue;
             const char *n = g_keys[k].name;
@@ -375,6 +383,10 @@ int main(int argc, char **argv) {
             else if (stick2_of_name(n) >= 0) padui_stick2_key(stick2_of_name(n), d);
             else if (pb >= 0) { if (settings_ui_active()) settings_ui_button(pb, d, SDL_GetTicks()); else if (!rifts_open(pb, d)) pad113_button(KEYS_SCRIPT, pb, d); }
             else if (sscanf(n, "size-%dx%d", &cx, &cy) == 2) { if (d) SDL_SetWindowSize(g_win, cx, cy); }  /* a window resize mid-run (2.4 tests) */
+            else if (sscanf(n, "move-%d-%d", &cx, &cy) == 2) {  /* (TEST, mouseidle.h) only a motion event at window pixel (X, Y), no button */
+                if (d > 0) { SDL_Event e; SDL_zero(e); e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(win);
+                    e.motion.x = cx / SDL_GetWindowPixelDensity(win); e.motion.y = cy / SDL_GetWindowPixelDensity(win); SDL_PushEvent(&e); }
+            }
             else if (sscanf(n, "click-%d-%d", &cx, &cy) == 2) {  /* a left click at window pixel (X, Y) through SDL's event queue */
                 float dn = SDL_GetWindowPixelDensity(win);
                 SDL_Event e;
@@ -424,6 +436,7 @@ int main(int argc, char **argv) {
         }
         SDL_Event ev;
         { static int pads_done; if (!pads_done) { pads_done = 1; pads_open_all(); } }
+        mouse_idle_tick(g_win);  /* the pointer goes away after 5 s without a movement (mouseidle.h) */
         while (SDL_PollEvent(&ev)) {
             /* Fable R1 (12-13): window events of other windows (the import progress window, message boxes) are not the game's: a
              * minimised progress window must not leave the game paused */
@@ -701,6 +714,7 @@ int main(int argc, char **argv) {
             stat_t = now; stat_sum = stat_max = 0; nstat = 0;
         }
         if (++frame == max_frames) g_running = 0;
+        if (!g_running) floatcount113_report();  /* TEST */
         g32_hangdog_frame(frame);
         {   /* TEST (owner 12-21, the log file): FFD_TEST_CRASH_FRAME=N crashes at frame N, for the crash report in logs\last-run.txt */
             static int crash_at = -2;
@@ -722,6 +736,7 @@ int main(int argc, char **argv) {
     g32_jit_user_save();
     gl1_gpu_shutdown();
     gpu_surface_shutdown();
+    mouse_idle_end();
     SDL_Quit();
     return 0;
 }

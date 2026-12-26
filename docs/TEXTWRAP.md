@@ -53,6 +53,17 @@ Hooks: 1.2.0 `ENHANCE_PRE` 0x3c46a4, 0x3c46f0, 0x3c4718, 0x3c471c, 0x3c4abc, 0x3
 0xade92, 0xadf12, 0xadf3e, 0xadf70, 0xae27c, entries 0xae950 / 0xaea54 / 0xaee30 / 0xaed74 (x), 0xaea94, 0xaee60, 0xaeae8,
 0xaebf2, 0xaec92, 0xaec32, 0xaecd6, 0xaecf6, 0xaed12 (`enhance113.c` `hk_fmsg`). The layout is latched per message (`g_fm_dx`).
 
+**Korean breaks at spaces** (0.9.2.2, ORCH 12-26: Korean readers expect whole words). The game's break rule follows the font's language
+(1.2.0 `MtxFont+0xa0`, 1.1.3 `+0x94`; `CalcWordEnd`): 8 = Korean breaks between any two characters. Where we give a Korean message a width, the
+split runs in the Latin mode (1: at spaces and after `-`) and the font's own value is put back right after it:
+
+- Field messages: `fm_word_guard` (it did the same for English / French text with a CJK font), also when an open message is wrapped again.
+- The battle's bottom message: set at the first layout call, put back after the second (1.2.0 `0x397d24` / `0x397d54`, 1.1.3 `0x8f1e0` / `0x8f208`).
+  A wrapped line no longer starts with the space it was broken at.
+- The old 4:3 box has hand-made breaks and no width: unchanged. Japanese and Chinese have no spaces: unchanged.
+- Counted over the 7,696 Korean story messages with a model of the split: none gets another page in a box it is shown in.
+- Not done: the other boxes (dialogs, descriptions, help). They need a hook in `CalcWordEnd` itself and their own measuring.
+
 **Not changed, on purpose:**
 - **Widescreen off, or a window not wider than 4:3**: nothing runs (1.2.0 `g_enh_on` is 0; the gate `ws_ui_dx() > 0`); pixel-identical
   to v0.1.1 in both engines (checked en / ja).

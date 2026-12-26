@@ -7,10 +7,12 @@
 #include <stdio.h>
 
 #ifdef FFD_V113
-enum { GC_MEMBERS = 0x19208, GC_PARTY = 0x2049c, GC_LEARNED = 0x2059c };
+enum { GC_MEMBERS = 0x19208, GC_PARTY = 0x2049c, GC_LEARNED = 0x2059c, GC_BANK_MAGIC = 0x2050c };
 #else
-enum { GC_MEMBERS = 0x1a180, GC_PARTY = 0x21424, GC_LEARNED = 0x21524 };
+enum { GC_MEMBERS = 0x1a180, GC_PARTY = 0x21424, GC_LEARNED = 0x21524, GC_BANK_MAGIC = 0x21494 };
 #endif
+/* GC_BANK_MAGIC: the magic "learned by everyone", 256 bits for each of the three item banks (GameClass::LearnMagicGlobal: 1.2.0 0x3ea924, 1.1.3 0xc92f4;
+ * the bank in use is the int at GC_BANK_MAGIC + 0x29c). IsMagicLearn takes a member's own bit or the bit of the bank in use. */
 enum { M_SIZE = 0x4c4, M_SIDE = 0x32, M_JOB = 0x34, M_EQUIP_LOCK = 0x58, M_MAGIC = 0x5c, M_CAN_CHANGE = 0xbc, M_LEVEL = 0x114, M_HP = 0x118, M_MP = 0x11c, M_HPMAX = 0x1f0, M_MPMAX = 0x1f4,
        HEROES = 8, JOBLESS = 1, LIST_MAX = 13 /* the page's grid 4 + 4 + 5; the menu has 14 picture slots, the hand's pointer comes right after them */ };
 
@@ -143,9 +145,19 @@ static void order_skills(uint64_t gc) {
 }
 
 /* ---- the skills the story gives by name, to one side's heroes only (spec 3.3): a hero of the other side in that job has them as soon as one of the
- * job's own side has them; never earlier, never taken away */
+ * job's own side has them; never earlier, never taken away.
+ * 0.9.3 (reported by Ayz to Jorsall1, whose 1.0.4 fixes the same in his cheat): the first skill of the Dragoon (Fire Breath 101), the Bard (Lovely
+ * Lullaby 117) and the Dark Knight (Darkness 95) is not given to heroes at all: the gift puts it into the set of the item bank in use ("learned by
+ * everyone", GC_BANK_MAGIC), which is the job's own side's. A hero of the other side, played with the other bank, never had it. So "the job's own side
+ * has it" also means: a bank's set has it. Barlight 240 (Seer) and Endark 250 (Magus) are given to the own side's heroes like the others; they were
+ * left out as "no job's skill", but the abilities Res. Element and Boost Element list them. */
+static int bank_has(uint64_t gc, int magic) {
+    for (unsigned b = 0; b < 3; b++) if (cui_rd8(gc + GC_BANK_MAGIC + 0x20u * b + (unsigned)(magic >> 3)) & (1u << (magic & 7))) return 1;
+    return 0;
+}
 void anyjob_skills(void) {
-    static const struct { uint8_t job, magic; } k[] = {{10, 147}, {14, 127}, {14, 136}, {15, 220}, {16, 67}, {16, 68}, {16, 69}, {17, 23}, {18, 47}};
+    static const struct { uint8_t job, magic; } k[] = {{9, 101}, {10, 147}, {11, 117}, {12, 95}, {14, 127}, {14, 136}, {15, 220}, {16, 67}, {16, 68}, {16, 69},
+                                                       {17, 23}, {17, 240}, {18, 47}, {18, 250}};
     uint64_t gc = game();
     if (!gc) return;
     if (fj_lock_on() && fj_lock_settings()->order) order_skills(gc);
@@ -158,12 +170,12 @@ void anyjob_skills(void) {
             uint64_t at = M_MAGIC + (k[i].magic >> 3);
             uint8_t bit = (uint8_t)(1u << (k[i].magic & 7));
             if (k[i].job != job || cui_rd8(m + at) & bit) continue;
-            for (int o = 0; o < HEROES; o++)
-                if (cui_rd8(member(gc, o) + M_SIDE) == anyjob_job_side(job) && cui_rd8(member(gc, o) + at) & bit) {
-                    cui_wr8(m + at, cui_rd8(m + at) | bit);
-                    rt_log("anyjob: hero %d (job %d) has skill %d, as hero %d\n", h, job, k[i].magic, o);
-                    break;
-                }
+            int o = 0;
+            while (o < HEROES && !(cui_rd8(member(gc, o) + M_SIDE) == anyjob_job_side(job) && cui_rd8(member(gc, o) + at) & bit)) o++;
+            if (o == HEROES && !bank_has(gc, k[i].magic)) continue;
+            cui_wr8(m + at, cui_rd8(m + at) | bit);
+            if (o < HEROES) rt_log("anyjob: hero %d (job %d) has skill %d, as hero %d\n", h, job, k[i].magic, o);
+            else rt_log("anyjob: hero %d (job %d) has skill %d, as the job's own side (a bank's set)\n", h, job, k[i].magic);
         }
     }
 }

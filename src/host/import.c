@@ -1,5 +1,6 @@
 /* First-run import, see import.h. Platform-neutral SDL3 + libc; a small zip reader (central directory,
  * stored + deflate via stb_image's raw-deflate decoder) and SHA-256 / CRC-32 are included here. */
+#include "dlgback.h"
 #include "import.h"
 #include "datadir.h"
 #include "../runtime/overlay.h"  /* ov_expect, ov_digest: Dimensional Shuffle */
@@ -1023,6 +1024,7 @@ static int pick_folder(dlg_t *d) {
         dlg_drain();
         SDL_Delay(30);
     }
+    dialog_back();
     return d->path[0] != 0;
 }
 
@@ -1038,6 +1040,7 @@ static int pick_apks(dlg_t *d) {  /* one .apks file; 1 with d->path set, 0 when 
         if (fr_active()) fr_idle(); else dlg_drain();
         SDL_Delay(30);
     }
+    dialog_back();
     return d->path[0] != 0;
 }
 #endif
@@ -1074,6 +1077,7 @@ static int pick_any(dlg_t *d) {
         if (fr_active()) fr_idle(); else dlg_drain();
         SDL_Delay(30);
     }
+    dialog_back();
     return d->path[0] != 0;
 }
 
@@ -1444,6 +1448,7 @@ static void SDLCALL sfd_cb(void *ud, const char *const *list, int filter) {
 }
 static void sfd_wait(sfd_t *d) {
     while (!d->done) { dlg_drain(); SDL_Delay(30); }
+    dialog_back();
 }
 static int sfd_test(sfd_t *d) {  /* tests: FFD_SAVE_PICK = the path the picker / save dialog returns (no dialog) */
     const char *e = getenv("FFD_SAVE_PICK");

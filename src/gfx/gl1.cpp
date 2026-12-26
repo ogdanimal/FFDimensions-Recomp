@@ -44,7 +44,7 @@ extern "C" int g_fixed_clock;  // runtime: deterministic runs (imports_libc.c)
 extern "C" int padui_scene(void);  // the game's scene: 1 = the title screen
 extern "C" int padui_menu_off_px(int win_w, int win_h);  // BACKLOG #9: the controller look's menu pages move down (wsaxis.h ws_menu_off_px)
 static struct { bool on, anchored; float sx, sy, ax, ay; int halign; } g_fit;  // text fit (gl1_text_fit)
-static struct { bool on, anchored; float dx, w; } g_tc;  // text centre (gl1_text_centre): finding 8, the game's centre anchor uses a wider measure
+static struct { bool on, anchored; float dx, w; bool only; float right; } g_tc;  // text centre (gl1_text_centre): finding 8, the game's centre anchor uses a wider measure
 // owner finding 13 (option D): an inactive list's text grey. gl1_grey_capture: the next draw (the game's dim FillRect over a waiting list) is not
 // drawn; its box (target clip space) greys, in the next frame, every font-atlas draw (GL_ALPHA texture) centred inside it: colour min(c, 0x80).
 // Only draws that came BEFORE the fill in the frame (seq): the fill dimmed what was under it; windows drawn after it (Magic's type column) stayed lit
@@ -891,11 +891,13 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
     if (tc && !g_tc.anchored) {  // the string's first glyph draw (its shadow, when it has one): the glyph quads' box in its own space (origin = the anchor)
         float x0 = 1e30f, x1 = -1e30f;
         for (int i = 0; i < count; i++) { float p[4] = {0, 0, 0, 1}; fetch(S.vtx, index(i), p, false); x0 = std::min(x0, p[0]); x1 = std::max(x1, p[0]); }
-        g_tc.dx = -(x0 + x1) * 0.5f;
+        g_tc.dx = g_tc.only ? 0 : -(x0 + x1) * 0.5f;
         g_tc.anchored = true;
         // the game's text projection is an ortho over its surface (surface px = these vertex units): 384 lines tall
         float m5 = S.proj.cur().m[5], sxm = S.mv.cur().m[0];
         g_tc.w = m5 != 0.0f ? (x1 - x0) * (sxm != 0.0f ? sxm : 1.0f) * 384.0f / (2.0f / std::fabs(m5)) : 0.0f;
+        const float r = fit ? x0 + (x1 - x0) * g_fit.sx : x1;  // (a fit keeps the left edge)
+        g_tc.right = m5 != 0.0f ? r * (sxm != 0.0f ? sxm : 1.0f) * 384.0f / (2.0f / std::fabs(m5)) : 0.0f;
     }
     if (fit && !g_fit.anchored) {  // the first glyph draw of the string (the shadow, when it has one): its box gives the anchor
         float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
@@ -2020,6 +2022,34 @@ void gl1_draw_elements(GLenum1 mode, int count, GLenum1 type, const void *ind) {
 }
 void gl1_line_width(float) {}
 
+void gl1_host_sign_e(float x, float y, float h) {
+    const Mat4 m = mul(S.proj.cur(), S.mv.cur());
+    // units <-> the target's pixels, y down; the viewport's part as the draw before had it (record() moves the box)
+    const float kx = m.m[0] * g_mxf.sx * 0.5f * g_tw, bx = (m.m[12] * g_mxf.sx + g_mxf.ox + 1) * 0.5f * g_tw;
+    const float ky = -m.m[5] * g_mxf.sy * 0.5f * g_th, by = (1 - (m.m[13] * g_mxf.sy + g_mxf.oy)) * 0.5f * g_th;
+    if (!(kx > 0.01f) || !(ky > 0.01f)) return;
+    const int want = std::max(5, (int)std::lround(h * ky)), t = std::max(1, (int)std::lround(want / 6.0)), gap = std::max(1, (want - 3 * t) / 2);  // a line, the room between two
+    const int high = 3 * t + 2 * gap, wide = std::max(3 * t, (int)std::lround(high * 0.7));
+    const int X = (int)std::lround(x * kx + bx), Y = (int)std::lround(y * ky + by - high * 0.5f), drop = std::max(1, (int)std::lround(ky * 0.5f));
+    const int part[4][4] = {{0, 0, t, high}, {t, 0, wide - t, t}, {t, t + gap, wide - t, t}, {t, 2 * (t + gap), wide - t, t}};
+    const State saved = S;
+    S.col.on = false; S.nrm.on = false; S.tc.on = false;
+    S.enabled_tex2d = 0;
+    S.blend = 1; S.blend_src = GL_SRC_ALPHA; S.blend_dst = GL_ONE_MINUS_SRC_ALPHA;
+    S.alpha_test = 0; S.depth_test = 0; S.fog = 0; S.env_mode = GL_MODULATE;
+    for (int pass = 0; pass < 2; pass++) {
+        const int d = pass ? 0 : drop;
+        S.color[0] = S.color[1] = S.color[2] = pass ? 1.0f : 0.0f; S.color[3] = pass ? 1.0f : 0.5f;
+        for (const auto &r : part) {
+            const float x0 = (X + d + r[0] - bx) / kx, y0 = (Y + d + r[1] - by) / ky, x1 = x0 + r[2] / kx, y1 = y0 + r[3] / ky;
+            const float pos[8] = {x0, y0, x1, y0, x0, y1, x1, y1};
+            S.vtx = {2, GL_FLOAT, 0, (const uint8_t *)pos, true};
+            record(GL_TRIANGLE_STRIP, 4, nullptr, nullptr, nullptr, 0);
+        }
+    }
+    S = saved;
+}
+
 // ================================================================== host side
 int gl1_last_frame_draws(void) { return g_last_draws; }
 
@@ -2264,6 +2294,8 @@ void gl1_discard_frame(void) {
 void gl1_text_fit(float sx, float sy, int halign) { g_fit = {true, false, sx, sy, 0, 0, halign}; }
 void gl1_text_fit_off(void) { g_fit.on = false; }
 void gl1_text_centre(int on) { if (on) g_tc = {true, false, 0.0f, 0.0f}; else g_tc.on = false; }
+void gl1_text_measure(void) { g_tc = {true, false, 0.0f, 0.0f, true, 0.0f}; }
+float gl1_text_measured(void) { const float r = g_tc.on && g_tc.only && g_tc.anchored ? g_tc.right : -1.0f; g_tc.on = false; return r; }
 float gl1_text_centre_w(void) { return g_tc.anchored ? g_tc.w : 0.0f; }
 void gl1_grey_capture(void) { g_grey.capture = true; }
 void gl1_tint_map(int map) { g_tint_map = map; }
@@ -2353,7 +2385,7 @@ int gl1_gpu_init(const void *surface_desc, int width, int height) {
     }
     wgpu::RequestAdapterOptions ao{};
     ao.featureLevel = wgpu::FeatureLevel::Compatibility;
-    ao.powerPreference = wgpu::PowerPreference::HighPerformance;
+    ao.powerPreference = test_getenv("FFD_TEST_LOW_GPU") ? wgpu::PowerPreference::LowPower : wgpu::PowerPreference::HighPerformance;  // TEST: the small GPU of a PC with two
     ao.compatibleSurface = G.surface;
     if (const char *b = getenv("FFD_GPU")) {
         std::string s = b;
@@ -2887,7 +2919,8 @@ void gl1_gpu_end_frame(void) {
     wgpu::SurfaceTexture st{};
     bool present = false;
     WindowUse use;  // held until after the present
-    if (!G.surface || !G.surface_ok || g_hidden) use.end();
+    static const bool never = test_getenv("FFD_TEST_NO_PRESENT") != nullptr;  // TEST: draw every frame, show none: with FFD_GPU_WAIT the frame's own GPU time, no display in it
+    if (!G.surface || !G.surface_ok || g_hidden || never) use.end();
     if (use.ok) {
         G.surface.GetCurrentTexture(&st);
         if (st.status == wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal ||

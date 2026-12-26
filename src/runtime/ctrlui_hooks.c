@@ -409,11 +409,11 @@ static void title_prompt(cui_hook_t c) {
 #define LIST_TOP 16
 #define MSG_UP 6       /* finding 24 (3): the field message text 6 higher (its first line at LIST_TOP) */
 #define IL_DY 4        /* the menu lists (Item, Equipment candidates, Ability, shops): their first row 12 -> 16 below the frame */
-#define E_GAP 1        /* one space (the icon art has its own left margin) */
-#define E_K 0.75f      /* the E at the text's cap height */
-#define E_DY 1.0f      /* baseline */
-static float g_e_x;
-static uint64_t g_e_gfx;
+#define SIGN_E_H 6.6f     /* the small "E" behind the name of the kind that is equipped (owner 12-26; the same as on the page around the portraits): half of the game's */
+#define SIGN_E_GAP 2.8f   /* .. its left edge, this far right of the name's last letter */
+#define SIGN_E_DY -0.4f   /* .. its middle against the name's */
+static int g_kind_e;      /* the kind whose name is drawn next has the "E" */
+static float g_kind_x, g_kind_y;
 static __attribute__((unused)) void target_tab(cui_hook_t c) {
     uint64_t f = field_class();
     if (!f) return;
@@ -2272,28 +2272,31 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         else if (ctrlui_active()) { cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) + MG_DX_HAND)); cui_hook_set_arg(c, 2, (uint32_t)((int32_t)cui_hook_arg(c, 2) + MG_DY)); }  /* finding 22a: with the grid rows */
         break; }
     /* owner finding 22b (12-14): the Magic page's type list: "[hand] White Magic [E]". The names move into the E's slot (list x + 0x1f, they were at
-     * + 0x37), the equipped E follows its name one space after it, scaled to the text's cap height. B76: the label DrawString 0x40d8a4 (x w2, y w3)
-     * runs before its row's E DrawIcon 0x40d950 (id 0x92, x s0, y s1); the scale is a translate + scale around the icon, popped right after it */
+     * + 0x37); the E of the equipped kind stands right behind its name. The game draws a row's E DrawIcon 0x40d950 (x s0) just BEFORE its name, DrawString
+     * 0x40d8a4 (x w2, y w3), 1.1.3 too: the E is only noted there and a small one of our own (M's, page around the portraits) is drawn after the name, by where
+     * its letters really end. (Until 0.9.2.1 it took the place of the row drawn before it: issue 32, on top of a longer name.) */
+    case 0x40d950:
+        if (!ctrlui_active()) break;
+        g_kind_e = 1;
+        cui_hook_set_argf(c, 0, -2000.0f);
+        break;
     case 0x40d8a4:
         if (ctrlui_active()) {
-            int x = (int32_t)cui_hook_arg(c, 2) - E_SLOT;
-            cui_hook_set_arg(c, 2, (uint32_t)x); cui_hook_set_arg(c, 3, (uint32_t)((int32_t)cui_hook_arg(c, 3) + MG_DY));
-            g_e_x = (float)(x + cui_str_width(c, cui_hook_arg(c, 1)) + E_GAP);
-        }
+            static int all = -1;
+            if (all < 0) { const char *v = test_getenv("FFD_TEST_ALL_E"); all = v ? *v == '0' ? 2 : 1 : 0; }  /* TEST: 1 = every kind has the "E", 0 = none */
+            if (all) g_kind_e = all == 1;
+            const int x = (int32_t)cui_hook_arg(c, 2) - E_SLOT, y = (int32_t)cui_hook_arg(c, 3) + MG_DY;
+            cui_hook_set_arg(c, 2, (uint32_t)x); cui_hook_set_arg(c, 3, (uint32_t)y);
+            g_kind_x = (float)x; g_kind_y = (float)y;
+            gl1_text_measure();
+        } else g_kind_e = 0;
         break;
-    case 0x40d950:
-        if (ctrlui_active() && g_e_x > 0) {
-#ifdef FFD_V113  /* the k_pre arg map sends float 1 (y) to [sp]: arg 1 reads it, the gfx is r1 */
-            g_e_gfx = cui_hook_reg(c, 1);
-#else
-            g_e_gfx = cui_hook_arg(c, 1);
-#endif
-            cui_gfx_matrix(c, g_e_gfx, 0, 0);
-            cui_gfx_translate(c, g_e_gfx, g_e_x, cui_hook_argf(c, 1) + E_DY + MG_DY);
-            cui_gfx_scale(c, g_e_gfx, E_K, E_K);
-            cui_hook_set_argf(c, 0, 0.0f); cui_hook_set_argf(c, 1, 0.0f);
-        }
-        break;
+    case 0x40d8a8: {  /* .. after the name (its fit is over, textfit.c) */
+        if (!ctrlui_active()) break;
+        const float end = gl1_text_measured();
+        if (g_kind_e && end > 0) gl1_host_sign_e(g_kind_x + end + SIGN_E_GAP, g_kind_y + SIGN_E_DY, SIGN_E_H);
+        g_kind_e = 0;
+        break; }
     case 0x40d9ac:  /* DrawMagic's type-list hand DrawCursor (x w1, y w2): inside the frame (owner, 22b follow-up), + the 22a top inset */
         if (ctrlui_active()) { cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) + E_HAND)); cui_hook_set_arg(c, 2, (uint32_t)((int32_t)cui_hook_arg(c, 2) + MG_DY)); }
         break;
@@ -2325,9 +2328,6 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         break;
     case 0x40d334:  /* ... and the spell names DrawString(str, x w2, y w3) */
         if (ctrlui_active()) { cui_hook_set_arg(c, 2, (uint32_t)((int32_t)cui_hook_arg(c, 2) + MG_DX)); cui_hook_set_arg(c, 3, (uint32_t)((int32_t)cui_hook_arg(c, 3) + MG_DY)); }
-        break;
-    case 0x40d954:
-        if (g_e_gfx) { cui_gfx_matrix(c, g_e_gfx, 2, 0); g_e_gfx = 0; }
         break;
     case 0x385678:  /* B75 (12-14): BattleResultDraw's spoils list DrawWindow(gfx, 48 w2, 53, 544 w4, 200): the full width under its header
                      * (DrawWindow 0, 0, 640 x 32 at 0x385618), the contents stay */

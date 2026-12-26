@@ -310,6 +310,9 @@ static double proc_cpu_s(void) {
  * for the chosen rate (WindowManager preferredRefreshRate), the RP5 can run 120. */
 #include <stdarg.h>
 #include <stdio.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 /* TEST FFD_PACE_FILE=path: the pace lines kept in memory and written there at exit, so a run can be measured without any log
  * writes during play (a write to a redirected stderr file blocks ~15.6 ms on Windows: the hitch it would measure) */
 static char *g_pf_buf; static size_t g_pf_len, g_pf_cap; static const char *g_pf_path;
@@ -333,16 +336,174 @@ static double g_fp_period_ms = 16.667;
  * FFD_PRESENT_HOLD_OFF=1: off (A/B). */
 static float g_fp_work[60];
 static int g_fp_wi;
+static float fp_test_hz(uint64_t ms) {  /* TEST FFD_TEST_DISPLAY_HZ=120 (or 120/60@30: 60 from second 30 on): a made-up screen, for pacing checks */
+    static float a = -1, b; static int at;
+    if (a < 0) { const char *e = test_getenv("FFD_TEST_DISPLAY_HZ"); a = b = 0; if (e && sscanf(e, "%f/%f@%d", &a, &b, &at) < 3) b = 0; }
+    return b > 1 && ms >= (uint64_t)at * 1000 ? b : a;
+}
+/* The screen's clock: the time of one refresh (SDL's clock, ns) and the time between two; 0 = not known. Windows: a thread waits for real
+ * refreshes of the window's own screen, ten times a second. (DwmGetCompositionTimingInfo only estimates them while nothing waits: its times were
+ * random in half of the test runs.) A variable refresh rate gives no steady times: not known. Elsewhere: not known yet */
+#ifdef _WIN32
+typedef struct { HDC dc; UINT adapter; LUID luid; UINT source; } fp_open_t;  /* D3DKMT_OPENADAPTERFROMHDC (d3dkmthk.h) */
+typedef struct { UINT adapter, device, source; } fp_wait_t;                  /* D3DKMT_WAITFORVERTICALBLANKEVENT */
+typedef struct { UINT adapter; } fp_close_t;                                 /* D3DKMT_CLOSEADAPTER */
+static SDL_SpinLock g_vb_lock;
+static double g_vb_at, g_vb_every;    /* the last refresh seen and the period, ns; every = 0: not known */
+static SDL_AtomicInt g_vb_want;       /* the ms (SDL_GetTicks) the clock was last asked for */
+static int vb_test(void) {  /* TEST FFD_TEST_CLOCK=KIND:FROM:TO,... (seconds): 1 = the wait returns an error, 2 = it does not come back, 3 = the screen is gone; 0:0:0 = none */
+    const char *t = test_getenv("FFD_TEST_CLOCK");
+    const int now = (int)(SDL_GetTicks() / 1000);
+    for (int kind, from, to, n; t && sscanf(t, "%d:%d:%d%n", &kind, &from, &to, &n) == 3; t += n + (t[n] == ',')) if (now >= from && now < to) return kind;
+    return 0;
+}
+static LONG WINAPI vb_test_wait(const fp_wait_t *w) {  /* TEST: FFD_TEST_CLOCK with FFD_TEST_DISPLAY_HZ: the thread waits for the made-up screen */
+    (void)w;
+    const double t = 1e9 / fp_test_hz(SDL_GetTicks()), now = (double)SDL_GetTicksNS();
+    SDL_DelayPrecise((uint64_t)((__builtin_floor(now / t) + 1) * t - now));
+    return 0;
+}
+static int SDLCALL vb_thread(void *hwnd) {
+    HMODULE m = LoadLibraryExA("gdi32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    LONG (WINAPI *open_)(fp_open_t *) = m ? (LONG (WINAPI *)(fp_open_t *))(void *)GetProcAddress(m, "D3DKMTOpenAdapterFromHdc") : NULL;
+    LONG (WINAPI *wait_)(const fp_wait_t *) = m ? (LONG (WINAPI *)(const fp_wait_t *))(void *)GetProcAddress(m, "D3DKMTWaitForVerticalBlankEvent") : NULL;
+    LONG (WINAPI *close_)(const fp_close_t *) = m ? (LONG (WINAPI *)(const fp_close_t *))(void *)GetProcAddress(m, "D3DKMTCloseAdapter") : NULL;
+    if (!open_ || !wait_ || !close_) return 0;
+    if (fp_test_hz(0) > 1) wait_ = vb_test_wait;
+    SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_HIGH);
+    HMONITOR mon = NULL; fp_wait_t w = {0}; int good = 0; double at = 0, every = 0;
+    for (;;) {
+        if ((Uint32)SDL_GetTicks() - (Uint32)SDL_GetAtomicInt(&g_vb_want) > 1000) { good = 0; SDL_Delay(100); continue; }  /* nobody asks: the screen's interrupt may rest */
+        HMONITOR now = MonitorFromWindow((HWND)hwnd, MONITOR_DEFAULTTONEAREST);
+        const int bad = vb_test();  /* TEST */
+        while (vb_test() == 2) SDL_Delay(50);
+        if (now != mon || !w.adapter || bad == 3) {
+            if (w.adapter) { fp_close_t c = {w.adapter}; close_(&c); w.adapter = 0; }
+            mon = now; good = 0;
+            MONITORINFOEXA mi; memset(&mi, 0, sizeof mi); mi.cbSize = sizeof mi;
+            fp_open_t o; memset(&o, 0, sizeof o);
+            if (GetMonitorInfoA(mon, (MONITORINFO *)&mi)) o.dc = CreateDCA(NULL, mi.szDevice, NULL, NULL);
+            if (o.dc && bad != 3 && open_(&o) == 0) { w.adapter = o.adapter; w.source = o.source; }
+            if (o.dc) DeleteDC(o.dc);
+        }
+        int ok = w.adapter && bad != 1 && wait_(&w) == 0;
+        double t = (double)SDL_GetTicksNS();
+        if (ok && good) {  /* does it fall where the clock says? */
+            double n = __builtin_floor((t - at) / every + 0.5), off = t - at - n * every;
+            if (n >= 1 && off > -0.2 * every && off < 0.2 * every) { at = t - 0.7 * off; every += 0.2 * off / n; if (good < 100) good++; }
+            else good = 0;
+        }
+        if (ok && !good) {  /* a new clock: the mean of ten refreshes */
+            for (int i = 0; ok && i < 10; i++) ok = wait_(&w) == 0;
+            at = (double)SDL_GetTicksNS(); every = (at - t) / 10;
+            good = ok && every > 1e6;
+        }
+        if (!ok) { good = 0; if (w.adapter) { fp_close_t c = {w.adapter}; close_(&c); w.adapter = 0; } }
+        SDL_LockSpinlock(&g_vb_lock);
+        g_vb_at = at; g_vb_every = good >= 5 ? every : 0;
+        SDL_UnlockSpinlock(&g_vb_lock);
+        SDL_Delay(ok ? 100 : 500);
+    }
+}
+#endif
+static int fp_refresh(double *at, double *every) {
+    const double test = fp_test_hz(SDL_GetTicks());  /* TEST: a made-up screen has a made-up steady clock (every platform) */
+    if (test > 1 && !test_getenv("FFD_TEST_CLOCK")) { *every = 1e9 / test; *at = __builtin_floor((double)SDL_GetTicksNS() / *every) * *every; return 1; }
+#ifdef _WIN32
+    static int started;
+    SDL_SetAtomicInt(&g_vb_want, (int)(Uint32)SDL_GetTicks());
+    if (!started && g_win) {
+        started = 1;
+        void *hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(g_win), SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+        SDL_Thread *t = hwnd ? SDL_CreateThread(vb_thread, "screen clock", hwnd) : NULL;
+        if (t) SDL_DetachThread(t);
+    }
+    SDL_LockSpinlock(&g_vb_lock);
+    *at = g_vb_at; *every = g_vb_every;
+    SDL_UnlockSpinlock(&g_vb_lock);
+    return *every > 0 && (double)SDL_GetTicksNS() - *at < 1e9;  /* (a wait that never returns: the screen is off) */
+#else
+    (void)at; (void)every;
+    return 0;
+#endif
+}
+static double g_fp_in, g_fp_due;  /* TEST stats: when the limiter was reached, and when it was to wake, ns */
+static void fp_note_present(void) {  /* TEST FFD_PACE_STATS=4 (with FFD_PACE_FILE): each frame's start and its present; the time since the
+                                      * screen's last refresh and its period where they are known (Windows), ms */
+    if (g_fp_stats < 4) return;
+    double at = 0, every = 0;
+    const double now = (double)SDL_GetTicksNS();
+    static int noclock = -1;
+    if (noclock < 0) noclock = test_getenv("FFD_TEST_NO_CLOCK") != NULL;  /* TEST: judge by our own times alone (no thread that waits for the screen) */
+    const int known = !noclock && fp_refresh(&at, &every);  /* (at may lie up to 0.2 s back) */
+    pace_out("p %.3f %.3f %.4f %.4f %.3f %.3f\n", (double)g_fp_wake / 1e6, now / 1e6, known ? (now - at) / 1e6 : 0, every / 1e6, g_fp_in / 1e6, g_fp_due / 1e6);
+}
+/* Even frames, locked to the screen (issue 30). A timer of our own drifts against the screen's clock, and while the presents fall close to a
+ * refresh, some make it and some do not: pictures stay one refresh too long or too short. So each present aims at a third of the way
+ * from one refresh to the next, `every` refreshes after the one before: a timer wakes late rather than early, and the GPU needs its time too. The frame starts as late as its work
+ * allows (fp_budget), so the input is young, and a frame may take nearly all of its refreshes. One that comes too late
+ * is shown late, and the next aims from there: nothing is caught up */
+static double g_fp_aim;               /* the next present's time (ns), 0 = not locked */
+static double g_fp_vb, g_fp_vt;       /* the screen's clock: a refresh, the period (ns) */
+#define FP_PLACE 0.35
+static double fp_slot(double t) {   /* the place for a present in the refresh that t falls in */
+    return g_fp_vb + (__builtin_floor((t - g_fp_vb) / g_fp_vt) + FP_PLACE) * g_fp_vt;
+}
+static int fp_locked(float disp) {    /* the screen's clock is known, steady and this window's: looked at every 100 ms */
+    static uint64_t at, bad, since, calm = 3000; static float hz; static int ok, off = -1;
+    const uint64_t now = SDL_GetTicks();
+    if (at && now - at < 100) return ok;
+    if (off < 0) off = test_getenv("FFD_TEST_NO_LOCK") != NULL;  /* TEST: the timer alone */
+    const int was = ok, gone = (SDL_GetWindowFlags(g_win) & SDL_WINDOW_MINIMIZED) != 0;
+    /* a pause, a minimized window, a screen with another rate: not a loss, the lock is back as soon as the clock is known */
+    if (!at || now - at > 1000 || gone || disp != hz) ok = 0, bad = 0;
+    at = now ? now : 1; hz = disp;
+    const int held = ok;
+    ok = !off && !gone && disp > 1 && fp_refresh(&g_fp_vb, &g_fp_vt) && g_fp_vt > 0.98e9 / disp && g_fp_vt < 1.02e9 / disp;
+    if (!ok) {
+        if (held) { bad = at; calm = calm < 60000 ? calm * 2 : calm; }  /* a variable refresh rate is steady for a while now and then: each loss doubles the wait */
+        else if (bad) bad = at;
+    }
+    else if (bad && at - bad < calm) ok = 0;
+    if (ok && !was) since = at;
+    if (ok && at - since > 60000) calm = 3000;  /* a minute without a loss */
+    if (ok != was && g_fp_stats) pace_out("lock %d at %.1f s\n", ok, (double)now / 1e3);
+    return ok;
+}
+static double fp_budget(double cap) {  /* the work to plan for, ms: the second longest of the last 60 frames less what a late present may take
+                                        * without missing its refresh (a third of one), but no less than half of the frames need */
+    double v[60];
+    for (int i = 0; i < 60; i++) { int j = i; for (; j > 0 && v[j - 1] > g_fp_work[i]; j--) v[j] = v[j - 1]; v[j] = g_fp_work[i]; }
+    double b = v[58] - 0.3 * g_fp_vt / 1e6;
+    if (b < v[30]) b = v[30];
+    b += 0.25;
+    return b < cap ? b : cap;
+}
 static void fp_before_present(void) {
+    {   /* TEST FFD_TEST_SLOW_FRAME=N:MS: every Nth frame takes MS longer, between its input and its present */
+        static int n = -1, ms; static unsigned c;
+        if (n < 0) { const char *e = test_getenv("FFD_TEST_SLOW_FRAME"); if (!e || sscanf(e, "%d:%d", &n, &ms) != 2) n = 0; }
+        if (n > 0 && ++c % (unsigned)n == 0) SDL_Delay((Uint32)ms);
+    }
     static int off = -1;
     if (off < 0) off = test_getenv("FFD_PRESENT_HOLD_OFF") != NULL;
-    if (!g_fp_hold || !g_fp_wake || off) return;
+    if (!g_fp_hold || !g_fp_wake || off) { fp_note_present(); return; }
+    if (g_fp_aim) {
+        double now = (double)SDL_GetTicksNS();
+        const double work = (now - (double)g_fp_wake) / 1e6;
+        if (work <= g_fp_period_ms) g_fp_work[g_fp_wi++ % 60] = (float)work;  /* (not a load frame's) */
+        if (now < g_fp_aim) SDL_DelayPrecise((uint64_t)(g_fp_aim - now));
+        else if (now > g_fp_aim + g_fp_vt * (1 - FP_PLACE)) g_fp_aim = fp_slot(now);  /* too late: the refresh it makes */
+        fp_note_present();
+        return;
+    }
     double work = (double)(SDL_GetTicksNS() - g_fp_wake) / 1e6, b = 0;
     for (int i = 0; i < 60; i++) if (g_fp_work[i] > b) b = g_fp_work[i];
     if (work <= g_fp_period_ms * 0.4) g_fp_work[g_fp_wi++ % 60] = (float)work;  /* a load frame (longer than the cap) does not raise the budget */
     b += 0.25;
     if (b > g_fp_period_ms * 0.4) b = g_fp_period_ms * 0.4;
     if (work < b) SDL_DelayPrecise((uint64_t)((b - work) * 1e6));
+    fp_note_present();
 }
 static double g_fp_w1, g_fp_w2;
 static int g_fp_fifo_floor;  /* Fable S3: the Fifo present did not block, the limiter paces */
@@ -361,7 +522,11 @@ static float fp_android_float(const char *name) {  /* FfdActivity float name() *
     (*env)->DeleteLocalRef(env, act);
     return v;
 }
-static int fp_android_rates(int out[], int max) {  /* FfdActivity float[] refreshRates() */
+static int fp_modes(const float **out);  /* (below) */
+static float fp_mode_for(int rate);
+static float g_fp_mode;        /* the mode asked for with the chosen rate */
+static uint64_t g_fp_mode_at;  /* when (ms) */
+static int fp_android_rates(float out[], int max) {  /* FfdActivity float[] refreshRates(), as they are (59.94) */
     JNIEnv *env; jobject act = fp_activity(&env);
     if (!act) return 0;
     int n = 0;
@@ -372,7 +537,7 @@ static int fp_android_rates(int out[], int max) {  /* FfdActivity float[] refres
     if (a) {
         jsize len = (*env)->GetArrayLength(env, a);
         jfloat *v = (*env)->GetFloatArrayElements(env, a, NULL);
-        for (jsize i = 0; v && i < len && n < max; i++) out[n++] = (int)(v[i] + 0.5f);
+        for (jsize i = 0; v && i < len && n < max; i++) out[n++] = v[i];
         if (v) (*env)->ReleaseFloatArrayElements(env, a, v, JNI_ABORT);
         (*env)->DeleteLocalRef(env, a);
     }
@@ -392,14 +557,13 @@ static void fp_android_ask(float hz) {  /* FfdActivity void askRefreshRate(float
 }
 #endif
 float winopts_pixel_density(void) { return g_win ? SDL_GetWindowPixelDensity(g_win) : 0; }
+static float fp_test_hz(uint64_t ms);
 float winopts_display_hz(void) {
     static float hz; static uint64_t at;
     uint64_t now = SDL_GetTicks();
     if (at && now - at < 1000) return hz;  /* read once a second (a window moved to another display, an Android mode change) */
     at = now ? now : 1;
-    {   const char *t = test_getenv("FFD_TEST_DISPLAY_HZ");  /* TEST: a display of this refresh (pacing checks on Xvfb / hidden windows) */
-        if (t && atof(t) > 1) { hz = (float)atof(t); return hz; }
-    }
+    if (fp_test_hz(now) > 1) { hz = fp_test_hz(now); return hz; }
 #ifdef __ANDROID__
     hz = fp_android_float("currentRefreshRate");
 #else
@@ -408,15 +572,71 @@ float winopts_display_hz(void) {
 #endif
     return hz;
 }
+#ifdef __ANDROID__
+static int fp_modes(const float **out) {  /* the display's modes, read once a second (each reading allocates in Java) */
+    static float cr[32]; static int cn, casked = -2; static uint64_t cat;
+    uint64_t now = SDL_GetTicks();
+    if (!cat || now - cat >= 1000 || casked != g_fp_asked) { cn = fp_android_rates(cr, 32); cat = now ? now : 1; casked = g_fp_asked; }
+    *out = cr;
+    return cn;
+}
+#endif
+/* the refreshes a picture stays when `rate` runs on a display of hz, 0 = uneven. A list shows whole numbers (75 Hz / 2 = 38): those count too */
+static int fp_every(int rate, float hz) {
+    if (hz <= 1 || rate < 0) return 0;
+    if (!rate || rate >= hz * 0.99f) return !rate || rate <= hz * 1.01f || rate <= (int)(hz + 0.5f) ? 1 : 0;
+    const int k = (int)(hz / rate + 0.5f);
+    const float real = hz / k;
+    return k <= 8 && ((rate > real * 0.99f && rate < real * 1.01f) || rate == (int)(real + 0.5f)) ? k : 0;
+}
+#ifdef __ANDROID__
+/* the mode for a rate (ORCH 12-26, M's find: 40 on a 60 / 120 Hz screen was asked for 60 Hz and ran uneven): the lowest mode it divides evenly,
+ * else the highest; Display rate: the highest */
+static float fp_mode_for(int rate) {
+    const float *m; const int n = fp_modes(&m);
+    float lo = 0, hi = 0;
+    for (int i = 0; i < n; i++) {
+        if (m[i] > hi) hi = m[i];
+        if (rate > 0 && fp_every(rate, m[i]) && (!lo || m[i] < lo)) lo = m[i];
+    }
+    return lo ? lo : hi;
+}
+#endif
+#ifdef __ANDROID__
+/* the system may refuse a mode (battery saver, the player's own display setting): known 2 s after the asking, and kept for every rate that needs that mode
+ * until the screen has it after all (M 12-26, the Nova held to 60 Hz: the help line offered 40, which runs uneven there) */
+static float g_fp_refused;
+static int fp_same(float a, float b) { return a > b * 0.99f && a < b * 1.01f; }
+static float fp_refused(void) {
+    const float now = winopts_display_hz();
+    if (now <= 1) return 0;
+    if (g_fp_refused > 1 && fp_same(now, g_fp_refused)) g_fp_refused = 0;
+    if (g_fp_asked >= 0 && g_fp_mode > 1 && !fp_same(now, g_fp_mode) && SDL_GetTicks() - g_fp_mode_at > 2000) g_fp_refused = g_fp_mode;
+    return g_fp_refused;
+}
+#endif
+float winopts_held_hz(void) {
+#ifdef __ANDROID__
+    return fp_refused() > 1 ? winopts_display_hz() : 0;
+#else
+    return 0;
+#endif
+}
+int winopts_rate_every(int rate) {
+#ifdef __ANDROID__
+    const float now = winopts_display_hz(), want = fp_mode_for(rate), no = fp_refused();
+    return fp_every(rate, want > 1 && !(no > 1 && fp_same(want, no)) ? want : now);
+#else
+    return rate ? fp_every(rate, winopts_display_hz()) : 1;
+#endif
+}
 int winopts_display_rates(int out[], int max) {
 #ifdef __ANDROID__
     /* Fable S4 12-15: winopts_frame_hz asks for this every frame; the JNI refreshRates() reads the display modes and allocates, so keep
      * the list and read it again once a second (a mode change, another display) or when the asked rate changed */
-    static int cr[32], cn, casked = -2; static uint64_t cat;
-    uint64_t now = SDL_GetTicks();
-    if (!cat || now - cat >= 1000 || casked != g_fp_asked) { cn = fp_android_rates(cr, 32); cat = now ? now : 1; casked = g_fp_asked; }
+    const float *cr; const int cn = fp_modes(&cr);
     int n = 0;
-    for (; n < cn && n < max; n++) out[n] = cr[n];
+    for (; n < cn && n < max; n++) out[n] = (int)(cr[n] + 0.5f);
     if (n > 0) return n;
 #endif
     float d = winopts_display_hz();
@@ -437,25 +657,46 @@ float winopts_frame_hz(void) {
     if (fr > mx + 1) fr = mx;  /* a saved rate this display cannot run */
     return (float)fr;
 }
-void winopts_frame_reset(void) { g_fp_next = 0; g_fp_wake = 0; }
+void winopts_frame_reset(void) { g_fp_next = 0; g_fp_wake = 0; g_fp_aim = 0; }
 void winopts_frame_wait(void) {
+    {   /* TEST FFD_TEST_RATES=30@20,0@25: the Frame rate setting changes at those seconds, as from the menu */
+        static const char *t; static int got;
+        if (!got) { got = 1; t = test_getenv("FFD_TEST_RATES"); }
+        int r, at, n;
+        if (t && sscanf(t, "%d@%d%n", &r, &at, &n) == 2 && SDL_GetTicks() >= (uint64_t)at * 1000) { g_settings.frame_rate = r; t += n; t = *t == ',' ? t + 1 : NULL; }
+    }
 #ifdef __ANDROID__
     if (g_fp_asked != g_settings.frame_rate) {  /* ask the display for the chosen rate (60 = the system's choice) */
         g_fp_asked = g_settings.frame_rate;
-        int r[32], n = fp_android_rates(r, 32), want = 0;
-        if (g_settings.frame_rate == 0) { for (int i = 0; i < n; i++) if (r[i] > want) want = r[i]; }
-        else if (g_settings.frame_rate > 60) want = g_settings.frame_rate;
-        else for (int i = 0; i < n; i++) if (r[i] == 60) want = 60;  /* Fable N7 (owner OK): 60 where the display offers it (a 90 / 120 Hz panel
-                                                                      * then presents through Fifo at 60: even, less battery); else the system's choice */
-        fp_android_ask((float)want);
-        rt_log("frame rate: %d (display asked for %d Hz)\n", g_settings.frame_rate, want);
+        g_fp_mode = fp_mode_for(g_settings.frame_rate); g_fp_mode_at = SDL_GetTicks();
+        fp_android_ask(g_fp_mode);
+        rt_log("frame rate: %d (display asked for %.2f Hz)\n", g_settings.frame_rate, g_fp_mode);
     }
 #else
     if (g_fp_asked != g_settings.frame_rate) { g_fp_asked = g_settings.frame_rate; rt_log("frame rate: %d, display %.2f Hz\n", g_settings.frame_rate, winopts_display_hz()); }
 #endif
     float hz = winopts_frame_hz(), disp = winopts_display_hz();
-    int fifo = g_settings.vsync && !getenv("FFD_NO_VSYNC") && gl1_present_paced();
+    /* even frames (issue 30): a rate that divides the display's (each picture for 1 to 8 refreshes) is locked to the screen's clock where that is
+     * known and steady; the display's own rate too with Low latency (Mailbox: two presents in one refresh lose a picture), Fifo paces that one itself.
+     * A rate that does not fit, vsync off, a variable refresh rate: the timer, as before */
+    static int noeven = -1;
+    if (noeven < 0) noeven = test_getenv("FFD_TEST_NO_EVEN") != NULL;  /* TEST: as before 0.9.2.2 */
+    const int vs = g_settings.vsync && !getenv("FFD_NO_VSYNC");
+    int fifo = vs && gl1_present_paced();
+    const int every = vs && !noeven && (hz < disp - 0.5f || !fifo) ? fp_every((int)(hz + 0.5f), disp) : 0;
+    const int locked = every && g_win && fp_locked(disp);
     uint64_t now = SDL_GetTicksNS();
+    {   /* the log says what paces, once for each choice (a lock at once, else after 5 s), not at every change */
+        static uint64_t since; static int key = -1, said;
+        const int k = g_settings.frame_rate * 8 + (vs ? 4 : 0) + (fifo ? 2 : 0) + (g_settings.low_latency ? 1 : 0);
+        if (k != key) { key = k; said = 0; since = now; }
+        if (!said && (locked || now - since > 5000000000u)) {
+            said = 1;
+            rt_log("frame rate: %d on a %.2f Hz display: paced by %s (vsync %s, low latency %s)\n", g_settings.frame_rate, disp,
+                   locked ? "our timer, locked to the screen" : fifo && disp > 1 && hz >= disp - 0.5f && !g_fp_fifo_floor ? "the display" : "our timer",
+                   vs ? "on" : "off", g_settings.low_latency ? "on" : "off");
+        }
+    }
     {   /* TEST FFD_PACE_STATS=1: frame-to-frame times (after the present), every 1200 frames: mean, sd, and the share within 10 % of
          * the target (the visible evenness of a rate on the real display); "wake" = the same for the limiter's wake-ups (the deadline's own
          * evenness), "work" = wake -> the present's return (the frame's work: logic step + render + present). =2: also one "hitch" line per
@@ -499,15 +740,25 @@ void winopts_frame_wait(void) {
             last = now;
             if (fast >= 30 && !nofloor) { g_fp_fifo_floor = 1; rt_log("frame rate: the Fifo present does not block (%.2f Hz display): limiter on\n", disp); }
         }
-        if (!g_fp_fifo_floor) { g_fp_next = now; g_fp_hold = 0; g_fp_wake = now; return; }
+        if (!g_fp_fifo_floor) { g_fp_next = now; g_fp_hold = 0; g_fp_aim = 0; g_fp_wake = now; return; }
     }
     else g_fp_fifo_floor = 0;
-    uint64_t period = (uint64_t)(1e9 / (hz > 1 ? hz : 60));
+    uint64_t period = locked ? (uint64_t)(every * g_fp_vt) : (uint64_t)(1e9 / (hz > 1 ? hz : 60));
     g_fp_hold = 1; g_fp_period_ms = (double)period / 1e6;
-    if (!g_fp_next) g_fp_next = now;
-    g_fp_next += period;
+    if (locked) {  /* the next present: `every` refreshes after the last one; now or later */
+        double aim = fp_slot(g_fp_aim ? g_fp_aim + every * g_fp_vt : (double)now + g_fp_vt);
+        if (aim < (double)now) aim = fp_slot((double)now);
+        g_fp_aim = aim;
+        g_fp_next = (uint64_t)(aim - 1e6 * fp_budget(g_fp_period_ms));  /* the start */
+    }
+    else {
+        g_fp_aim = 0;
+        if (!g_fp_next) g_fp_next = now;
+        g_fp_next += period;
+    }
+    g_fp_in = (double)now; g_fp_due = (double)g_fp_next;
     if (g_fp_next > now) SDL_DelayPrecise(g_fp_next - now);
-    else if (now - g_fp_next > 100000000) g_fp_next = now;
+    else if (!locked && now - g_fp_next > 100000000) g_fp_next = now;
     uint64_t w = SDL_GetTicksNS();
     if (g_fp_stats && g_fp_wake) { double d = (double)(w - g_fp_wake) / 1e6; g_fp_w1 += d; g_fp_w2 += d * d; g_fp_wn++; }  /* TEST stats: wake-ups */
     g_fp_wake = w;

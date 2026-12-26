@@ -3,6 +3,7 @@
 // neighbour's colour only where two adjacent neighbours agree and the opposite pair does not; Scale3x extends the same
 // test to nine pixels (corner and edge cases). Pixels are compared as whole RGBA words, so alpha edges stay exact.
 #include "upscale.h"
+#include "../host/anycore.h"
 
 #include <atomic>
 #include <chrono>
@@ -261,6 +262,7 @@ void run_job(const Job &j, Done &d) {
 }
 
 void worker_main() {
+    anycore();
     Worker &w = W();
     lower_priority();
     std::unique_lock<std::mutex> lk(w.m);

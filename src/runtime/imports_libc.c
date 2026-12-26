@@ -3,6 +3,7 @@
 #include "win32.h"
 #include "ff.h"
 #include "imports.h"
+#include "../host/anycore.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -570,6 +571,7 @@ void imp_pthread_setspecific(ctx_t *c) { RET(pthread_setspecific((pthread_key_t)
 
 typedef struct { uint64_t fn, arg; } tstart;
 static void *thread_main(void *p) {
+    anycore();
     tstart s = *(tstart *)p;
     free(p);
     ctx_t *c = ctx_new();

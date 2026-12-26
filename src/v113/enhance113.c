@@ -1727,6 +1727,16 @@ static int hk_bmsg(g32 *c, gaddr pc, void *u) {
         }
         return G32_HOOK_CONTINUE;
     }
+    /* the battle's message box, Korean: whole words too (the font's Latin mode for the two layout calls; enhance.c 0x397d24 / 0x397d54) */
+    static gaddr bm_ko_font; static uint32_t bm_ko_lang;
+    if (off == 0x8f208 && bm_ko_font) { gst32(bm_ko_font + 0x94, bm_ko_lang); bm_ko_font = 0; }
+    if (off == 0x8f1e0 && g_bm_dx >= 0 && !bm_ko_font) {
+        gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0, font = c->r[1];
+        if (gc && font && gld32(gc + 8) == 5 && gld32(font + 0x94) == 8) {
+            bm_ko_font = font; bm_ko_lang = 8; gst32(font + 0x94, 1);
+            if (g_log) g32_log("widetext: battle message split in word mode (Korean)\n");
+        }
+    }
     if (off == 0x8f1e0 || off == 0x8f204) {  /* CalcStrLineCount / CreateStrParseMessage (r1 = the font, r3 = -1) */
         if (g_bm_dx >= 0 && (int32_t)c->r[3] == -1) {
             float sz = c->r[1] ? bitsf(gld32(c->r[1] + 0x10)) : 20.0f;
@@ -1873,10 +1883,11 @@ static void fm_word_guard(void) {
     gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0, font = app ? gld32(app + 4) : 0;  /* g_myApplet: App, its font */
     if (!gc || !font) return;
     int gl = (int32_t)gld32(gc + 8), fl = (int32_t)gld32(font + 0x94);
-    if ((gl == 1 || gl == 2) && fl != gl && (fl == 0 || (fl >= 6 && fl <= 8))) {
+    const int want = gl == 5 ? 1 : gl;  /* Korean: whole words (the Latin mode for the split; enhance.c) */
+    if ((gl == 1 || gl == 2 || gl == 5) && fl != want && (fl == 0 || (fl >= 6 && fl <= 8))) {
         g_fm_font = font; g_fm_font_lang = fl;
-        gst32(font + 0x94, (uint32_t)gl);
-        g32_log("widetext: field message split in word mode (font language %d, text %d)\n", fl, gl);
+        gst32(font + 0x94, (uint32_t)want);
+        if (gl != 5 || g_log) g32_log("widetext: field message split in word mode (font language %d, text %d)\n", fl, gl);
     }
 }
 static int g_fm_nobleed;  /* a message box / name tag DrawWindow runs without the edge bleed (set in hk_fmsg, cleared right after) */

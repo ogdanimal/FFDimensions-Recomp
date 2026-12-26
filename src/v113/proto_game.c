@@ -5,6 +5,7 @@
 #include "../runtime/battle_speed.h"
 #include "../runtime/testhooks.h"
 #include "proto_game.h"
+#include "floattest113.h"
 #include "../runtime/ff.h"
 #include "../gfx/gl1.h"
 #include "../runtime/wsaxis.h"
@@ -96,7 +97,9 @@ int proto_boot(const char *lib, const char *obb, const char *raw, int w, int h) 
     saves113_install();
     pad113_install();
     cui113_install();  /* controller UI hooks, only with controller_ui != off */
+    floatcount113_install();
     g32_image_run_init(g_c);
+    if (test_getenv("FFD113_FLOAT_TEST")) { const int rc = floattest113_run(g_c); fflush(NULL); _Exit(rc); }  /* TEST: only the test, no game */
     g32_log("load + init_array: %.1f ms\n", proto_now_ms() - t0);
     g_env = jni32_env();
     g_act = jni32_activity();

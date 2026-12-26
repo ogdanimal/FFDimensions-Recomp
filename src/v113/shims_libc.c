@@ -5,6 +5,7 @@
 #include "../runtime/testhooks.h"
 #include "../runtime/edgeload.h"  /* edge_obb */
 #include "../runtime/overlay.h"
+#include "../host/anycore.h"
 void rt_guest_freed(uint64_t p, size_t n, const void *host);  /* src/runtime/freed.c */
 void rt_freed_alloc(void);
 static gaddr guest_alloc(gaddr p) { rt_freed_alloc(); return p; }  /* (before the guest gets the address) */
@@ -469,6 +470,7 @@ static gthread g_threads[NTHREADS];
 static int g_nthreads;  /* slots ever used (high-water) */
 static pthread_mutex_t g_thr_lock = PTHREAD_MUTEX_INITIALIZER;
 static void *thread_main(void *p) {
+    anycore();
     gthread *t = p;
     g32 *c = t->cpu;
     if (!c) { c = t->cpu = g32_thread_new(1u << 20); t->sp0 = c->r[13]; }

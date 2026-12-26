@@ -509,7 +509,7 @@ CTRLUI_PRE = {
     0x385278, 0x38527c,  # owner 12-08: BattleDraw's DrawBtlBg call: push + translate up by band_up() before, pop after
     0x3880c4,  # step 6j: DrawPlayerParamWindow's per-member DrawBorderWindow (w4 = width): widened by the wide margin over the hidden drawer's space
     0x40a6c8,  # step 4a: the main-menu cursor DrawCursor(w1 = rec x - 8, ...): the hand moved 22 left, off the left-aligned label
-    0x40d8a4, 0x40d950, 0x40d954, 0x40d9ac, 0x40d2b0, 0x40d334, 0x3c4bf4, 0x3c54bc, 0x40c4c4, 0x40e3bc, 0x40b9bc, 0x4087cc, 0x409270,  # finding 22b: DrawMagic type label / equipped E icon (+ after it: pop)
+    0x40d8a4, 0x40d8a8, 0x40d950, 0x40d954, 0x40d9ac, 0x40d2b0, 0x40d334, 0x3c4bf4, 0x3c54bc, 0x40c4c4, 0x40e3bc, 0x40b9bc, 0x4087cc, 0x409270,  # finding 22b: DrawMagic type label / equipped E icon (+ after it: pop)
     0x385618, 0x385654, 0x3856b4, 0x3856d0, 0x385774, 0x3848b0,  # finding 23: the spoils block + its A paging (IsBtlWait)
     0x385678,  # B75: BattleResultDraw's spoils list window full width
     0x3ef724, 0x3ef754,  # finding 20: DrawMemberInfo's portrait boxes

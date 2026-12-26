@@ -14,6 +14,11 @@ float winopts_pixel_density(void);         /* the window's drawable pixels per w
 float winopts_display_hz(void);            /* the window's display refresh (Android: the current mode), 0 = unknown */
 int winopts_display_rates(int out[], int max);  /* the rates this display can run (Android: its modes; desktop: the current one), Hz */
 float winopts_frame_hz(void);              /* the rate the host aims at: the setting, the display's for "Display rate" / above it */
+/* a rate that runs even on this display: the refreshes each picture stays (120 Hz: 120 -> 1, 60 -> 2, 40 -> 3, 30 -> 4), 0 = it cannot run even, or
+ * the display's rate is unknown. rate 0 = Display rate: 1. By the display's real rate (119.88 Hz: 60 -> 2), within 1 %, up to 8 refreshes.
+ * Android: for the mode the system is asked for with that rate; when the system refuses it, by the mode there is */
+int winopts_rate_every(int rate);
+float winopts_held_hz(void);               /* Android: the rate the screen stays at although the app asked for another mode; 0 = it was not refused */
 void winopts_frame_wait(void);             /* after each presented frame: the limiter (nothing when the Fifo present already paces) */
 void winopts_frame_reset(void);            /* after a pause: start a new deadline (no catch-up) */
 int winopts_sizes(int out[][2], int max);  /* settings_host_t.sizes */

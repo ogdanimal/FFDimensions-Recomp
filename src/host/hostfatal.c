@@ -18,6 +18,7 @@ static SDL_Window *g_parent;
 static void box_as(SDL_MessageBoxFlags kind, const char *title, const char *msg, SDL_Window *parent) {
     if (rt_no_boxes()) { fprintf(stderr, "dialog (FFD_NO_DIALOGS): %s: %s\n", title, msg); return; }
     rt_log("error box shown\n");
+    if (SDL_IsMainThread()) SDL_ShowCursor();  /* (the pointer may be hidden over the game: mouseidle.h) */
     if (!SDL_ShowSimpleMessageBox(kind, title, msg, parent)) rt_log("error box: %s\n", SDL_GetError());
     else rt_log("error box closed\n");
 }

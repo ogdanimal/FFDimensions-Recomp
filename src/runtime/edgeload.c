@@ -14,6 +14,7 @@
 #include "edgefill.h"
 #include "edgeload.h"
 #include "testhooks.h"
+#include "../host/anycore.h"
 
 void rt_log(const char *fmt, ...);  /* each engine defines it */
 
@@ -117,6 +118,7 @@ static char g_obb[1024];
 
 static void *build_main(void *arg) {
     (void)arg;
+    anycore();
     /* the outdoor sets as B80 judged them (docs/decomp/B80-EDGE-FILL.md, by eye): fill lines and wall completion (B83) */
     static const uint8_t outdoor[] = {0, 2, 5, 9, 10, 12, 13, 15, 24, 26, 27, 28, 35, 39, 40, 46, 47, 48, 50, 51, 54, 58, 59, 63, 64, 65,
                                       67, 70, 72, 74, 75, 76, 77, 78, 79};

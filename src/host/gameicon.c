@@ -106,6 +106,7 @@ static void offer_shortcut_once(int ver) {
                                    "Add a home-screen shortcut with the game's own icon (from your imported files)?\n\n"
                                    "You can also add it later: Settings > Saves & Data > Home-screen shortcut.", 2, b, NULL};
     int hit = 0;
+    SDL_ShowCursor();  /* (the pointer may be hidden over the game: mouseidle.h) */
     if (SDL_ShowMessageBox(&md, &hit) && hit == 1) gameicon_shortcut(ver);
 }
 #endif

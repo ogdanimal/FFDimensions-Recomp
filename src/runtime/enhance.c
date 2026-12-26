@@ -717,10 +717,14 @@ static void fm_word_guard(void) {
     uint64_t app = rd64(IMG(0x465268)), gc = app ? rd64(app) : 0, font = app ? rd64(app + 8) : 0;  /* g_myApplet: App, its font */
     if (!gc || !font) return;
     int gl = rd32(gc + 0xc), fl = rd32(font + 0xa0);
-    if ((gl == 1 || gl == 2) && fl != gl && (fl == 0 || (fl >= 6 && fl <= 8))) {
+    /* Korean (ORCH 12-26: Korean readers expect whole words): its text has spaces, and the game's Korean font mode (8) breaks between any two
+     * characters, so the split runs in the Latin mode (1: at spaces and after '-'). A Korean message is split by the game only where we give it a
+     * width: the wide box; the old box has hand-made breaks and no width */
+    const int want = gl == 5 ? 1 : gl;
+    if ((gl == 1 || gl == 2 || gl == 5) && fl != want && (fl == 0 || (fl >= 6 && fl <= 8))) {
         g_fm_font = font; g_fm_font_lang = fl;
-        wr32(font + 0xa0, gl);
-        rt_log("widetext: field message split in word mode (font language %d, text %d)\n", fl, gl);
+        wr32(font + 0xa0, want);
+        if (gl != 5 || g_enh_log) rt_log("widetext: field message split in word mode (font language %d, text %d)\n", fl, gl);
     }
 }
 /* A message that is open follows Settings > Dialog windows at once (owner 12-23; before, a change started with the next message): its text
@@ -1040,6 +1044,16 @@ void rt_enhance_pre(ctx_t *c, uint64_t addr) {
     }
     if (textfit_pre(c, addr)) return;
     if (addr >= 0x3c4000 && addr < 0x3c6000 && fm_hook(c, addr)) return;
+    /* the battle's message box, Korean: whole words too (the font's Latin mode for the two layout calls; set at the first, put back after the second) */
+    static uint64_t bm_ko_font; static int32_t bm_ko_lang;
+    if (addr == 0x397d54 && bm_ko_font) { wr32(bm_ko_font + 0xa0, bm_ko_lang); bm_ko_font = 0; }
+    if (addr == 0x397d24 && g_bm_dx >= 0 && !bm_ko_font) {
+        uint64_t app = rd64(IMG(0x465268)), gc = app ? rd64(app) : 0, font = c->x[1];
+        if (gc && font && rd32(gc + 0xc) == 5 && rd32(font + 0xa0) == 8) {
+            bm_ko_font = font; bm_ko_lang = 8; wr32(font + 0xa0, 1);
+            if (g_enh_log) rt_log("widetext: battle message split in word mode (Korean)\n");
+        }
+    }
     if (addr == 0x397c48) {  /* StartBottomMessage entry */
         static char buf[2048], test[2048];
         static int test_n = -1;  /* TEST FFD_TEST_BMSG_FILE=path: every battle message shows that file's text (long-text checks, docs/TEXTWRAP.md) */

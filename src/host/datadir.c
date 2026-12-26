@@ -2,6 +2,7 @@
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE /* glibc: nftw / FTW_* need X/Open extensions, which -std=gnu11 alone does not give */
 #endif
+#include "dlgback.h"
 #include "datadir.h"
 #include "winlog.h"
 
@@ -962,9 +963,11 @@ int datadir_pick_folder(char *out, size_t n) {
         snprintf(out, n, "%s", e);
         return 1;
     }
+    SDL_ShowCursor();  /* (the pointer may be hidden over the game: mouseidle.h) */
     SDL_ShowOpenFolderDialog(pick_cb, &d, NULL, g_root[0] ? g_root : NULL, false);
     int quit = 0;  /* Fable 1.12: a quit asked while the picker is up is kept and posted again after it */
     while (!d.done) { SDL_Event ev; while (SDL_PollEvent(&ev)) if (ev.type == SDL_EVENT_QUIT) quit = 1; SDL_Delay(30); }
+    dialog_back();
     if (quit) { SDL_Event q; SDL_zero(q); q.type = SDL_EVENT_QUIT; SDL_PushEvent(&q); }
     if (!d.path[0]) return 0;
     snprintf(out, n, "%s", d.path);
@@ -991,9 +994,11 @@ int datadir_pick_file(char *out, size_t n) {
     { int ffd_mac_pick_any(char *o, size_t len), r = ffd_mac_pick_any(out, n); if (r >= 0) return r; }  /* src/host/mac_pick.m: a file or a folder (M 12-18) */
 #endif
     static const SDL_DialogFileFilter f[] = {{"A .zip, or any file in the folder", "zip;png;csv;ttf;otf;sp;jar;jam"}, {"All files", "*"}};
+    SDL_ShowCursor();
     SDL_ShowOpenFileDialog(pick_cb, &d, NULL, f, 2, NULL, false);
     int quit = 0;
     while (!d.done) { SDL_Event ev; while (SDL_PollEvent(&ev)) if (ev.type == SDL_EVENT_QUIT) quit = 1; SDL_Delay(30); }
+    dialog_back();
     if (quit) { SDL_Event q; SDL_zero(q); q.type = SDL_EVENT_QUIT; SDL_PushEvent(&q); }
     if (!d.path[0]) return 0;
     snprintf(out, n, "%s", d.path);

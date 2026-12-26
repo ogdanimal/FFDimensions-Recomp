@@ -17,6 +17,7 @@
 #include "menusound.h"
 #include "remap.h"
 #include "settings.h"
+#include "ratelist.h"
 #include "../runtime/pixpack.h"
 #include "savedpics.h"
 #include "../third_party/stb/stb_image.h"  /* declarations: the implementation is in jni.c */
@@ -947,12 +948,13 @@ static int step_row(int from, int dir) {
     return from;
 }
 
-static int fps_max(void) {  /* the highest rate this display can run */
+static int fps_max(void) {  /* the highest rate this display can run (Android: its fastest mode), 0 unknown */
     int r[32], n = g_host.display_rates ? g_host.display_rates(r, 32) : 0, mx = 0;
     for (int i = 0; i < n; i++) if (r[i] > mx) mx = r[i];
-    return mx ? mx : 60;
+    return g_host.display_hz && g_host.display_hz() > 1 ? mx : 0;
 }
-static int fps_even(int fr, float hz) { float q = hz / (float)fr; return q >= 0.99f && fabsf(q - roundf(q)) < 0.02f * q; }
+static int fps_list(int out[RATE_LIST_MAX]) { return rate_list(out, fps_max(), g_settings.frame_rate); }
+static int fps_even(int fr) { return g_host.rate_every && g_host.rate_every(fr) > 0; }
 static void step_size(int d) {
     int list[64][2];
     int n = g_host.sizes ? g_host.sizes(list, 64) : 0;
@@ -1137,9 +1139,8 @@ static void change(int d) {
         if (g_host.apply_vsync) g_host.apply_vsync();
         break;
     case R_LOWLAT: g_settings.low_latency = !g_settings.low_latency; apply_settings(); break;
-    case R_FPS: {  /* v0.5.0: the choices this display can run, then "Display rate" (0) */
-        int ok[FRAME_RATE_COUNT], n = 0, mx = fps_max();
-        for (int i = 0; i < FRAME_RATE_COUNT; i++) if (k_frame_rates[i] == 0 || k_frame_rates[i] <= mx + 1) ok[n++] = k_frame_rates[i];
+    case R_FPS: {  /* "Display rate" (0), the rates that run even here, the usual ones, a saved one (ratelist.h) */
+        int ok[RATE_LIST_MAX], n = fps_list(ok);
         int cur = 0;
         for (int i = 0; i < n; i++) if (ok[i] == g_settings.frame_rate) cur = i;
         g_settings.frame_rate = ok[(cur + d + n) % n];
@@ -1922,17 +1923,20 @@ static const char *row_help(int r) {
              : g_settings.window_mode == WM_BORDERLESS ? "Borderless fullscreen draws on the whole desktop. The window size is set in a window."
                                                        : "You can also drag the window's edges.";
     case R_VSYNC: return "Off may tear. The Frame rate setting still counts.";
-    case R_FPS: {  /* even = the display's refresh is a whole multiple of the rate (within 1 %) */
+    case R_FPS: {
         static char h[200];
-        float hz = g_host.display_hz ? g_host.display_hz() : 0;
-        int fr = g_settings.frame_rate ? g_settings.frame_rate : (int)(hz + 0.5f), d = hz > 1 ? (int)(hz + 0.5f) : 0;
-        if (d && fr > 0 && fps_even(fr, hz)) snprintf(h, sizeof h, "Pictures per second. The game runs 30 steps a second; motion smoothing fills the frames between.");
-        else if (d && fr > 0) {
-            char ev[64] = ""; int k = 0;
-            for (int i = 0; i < FRAME_RATE_COUNT; i++) if (k_frame_rates[i] && k_frame_rates[i] <= d + 1 && fps_even(k_frame_rates[i], hz)) k += snprintf(ev + k, sizeof ev - (size_t)k, "%s%d", k ? ", " : "", k_frame_rates[i]);
-            snprintf(h, sizeof h, "Uneven on this %d Hz display: frames alternate in length. Even here: %s, Display rate.", d, ev);
-        } else snprintf(h, sizeof h, "Pictures per second. The game runs 30 steps a second; motion smoothing fills the frames between.");
-        return h; }
+        const int fr = g_settings.frame_rate, held = g_host.held_hz ? (int)(g_host.held_hz() + 0.5f) : 0, top = held ? held : fps_max();
+        if (held && fr > held + 1) { snprintf(h, sizeof h, "Your screen stays at %d Hz right now: you see %d pictures per second.", held, held); return h; }
+        if (top && fr > top + 1) { snprintf(h, sizeof h, "Too fast for your %d Hz screen: you see %d pictures per second.", top, top); return h; }
+        if (top && fr && g_host.rate_every && !fps_even(fr)) {  /* the pictures stay for a changing number of refreshes: what is even instead */
+            int l[RATE_LIST_MAX], n = fps_list(l), k;
+            k = snprintf(h, sizeof h, held ? "Uneven: your screen stays at %d Hz right now. Even: " : "Uneven on your %d Hz screen. Even: ", top);
+            for (int i = 1; i < n; i++) if (l[i] != fr && l[i] <= top + 1 && fps_even(l[i])) k += snprintf(h + k, sizeof h - (size_t)k, "%s%d", h[k - 2] == ':' ? "" : ", ", l[i]);
+            snprintf(h + k, sizeof h - (size_t)k, "%sDisplay rate.", h[k - 2] == ':' ? "" : " or ");
+            return h;
+        }
+        if (fr == 30) return "Pictures per second. 30 saves battery and keeps your device cooler. Motion smoothing adds nothing here.";
+        return "Pictures per second. The game runs 30 steps a second; motion smoothing fills the frames between."; }
     case R_LOWLAT: return gl1_low_latency_available() == 0 ? "This display has no Mailbox mode: pictures are shown as with VSync."
 #ifdef __ANDROID__
                                                            : "Shows each picture sooner (Mailbox mode); may stutter on some devices. Off by default here.";

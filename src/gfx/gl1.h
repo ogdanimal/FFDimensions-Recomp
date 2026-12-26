@@ -52,6 +52,9 @@ int gl1_tex_pack_active(uint32_t name);  /* Pixel mode draws this texture's pack
 void gl1_compressed_tex_image_2d(GLenum1 target, int level, GLenum1 ifmt, int w, int h, int size, const void *data);
 void gl1_draw_arrays(GLenum1 mode, int first, int count);
 void gl1_draw_elements(GLenum1 mode, int count, GLenum1 type, const void *indices);
+/* The menu's small "E" (equipped), made of whole pixels of the picture so its lines are even at every size: its left edge at x, its middle at y, about h high,
+ * in the units of the matrices set now; white, with a soft shadow like the text's. */
+void gl1_host_sign_e(float x, float y, float h);
 void gl1_line_width(float w);
 
 /* --- host side --- */
@@ -159,6 +162,8 @@ void gl1_text_fit(float sx, float sy, int halign);
 void gl1_text_fit_off(void);
 void gl1_text_centre(int on);  /* the next string's glyph quads centred on its origin (its own drawn box; 0 = off) */
 float gl1_text_centre_w(void);
+void gl1_text_measure(void);   /* the next string is only measured, not moved .. */
+float gl1_text_measured(void); /* .. after it: where its drawn letters end, in units right of its x; -1 = nothing was drawn */
 void gl1_grey_capture(void);
 void gl1_tint_map(int map);   /* TEST FFD_TINT_LOG: the field map being drawn */  /* the next draw (a dim fill over a waiting list) is not drawn: next frame, the text centred in its box is grey (min 0x80) */  /* the last centred string's drawn width in 640x384 units (its text projection: 384 lines), 0 = none */
 void gl1_set_field_zoom(float z);  /* field zoom-out: 1 off, 1.25, 1.5 (docs/FIELD-ZOOM.md) */

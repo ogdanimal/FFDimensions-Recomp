@@ -197,7 +197,7 @@ static const pre_site_t k_pre[] = {
     /* B69 (M, 12-14): DrawJob's grid cell DrawBorderWindow (r2 = x), the slider track DrawBorderWindow, the field target pick's item list
      * frame (DrawWindow type 1 / DrawBorderWindow type 2); its member rows' frames are finding 17's row (0x9fd46, above) */
     {0x40d36c, 0xe4382, NOM, NOM},  /* walk W8 on 1.1.3 (W saw it 12-14): DrawMagic's spell-grid hand (r1 = x), off while the type list has the focus */
-    {0x40d8a4, 0xe4770, NOM, NOM}, {0x40d950, 0xe4750, NOM, {{0, AREG(3)}, {1, 4}, {-1, 0}}}, {0x40d954, 0xe4754, NOM, NOM}, {0x40d9ac, 0xe47c0, NOM, NOM}, {0x40d2b0, 0xe42f8, NOM, {{0, AREG(3)}, {1, 4}, {-1, 0}}}, {0x40d334, 0xe4350, NOM, NOM},
+    {0x40d8a4, 0xe4770, NOM, NOM}, {0x40d8a8, 0xe4774, NOM, NOM}, {0x40d950, 0xe4750, NOM, {{0, AREG(3)}, {1, 4}, {-1, 0}}}, {0x40d954, 0xe4754, NOM, NOM}, {0x40d9ac, 0xe47c0, NOM, NOM}, {0x40d2b0, 0xe42f8, NOM, {{0, AREG(3)}, {1, 4}, {-1, 0}}}, {0x40d334, 0xe4350, NOM, NOM},
     {0x3c4bf4, 0xae398, {{22, 1}, {-1, 0}, {-1, 0}}, NOM}, {0x3c54bc, 0xaeb4c, {{21, 4}, {-1, 0}, {-1, 0}}, NOM},  /* finding 24 (B79): Yes / No list widget r1; message first-line y r4 */
     /* 22a (B78): the menu lists' first-row y: Item r0, the others the stack copy of set_windowListData's buf[1] */
     {0x40c4c4, 0xe36c6, NOM, NOM}, {0x40e3bc, 0xe4faa, {{0, FRM(0x7c)}, {-1, 0}, {-1, 0}}, NOM}, {0x40b9bc, 0xe2f38, {{0, FRM(0x84)}, {-1, 0}, {-1, 0}}, NOM},

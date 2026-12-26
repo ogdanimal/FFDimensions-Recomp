@@ -195,6 +195,7 @@ static int run_dialog(const char *why, int kept) {
     const SDL_MessageBoxButtonData bt[2] = {{SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 1, "Quit"}, {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 0, "Play the normal game"}};
     SDL_MessageBoxData d = {SDL_MESSAGEBOX_WARNING, NULL, "FFDimensions: Dimensional Rifts", text, 2, bt, NULL};
     int id = 1;
+    SDL_ShowCursor();  /* (the pointer may be hidden over the game: mouseidle.h) */
     if (!SDL_ShowMessageBox(&d, &id)) return 2;
     return id == 1;
 }

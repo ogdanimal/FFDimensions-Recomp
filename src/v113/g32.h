@@ -61,6 +61,8 @@ uint64_t g32_call(g32 *c, gaddr fn, int n, const uint32_t *args);
 gaddr g32_stub(g32_fn fn, const char *name);       /* an ARM `svc #i; bx lr` stub that runs fn */
 const char *g32_stub_name(gaddr a);
 void g32_invalidate(gaddr a, uint32_t n);
+int g32_float_native(int on);                    /* TEST: software floats translated as float instructions (1, the default) or not; returns the mode before. Outside Jit::Run only */
+long g32_float_made(const char *name);          /* TEST: how often the routine (__aeabi_fadd ..) was translated as an instruction so far; -1 = unknown or a build without test hooks */
 /* Guest code hooks (docs/V113-PROTO.md "Plan: hook port"). An observe hook runs before the guest instruction at `addr`
  * (bit 0 ignored) with c->r[0..14] = the guest registers there; it must not change registers or call into the guest.
  * Hooks may be added while the guest runs (between calls on this thread, with g32_invalidate; other threads keep blocks translated before). FFD113_NO_HOOKS=1 ignores the table. */

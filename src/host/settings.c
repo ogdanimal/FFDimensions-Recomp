@@ -3,6 +3,7 @@
 #include "../runtime/font.h"
 #include "../runtime/bgmresume.h"
 #include "settings.h"
+#include "ratelist.h"
 #include "remap.h"
 #include "../runtime/runtime.h"
 #include "../runtime/testhooks.h"
@@ -71,9 +72,6 @@ const char *const k_ws_tags[WS_COUNT] = {"off", "16:9", "21:9", "fit"};
 const char *const k_pxpreset_tags[3] = {"full", "characters", "custom"};
 const char *const k_pxcat_tags[PXC_COUNT] = {"", "tiles", "fieldchr", "battlechr", "monsters", "battlebg", "effects", "cards", "portraits", "icons", "digits"};
 const char *const k_scaling_tags[SC_COUNT] = {"fit", "pixel"};
-/* v0.5.0 frame rates (0 = the display's) */
-const int k_frame_rates[FRAME_RATE_COUNT] = {60, 90, 120, 144, 165, 240, 0};
-int frame_rate_valid(int hz) { for (int i = 0; i < FRAME_RATE_COUNT; i++) if (k_frame_rates[i] == hz) return 1; return 0; }
 static const char *frame_rate_tag(int hz) { static char b[16]; if (!hz) return "display"; snprintf(b, sizeof b, "%d", hz); return b; }
 const char *const k_fzoom_tags[FZ_COUNT] = {"off", "1.25", "1.5"};
 const float k_fzoom_factor[FZ_COUNT] = {1.0f, 1.25f, 1.5f};
@@ -285,7 +283,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "touch_menus")) s->touch_menus = !ci_cmp(v, "all");
         else if (!strcmp(k, "touch_size")) { int p = atoi(v); s->touch_size = p == 70 || p == 85 || p == 115 || p == 130 || p == 150 ? p : 100; }
         else if (!strcmp(k, "low_latency")) s->low_latency = tag_index(v, k_onoff_tags, 2, LOW_LATENCY_DEFAULT);
-        else if (!strcmp(k, "frame_rate")) s->frame_rate = !ci_cmp(v, "display") ? 0 : frame_rate_valid(atoi(v)) ? atoi(v) : 60;
+        else if (!strcmp(k, "frame_rate")) s->frame_rate = !ci_cmp(v, "display") ? 0 : rate_valid(atoi(v)) && atoi(v) ? atoi(v) : 60;
     }
     fclose(f);
     /* owner 12-20 (issue #18): ONE Characters choice for the field, the battle, the menus and the save list (fieldchr, battlechr, portraits);
@@ -421,7 +419,7 @@ int settings_save(void) {
                "field_zoom=%s\n"
                "# low_latency: on, off (with vsync, each picture is shown sooner where the display offers it; default on, Android off)\n"
                "low_latency=%s\n"
-               "# frame_rate: 60 (default), 90, 120, 144, 165, 240, display (the display's own rate); the game's logic stays 30 per second,\n"
+               "# frame_rate: 60 (default), any number from 30 to 500, display (the display's own rate); the game's logic stays 30 per second,\n"
                "# motion smoothing fills the frames in between\n"
                "frame_rate=%s\n"
                "# turn_marker: auto (default: above the head in the controller look, side in the touch look), side (the original: the triangle left of the member whose turn it is), above (above the head, pointing down)\n"

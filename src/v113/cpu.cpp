@@ -13,6 +13,8 @@ extern "C" void win32_log_drain(int ms);  /* src/runtime/win32.c: the log file's
 #include <dynarmic/interface/A32/config.h>
 #include <dynarmic/frontend/A32/a32_ir_emitter.h>
 #include <dynarmic/frontend/A32/a32_location_descriptor.h>
+#include <dynarmic/common/fp/rounding_mode.h>
+#include <dynarmic/ir/cond.h>
 #include <dynarmic/ir/terminal.h>
 
 #include "g32.h"  // after the dynarmic headers: its R(i) macro breaks Boost templates
@@ -101,6 +103,121 @@ uint32_t hook_find(uint32_t pc) {  // UINT32_MAX = none
 }
 const bool g_hooks_off = test_getenv("FFD113_NO_HOOKS") != nullptr;
 
+// Calls between the library's functions (issue 30, 12-26). A Thumb `bl` to an ARM routine (every software float operation) passes a linker
+// bridge, `bx pc; nop` + `ldr ip, [pc]; add pc, ip, pc`, and mostly a PLT entry, `add ip, pc, #a; add ip, ip, #b; ldr pc, [ip, #c]!`.
+// dynarmic ends a block at `add pc, ...` with ReturnToDispatch: out of the generated code and a search for the next block, for every float
+// operation. On 1.1.3's world map that was a quarter of the main thread. The targets are fixed (the words after a bridge are code, a PLT
+// slot is written once by loader.c: g32_image_load applies all relocations, the static constructors run only later), so such an entry is translated as a direct link to where it leads.
+// ip is left as it was: the ABI gives it to bridges. An entry or a stop on the way that is hooked stays a stop (follow_calls).
+//
+// The software floats themselves (half of that thread): the library is built for processors without a float unit, every operation is a call
+// of a routine of 20 to 60 instructions. Their public entries (k_float, by symbol) are translated as the one float instruction they stand
+// for, right at the place the call leads to: r0 / r1 in, r0 out, back to lr. The JIT's FPSCR is 0: round to nearest, tiny numbers kept,
+// NaN by ARM's rules. Equal to libgcc's routines bit for bit, with two exceptions (floattest113.c: 699 million cases against the original
+// routines on x86-64, Linux and Windows, 12-26, nothing else differed): fadd, fsub and frsub round loosely in the original where an operand or
+// the result is below 2^-126 (a sum of two such numbers can even come out as 0), a real instruction gives the correct value; and a NaN may
+// carry other bits. The game never met such a small number in 740 million operations (world map, town, menus, battles with magic). It makes a
+// NaN in one place, JobsMenuItemListControl::SyncScroll (a list with nothing to scroll: 0 / -0), and turns it into an integer: 0 either way.
+// The routines may leave anything in r1 to r3, ip and the flags; no caller in the library reads them (all 4,500 calls looked at). The entries
+// that answer in the flags (cfcmp*) stay as they are.
+// TEST FFD113_FAST=0: nothing of this, 1: only the calls, 3: both (default); g32_float_native() switches the floats while running.
+enum { FAST_CALLS = 1, FAST_FLOATS = 2 };
+std::atomic<int> g_fast{[] { const char *e = test_getenv("FFD113_FAST"); return e && *e ? atoi(e) : FAST_CALLS | FAST_FLOATS; }()};
+enum FloatOp { F_NONE, F_ADD, F_SUB, F_RSUB, F_MUL, F_DIV, F_EQ, F_LT, F_LE, F_GE, F_GT, F_I2F, F_UI2F, F_F2I, F_F2UI };
+const struct { const char *name; FloatOp op; } k_float[] = {
+    {"__aeabi_fadd", F_ADD}, {"__aeabi_fsub", F_SUB}, {"__aeabi_frsub", F_RSUB}, {"__aeabi_fmul", F_MUL}, {"__aeabi_fdiv", F_DIV},
+    {"__aeabi_fcmpeq", F_EQ}, {"__aeabi_fcmplt", F_LT}, {"__aeabi_fcmple", F_LE}, {"__aeabi_fcmpge", F_GE}, {"__aeabi_fcmpgt", F_GT},
+    {"__aeabi_i2f", F_I2F}, {"__aeabi_ui2f", F_UI2F}, {"__aeabi_f2iz", F_F2I}, {"__aeabi_f2uiz", F_F2UI},
+};
+FloatOp float_at(uint32_t pc) {  // the routine whose entry pc is; the table is made at the first translation (the library is loaded then)
+    static const std::unordered_map<uint32_t, FloatOp> at = [] {
+        std::unordered_map<uint32_t, FloatOp> m;
+        for (const auto &f : k_float) if (const uint32_t a = g32_image_symbol(f.name)) if (!(a & 3)) m[a] = f.op;  // (ARM code, as libgcc has it)
+        return m;
+    }();
+    const auto it = at.find(pc);
+    return it == at.end() ? F_NONE : it->second;
+}
+#if FFD_TEST_HOOKS
+std::atomic<long> g_float_made[F_F2UI + 1];  // TEST (floattest113.c): how often each routine was translated as an instruction (counted when code is made, not when it runs)
+#endif
+void emit_float(FloatOp op, Dynarmic::A32::IREmitter &ir) {
+#if FFD_TEST_HOOKS
+    g_float_made[op].fetch_add(1, std::memory_order_relaxed);
+#endif
+    using Dynarmic::A32::Reg;
+    using Dynarmic::FP::RoundingMode;
+    namespace IR = Dynarmic::IR;
+    const Reg r0 = static_cast<Reg>(0), r1 = static_cast<Reg>(1), lr = static_cast<Reg>(14);  // (g32.h has macros of the names)
+    const auto u32 = [](const IR::Value &v) { return IR::U32{v}; };
+    const IR::U32 a = ir.GetRegister(r0), b = ir.GetRegister(r1);
+    const auto truth = [&](IR::Cond c) {  // the conditions after an ARM float compare; not comparable (a NaN) = none of them
+        ir.SetCpsrNZCV(ir.FPCompare(a, b, false));
+        return ir.ConditionalSelect(c, ir.Imm32(1), ir.Imm32(0));
+    };
+    IR::U32 r = a;
+    switch (op) {
+    case F_ADD: r = u32(ir.FPAdd(a, b)); break;
+    case F_SUB: r = u32(ir.FPSub(a, b)); break;
+    case F_RSUB: r = u32(ir.FPSub(b, a)); break;
+    case F_MUL: r = u32(ir.FPMul(a, b)); break;
+    case F_DIV: r = u32(ir.FPDiv(a, b)); break;
+    case F_EQ: r = truth(IR::Cond::EQ); break;
+    case F_LT: r = truth(IR::Cond::MI); break;
+    case F_LE: r = truth(IR::Cond::LS); break;
+    case F_GE: r = truth(IR::Cond::GE); break;
+    case F_GT: r = truth(IR::Cond::GT); break;
+    case F_I2F: r = ir.FPSignedFixedToSingle(a, 0, RoundingMode::ToNearest_TieEven); break;
+    case F_UI2F: r = ir.FPUnsignedFixedToSingle(a, 0, RoundingMode::ToNearest_TieEven); break;
+    case F_F2I: r = ir.FPToFixedS32(a, 0, RoundingMode::TowardsZero); break;
+    case F_F2UI: r = ir.FPToFixedU32(a, 0, RoundingMode::TowardsZero); break;
+    case F_NONE: break;
+    }
+    ir.SetRegister(r0, r);
+    ir.BXWritePC(ir.GetRegister(lr));  // as the routine's bx lr: back to Thumb or ARM
+    ir.SetTerm(IR::Term::PopRSBHint{});
+}
+std::mutex g_skip_lock;
+std::unordered_map<uint32_t, char> g_skipped;  // addresses a translated block jumps over: a hook added there later needs new blocks (hook_add)
+// one step of a fixed call: true = the code at pc (T = thumb) only goes on to another place, now in pc / T
+bool follow_one(uint32_t &pc, bool &thumb) {
+    if (!g32_image_exec(pc)) return false;
+    if (thumb) {
+        if ((pc & 3) || gld16(pc) != 0x4778) return false;  // bx pc (its nop follows): on in ARM state behind it
+        pc += 4; thumb = false;
+        return true;
+    }
+    if (pc & 3) return false;
+    const uint32_t a = gld32(pc), b = gld32(pc + 4), c = gld32(pc + 8);
+    uint32_t to;
+    if (a == 0xE59FC000u && b == 0xE08CF00Fu) to = (pc + 12 + c) & ~3u;  // ldr ip, [pc]; add pc, ip, pc; .word: no change of state
+    else if ((a & 0xFFFFF000u) == 0xE28FC000u && (b & 0xFFFFF000u) == 0xE28CC000u && (c & 0xFFFFF000u) == 0xE5BCF000u) {  // a PLT entry
+        const auto imm = [](uint32_t i) { const uint32_t r = i >> 7 & 30, v = i & 255; return r ? v >> r | v << (32 - r) : v; };
+        to = gld32(pc + 8 + imm(a) + imm(b) + (c & 0xFFF));  // the slot; bit 0 = the target's state
+        thumb = (to & 1) != 0;
+        to &= thumb ? ~1u : ~3u;
+    } else return false;
+    if (!g32_image_exec(to) && !(to >= G_STUB_BASE && to < G_IMAGE_BASE)) { thumb = false; return false; }  // not a place of ours: as it was
+    pc = to;
+    return true;
+}
+// follow bridges and PLT entries from pc; false = there is none. Stops at a hooked address: the block there runs the hook
+bool follow_calls(uint32_t &pc, bool &thumb) {
+    uint32_t over[8];
+    int n = 0;
+    while (n < 8) {
+        const uint32_t was = pc;
+        if (n && hook_find(pc) != UINT32_MAX) break;
+        if (!follow_one(pc, thumb)) break;
+        over[n++] = was;
+    }
+    if (n > 1) {  // (the first one is the block itself: found by its own address)
+        std::lock_guard<std::mutex> l(g_skip_lock);
+        for (int i = 1; i < n; i++) g_skipped.emplace(over[i], 1);
+    }
+    return n > 0;
+}
+
 // JIT warm-up (hitch fix, docs/V113-PROTO.md "JIT warm-up"): FFD113_JITREC=file records every block the JIT translates (its location
 // descriptor, in first-translation order); g32_jit_warm() translates the blocks of such a list ahead, a slice per frame, on the calling
 // thread's JIT: PC / CPSR / FPSCR set to the block's location, a halt requested, Run(): the arm64 run_code prelude emits (GetOrEmit) the
@@ -169,12 +286,29 @@ public:
         gst32(a + 4, (uint32_t)(v >> 32));
     }
     void InterpreterFallback(uint32_t pc, size_t n) override { g32_fatal("interpreter fallback at %#x (%zu instructions)", pc, n); }
-    bool PreCodeReadHook(bool, std::uint32_t pc, Dynarmic::A32::IREmitter &ir) override {
+    // the translation of a block start that only leads on (follow_calls); true = done
+    static bool fast_block(uint32_t pc, bool thumb, Dynarmic::A32::IREmitter &ir) {
+        const int mode = g_fast.load(std::memory_order_relaxed);
+        if (!mode || ir.current_location.IT().IsInITBlock()) return false;
+        uint32_t to = pc;
+        bool tt = thumb;
+        const bool led = (mode & FAST_CALLS) && follow_calls(to, tt);
+        const FloatOp op = (mode & FAST_FLOATS) && !tt ? float_at(to) : F_NONE;
+        if (op != F_NONE && (!led || hook_find(to) == UINT32_MAX)) {  // (not led: to = pc, which has no hook)
+            if (led) { std::lock_guard<std::mutex> l(g_skip_lock); g_skipped.emplace(to, 1); }
+            emit_float(op, ir);
+            return true;
+        }
+        if (!led) return false;
+        ir.SetTerm(Dynarmic::IR::Term::LinkBlock{ir.current_location.SetPC(to).SetTFlag(tt)});
+        return true;
+    }
+    bool PreCodeReadHook(bool is_thumb, std::uint32_t pc, Dynarmic::A32::IREmitter &ir) override {
         __atomic_fetch_add(&g32_xlat_insns, 1, __ATOMIC_RELAXED);
         if ((g_jit_rec || g_user_on) && !ir.current_location.SingleStepping() && Dynarmic::A32::LocationDescriptor{ir.block.Location()}.PC() == pc) jit_rec(ir.block.Location().Value());
-        if (!g_hooks.size() || ir.current_location.SingleStepping()) return true;
-        const uint32_t hi = hook_find(pc);
-        if (hi == UINT32_MAX) return true;
+        if (ir.current_location.SingleStepping()) return true;
+        const uint32_t hi = g_hooks.size() ? hook_find(pc) : UINT32_MAX;
+        if (hi == UINT32_MAX) return Dynarmic::A32::LocationDescriptor{ir.block.Location()}.PC() != pc || !fast_block(pc, is_thumb, ir);
         if (Dynarmic::A32::LocationDescriptor{ir.block.Location()}.PC() != pc) {  // mid-block: end here, link to pc
             ir.SetTerm(Dynarmic::IR::Term::LinkBlockFast{ir.current_location});
             return false;
@@ -458,6 +592,12 @@ static void hook_add(gaddr addr, g32_hook_fn fn, g32_hook_call_fn cfn, void *use
     h->name = name;
     g_hooks.push_back(h);
     g_hook_at[pc] = g_hooks.size() - 1;
+    bool over;
+    { std::lock_guard<std::mutex> k(g_skip_lock); over = g_skipped.count(pc) != 0; }
+    if (over) {  // blocks made before jump over this address: this thread's are made again (none of our hooks sits on a bridge today; the log would say it)
+        g32_log("hook %s: %#x lies on a call path that was translated already: this thread's code is made again\n", name, pc - G_IMAGE_BASE);
+        if (t_cur) static_cast<Cpu *>(t_cur->jit)->jit->ClearCache();
+    }
 }
 
 void g32_hook_observe(gaddr addr, g32_hook_fn fn, void *user, const char *name) { hook_add(addr, fn, nullptr, user, name); }
@@ -470,6 +610,21 @@ void g32_hook_report(void) {
 const char *g32_hook_name(gaddr pc) {
     const uint32_t i = hook_find(pc & ~1u);
     return i == UINT32_MAX ? "?" : g_hooks[i]->name;
+}
+
+int g32_float_native(int on) {  // TEST (floattest113.c): the floats as single instructions or as the library's routines; this thread's code is made again
+    const int was = g_fast.load() & FAST_FLOATS ? 1 : 0;
+    if (on) g_fast.fetch_or(FAST_FLOATS); else g_fast.fetch_and(~FAST_FLOATS);
+    if (t_cur) static_cast<Cpu *>(t_cur->jit)->jit->ClearCache();
+    return was;
+}
+
+long g32_float_made(const char *name) {  // TEST (floattest113.c): how often this routine was translated as an instruction so far; -1 = no such routine
+#if FFD_TEST_HOOKS
+    for (const auto &f : k_float) if (!strcmp(f.name, name)) return g_float_made[f.op].load();
+#endif
+    (void)name;
+    return -1;
 }
 
 void g32_invalidate(gaddr a, uint32_t n) {

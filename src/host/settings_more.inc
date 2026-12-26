@@ -172,9 +172,10 @@ static const char *const k_row_more[R_COUNT] = {
         "• You can also pull at the edges of the window",
     [R_FPS] =
         "How many pictures do you see in a second?\n"
-        "• 60: good for most screens\n"
-        "• More: moving things look smoother\n"
         "• Display rate: as many as your screen can show\n"
+        "• The numbers right after it fit your screen well\n"
+        "• Some others look a bit jumpy. The help line tells you\n"
+        "• 30: saves battery, but things move less smoothly\n"
         "• The game itself does not get faster\n"
         "Example: you have a 120 Hz screen. Try 120!",
     [R_VSYNC] =
@@ -184,7 +185,8 @@ static const char *const k_row_more[R_COUNT] = {
     [R_LOWLAT] =
         "Does the game feel slow when you press a button?\n"
         "• On: each picture shows up a bit sooner\n"
-        "• Off: a bit slower, but steady",
+        "• Off: your screen sets the pace. A bit slower, but steady\n"
+        "• Does the picture jump? Turn it off",
     [R_WS] =
         "How wide is the picture?\n"
         "• Off: like the old game, with black bars\n"

@@ -57,6 +57,7 @@ int rt_msg_shown(void);  /* enhance.c */
 #include "datadir.h"
 #include "../runtime/overlay.h"  /* ov_expect, ov_digest: Dimensional Shuffle */
 #include "launcher.h"
+#include "mouseidle.h"
 #include "gpu_surface.h"
 #include "longpress.h"
 #include "touchq.h"
@@ -64,6 +65,7 @@ int rt_msg_shown(void);  /* enhance.c */
 #include "settings_ui.h"
 #include "packdl.h"  /* dl_args */
 #include "winopts.h"
+#include "bigcores.h"
 
 #include <SDL3/SDL.h>
 /* F12 (Fable review 5.8 / 6.2): into <data folder>/screenshots/ with the date and time in the name (a frame number alone repeats every
@@ -403,6 +405,11 @@ static int host_key(const char *name, int down) {
         e.type = SDL_EVENT_MOUSE_WHEEL; e.wheel.windowID = SDL_GetWindowID(g_win);
         e.wheel.y = (float)dx1 / 100; e.wheel.mouse_x = (float)cx / d; e.wheel.mouse_y = (float)cy / d;
         SDL_PushEvent(&e);
+        return 1;
+    }
+    if (sscanf(name, "move-%d-%d", &cx, &cy) == 2) {  /* move-X-Y (TEST, mouseidle.h): only a motion event at window pixel (X, Y), no button */
+        if (down > 0) { SDL_Event e; SDL_zero(e); e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(g_win);
+            e.motion.x = cx / SDL_GetWindowPixelDensity(g_win); e.motion.y = cy / SDL_GetWindowPixelDensity(g_win); SDL_PushEvent(&e); }
         return 1;
     }
     if (sscanf(name, "click-%d-%d", &cx, &cy) == 2) {
@@ -850,6 +857,8 @@ static int app_main(int argc, char **argv) {
     }
     sh.display_rates = winopts_display_rates;  /* v0.5.0 Frame rate row */
     sh.display_hz = winopts_display_hz;
+    sh.rate_every = winopts_rate_every;
+    sh.held_hz = winopts_held_hz;
     sh.pixel_density = winopts_pixel_density;
     sh.folly_state = rt_fourjob_state;  /* the Run page of Dimensional Job Fiesta */
     sh.title_state = game_title_state; sh.title_go = game_title_request;
@@ -913,11 +922,15 @@ static int app_main(int argc, char **argv) {
             static int crash_at = -2;
             if (crash_at == -2) { const char *e = test_getenv("FFD_TEST_CRASH_FRAME"); crash_at = e && *e ? atoi(e) : -1; }
             host_fatal_poll();
+#ifdef __ANDROID__
+            bigcores_tick();
+#endif
             if (f == crash_at) { const char *k = test_getenv("FFD_TEST_CRASH_KIND"); if (k && !strcmp(k, "fatal-thread")) { SDL_CreateThread(test_fatal_thread, "fatal", NULL); crash_at = -1; } else if (k && !strcmp(k, "stack")) test_deep(1); else if (k && !strcmp(k, "fatal")) rt_fatal("test: FATAL at frame %d (FFD_TEST_CRASH_KIND)", f); }
             if (f == crash_at) { rt_log("test: crashing at frame %d (FFD_TEST_CRASH_FRAME)\n", f); { volatile int *volatile z = (volatile int *)(uintptr_t)8; *z = 1; } }
         }
         SDL_Event ev;
         { static int pads_done; if (!pads_done) { pads_done = 1; pads_open_all(); } }
+        mouse_idle_tick(g_win);  /* the pointer goes away after 5 s without a movement (mouseidle.h) */
         while (SDL_PollEvent(&ev)) {
             /* Fable R1 (12-13): window events of other windows (the import progress window, message boxes) are not the game's: a
              * minimised progress window must not leave the game paused */
@@ -1219,6 +1232,7 @@ static int app_main(int argc, char **argv) {
 #ifdef __APPLE__
     gpu_surface_shutdown();
 #endif
+    mouse_idle_end();
     SDL_DestroyWindow(win);
     SDL_Quit();
     return 0;
