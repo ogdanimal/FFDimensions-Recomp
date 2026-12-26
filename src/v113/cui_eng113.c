@@ -146,7 +146,7 @@ int cui113_particles_look(g32 *c, gaddr pc) { return hk_look(c, pc, (void *)(uin
 int8_t g_cui_regmap[32], g_cui_argmap[16];
 uint32_t g_cui_vreg[4];
 void rt_ctrlui_pre113(cui_hook_t c, uint64_t addr);
-typedef struct { uint32_t off120, pc113; int8_t reg[4][2]; int8_t arg[4][2]; uint32_t when_r1; uint8_t skip; int (*fix)(g32 *c); uint32_t when_sp30; } pre_site_t;  /* reg/arg: 4 {from, to} pairs each, from < 0 or {0, 0} = end */
+typedef struct { uint32_t off120, pc113; int8_t reg[4][2]; int8_t arg[4][2]; uint32_t when_r1; uint8_t skip; int (*fix)(g32 *c); uint32_t when_sp30, when_r6; } pre_site_t;  /* reg/arg: 4 {from, to} pairs each, from < 0 or {0, 0} = end */
 #define NOM {{-1, 0}, {-1, 0}, {-1, 0}}  /* arg rows: the 4th pair zero-fills = {0, 0} = end */
 #define AREG(n) (32 + (n))      /* arg target: register n (>= 4) */
 #define FRM(off) (32 + (off) / 4)  /* reg target: the frame word [sp + off] */
@@ -183,8 +183,8 @@ static const pre_site_t k_pre[] = {
     {0x407d88, 0xe065c, NOM, NOM},  /* DrawShopTopCursor tab hand (x = r1) */
     {0x408164, 0xe03ce, NOM, NOM},  /* both shop tabs (0x408238 is its second iteration; same case) */
     /* DrawShopBg tab labels (centring, cui_str_width): x8 (the string table) -> vreg0 (fix); one pc, the pass in r6 (0xc8 Buy / 0xc9 Sell) */
-    {0x4081c0, 0xe0444, {{8, 96}, {-1, 0}, {-1, 0}}, NOM, 0, 0, fix_shoptab, 0xc8},
-    {0x4082a4, 0xe0444, {{8, 96}, {-1, 0}, {-1, 0}}, NOM, 0, 0, fix_shoptab, 0xc9},
+    {0x4081c0, 0xe0444, {{8, 96}, {-1, 0}, {-1, 0}}, NOM, 0, 0, fix_shoptab, 0, 0xc8},
+    {0x4082a4, 0xe0444, {{8, 96}, {-1, 0}, {-1, 0}}, NOM, 0, 0, fix_shoptab, 0, 0xc9},
     {0x408874, 0xe094c, NOM, NOM}, {0x409354, 0xe12d2, NOM, NOM}, {0x3ae07c, 0x9f63a, NOM, NOM}, {0x3ae044, 0x9f5fa, NOM, NOM}, {0x40fc78, 0xe66cc, NOM, NOM},  /* B69: DrawWorldMap's panel DrawWindow (w / h / a on the stack) */ {0x3ae098, 0x9f656, NOM, NOM},  /* finding 10: label panel, label SetColor (r2) */ {0x4103e0, 0xe6d62, NOM, NOM}, {0x4105a8, 0xe6f0e, NOM, NOM},
     {0x40c1b4, 0xe3568, NOM, NOM}, {0x40c1cc, 0xe357e, NOM, NOM}, {0x40c390, 0xe3600, NOM, NOM},
     {0x3ac854, 0x9e2de, NOM, NOM}, {0x3ae9f0, 0x9fe6a, NOM, NOM}, {0x417278, 0xec302, NOM, NOM},  /* config rows' own hand (w1 = x = r1) */
@@ -333,7 +333,7 @@ static int hk_pre(g32 *c, gaddr pc, void *user) {
     int jump = 0;
     for (unsigned i = 0; i < sizeof k_pre / sizeof k_pre[0]; i++) {
         const pre_site_t *s = &k_pre[i];
-        if (s->pc113 != pc113 || (s->when_r1 && c->r[1] != s->when_r1) || (s->when_sp30 && gld32(c->r[13] + 0x30) != s->when_sp30)) continue;
+        if (s->pc113 != pc113 || (s->when_r1 && c->r[1] != s->when_r1) || (s->when_sp30 && gld32(c->r[13] + 0x30) != s->when_sp30) || (s->when_r6 && c->r[6] != s->when_r6)) continue;
         memset(g_cui_regmap, 0, sizeof g_cui_regmap);
         memset(g_cui_argmap, 0, sizeof g_cui_argmap);
         for (int k = 0; k < 4; k++) {
