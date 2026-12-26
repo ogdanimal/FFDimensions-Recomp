@@ -1,4 +1,4 @@
-# Tagged release: vMAJOR.MINOR.PATCH[-suffix] on a commit on main -> the Windows zip, the Linux tar.gz, the macOS app zip and the
+# Tagged release: vMAJOR.MINOR.PATCH[.FIX][-suffix] on a commit on main -> the Windows zip, the Linux tar.gz, the macOS app zip and the
 # signed Android APK as a DRAFT prerelease (owner 12-12: draft first, so every package is downloaded and tested before anyone sees it;
 # the owner publishes by hand).
 #
@@ -49,8 +49,8 @@ jobs:
         id: ver
         run: |
           TAG=$GITHUB_REF_NAME
-          printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' ||
-            { echo "::error::tag '$TAG' is not vMAJOR.MINOR.PATCH[-suffix]; refusing to release."; exit 1; }
+          printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.]+)?$' ||
+            { echo "::error::tag '$TAG' is not vMAJOR.MINOR.PATCH[.FIX][-suffix]; refusing to release."; exit 1; }
           test -s "release-notes/$TAG.md" || { echo "::error::no release-notes/$TAG.md (the release text)"; exit 1; }
           echo "vname=${TAG#v}" >> "$GITHUB_OUTPUT"
 

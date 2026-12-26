@@ -478,6 +478,15 @@ void g32_invalidate(gaddr a, uint32_t n) {
 
 uint64_t g32_call(g32 *c, gaddr fn, int n, const uint32_t *args) {
     Cpu *cpu = static_cast<Cpu *>(c->jit);
+    // A call from host code that the JIT itself is running right now (an inline stub such as a JNI call, or an observe hook): Run cannot be
+    // entered twice, Dynarmic ends the program there (v0.9.0 to v0.9.2: the hero pick's sound). The call is left out and said in the log;
+    // tools/smoke/played.sh makes that line a failure. (hd_in_jit: set round every Run by jit_run, per guest thread)
+    if (cpu->hd_in_jit.load(std::memory_order_relaxed)) {
+        static std::atomic<int> said{0};
+        if (said.fetch_add(1, std::memory_order_relaxed) < 8)
+            g32_log("FAULT: a guest call from inside the running JIT was left out: function %#x (img %#x), %d arguments\n", fn, (fn & ~1u) - G_IMAGE_BASE, n);
+        return 0;
+    }
     auto &regs = cpu->jit->Regs();
     // a nested call (from inside a shim) keeps the outer guest state
     std::array<uint32_t, 16> saved_regs = regs;

@@ -222,9 +222,11 @@ Releases are signed on GitHub with the owner's key ("CI build" below, job `andro
   Build: `cd android && ./gradlew assembleRelease` (or `bundleRelease` for an AAB).
 - Verify: `apksigner verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk` (build-tools 35.0.1 is on the PATH after
   `source ~/Android/env.sh`); check the SHA-256 certificate digest is the one you recorded.
-- versionCode: an integer that only ever grows, one per published build; derive it from the version, `major*10000 + minor*100 + patch`
-  (0.1.0 -> 100), and set `versionName` to the same `major.minor.patch`. Both are in
-  `app/build.gradle` (0.8.0 -> 800); the macOS package takes its version from there too.
+- versionCode: an integer that only ever grows, one per published build; derive it from the version. Up to 0.9.2 it was
+  `major*10000 + minor*100 + patch` (0.1.0 -> 100, 0.8.0 -> 800, 0.9.2 -> 902). Since the first quick fix release (0.9.2.1, 12-26) a
+  version may have a fourth number, and the code is ten times larger with that number last:
+  `(major*10000 + minor*100 + patch)*10 + fix` (0.9.2.1 -> 9021, 0.9.3 -> 9030, 1.0.0 -> 100000). Set `versionName` to the same
+  `major.minor.patch[.fix]`. Both are in `app/build.gradle`; the macOS package takes its version from there too.
 - **Release gate (owner 12-11): `tools/android/check-release-apk.sh APK [EXPECTED_CERT_SHA256 | --any-cert]`** before anything is published. The signer must be the owner's release key by default (its public SHA-256 is in the script; `--any-cert` only for test keys). It exits 1 with one
   `FAIL:` line per problem: testOnly set or debuggable true; applicationId not exactly `com.ffdimensions.recomp` (no .cov / .ref / .perf); versionCode /
   versionName missing or not the expected ones (default `defaultConfig`, override `FFD_EXPECT_VERSION_CODE` / `_NAME`); not signed v2/v3, or the signer

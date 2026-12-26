@@ -189,7 +189,8 @@ void padui_tick(void) {
     ctrlui_in_battle(scene == 4);
     const int left_out = ctrlui_active() ? 0 : scene == 4 ? 2 + g_list_open : scene == 1;  /* the title too (M 12-23): A lay on the "Yes" of Resume and answered No */
     if (left_out != g_touch_battle) { g_touch_battle = left_out; rt_log("padui: on-screen buttons: %s, frame %d\n", left_out == 0 ? "all" : left_out == 1 ? "title" : left_out == 2 ? "battle" : "battle, list open", g_hook_frame); }
-    pick_sound();
+    /* NO call into the game from here: on 1.1.3 this runs inside the game's own getKeyEvent, while the JIT is executing (v0.9.0 to v0.9.2 played
+     * the hero pick's sound here: the program ended at the first Up or Down in that pick). Calls belong in padui_frame */
     g_tick++;
     g_cur ^= 1;
     g_nobs[g_cur] = 0;
@@ -2407,6 +2408,7 @@ void padui_frame(void) {
     if (!init) { init = 1; g_log = getenv("FFD_PADUI_LOG") ? atoi(getenv("FFD_PADUI_LOG")) : 0; }
     if (g_tick == g_step_tick) return;  /* our last writes are not consumed yet */
     g_step_tick = g_tick;
+    pick_sound();  /* (before every return below: the hero pick is open while none of them holds; it only reads, and calls the game here, between its frames) */
     anyjob_frame();
     worldmap_pan();  /* step 6h */
     worldmap_tab_sync();  /* walk W19 */

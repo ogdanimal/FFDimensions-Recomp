@@ -11,7 +11,7 @@ VERSION=${1:?$USAGE}
 SHA=$(git rev-parse --verify "${2:?$USAGE}^{commit}")
 TAG=v$VERSION
 REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
-[[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "$TAG is not vMAJOR.MINOR.PATCH[-suffix]"; exit 1; }
+[[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.]+)?$ ]] || { echo "$TAG is not vMAJOR.MINOR.PATCH[.FIX][-suffix]"; exit 1; }  # .FIX: a quick fix release (0.9.2.1)
 git cat-file -e "$SHA:release-notes/$TAG.md" 2>/dev/null || { echo "release-notes/$TAG.md is not committed at $SHA -- stopping."; exit 1; }
 
 git fetch -q origin
