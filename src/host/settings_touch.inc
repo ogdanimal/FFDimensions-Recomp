@@ -46,7 +46,7 @@ static void v2t_style_sheet(int st) {
     if (!g_v2t.sty_tried[st]) {
         g_v2t.sty_tried[st] = 1;
         char p[1300];
-        snprintf(p, sizeof p, "%s/styles/%s/sysimg0_0.png", custom_dir(), st == 1 ? "thin" : "thick");
+        snprintf(p, sizeof p, "%s/%s/sysimg0_0.png", custom_styles_dir(), st == 1 ? "thin" : "thick");
         size_t len = 0;
         void *d = SDL_LoadFile(p, &len);
         int w = 0, h = 0, n;
@@ -173,7 +173,8 @@ static const struct { int r; const char *v[5]; } k_tseg[] = {
     {R_PIXEL, {"On", "Off"}}, {R_LOWLAT, {"On", "Off"}}, {R_PXVARIANTS, {"On", "Off"}}, {R_PXCOLOURS, {"i-mode", V2_HD " colours"}},
     {R_MUSRES, {"Continue", "Restart"}}, {R_SS, {"Off", "2x"}}, {R_SCALING, {"Fit", "Pixel-perfect"}},
     {R_BWIDTH, {"Compact", "Full"}}, {R_BPOS, {"Standard", "Lower"}}, {R_BSIZE, {"Standard", "Large"}},
-    {R_DWIDTH, {"Compact", "Full"}}, {R_DPOS, {"Standard", "Lower"}}, {R_DSIZE, {"Standard", "Large"}},
+    {R_DWIDTH, {"Compact", "Full"}}, {R_DPOS, {"Standard", "Lower"}}, {R_DSIZE, {"Standard", "Large"}}, {R_MFACES, {"On", "Off"}}, {R_DFACES, {"On", "Off"}},
+    {R_MMSIZE, {"75%", "100%", "125%", "150%"}}, {R_MMAREA, {"4:3", "16:9", "Full width"}},
     {R_FONT, {"Game", "Custom"}}, {R_FFMODE, {"Hold", "Toggle"}}, {R_TMOVE, {"Stick", "D-pad"}}, {R_TBATTLE, {"Auto", "All"}}, {R_TMENUS, {"Auto", "All"}},
     {R_PXMISSING, {V2_HD " as is", "Half size"}}, {R_PXGRID, {"Sharp", "Smooth"}}, {R_PXZOOM, {"Off", "1.25x", "1.5x"}}, {R_PXPERFECT, {"Off", "On"}},
     {R_FILTER, {"Original", "Sharp", "Nearest"}}, {R_POST, {"Off", "CRT-lite", "Sharp pixels"}}, {R_FZOOM, {"Off", "1.25x", "1.5x"}},
@@ -224,19 +225,23 @@ static void v2t_choose(int r, const char *want) {  /* the same steps as Right un
     if (g_apply_pending) settings_apply_enhancements();
 }
 
-/* ---- pages: a group's rows, at most T_ROWS a page (the game's Config: pages 1-2-3, no scrolling) */
+/* ---- pages: a group's rows, at most T_ROWS a page (the game's Config: pages 1-2-3, no scrolling). A group never leaves ONE row alone on
+ * its last page: the page before gives it one (six rows read 4 + 2, eleven 5 + 4 + 2; 2 to 5 and 7 to 10 rows are untouched). A group that
+ * HAS only one row keeps its page (Interface's Battle). 12-26, when Display's Window group got its sixth row */
 typedef struct { const char *group; int rows[T_ROWS], n; } v2t_page_t;
 static int v2t_pages(int cat, v2t_page_t *pg, int max) {
     int np = 0;
     const v2_cat_t *C = &k_cats[cat];
     for (int g = 0; g < V2_NG && C->g[g].name; g++) {
-        v2t_page_t *p = NULL;
-        for (int i = 0; i < V2_NR && C->g[g].rows[i] >= 0; i++) {
-            int r = C->g[g].rows[i];
-            if (!row_visible(r)) continue;
-            if (r == R_FOLLY && !p && np && pg[np - 1].n < T_ROWS) p = &pg[np - 1];  /* one row: not a page of its own */
-            if (!p || p->n == T_ROWS) { if (np == max) return np; p = &pg[np++]; p->group = C->g[g].name; p->n = 0; }
-            p->rows[p->n++] = r;
+        int v[V2_NR], n = 0;
+        for (int i = 0; i < V2_NR && C->g[g].rows[i] >= 0; i++) if (row_visible(C->g[g].rows[i])) v[n++] = C->g[g].rows[i];
+        for (int i = 0; i < n;) {
+            const int left = n - i, take = left == T_ROWS + 1 ? T_ROWS - 1 : left > T_ROWS ? T_ROWS : left;
+            if (np == max) return np;
+            v2t_page_t *p = &pg[np++];
+            p->group = C->g[g].name; p->n = take;
+            for (int j = 0; j < take; j++) p->rows[j] = v[i + j];
+            i += take;
         }
     }
     return np;
@@ -482,7 +487,14 @@ static void v2t_draw(int w, int h) {
     v2t_style_sheet(v2_style_now());  /* the parts of the menu style shown now */
     v2t_page_t pg[16];
     int np = v2t_pages(g_v2_cat, pg, 16);
-    if (g_v2t_cat != g_v2_cat) { g_v2t_cat = g_v2_cat; g_v2t_page = 0; }
+    if (g_v2t_cat != g_v2_cat) {
+        g_v2t_cat = g_v2_cat; g_v2t_page = 0;
+        if (test_getenv("FFD_SETTINGS_LOG")) {  /* TEST: the rows on each page of the category shown (tools/smoke/menu-controls.sh) */
+            char t[96]; int o = 0;
+            for (int i = 0; i < np && o < (int)sizeof t - 4; i++) o += snprintf(t + o, sizeof t - o, " %d", pg[i].n);
+            rt_log("settings: touch pages of %s:%s\n", k_cats[g_v2_cat].name, np ? t : " none");
+        }
+    }
     if (!g_v2_pop && !g_v2_cf && g_v2_left < NCATS) {  /* the page follows the selected row (pad, a row that went away) */
         int p = v2t_page_of(pg, np, g_sel);
         if (p >= 0) g_v2t_page = p;
@@ -600,6 +612,7 @@ static void v2t_draw(int w, int h) {
     memset(&bk, 0, sizeof bk);
     /* the title line, as the game's "Config 1" (under the help box's shadow) */
     snprintf(bk.title, sizeof bk.title, "Settings  \xc2\xb7  %s%s%s", k_cats[g_v2_cat].name, P && P->group[0] ? "  \xc2\xb7  " : "", P && P->group[0] ? P->group : "");
+    if (v2_cat_data(g_v2_cat)) { const size_t n = strlen(bk.title); snprintf(bk.title + n, sizeof bk.title - n, "  \xc2\xb7  %s", app_version_line()); }  /* the app's own number, for a report */
     bk.w = w; bk.h = h; bk.st = v2_style_now(); bk.col5 = g_settings.window_color; bk.fg = font_gen * 2 + font_menu; bk.pv = pv; bk.cat = g_v2_cat;
     bk.col = g_v2_col + (g_v2_cf ? 2 : 0); bk.left = g_v2_left; bk.shown = shown; bk.k = k; bk.ox = g_v2_ox; bk.oy = g_v2_oy; bk.HHt = HHt;
     for (int c = 0; c < NCATS; c++) if (v2t_held_on(g_v2_cat_rect[c])) bk.held |= 1 << c;

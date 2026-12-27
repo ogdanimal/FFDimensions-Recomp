@@ -29,6 +29,7 @@
 #include "gameicon.h"
 #include "../runtime/win32.h"  /* Windows: setenv and the other POSIX pieces (nothing elsewhere); before runtime.h */
 #include "../runtime/runtime.h"
+#include "../runtime/saves.h"  /* saves_idle */
 #include "../runtime/rewards.h"  /* rewards_helper (F1 cheat rows) */
 #include "remap.h"  /* buttons / keys (owner 12-12) */
 #include "../gfx/gl1.h"
@@ -48,6 +49,8 @@ int rt_msg_shown(void);  /* enhance.c */
 #include "promptbar.h"
 #include "controls_page.h"
 #include "import.h"
+#include "firstrun.h"  /* fr_look */
+#include "lookpage.h"  /* look_set: the first run's look page */
 #include "runfile.h"
 #include "pix2010.h"
 #include "custom_assets.h"
@@ -68,6 +71,7 @@ int rt_msg_shown(void);  /* enhance.c */
 #include "bigcores.h"
 
 #include <SDL3/SDL.h>
+#include "hidewin.h"
 /* F12 (Fable review 5.8 / 6.2): into <data folder>/screenshots/ with the date and time in the name (a frame number alone repeats every
  * run); a run without a data folder (tests, dev) keeps the current folder */
 static const char *shot_path(const char *prefix, int frame) {
@@ -368,6 +372,10 @@ static int host_key(const char *name, int down) {
         if (down > 0) { SDL_Event e; SDL_zero(e); e.type = SDL_EVENT_WINDOW_MINIMIZED; e.window.windowID = SDL_GetWindowID(g_win); SDL_PushEvent(&e); SDL_AddTimer((Uint32)ms, restore_timer, (void *)(uintptr_t)SDL_GetWindowID(g_win)); }
         return 1;
     }
+    if (!strcmp(name, "unfocus") || !strcmp(name, "focus")) {  /* TEST: another window is used, ours again (as SDL reports it) */
+        if (down > 0) { SDL_Event e; SDL_zero(e); e.type = *name == 'u' ? SDL_EVENT_WINDOW_FOCUS_LOST : SDL_EVENT_WINDOW_FOCUS_GAINED; e.window.windowID = SDL_GetWindowID(g_win); SDL_PushEvent(&e); }
+        return 1;
+    }
     if (sscanf(name, "axis-%d-%d", &ms, &sc) == 2) {  /* TEST axis-X-Y: the left stick at X, Y percent (-100..100), back to the middle at the end */
         if (down < 0) return 1;
         for (int a = 0; a < 2; a++) {
@@ -468,7 +476,6 @@ static int remove_version(int v) { return v != FFD_V120 ? datadir_remove_game((f
 static int g_paused, g_rendered;  /* g_rendered: the game drew a frame; before that its sound object does not exist yet and
                                   * game_suspend() crashed (seen once: focus lost while the import window closed, 12-10) */
 static void pause_game(void) {
-    settings_ui_flush();
     if (g_paused || !g_rendered) return;
     g_paused = 1;
     g_ff_src = 0;
@@ -479,6 +486,7 @@ static void pause_game(void) {
     if (g_audio) SDL_PauseAudioStreamDevice(g_audio);
     titlemusic_pause(1);
 }
+static void lifecycle_background(void) { settings_ui_flush(); pause_game(); saves_idle(3000); }  /* Android: the app goes to the background; the system may end it there */
 static void resume_game(void) {
     if (!g_paused) return;
     g_paused = 0;
@@ -607,6 +615,47 @@ static int ffd_run(int argc, char **argv) {  /* see main() at the end */
 #endif
 #else
 static int app_main(int argc, char **argv);
+/* ---- the first run's own "How should your game look?" (import.h import_look_page; firstrun.c fr_look) ---- */
+static void first_art_switches(int added) {  /* what a first pixel art import switches on (added: import_pixel_added) */
+    g_settings.pixel_mode = 1;
+    if (added & 2) g_settings.custom_assets = 1;  /* owner 12-19: the one import's art part */
+    if (added & 4) g_settings.font_custom = 1;    /* ... and its font */
+    if (added >> 4 && !g_settings.menu_style) g_settings.menu_style = added >> 4;  /* ... and its i-mode menus (owner 12-23) */
+    unsigned moved, fresh = import_own_kinds(&moved);
+    settings_own_import(&g_settings, fresh, moved);
+    custom_own_shown();
+}
+/* the imports without a window: the switch to the own pictures as the menu's import makes it, in the data folder's settings */
+static void own_switch(const custom_report_t *r) {
+    if (!r->own_new && !r->own_moved) return;
+    remap_set_key_names(rm_sc_name, rm_sc_from);
+    custom_env();
+    settings_load(datadir_settings_path());
+    if (settings_own_import(&g_settings, r->own_new, r->own_moved)) settings_save();
+    custom_own_shown();
+}
+static int g_first_look;  /* that page wrote the settings: the look the player chose, or their own mix */
+static int first_look(int added) {
+#ifndef __ANDROID__
+    static int loaded;
+    static settings_t was;
+    if (!loaded) {  /* once: Back and forward again keeps what was chosen so far */
+        loaded = 1;
+        remap_set_key_names(rm_sc_name, rm_sc_from);
+        settings_load(datadir_settings_path());
+        first_art_switches(added);
+        was = g_settings;
+    }
+    const int r = fr_look();
+    if (r == 0) { settings_save(); g_first_look = 1; }  /* nothing is written before "Start game" */
+    if (r == -1) g_settings = was;  /* the app was closed on the page: the choice is dropped (a first start has no file yet that a load could bring back) */
+    return r;
+#else
+    (void)added;
+    return 0;
+#endif
+}
+
 int main(int argc, char **argv) {
     datadir_env_clean();
     int rc = reopen_begin(argc, argv);  /* "Open the rift" (reopen.h); Windows: this start may be the keeper */
@@ -710,6 +759,7 @@ static int app_main(int argc, char **argv) {
         custom_report_t r;
         int rc = custom_import(argv[2], &r);
         if (rc) { printf("custom: %s\n", r.error); return 1; }
+        own_switch(&r);
         printf("pictures %d:", r.total);
         for (int k = 0; k < CUSTOM_KINDS; k++) printf(" %s %d", custom_kind_name(k), r.n[k]);
         printf("\nfont %s (%d characters), fonts found %d\nkept %d: %s\nheld %d: %s\nunknown %d: %s\nsize %d: %s\ndamaged %d: %s\nmissing %d: %s\n", r.font, r.font_chars,
@@ -719,6 +769,7 @@ static int app_main(int argc, char **argv) {
     if (argc >= 3 && !strcmp(argv[1], "--pixel-assets-import")) {  /* owner 12-19: the one F1 "Import pixel assets" with no window (pixassets.h) */
         static pa_report_t r;
         int rc = pa_import(argv[2], &r);
+        if (r.custom_rc == 0) own_switch(&r.cu);
         bp_page_t pg;
         pa_page(&pg, rc ? PAP_FAILED : PAP_DONE, "Done", &r, 0);
         printf("pixel assets: rc %d, i-mode %s (rc %d), art %s (rc %d)\n%s\n", rc, r.imode ? "found" : "none", r.imode_rc, r.custom ? "found" : "none", r.custom_rc, pg.title);
@@ -775,7 +826,11 @@ static int app_main(int argc, char **argv) {
         return 2;
     }
     if (npos == 0) {  /* app mode: the version to play (D1, launcher.c); 1.1.3 runs its own host here and returns */
-        int rc = launcher_app(argc, argv);
+        int rc = -1;
+#if FFD_TEST_HOOKS
+        if (!test_getenv("FFD_TEST_FR_LOOK"))  /* TEST: the first run's look page alone (import.c): also in a folder where 1.1.3 would play at once */
+#endif
+        rc = launcher_app(argc, argv);
         if (rc >= 0) return rc;
     }
     if (unknown_opt) { fprintf(stderr, "unknown option %s\n", unknown_opt); return 2; }
@@ -787,24 +842,29 @@ static int app_main(int argc, char **argv) {
 #endif
     host_errors_init();  /* the boxes for the player: save errors, FATALs, a failed start */
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) return host_start_failed(HOST_NO_DISPLAY, SDL_GetError());
+    hidewin_started();
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) rt_log("gamepad: SDL_INIT_GAMEPAD failed (%s)\n", SDL_GetError());
     else if (getenv("FFD_VIRTUAL_PAD")) vpad_attach();
     winopts_set_scripted(frames > 0 || getenv("FFD_VIRTUAL_PAD") || getenv("FFD_HIDDEN_WINDOW"));  /* test runs ignore real pads */
     char app_paths[3][1200];  /* app mode (no positional arguments): per-user data folder, first-run import (import.c) */
     if (npos == 0) {
         titlemusic_allow(mute, g_cli_volume);  /* the title theme under the first-run screens, from the files just imported */
+#ifndef __ANDROID__  /* (the first run's look page is the desktop's) */
+        import_look_page(first_look);
+#endif
         int ir = import_prepare(app_paths[0], app_paths[1], app_paths[2], sizeof app_paths[0]);
+#ifndef __ANDROID__
         if (import_pixel_added()) {  /* the first run also added the 2010 pixel art: Pixel mode on, for both versions */
-            remap_set_key_names(rm_sc_name, rm_sc_from);
-            settings_load(datadir_settings_path());
-            g_settings.pixel_mode = 1;
-            if (import_pixel_added() & 2) g_settings.custom_assets = 1;  /* owner 12-19: the one import's art part */
-            if (import_pixel_added() & 4) g_settings.font_custom = 1;    /* ... and its font */
-            if (import_pixel_added() >> 4 && !g_settings.menu_style) g_settings.menu_style = import_pixel_added() >> 4;  /* ... and its i-mode menus (owner 12-23) */
-            settings_save();
-            setenv("FFD_FIRST_ART", "1", 1);  /* "How should your game look?" over the title, of either version (settings_look.inc) */
+            if (!g_first_look) {  /* (its own look page did not write them: the app was closed there, or the page could not come) */
+                remap_set_key_names(rm_sc_name, rm_sc_from);
+                settings_load(datadir_settings_path());
+                first_art_switches(import_pixel_added());
+                settings_save();
+                setenv("FFD_FIRST_ART", "1", 1);  /* "How should your game look?" over the title, of either version (settings_look.inc) */
+            }
             custom_env();  /* the folders the import just made (FFD_CUSTOM_DIR / FFD_FONT_FILE) */
         }
+#endif
         if (ir == 3) {  /* 1.1.3 imported and chosen: its own host from a clean SDL state (launcher.c) */
             titlemusic_stop(600);  /* that engine has its own sound */
             SDL_Quit();
@@ -898,7 +958,7 @@ static int app_main(int argc, char **argv) {
     SDL_GetWindowSizeInPixels(win, &pw, &ph);
 
     winopts_apply_vsync();
-    if (gpu_surface_init(win, pause_game, resume_game) != 0) return host_start_failed(HOST_NO_GPU, "");  /* gpu_surface.c: the window's surface + Android lifecycle */
+    if (gpu_surface_init(win, lifecycle_background, resume_game) != 0) return host_start_failed(HOST_NO_GPU, "");  /* gpu_surface.c: the window's surface + Android lifecycle */
     SDL_GetWindowSizeInPixels(win, &pw, &ph);
 
     if (!mute) open_audio(volume);
@@ -1065,9 +1125,9 @@ static int app_main(int argc, char **argv) {
             case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
                 winopts_fit_window(ev.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ? "display" : "scale");
                 break;
-            case SDL_EVENT_WINDOW_FOCUS_LOST: focused = 0; break;
+            case SDL_EVENT_WINDOW_FOCUS_LOST: focused = 0; settings_ui_flush(); break;
             case SDL_EVENT_WINDOW_FOCUS_GAINED: focused = 1; break;
-            case SDL_EVENT_WINDOW_MINIMIZED: minimized = 1; break;
+            case SDL_EVENT_WINDOW_MINIMIZED: minimized = 1; settings_ui_flush(); break;
             case SDL_EVENT_WINDOW_RESTORED: case SDL_EVENT_WINDOW_MAXIMIZED: minimized = 0; break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 pw = ev.window.data1;
@@ -1209,6 +1269,7 @@ static int app_main(int argc, char **argv) {
         if (g_fixed_clock) continue;  /* deterministic run: no pacing, the clock is virtual */
         winopts_frame_wait();  /* v0.5.0 frame rate: the chosen rate (default 60), nothing when the Fifo present paces at it (winopts.c) */
     }
+    saves_idle(0);  /* the last map's own save is on the drive before the program ends or opens again */
     if (settings_ui_active()) settings_ui_close();
     {   /* keep a window size the user dragged to */
         int ow = g_settings.width, oh = g_settings.height;

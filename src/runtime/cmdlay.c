@@ -3,6 +3,7 @@
 #include "runtime.h"
 #include "cui_eng.h"
 #include "cmdlay.h"
+#include "portraits.h"
 #include "font.h"
 #include <stdarg.h>
 #include <stdio.h>
@@ -127,7 +128,7 @@ void cmdlay_keep_end(void) {
  * the menu's top (y < 0 before the page's own move down): it is no edge fill (both engines' FillRect hooks) */
 #define PK_MX 8
 int cmdlay_title_x(void) { return g_lay_dx < PK_MX ? PK_MX - g_lay_dx : 0; }
-int cmdlay_pick_fill(int x, int y, int w, int h) { return padui_title_fill(x, y, w, h); }
+int cmdlay_pick_fill(int x, int y, int w, int h) { return padui_title_fill(x, y, w, h) || portraits_fill_inside(x, y, w, h); }
 
 /* owner v0.1.5 (ORCH 12-14, marked-up main menu): in the controller look the party rows show everything at once, no Change toggle.
  *   line 1 (y 8):  name   job
@@ -139,8 +140,9 @@ int cmdlay_pick_fill(int x, int y, int w, int h) { return padui_title_fill(x, y,
  * because a 5-member row is 66 high: a third line under the old centred pair (y 18 / 38) would run into the next row. */
 #define MEM_MID_W 100
 static int mem_mid_x(int id) {
-    int j = (152 + 237 + g_cmd_s - MEM_MID_W) / 2;
-    if (j < 164) j = 164;
+    const int t = portraits_rows_text_dx();  /* portraits (M, 0.9.3): names and levels stand t further right; the block stays centred in what is left */
+    int j = (152 + t + 237 + g_cmd_s - MEM_MID_W) / 2;
+    if (j < 164 + t) j = 164 + t;
     switch (id) {
     case 0xe: case 0x13: return j + 58;   /* JLV / AP current (right-anchored) */
     case 0xf: case 0x14: return j + 62;   /* "/" */
@@ -178,14 +180,18 @@ static void layout_apply(int dx, int scope) {
             else if (id >= 0x24 && id <= 0x29 && base == 423) sh = g_cmd_s > 28 ? g_cmd_s - 28 : 0;  /* the Time / Gil labels (closer to the window edge: the right-anchored values stay and need the room) */
             else if (id >= 0x24 && id <= 0x29) sh = 15;  /* #16 hand rule: the values 15 right (the window got 15 narrower with CMD_PAD_L 34; their right margin was ~46) */
             else if (id == 2 || (id >= 0xd && id <= 0x15)) sh = mem_mid_x(id) - base;  /* v0.1.5: the middle column (job, JLV, AP) */
+            else if (id == 1 || id == 3 || id == 4) sh = portraits_rows_text_dx();  /* portraits: name, "LV" and the level (0 without them) */
             else if (id <= 0x16 && base == 199) sh = g_cmd_s + 38;  /* HP / MP labels sit one em before their 4-digit current field (right edge 299 + s: 62 from the label x) */
             else if (id <= 0x16 && base >= 299) sh = g_cmd_s;
         }
         int16_t want = (int16_t)(base + g_lay[i].side * e + sh);
+        int prx = 0, pry = 0;  /* portraits (M): a row's record at a place of the layout around the faces */
+        const int pr = g_lay[i].scoped == 2 && g_cmd_on && scope && scope != 3 && portraits_row_rec(g_lay[i].id, &prx, &pry);
+        if (pr) want = (int16_t)prx;
         if (g_enh_log && want != cur) cl_log("enh: layout id %#x x %d -> %d (scope %d)\n", g_lay[i].id, cur, want, scope);
         p[0] = (uint8_t)((uint16_t)want >> 8); p[1] = (uint8_t)want;
         if (g_lay[i].scoped == 2) {  /* member rows (pitch 20: name / job y 8, LV / HP / JLV y 28, MP / AP y 48): the y stays the game's */
-            int16_t wy = g_lay_py[i];  /* v0.1.5: three lines at the game's own ys (8 / 28 / 48; before: two centred lines 18 / 38) */
+            int16_t wy = pr ? (int16_t)pry : g_lay_py[i];  /* v0.1.5: three lines at the game's own ys (8 / 28 / 48; before: two centred lines 18 / 38) */
             p[2] = (uint8_t)((uint16_t)wy >> 8); p[3] = (uint8_t)wy;
         }
         g_lay_applied[i] = want;
@@ -349,7 +355,68 @@ static void pl_sync(void) {
     }
 }
 
+/* portraits (M, 0.9.3): layout records whose place the game takes from the table itself (windows, and from them cells, names and boxes): the
+ * status page's second view, the Job page's windows. Their x / y / w / h in the table are changed while such a page shows with portraits
+ * (portraits_rec_box) and put back when it does not: every frame before the game draws, and when MenuClass::ResetWidget lays a page (ctrlui_w.c): it takes
+ * a list's line height from them */
+void cmdlay_page_recs_sync(void) {
+    static const int ids[] = {0x115, 0x116, 0x114, 0x10f, 0x110, 0x111, 0x112, 0x113, 0x41, 0x42, 0x44, 0x4e, 0x43, 0x45, 0x46, 0x198, 0x7b, 0x86, 0x87, 0x88, 0x9a, 0x9b, 0x9c, 0x9d, 0x9f, 0xa2, 0xa3, 0xa4, 0xa5, 0xcd, 0x196, 0x197, 0x6d, 0x6e, 0x6f, 0x70, 0x71, 0x72, 0x73, 0x75, 0xd0};
+    static const int off[4] = {5, 7, 11, 13};  /* x, y, w, h in the table (2 bytes of count, then 14 a record: x at + 3, y + 5, w + 9, h + 11) */
+    enum { N = sizeof ids / sizeof ids[0] };
+    static int16_t own[N][4], set[N][4];
+    static char have[N];
+    uint64_t gc = game_class(), tp = gc ? rd64(gc + LAYOUT_TAB) : 0;
+    if (!tp) return;
+    uint8_t *tab = (uint8_t *)cui_hptr(tp);
+    const int count = (tab[0] << 8) | tab[1];
+    for (int i = 0; i < N; i++) {
+        if (ids[i] >= count) continue;
+        uint8_t *r = tab + 14 * ids[i];
+        int cur[4], o[4], want[4], reload = !have[i];
+        for (int k = 0; k < 4; k++) { cur[k] = (int16_t)((r[off[k]] << 8) | r[off[k] + 1]); reload |= cur[k] != set[i][k]; }
+        if (reload) { for (int k = 0; k < 4; k++) own[i][k] = (int16_t)cur[k]; have[i] = 1; }  /* first sight, or the game loaded the table anew: these are its own values */
+        for (int k = 0; k < 4; k++) o[k] = want[k] = own[i][k];
+        if (!portraits_rec_box(ids[i], o, want)) for (int k = 0; k < 4; k++) want[k] = o[k];
+        for (int k = 0; k < 4; k++) {
+            if (want[k] != cur[k]) {
+                r[off[k]] = (uint8_t)((uint16_t)want[k] >> 8); r[off[k] + 1] = (uint8_t)want[k];
+                if (g_enh_log || getenv("FFD_PORTRAITS_LOG")) cl_log("portraits: record %#x: %c %d -> %d (%s)\n", ids[i], "xywh"[k], cur[k], want[k], want[k] == own[i][k] ? "put back" : "moved");
+            }
+            set[i][k] = (int16_t)want[k];
+        }
+    }
+}
+/* the touch cells that belong to those records and to the Job page's grid: ResetWidget made them when the page or its state changed, from the places
+ * of that moment (ids 20000 + i: the jobs, from literals): every frame they get the places the page shows */
+static void page_zones_sync(void) {
+    uint64_t gc = game_class();
+    if (!gc || cmdlay_menu_mode() != 1) return;
+    {   /* TEST FFD_PORTRAITS_LOG: every move of the hand in the grid and every state, for the check of all keys and touches */
+        static int on = -1, at = -1, st = -1, who = -1;
+        if (on < 0) on = getenv("FFD_PORTRAITS_LOG") != NULL;
+        const int i = (int)rd32(gc + MENU + 0x28), t = cmdlay_menu_state(), h = (int)rd32(gc + MENU + 0x38);
+        if (on && (i != at || t != st || h != who)) { cl_log("portraits: jobs: hero %d state %d hand %d of %d, own job at %d\n", h, t, i, (int)rd32(gc + MENU + 0x3c0), (int)rd32(gc + MENU + 0x74)); at = i; st = t; who = h; }
+    }
+    for (int e = 0; e < 32; e++) {
+        uint64_t a = gc + MENU + cui_off(CUI_MENU_ZONES) + cui_off(CUI_ZONE_STRIDE) * (uint64_t)e;
+        const int id = (int)rd32(a), job = id - 20000;
+        int own[4], r[4];
+        if (job >= 0 && job < 14) portraits_job_zone(job, own, r);
+        else if (id == 0x45 || id == 0x46) {
+            uint64_t tp = rd64(gc + LAYOUT_TAB);
+            if (!tp) continue;
+            const uint8_t *p = (const uint8_t *)cui_hptr(tp) + 14 * id;
+            r[0] = (int)rd32(a + ZX); r[1] = (int16_t)((p[7] << 8) | p[8]); r[2] = (int)rd32(a + ZW); r[3] = (int)rd32(a + ZH);
+        } else continue;
+        if ((int)rd32(a + ZX) != r[0]) cui_wr32(a + ZX, r[0]);
+        if ((int)rd32(a + ZY) != r[1]) cui_wr32(a + ZY, r[1]);
+        if ((int)rd32(a + ZW) != r[2]) cui_wr32(a + ZW, r[2]);
+        if ((int)rd32(a + ZH) != r[3]) cui_wr32(a + ZH, r[3]);
+    }
+}
 void cmdlay_sync(int dx, int cmd) {
+    cmdlay_page_recs_sync();
+    page_zones_sync();
     if (!g_enh_log) g_enh_log = getenv("FFD_ENH_LOG") || getenv("FFD113_ENH_LOG") ? 1 : 0;
     static int s_last;
     if (cmd) cmd_measure();
@@ -379,6 +446,44 @@ int cmdlay_member_rows(void) {  /* the controller-look member rows are what Draw
     int mode = gc && rd8(gc + MENU) && !rd8(gc + cui_off(CUI_GAME_4E0C8)) ? (int)rd32(gc + MENU + cui_off(CUI_MENU_10)) : -1;
     return g_cmd_on && g_cmd_s && (mode == 0 || mode == 7 || mode == 9);
 }
+int cmdlay_menu_state(void) { uint64_t gc = game_class(); return gc ? (int)rd32(gc + MENU + cui_off(CUI_MENU_40)) : -1; }
+int cmdlay_menu_mode(void) {  /* the menu's page while the menu is up (0 main, 6 status, ..), else -1 */
+    uint64_t gc = game_class();
+    return gc && rd8(gc + MENU) && !rd8(gc + cui_off(CUI_GAME_4E0C8)) ? (int)rd32(gc + MENU + cui_off(CUI_MENU_10)) : -1;
+}
+uint64_t cmdlay_rec_string(int id);
+void cmdlay_rec_dump(int from, int to) {
+    uint64_t gc = game_class(), tp = gc ? rd64(gc + LAYOUT_TAB) : 0;
+    if (!tp) return;
+    const uint8_t *tab = (const uint8_t *)cui_hptr(tp);
+    for (int id = from; id <= to; id++) {
+        const uint8_t *p = tab + 2 + 14 * id;
+#define BE(o) ((int)(int16_t)((p[o] << 8) | p[(o) + 1]))
+        cl_log("portraits: table %#x type %d param %d at %d, %d size %d x %d flags %#x '%.40s'\n", id, p[0], BE(1), BE(3), BE(5), BE(9), BE(11), p[13], cmdlay_rec_string(id) ? cui_cstr(cmdlay_rec_string(id)) : "");
+#undef BE
+    }
+}
+int cmdlay_status_view(void) {  /* the status page's view: 0 the stats, 1 equipment and abilities (MenuClass + 0x3ec, both versions) */
+    uint64_t gc = game_class();
+    return gc ? rd8(gc + MENU + 0x3ec) != 0 : 0;
+}
+uint64_t cmdlay_rec_string(int id) {  /* the text of a layout record of type 1 (a UI string): the game's own pointer in the language in use, or 0 */
+    uint64_t gc = game_class(), tp = gc ? rd64(gc + LAYOUT_TAB) : 0, strs = gc ? rd64(gc + cui_off(CUI_GAME_4DE00)) : 0;
+    if (!tp || !strs || id < 0) return 0;
+    const uint8_t *tab = (const uint8_t *)cui_hptr(tp);
+    if (id >= ((tab[0] << 8) | tab[1]) || tab[2 + 14 * id] != 1) return 0;
+    const int sid = (tab[2 + 14 * id + 1] << 8) | tab[2 + 14 * id + 2];
+    return sid < 1400 ? rd64(strs + cui_ptr_size * (uint64_t)sid) : 0;
+}
+int cmdlay_rec_xy(int id, int *x, int *y) {  /* a layout record's own place as the table has it now; 0 = no such record */
+    uint64_t gc = game_class(), tp = gc ? rd64(gc + LAYOUT_TAB) : 0;
+    if (!tp || id < 0) return 0;
+    const uint8_t *tab = (const uint8_t *)cui_hptr(tp);
+    if (id >= ((tab[0] << 8) | tab[1])) return 0;
+    const uint8_t *p = tab + 14 * id + 5;
+    *x = (int16_t)((p[0] << 8) | p[1]); *y = (int16_t)((p[2] << 8) | p[3]);
+    return 1;
+}
 void cmdlay_member_scope(int on) {
     if (!cmdlay_member_rows()) return;
     if (on) layout_apply(g_lay_dx, 2);
@@ -394,6 +499,14 @@ int cmdlay_id_patched(int id) { return layout_id_patched(id); }
 int cmdlay_wanted(int dx) { return dx || g_lay_dx || (g_cmd_on && g_cmd_s); }
 int cmdlay_dx(void) { return g_lay_dx; }
 void cmdlay_list_note(int k, uint64_t item) { pl_note(k, item); }
+/* 1 = item is a row of the member pick's name list. The game turns that list on in its own tick, pl_sync turns it off before the next one: its names
+ * stood over the commands for the frame between */
+int cmdlay_pick_name(uint64_t item) {
+    const uint64_t it = g_pl[1].it, ca = it ? rd64(it + cui_off(CUI_ITEM_B0)) : 0;
+    const int cn = ca ? (int)rd32(it + cui_off(CUI_ITEM_AC)) : 0;
+    for (int i = 0; i < cn && i < 16; i++) if (rd64(ca + cui_ptr_size * i) == item) return 1;
+    return 0;
+}
 
 /* issue #12 (v0.5.2): the main menu's place name (record 0x24, inside the Time / Gil window 0x2c). The game fits it to the record's own
  * width (168: a wider name is centred on it), and the text fit (textfit.c / textfit113.c) used that room. The controller look moves the

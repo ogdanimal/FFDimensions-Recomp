@@ -92,7 +92,7 @@
     /* CAP (scroll bar cap rect record) */ \
     X(CUI_CAP_8, 0x8, 0x8)  /* 2 */ \
     /* CHAR */ \
-    X(CUI_CHAR_4, 0x4, CUI_UNK)  /* 1 */ \
+    X(CUI_CHAR_4, 0x4, 0x4)  /* 1: the party slot, for the log (the ready queue's entries read it at the same place) */ \
     /* DRAWER */ \
     X(CUI_DRAWER_B0, 0xb0, 0xa0)  /* 1 */ \
     /* FIELD */ \
@@ -103,6 +103,8 @@
     X(CUI_FIELD_3A8, 0x3a8, 0x360)  /* 1 */ \
     X(CUI_FIELD_DC10, 0xdc10, 0xbf00)  /* 1 */ \
     X(CUI_FIELD_E46C, 0xe46c, 0xc354)  /* 1 */ \
+    X(CUI_FIELD_DC33, 0xdc33, 0xbf23)  /* the map has a mini map, shown now (IsMiniMapVisible) */ \
+    X(CUI_GAME_1A15C, 0x1a15c, 0x191e4)  /* the game's Config: Display minimap */ \
     X(CUI_FIELD_E598, 0xe598, 0xc480)  /* story flags 32..63 of type 1, group 4 (GetFlagValue); bit 23 = flag1[55]: Light and Dark have joined */ \
     X(CUI_FIELD_FBE0, 0xfbe0, 0xd87c)  /* 1 */ \
     X(CUI_FIELD_FBE8, 0xfbe8, 0xd880)  /* 1 */ \
@@ -200,6 +202,7 @@
     X(CUI_MENU_BB0, 0xbb0, 0xb1c)  /* the touch zone that is held */ \
     X(CUI_MENU_890, 0x890, 0x7fc)  /* 3 */ \
     X(CUI_MENU_ZONES, 0x8a4, 0x810)  /* 4 */ \
+    X(CUI_MENU_BD4, 0xbd4, 0xb40)  /* the top window's slide (another hero) */ \
     X(CUI_MENU_BE4, 0xbe4, 0xb50)  /* 1 */ \
     X(CUI_MENU_BF4, 0xbf4, 0xb60)  /* 3 */ \
     X(CUI_MENU_BF8, 0xbf8, 0xb64)  /* 2 */ \
@@ -232,15 +235,15 @@
     /* PANEL */ \
     X(CUI_PANEL_50, 0x50, 0x44)  /* 1 */ \
     X(CUI_PANEL_54, 0x54, 0x48)  /* 1 */ \
-    X(CUI_PANEL_A8, 0xa8, CUI_UNK)  /* 1 */ \
-    X(CUI_PANEL_B0, 0xb0, CUI_UNK)  /* 2 */ \
+    X(CUI_PANEL_A8, 0xa8, 0x94)  /* 1: the children (MenuPanel::TouchDown, 1.1.3 0xe8d46) */ \
+    X(CUI_PANEL_B0, 0xb0, 0xa0)  /* 2: the array of children (FormationFunc, 1.1.3 0xda472); the battle drawer's four buttons */ \
     /* ROW */ \
     X(CUI_ROW_STRIDE, 0x18, 0x14)  /* 1 */ \
     /* ROWS */ \
     X(CUI_ROWS_8, 0x8, 0x8)  /* 1 */ \
     /* TP */ \
-    X(CUI_TP_REC_POS, 0x5, CUI_UNK)  /* 1 */ \
-    X(CUI_TP_REC_STRIDE, 0x160, CUI_UNK)  /* 1 */ \
+    X(CUI_TP_REC_POS, 0x5, 0x5)  /* 1: layout.dat is the same file in both versions */ \
+    X(CUI_TP_REC_STRIDE, 0x160, 0x160)  /* 1 */ \
     /* VT */ \
     X(CUI_VT_TOUCHDOWN, 0x30, 0x18)  /* 2 */ \
     /* SHOPBG (the DrawShop record: the Buy / Sell label strings) */ \
@@ -282,7 +285,9 @@ enum { CUI_FN_HAND_DRAW, CUI_FN_SET_VIEW_ENABLE_ITEM, CUI_FN_RESERVE_SE, CUI_FN_
        CUI_FN_START_SELECT_COMMAND /* #16 */, CUI_FN_SET_SELECT_TARGET /* #16 */, CUI_FN_END_BATTLE_MENU /* #16 */,
        CUI_FN_CHECK_BTL_CMD /* #16 */,
        CUI_FN_CREATE_JOB_LIST, CUI_FN_CHANGE_JOB, CUI_FN_EQUIP_FITS_BAG /* anyjob.c */,
-       CUI_FN_ERR_ICONS, CUI_FN_ERR_WORD /* 0.9.2: a party row's ailments */, CUI_FN_COUNT };
+       CUI_FN_ERR_ICONS, CUI_FN_ERR_WORD /* 0.9.2: a party row's ailments */,
+       CUI_FN_PASSIVE_DATA, CUI_FN_ABILITY_DRAW, CUI_FN_KEY_SELECT /* abilpage.c */,
+       CUI_FN_MAGIC_HELP, CUI_FN_USE_SELECT_DRAW /* magicpage.c */, CUI_FN_COUNT };
 #ifdef FFD_V113
 /* ---- 1.1.3 side (guest = flat 32-bit map at g_base, hooks = g32 *; implementations of the non-inline parts: src/v113/cui_eng113.c) */
 /* TD_*: the vtable slot holds the Thumb function address (bit 0 set; hookmap rows, V) */
@@ -396,6 +401,11 @@ static const uint32_t cui_fn120[CUI_FN_COUNT] = {
     0x4035c4,  /* MenuClass::IsEquipTakeOffAll(menu, member id): 1 = the bag has room */
     0x396d38,  /* BattleClass::DrawPlayerErrorStatusIcon(B, gfx, BTLACT &, x, y): the ailment signs, 14 apart (the game never calls it) */
     0x396de4,  /* BattleClass::DrawPlayerErrorStatus2Msg(B, gfx, BTLACT &, x, y): one ailment word */
+    0x3e245c,  /* GameClass::GetPassiveAbilityData(gc, id): an ability's record */
+    0x4100d4,  /* MenuClass::DrawAbilityData(menu, gfx, record or 0, x, y, colour, anchor): its signs and name; 0 = the empty slot's "-" */
+    0x403720,  /* MenuClass::MenuKeySelect(menu, index, 1 = Up / Down or 0 = Left / Right, count, wrap): the index a key leads to */
+    0x410cfc,  /* MenuClass::DrawMagicHelp(menu, gfx, spell, x, y) */
+    0x4107f4,  /* MenuClass::DrawUseSelectChar(menu, gfx, -, -, -, all): the heroes a spell or an item can be used on */
 };
 /* call a guest function on the current guest thread; cui_call_nested from inside a hook: the registers are restored afterwards */
 static inline uint64_t cui_call(int fn, int nargs, const uint64_t *args) { return guest_call(ctx_current(), IMG(cui_fn120[fn]), nargs, args); }
@@ -496,7 +506,8 @@ static inline int cui_ws_dy(void) { return rt_ws_bdy(); }  /* order B: the battl
 
 /* touch injection (the host's game_touch entry; set by the window host) and the canvas size in pixels */
 static inline int cui_touch_ok(void) { return padui_touch != NULL; }
-static inline void cui_touch(int action, float x, float y) { padui_touch(action, x, y); }
+extern int g_padui_own_press;  /* padui.c: the last press the game got was one of these, not the player's (padui_pointer clears it) */
+static inline void cui_touch(int action, float x, float y) { if (action == 0) g_padui_own_press = 1; padui_touch(action, x, y); }
 extern int cui_sw, cui_sh;  /* padui_surface() */
 static inline int cui_surface_w(void) { return cui_sw; }
 static inline int cui_surface_h(void) { return cui_sh; }

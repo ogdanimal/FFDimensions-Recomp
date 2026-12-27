@@ -66,13 +66,34 @@ typedef struct {
     uint32_t g[2][EFC_L][EG];
 } efc_t;
 static efc_t g_efc[EFC_N];
-static struct { uint8_t *a; uint32_t v; } g_er[EFC_L * EV + 3];
+static struct { uint8_t *a; uint32_t v; } g_er[EFC_L * EV + 5];
 static int g_er_n;
 static struct { long freed, guard, back, gap, scene, start, blended; } g_est;  /* FFD_INTERP_LOG */
 static void ewr(uint8_t *p, float v) { g_er[g_er_n].a = p; g_er[g_er_n].v = rd(p); g_er_n++; memcpy(p, &v, 4); }
 void interp_more_efc_end(void) { while (g_er_n > 0) { g_er_n--; if (g_er[g_er_n].a) memcpy(g_er[g_er_n].a, &g_er[g_er_n].v, 4); } }
 void interp_more_scene_reset(void) { for (int i = 0; i < EFC_N; i++) if (g_efc[i].owner) { g_efc[i].owner = 0; g_est.scene++; } memset(g_sm, 0, sizeof g_sm); pt_clear(); }
+static struct { uintptr_t efc; int chara, render; float kx, ky; } g_fx[13];
+void interp_more_field_effect(uintptr_t efc, int chara, float kx, float ky) {
+    int k = 0;
+    const int render = interp_core_render_count();
+    while (k < 12 && g_fx[k].render == render) k++;
+    g_fx[k].efc = efc; g_fx[k].chara = chara; g_fx[k].kx = kx; g_fx[k].ky = ky; g_fx[k].render = render;
+}
+static int efc_blend(const im_efc_t *e);
 int interp_more_efc(const im_efc_t *e) {
+    const int before = g_er_n, n = efc_blend(e), render = interp_core_render_count();
+    if (!g_interp_smooth || before || !e->owner || !e->layers) return n;
+    for (int k = 0; k < 13; k++) {
+        if (g_fx[k].efc != e->owner || g_fx[k].render != render) continue;
+        const float a = n ? interp_core_alpha() : 1, dx = interp_core_follow(g_fx[k].chara, 0, a) * g_fx[k].kx, dy = interp_core_follow(g_fx[k].chara, 1, a) * g_fx[k].ky;
+        if (g_interp_log > 1) rt_log("fx: r%d chara %d blended %d a %.3f by %.3f %.3f\n", render, g_fx[k].chara, n, a, dx, dy);
+        if (dx != 0) ewr(e->anchor, f32(rd(e->anchor)) + dx);
+        if (dy != 0) ewr(e->anchor + 4, f32(rd(e->anchor + 4)) + dy);
+        break;
+    }
+    return g_er_n;
+}
+static int efc_blend(const im_efc_t *e) {
     if (!g_interp_smooth || g_er_n || !e->owner || !e->layers || e->n <= 0) return 0;
     const int render = interp_core_render_count(), n = e->n < EFC_L ? e->n : EFC_L;
     efc_t *s = NULL;
@@ -352,6 +373,7 @@ void interp_more_field(uint8_t *field, uintptr_t owner, unsigned chara_off, unsi
     interp_more_blend(IM_SRC_FIELDZ, owner, v, INTERP_NCHARA * 2);
     uint32_t view;
     memcpy(&view, field + view_off, 4);
+    interp_core_view(view == 1);
     if (view == 1) {  /* the world map's 3D view: Set3DMode reads both at every draw */
         im_val_t w[3] = {{field + oblique_off, IM_I32, 0, 30}, {field + zoom_off, IM_I32, 0, 8192}, {field + view_off, IM_GUARD, 0, 0}};
         interp_more_blend(IM_SRC_WMAP, owner, w, 3);

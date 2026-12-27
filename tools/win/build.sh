@@ -72,6 +72,17 @@ if [ ! -f "$ROOT/deps/sdl-src/CMakeLists.txt" ]; then
     tar -xzf "$ROOT/deps/sdl.tar.gz" -C "$ROOT/deps/sdl-src" --strip-components=1 && rm "$ROOT/deps/sdl.tar.gz"
 fi
 
+# our one change to SDL, Windows only (what it does: the patch). Another patch than the one that is in: the sources anew first; then SDL3.dll is built again
+P=$PWD/tools/win/sdl-devices.patch; ps=$(sha256sum < "$P" | cut -c1-16)
+if [ "$(cat "$ROOT/deps/sdl-src/ffd-patch.txt" 2>/dev/null)" != "$ps" ]; then
+    [ ! -f "$ROOT/deps/sdl-src/ffd-patch.txt" ] || { echo "tools/win/sdl-devices.patch has changed: remove $ROOT/deps/sdl-src, then build again" >&2; exit 1; }
+    # (git, not patch: it is surely there; the ceiling: also when the folder lies inside somebody's repository)
+    ( cd "$ROOT/deps/sdl-src" && GIT_CEILING_DIRECTORIES=$(dirname "$PWD") git -c core.autocrlf=false apply -p1 "$P" ) || exit 1
+    grep -q "FFDimensions sdl-devices.patch" "$ROOT/deps/sdl-src/src/hidapi/SDL_hidapi.c" || { echo "tools/win/sdl-devices.patch did not take" >&2; exit 1; }
+    rm -f "$ROOT/deps/sdl3-dll/cmake/SDL3Config.cmake"   # (build.bat builds SDL when this file is missing)
+    echo "$ps" > "$ROOT/deps/sdl-src/ffd-patch.txt"
+fi
+
 W=$(wpath "$ROOT")
 cd "$ROOT"   # cmd.exe needs a Windows working directory
 # Light on the owner's PC: build.bat caps Ninja at FFD_JOBS (default 4) jobs, and cmd.exe runs at BelowNormal priority
@@ -80,6 +91,11 @@ export FFD_JOBS=${FFD_JOBS:-4}; export FFD_DEBUGINFO=${FFD_DEBUGINFO:-0}; export
 export WSLENV="${WSLENV:+$WSLENV:}FFD_JOBS:FFD_DEBUGINFO:FFD_TEST_HOOKS${FFD_MSVC_VER:+:FFD_MSVC_VER}"
 if [ "${FFD_CI:-0}" = 1 ]; then  # Git Bash: no argument path conversion for cmd's /d /c; full speed, no priority loop
     MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' cmd.exe /d /c "$W\\src\\tools\\win\\build.bat" "$W\\src" "$W\\deps" "$W\\out"
+    echo "built $W\\out\\ffd.exe and ffd-headless.exe (and ffd113.dll when the engine is in)"
+    exit 0
+fi
+if [ -n "${FFD_QUIET_RUN:-}" ]; then  # the path of quiet-run.exe (tools/win/quiet-run.sh): no console window on the owner's screen, BelowNormal from the start
+    "$FFD_QUIET_RUN" -limit 3600 cmd.exe /d /c "$W\\src\\tools\\win\\build.bat" "$W\\src" "$W\\deps" "$W\\out" || exit 1
     echo "built $W\\out\\ffd.exe and ffd-headless.exe (and ffd113.dll when the engine is in)"
     exit 0
 fi

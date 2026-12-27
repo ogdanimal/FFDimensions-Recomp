@@ -2,14 +2,17 @@
  * pack stands here: for the next one change the lines below, and only them (release/pack-source.txt has its address, size and checksums) */
 #pragma once
 
-#define PACK_NEWS_FOR "1d2c057b85fe3a0299857fb5b57c935416f163ed4caa13e8e983c0a0b0477a79"  /* sha256= of the pack these words are about (release/pack-source.txt). Another one there, or "", or no text: no page */
+#define PACK_NEWS_FOR "4ced90fa5e46e752a43fbcdd92b70071877e701300b76b8dfb6224d4f3633ec0"  /* sha256= of the pack these words are about (release/pack-source.txt). Another one there, or "", or no text: no page */
 #define PACK_NEWS_TITLE "New pixel art"
-#define PACK_NEWS_TEXT "Pixel Mix: Jorsall1's art with the best of the FFLegends pack."
-#define PACK_NEWS_TEXT2 "Nine characters use newly found i-mode art."
+#define PACK_NEWS_TEXT "New battle backgrounds and portraits by PowerPanda."
+#define PACK_NEWS_TEXT2 "The flying dragons and the eagle are whole now."
 #define PACK_NEWS_NOTE "Your settings and saves stay."
 /* the art sets in it, as their Set.txt says: id, name, version. The player's pack is an older one when a set is missing
  * or has a lower version: a set with changed pictures needs a higher one */
-#define PACK_NEWS_SETS {"complete", "FFLegends pack", "1.1.0"}, {"jorsall1", "Jorsall1", "1.1.0"},
+#define PACK_NEWS_SETS {"complete", "FFLegends pack", "1.2.0"}, {"jorsall1", "Jorsall1", "1.1.0"}, {"powerpanda", "PowerPanda", "1.0.0"},
+/* a file of the pack that an older version of ours leaves out when it imports this very pack (0.9.2.2 knows no portraits, but writes the sets' new
+ * versions down): when it is missing, the pack is offered here too. "" = none */
+#define PACK_NEWS_FILE "custom.sets/powerpanda/portraits/speakers.txt"
 /* the packs before v0.8.0 had no Set.txt: pictures drawn for ours that were never changed (custom/art, sha256). All of them must be there, so that a
  * player's own art does not count because it holds one of ours */
 #define PACK_NEWS_PICTURES \

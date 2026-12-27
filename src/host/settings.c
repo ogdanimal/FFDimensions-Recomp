@@ -11,6 +11,7 @@
 #include "../runtime/interp_core.h"
 #include "../runtime/rewards.h"
 #include "../runtime/gamerules.h"
+#include "../runtime/minimap.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,10 +29,14 @@
 
 /* designated: a field added to settings_t in the middle can no longer shift the later defaults (12-11: the scaling field did) */
 settings_t g_settings = {.custom_assets = 1, .language = -1, .window_mode = WM_WINDOWED, .width = 1280, .height = 720, .vsync = 1, .volume = 100,
-                         .pause_unfocused = 1, .music_resume = 1, .menu_sounds = 1, .run_code = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
+                         .pause_unfocused = 1, .music_resume = 1, .dialog_portraits = 1, .menu_sounds = 1, .run_code = 1, .menu_portraits = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
                          .ff_speed = 2, .controller_ui = 0, .button_glyphs = BG_AUTO, .window_color = WINDOW_COLOR_DEFAULT, .upscale = UP_OFF,
-                         .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT, .frame_rate = 60};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
+                         .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .mini_map_place = MM_STANDARD, .mini_map_size = 100, .mini_map_area = MM_AREA_16_9, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT, .frame_rate = 60};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
 
+int g_mm_place = MM_STANDARD, g_mm_size = 100, g_mm_area = MM_AREA_16_9, g_mm_pad, g_mm_prompt, g_mm_ncover;  /* runtime/minimap.h */
+float g_mm_cover[MM_COVERS][4];
+static const char *const k_mmplace_tags[MM_PLACES] = {"standard", "top_left", "top_right", "bottom_left", "bottom_right"}, *const k_mmarea_tags[MM_AREAS] = {"4:3", "16:9", "full"};
+int g_menu_faces = 1;  /* settings.ini menu_portraits (runtime/portraits.h) */
 const int k_lang_codes[LANG_COUNT] = {0, 1, 2, LANG_ES, 6, 7, 8};
 
 /* reward rates (owner 12-11): "0.5x" / "1.5" / "2x" -> percent, snapped to 50..400 in steps of 50; "off" / "0" / "0x" = 0 (owner v0.1.5:
@@ -91,6 +96,7 @@ static int ci_cmp(const char *a, const char *b) {
 
 static const char *const k_mstyle_tags[] = {"original", "imode-thin", "imode-thick"};
 static const char *const k_bwidth_tags[] = {"compact", "full"}, *const k_bpos_tags[] = {"standard", "lower"}, *const k_bsize_tags[] = {"standard", "large"};
+int g_dlg_faces = 1;  /* settings.ini dialog_portraits (runtime/dlgfaces.h) */
 int g_dlg_full, g_dlg_lower, g_dlg_large;  /* owner 12-18: the dialog (field message) window settings, the same three (enhance.c / enhance113.c) */
 int g_bui_full, g_bui_lower, g_bui_large;  /* the battle window settings for the engines (enhance.c / enhance113.c, wsaxis.h) */
 static int tag_index(const char *v, const char *const *tags, int n, int def) {
@@ -137,13 +143,21 @@ static void settings_env_overrides(void) {
 
 /* the art set category c shows (artsets.h artsets_env; no SDL here, the headless hosts link this file): the one chosen, else the default. A chosen
  * set that is not installed counts as not chosen */
-const char *settings_art_set(const settings_t *s, int c) {
-    const char *def = getenv("FFD_SETS_DEFAULT"), *l = getenv("FFD_SETS"), *id = s->pix_src[c] == PXS_SET ? s->pix_set[c] : "";
+static const char *art_set_or(const char *id) {
+    const char *def = getenv("FFD_SETS_DEFAULT"), *l = getenv("FFD_SETS");
     char k[40];
     if (!strcmp(id, PXSET_IMODE)) return id;
     snprintf(k, sizeof k, ",%.24s,", id);
     if (*id && l && strstr(l, k)) return id;
     return def && *def ? def : PXSET_FIRST;
+}
+const char *settings_art_set(const settings_t *s, int c) { return art_set_or(s->pix_src[c] == PXS_SET ? s->pix_set[c] : ""); }
+static int src_parse(const char *v, char *set, size_t n);
+const char *settings_own_base(const settings_t *s, int c, int *src) {
+    static char set[24];
+    *src = src_parse(s->pix_before[c], set, sizeof set);
+    const char *id = art_set_or(*src == PXS_SET ? set : "");
+    return strcmp(id, PXSET_OWN) ? id : PXSET_FIRST;  /* (nothing but the own set there: then the conversion) */
 }
 /* ORCH 12-20 / M's recheck 2: the Preset the Art source rows make: Full (all Pixel art), Characters only (the characters Pixel art, the rest
  * HD Redrawn art), else Custom. Picking Full / Characters only sets the rows; a row changed by hand (or a file) gives the preset back */
@@ -168,14 +182,43 @@ int settings_pix_preset_of(const settings_t *s) {
 
 /* pixel_source_<category>: original, set:<id> (an art set, "mixed" or "imode"), anything else (pixel, and auto / imode / yours of older files):
  * Pixel art. Versions before v0.8.0 read set:<id> as Pixel art */
-static void pix_src_read(settings_t *s, int c, const char *v) {
-    s->pix_src[c] = !ci_cmp(v, "original") ? PXS_ORIG : PXS_AUTO;
-    s->pix_set[c][0] = 0;
-    if (strncmp(v, "set:", 4)) return;
+static int src_parse(const char *v, char *set, size_t sn) {
+    set[0] = 0;
+    if (strncmp(v, "set:", 4)) return !ci_cmp(v, "original") ? PXS_ORIG : PXS_AUTO;
     size_t n = strspn(v + 4, "abcdefghijklmnopqrstuvwxyz0123456789-");
-    if (!n || v[4 + n] || n >= sizeof s->pix_set[c]) return;
-    s->pix_src[c] = PXS_SET;
-    memcpy(s->pix_set[c], v + 4, n + 1);
+    if (!n || v[4 + n] || n >= sn) return PXS_AUTO;
+    memcpy(set, v + 4, n + 1);
+    return PXS_SET;
+}
+static void pix_src_read(settings_t *s, int c, const char *v) { s->pix_src[c] = src_parse(v, s->pix_set[c], sizeof s->pix_set[c]); }
+static void src_word(const settings_t *s, int c, char *out, size_t n) {  /* as the file has it */
+    snprintf(out, n, "%s%s", s->pix_src[c] == PXS_ORIG ? "original" : s->pix_src[c] == PXS_SET ? "set:" : "pixel", s->pix_src[c] == PXS_SET ? s->pix_set[c] : "");
+}
+static int is_own(const settings_t *s, int c) { return s->pix_src[c] == PXS_SET && !strcmp(s->pix_set[c], PXSET_OWN); }
+#define CHR_BITS (1u << PXC_FIELDCHR | 1u << PXC_BATTLECHR | 1u << PXC_PORTRAIT)
+static unsigned chr_bits(unsigned k) { return k & CHR_BITS ? k | CHR_BITS : k; }  /* one Characters choice (settings_pix_characters) */
+int settings_own_import(settings_t *s, unsigned fresh, unsigned moved) {
+    int n = 0;
+    fresh = chr_bits(fresh); moved = chr_bits(moved);
+    for (int c = 1; c < PXC_COUNT; c++) {
+        const int first = s->pix_src[c] == PXS_SET && !strcmp(s->pix_set[c], PXSET_FIRST);  /* (that was where they were) */
+        if (is_own(s, c) || !(fresh >> c & 1 || (moved >> c & 1 && (s->pix_src[c] == PXS_AUTO || first)))) continue;
+        if (moved >> c & 1 && first) snprintf(s->pix_before[c], sizeof s->pix_before[c], "pixel"); else src_word(s, c, s->pix_before[c], sizeof s->pix_before[c]);
+        s->pix_src[c] = PXS_SET;
+        snprintf(s->pix_set[c], sizeof s->pix_set[c], "%s", PXSET_OWN);
+        n++;
+    }
+    if (n) s->pix_preset = settings_pix_preset_of(s);
+    return n != 0;
+}
+int settings_own_gone(settings_t *s) {
+    int n = 0;
+    for (int c = 1; c < PXC_COUNT; c++) {
+        if (is_own(s, c)) { pix_src_read(s, c, s->pix_before[c]); if (is_own(s, c)) { s->pix_src[c] = PXS_AUTO; s->pix_set[c][0] = 0; } n++; }
+        s->pix_before[c][0] = 0;
+    }
+    if (n) s->pix_preset = settings_pix_preset_of(s);
+    return n != 0;
 }
 void settings_pix_characters(settings_t *s) {  /* owner 12-20 (issue #18): one Characters choice for the field, the battle and the menus */
     s->pix_src[PXC_BATTLECHR] = s->pix_src[PXC_PORTRAIT] = s->pix_src[PXC_FIELDCHR];
@@ -246,6 +289,10 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "battle_speed")) { int p = parse_rate(v); s->battle_speed = p >= 100 && p <= 400 && p % 50 == 0 ? p : 100; }
         else if (!strcmp(k, "invincible")) s->invincible = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "music_resume")) s->music_resume = tag_index(v, k_onoff_tags, 2, 1);
+        else if (!strcmp(k, "menu_portraits")) s->menu_portraits = tag_index(v, k_onoff_tags, 2, 1);
+        else if (!strcmp(k, "mini_map_place")) s->mini_map_place = tag_index(v, k_mmplace_tags, MM_PLACES, MM_STANDARD);
+        else if (!strcmp(k, "mini_map_area")) s->mini_map_area = tag_index(v, k_mmarea_tags, MM_AREAS, MM_AREA_16_9);
+        else if (!strcmp(k, "mini_map_size")) { const int p = atoi(v); s->mini_map_size = p == 75 || p == 125 || p == 150 ? p : 100; }
         else if (!strcmp(k, "run_code")) s->run_code = tag_index(v, k_onoff_tags, 2, 1);
         else if (!strcmp(k, "menu_sounds")) s->menu_sounds = tag_index(v, k_onoff_tags, 2, 1);
         else if (!strcmp(k, "battle_windows")) s->battle_full = tag_index(v, k_bwidth_tags, 2, 0);
@@ -254,6 +301,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "dialog_windows")) s->dialog_full = tag_index(v, k_bwidth_tags, 2, 0);
         else if (!strcmp(k, "dialog_position")) s->dialog_lower = tag_index(v, k_bpos_tags, 2, 0);
         else if (!strcmp(k, "dialog_size")) s->dialog_large = tag_index(v, k_bsize_tags, 2, 0);
+        else if (!strcmp(k, "dialog_portraits")) s->dialog_portraits = tag_index(v, k_onoff_tags, 2, 1);
         else if (!strcmp(k, "custom_assets")) {}  /* owner 12-20: no Custom assets switch: the player's art and the i-mode art are one Pixel art set (an old "off" is ignored) */
         else if (!strcmp(k, "font")) s->font_custom = !ci_cmp(v, "custom");
         else if (!strcmp(k, "menu_style")) s->menu_style = tag_index(v, k_mstyle_tags, 3, 0);
@@ -266,6 +314,13 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "pixel_colours")) s->pix_c120 = !ci_cmp(v, "1.2.0");
         else if (!strcmp(k, "pixel_preset")) s->pix_preset = tag_index(v, k_pxpreset_tags, 3, 0);
         else if (!strcmp(k, "pixel_source_characters")) pix_src_read(s, PXC_FIELDCHR, v);  /* owner 12-20: one Characters row */
+        else if (!strncmp(k, "pixel_before_", 13)) {  /* what the own set's gaps show */
+            for (int c = 1; c < PXC_COUNT; c++)
+                if (!strcmp(k + 13, c == PXC_FIELDCHR ? "characters" : k_pxcat_tags[c])) {
+                    snprintf(s->pix_before[c], sizeof s->pix_before[c], "%s", v);
+                    if (c == PXC_FIELDCHR) { memcpy(s->pix_before[PXC_BATTLECHR], s->pix_before[c], sizeof s->pix_before[c]); memcpy(s->pix_before[PXC_PORTRAIT], s->pix_before[c], sizeof s->pix_before[c]); }
+                }
+        }
         else if (!strncmp(k, "pixel_source_", 13)) { for (int c = 1; c < PXC_COUNT; c++) if (!strcmp(k + 13, k_pxcat_tags[c])) pix_src_read(s, c, v); }
         else if (!strcmp(k, "encounter_rate")) s->encounter_rate = !ci_cmp(v, "off") ? 0 : parse_rate_any(v);
         else if (!strcmp(k, "difficulty")) s->difficulty = tag_index(v, k_difficulty_tags, 3, 1);
@@ -318,8 +373,21 @@ void settings_load(const char *path) {
 
 void settings_set_path(const char *path) { snprintf(g_path, sizeof g_path, "%s", path); }  /* the data folder moved (12-11) */
 
+/* what is in the file, as far as the menu knows: the values at the last mark (the menu opened, or the file was written). A plain copy to compare with */
+static struct { settings_t s; int pad[RM_COUNT], key[RM_COUNT][2], dz; } g_mark;
+void settings_mark(void) {
+    memcpy(&g_mark.s, &g_settings, sizeof g_mark.s);
+    memcpy(g_mark.pad, remap_pad, sizeof g_mark.pad); memcpy(g_mark.key, remap_key, sizeof g_mark.key);
+    g_mark.dz = remap_deadzone_pct;
+}
+int settings_changed(void) {
+    return memcmp(&g_mark.s, &g_settings, sizeof g_mark.s) || memcmp(g_mark.pad, remap_pad, sizeof g_mark.pad) || memcmp(g_mark.key, remap_key, sizeof g_mark.key)
+        || g_mark.dz != remap_deadzone_pct;
+}
+
 int settings_save(void) {
     if (!g_path[0]) return -1;
+    settings_mark();  /* (also when it cannot be written: not tried again every frame) */
     char dir[1200];
     snprintf(dir, sizeof dir, "%s", g_path);
     char *slash = strrchr(dir, '/');
@@ -402,9 +470,18 @@ int settings_save(void) {
                "dialog_windows=%s\n# dialog_position: standard (default), lower (closer to the bottom edge)\ndialog_position=%s\n"
                "# dialog_size: standard (default), large (with Pixel-perfect: the message window about as big as with Fit)\ndialog_size=%s\n",
             k_bwidth_tags[s->dialog_full != 0], k_bpos_tags[s->dialog_lower != 0], k_bsize_tags[s->dialog_large != 0]);
+    fprintf(f, "# dialog_portraits: on (default: the speaker's face in the message window, when the art pack has a picture of them), off\n"
+               "dialog_portraits=%s\n", k_onoff_tags[s->dialog_portraits != 0]);
     fprintf(f, "# music_resume: on (default: after a battle the area's music goes on from where it was), off (it starts over, as the original)\n"
                "music_resume=%s\n", k_onoff_tags[s->music_resume != 0]);
     fprintf(f, "# run_code: on (default: during a run of Dimensional Rifts its code stands small in the lower left corner), off\nrun_code=%s\n", k_onoff_tags[s->run_code != 0]);
+    fprintf(f, "# menu_portraits: on (default: the members' portraits in the controller look's menu pages, when the art pack has them), off\n"
+               "menu_portraits=%s\n", k_onoff_tags[s->menu_portraits != 0]);
+    fprintf(f, "# mini_map_place: standard (default: where the game puts it), top_left, top_right, bottom_left, bottom_right (the two lower ones only without touch controls)\n"
+               "mini_map_place=%s\n# mini_map_size: in percent: 75, 100 (default), 125, 150\nmini_map_size=%d\n"
+               "# mini_map_area: 4:3, 16:9 (default: at the edge of a 16:9 picture, as the buttons), full (at the window's edge)\nmini_map_area=%s\n",
+            k_mmplace_tags[s->mini_map_place > 0 && s->mini_map_place < MM_PLACES ? s->mini_map_place : 0], s->mini_map_size,
+            k_mmarea_tags[s->mini_map_area >= 0 && s->mini_map_area < MM_AREAS ? s->mini_map_area : MM_AREA_16_9]);
     fprintf(f, "# menu_sounds: on (default: a sound when you move, choose or go back in a menu), off (silent)\nmenu_sounds=%s\n", k_onoff_tags[s->menu_sounds != 0]);
     fprintf(f, "# difficulty: easy (enemy HP x0.75, damage to the party x0.5), normal (default, the original), hard (x1.5 / x1.5);\n"
                "# not in battles that are meant to be lost\n"
@@ -450,6 +527,11 @@ int settings_save(void) {
         if (c != PXC_BATTLECHR && c != PXC_PORTRAIT)
             fprintf(f, "pixel_source_%s=%s%s\n", c == PXC_FIELDCHR ? "characters" : k_pxcat_tags[c],
                     s->pix_src[c] == PXS_ORIG ? "original" : s->pix_src[c] == PXS_SET ? "set:" : "pixel", s->pix_src[c] == PXS_SET ? s->pix_set[c] : "");
+    for (int c = 1, head = 0; c < PXC_COUNT; c++)
+        if (c != PXC_BATTLECHR && c != PXC_PORTRAIT && s->pix_before[c][0]) {
+            if (!head++) fprintf(f, "# pixel_before_<category>: with set:own (your own pictures), what shows where you have none: the choice before you added them\n");
+            fprintf(f, "pixel_before_%s=%s\n", c == PXC_FIELDCHR ? "characters" : k_pxcat_tags[c], s->pix_before[c]);
+        }
     fprintf(f, "# pixel_missing_art: original (default: the HD Redrawn art as it is), half (half-size HD Redrawn stand-ins)\npixel_missing_art=%s\n"
                "# pixel_grid: sharp (default: moves in whole pixel-art pixels), smooth\npixel_grid=%s\n"
                "# pixel_field_zoom: off (default), 1.25, 1.5 (the field zoom while Pixel mode is on; field_zoom is not used then)\npixel_field_zoom=%s\n"
@@ -502,6 +584,9 @@ void settings_apply_enhancements(void) {
     gl1_set_pixel(settings_scaling(s) == SC_PIXEL);  /* before the aspect: rt_widescreen_set turns the hooks on for pixel too */
     pixpack_custom(s->custom_assets);
     for (int c = 1; c < PXC_COUNT; c++) {  /* issue #17: live (pixpack_refresh) */
+        int bs;
+        const char *base = settings_own_base(s, c, &bs);
+        pixpack_own_base(c, bs, base);
         pixpack_source(c, s->pix_src[c], settings_art_set(s, c));
     }
     pixpack_rule(0); pixpack_grid(!s->pix_smooth); pixpack_variants(!s->pix_novariants); pixpack_colours(s->pix_c120);  /* owner 12-19 rule rows */
@@ -510,11 +595,14 @@ void settings_apply_enhancements(void) {
     font_custom_set(s->font_custom, 0);  /* the custom font (FFD_FONT_FILE): live (W 12-20, font.c) */
     pixpack_setting(s->pixel_mode);  /* W41 Pixel mode: before the aspect too (its upload hook) */
     interp_core_set(s->motion_smoothing);  /* before the aspect: the effects' draw hook (enhance.c) */
+    g_mm_place = s->mini_map_place; g_mm_size = s->mini_map_size; g_mm_area = s->mini_map_area;  /* before the aspect: its call works out whether the hooks run (enhance.c) */
+    g_dlg_faces = s->dialog_portraits != 0;  /* before the aspect: its call works out whether the message hooks run (enhance.c) */
     rt_widescreen_set(aspect[s->widescreen]);
     rt_ff_set_speed(s->ff_speed);
     rt_ff_set_mode(s->ff_mode);
     game_rules_apply();  /* EXP .. always run, battle speed: the settings, or the rules of a run */
     bgmres_enable(s->music_resume);
+    g_menu_faces = s->menu_portraits != 0;  /* live: the pages change at the next frame (runtime/portraits.c) */
     g_bui_full = s->battle_full != 0; g_bui_lower = s->battle_lower != 0; g_bui_large = s->battle_large != 0;
     g_dlg_full = s->dialog_full != 0; g_dlg_lower = s->dialog_lower != 0; g_dlg_large = s->dialog_large != 0;
     keys_set_deadzone(remap_deadzone_pct / 100.0f);

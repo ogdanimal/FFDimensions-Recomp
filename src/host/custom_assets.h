@@ -5,7 +5,12 @@
 #include <stddef.h>
 
 const char *custom_dir(void);      /* <data dir>/custom */
-int custom_ready(void);            /* something was imported (custom/import.txt) */
+int custom_ready(void);            /* the first set is there (custom/import.txt) */
+int custom_own_there(void);        /* the own set is there */
+int custom_own_pending(unsigned *fresh, unsigned *moved);  /* own pictures came and the settings do not show them yet: the kinds for settings_own_import. 1 = yes */
+void custom_own_shown(void);       /* the settings have it */
+int custom_any(void);              /* any art set, the player's own too (PXSET_OWN: custom.sets/own) */
+const char *custom_styles_dir(void);  /* the folder with the menu styles: the pack's, else the own set's */
 int custom_styles(void);           /* the imported menu styles: 1 thin | 2 thick */
 int custom_font_file(char *out, size_t n);  /* the imported font's path; 0 = none */
 int custom_recolour(int check);     /* the art sets' recoloured copies made by older rules, again (check: only whether there are any); slow */
@@ -13,7 +18,9 @@ void custom_groups(int force);      /* custom/groups.txt: each picture of the pl
 void custom_env(void);             /* at start, before the engine loads: FFD_CUSTOM_DIR / FFD_FONT_FILE when they exist */
 
 /* pick: a .zip, a folder, or any file inside the folder (its folder is used). Runs on a thread (about a minute for a full set).
- * 0 = imported (the old custom/ replaced as a whole); nonzero = nothing changed. The report is filled either way. */
+ * A pack (its Set.txt has an id) replaces the set of that id as a whole and nothing else. Anything without an id is the player's own and is added to
+ * the own set (same name = replaced); so are own pictures that an older version left in custom/, before anything takes that place.
+ * 0 = imported; nonzero = nothing changed. The report is filled either way. */
 #define CUSTOM_KINDS 7
 #define CUSTOM_SETS 4
 typedef struct {
@@ -26,7 +33,9 @@ typedef struct {
     int style1;                     /* the first import with menu styles: the one that goes on with it (owner 12-23), 1 thin, 2 thick; 0 = there were some before, or none came */
     char kept[400], held[400], unknown[400], size[400], damaged[400], missing[400];  /* missing (owner 12-19): listed in Inventory.csv, no file */  /* the first names of each, ", " between them */
     char error[300];                /* when nothing changed: why */
-    int nsets, nsetbad, mixed;      /* the art sets of the pack (artsets.h): added (hidden ones not counted), not added; its Mixed list */
+    int own;                        /* the player's own pictures or font, no pack: they went to the own set (custom.sets/own) */
+    unsigned own_new, own_moved;    /* kinds (1 << PXC_*), for settings_own_import: added now; own pictures of an older version, put into the own set now */
+    int nsets, nsetbad, mixed;      /* the art sets of the pack (artsets.h): added (a hidden one only when it is one artist's own), not added; its Mixed list */
     struct { char name[24]; int total; } set[CUSTOM_SETS];  /* name "" = a set without a Set.txt */
     char seterr[300];               /* the first one that was not added: why */
 } custom_report_t;

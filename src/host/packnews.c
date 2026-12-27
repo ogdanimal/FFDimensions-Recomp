@@ -62,6 +62,7 @@ int packnews_due(void) {
     if (SDL_GetPathInfo(mark(p, sizeof p), NULL)) return 0;
     /* the art in custom/ is ours; else it is the player's own, whatever else is still there (a kept download, the second set) */
     if (has_set_txt() ? !set_has(k_set[0].id, k_set[0].name, v, sizeof v) : !first_pack()) return 0;
+    if (PACK_NEWS_FILE[0]) { snprintf(p, sizeof p, "%s/" PACK_NEWS_FILE, datadir_root()); if (!SDL_GetPathInfo(p, NULL)) return 1; }
     if (pk_kept(kept) && !strcmp(kept, src->sha256)) return 0;  /* it is this pack */
     for (int i = 0; i < (int)SDL_arraysize(k_set); i++) if (!set_has(k_set[i].id, k_set[i].name, v, sizeof v) || older(v, k_set[i].version)) return 1;
     return 0;

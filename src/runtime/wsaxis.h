@@ -284,6 +284,14 @@ enum { WS_BTLBG_OFF, WS_BTLBG_MIRROR, WS_BTLBG_ZOOM, WS_BTLBG_BOTTOM };
 enum { PIXBG_W = 1024, PIXBG_H = 512, PIXBG_CX = 256, PIXBG_CY = 128, PIXBG_SPLIT = 144, PIXBG_STRIP = 40, PIXBG_MAIN = 440 };
 static inline float pixbg_col(float x) { return (x - 12.0f) * 0.5f + PIXBG_CX; }
 static inline float pixbg_row(float y) { return (y + 72.0f) * 0.5f + PIXBG_CY; }
+/* 0.9.3: two further layouts of a Pixel-mode battle background (pixpack.c tells which, pixpack_bg_layout).
+ * PIXBG_WHOLE: a painted picture in the same 1024 x 512 place (a set whose Set.txt says backgrounds=whole): no floor strip. The rows below the
+ *   picture go on in the texture's main part (its maker mirrors the picture there), so the canvas is one piece of the texture whatever its
+ *   height; on a taller canvas the piece starts at the picture's top edge. Rows 472.. hold a strip all the same: versions before 0.9.3 draw it, so with them such a picture is right at 16:9 and 16:10.
+ * PIXBG_OWN: a picture of its own size at the texture's top left, one texel a unit: the player's own background in the shape of the game's
+ *   (650 x 398, or half of it written at 2x). Before 0.9.3 it went through the i-mode layout: twice too big, a black band at the bottom.
+ *   Drawn where the game draws its own picture, on even units (the figures' grid), with mirrored copies around it. */
+enum { PIXBG_IMODE = 0, PIXBG_WHOLE = 1, PIXBG_OWN = 2 };
 /* the bottom edge's top on screen: at or below bot - 2 x STRIP (its last rows may fall off the canvas), on a 16-row cell of the plain
  * floor (no cut tile at the joint) */
 static inline float pixbg_strip_y(float bot) {
@@ -319,6 +327,43 @@ static inline int ws_btlbg_mode(void) {
     return m;
 }
 typedef struct { float x, y, w, h; int flag, orig; } ws_quad_t;  /* flag: DrawImageEx 1 = mirrored left-right, 2 = top-bottom; orig = the game's own quad */
+static inline int pixbg_quads_whole(float sc, float shx, float shy, int dx, int dy, float f[3][8]) {
+    const float top = (float)-dy, bot = 384.0f + (float)dy, left = (float)-dx, right = 640.0f + (float)dx;
+    /* a canvas taller than the game's (owner 12-25): the picture's top edge (y -8) sits at the canvas top and the extra height shows more floor
+     * below, where the battle windows are; staying in place would put the picture's mirror image above it (upside-down mountains). As far as the
+     * main part has rows for it: dy up to 88 */
+    const int room = 2 * (PIXBG_MAIN - PIXBG_CY) - 72 - (384 + dy), want = dy - 8;
+    const float up = (float)(want < 0 ? 0 : want < room ? want : room > 0 ? room : 0);
+    const float end = 2.0f * (PIXBG_MAIN - PIXBG_CY) - 72.0f - up;  /* the main part's last row on screen: below it that row goes on */
+    float q[2][4] = {{top, bot < end ? bot : end, pixbg_row(top + up), 0.5f}, {end, bot, (float)PIXBG_MAIN - 0.75f, 0.0f}};
+    int n = 0;
+    for (int i = 0; i < 2; i++) {
+        float y0 = q[i][0], y1 = q[i][1];
+        if (y1 <= y0) continue;
+        float *o = f[n++];
+        o[0] = 320.0f + (left - 320.0f) * sc + shx; o[1] = 192.0f + (y0 - 192.0f) * sc + shy;
+        o[2] = (right - left) * sc; o[3] = (y1 - y0) * sc;
+        o[4] = pixbg_col(left); o[5] = q[i][2]; o[6] = (right - left) * 0.5f; o[7] = q[i][3] > 0 ? (y1 - y0) * q[i][3] : 0.5f;
+    }
+    return n;
+}
+/* PIXBG_OWN: up to nine quads {x, y, w, h, u, v, uw, vh} and their DrawImageEx flags (1 = mirrored left-right, 2 = top-bottom) */
+static inline int pixbg_quads_own(int iw, int ih, float sc, float shx, float shy, int dx, int dy, float f[9][8], int flag[9]) {
+    int x0 = (640 - iw) / 2, y0 = (384 - ih) / 2, n = 0;
+    if (x0 & 1) x0--;
+    if (y0 & 1) y0--;
+    if (-dy < y0) y0 = -dy - (dy & 1);  /* a taller canvas: the picture from the canvas top, as PIXBG_WHOLE */
+    for (int j = -1; j <= 1; j++)
+        for (int i = -1; i <= 1; i++) {
+            const float qx = (float)(x0 + i * iw), qy = (float)(y0 + j * ih);
+            if (qx + (float)iw <= (float)-dx || qx >= 640.0f + (float)dx || qy + (float)ih <= (float)-dy || qy >= 384.0f + (float)dy) continue;
+            float *o = f[n];
+            o[0] = 320.0f + (qx - 320.0f) * sc + shx; o[1] = 192.0f + (qy - 192.0f) * sc + shy; o[2] = (float)iw * sc; o[3] = (float)ih * sc;
+            o[4] = 0; o[5] = 0; o[6] = (float)iw; o[7] = (float)ih;
+            flag[n++] = (i ? 1 : 0) | (j ? 2 : 0);
+        }
+    return n;
+}
 /* The quads for a picture drawn at (x0, y0, W, H), in draw order; *gh > 0 = the bottom mode's gradient band (0, -dy .. -dy + *gh). */
 static inline int ws_btlbg_quads(float x0, float y0, float W, float H, int dx, int dy, ws_quad_t q[3], float *gh) {
     int n = 0, mode = dy ? ws_btlbg_mode() : WS_BTLBG_OFF;

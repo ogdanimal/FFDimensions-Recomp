@@ -11,6 +11,7 @@
 #include "../gfx/gl1.h"
 #include "../runtime/testhooks.h"
 #include "../runtime/cmdlay.h"
+#include "../runtime/portraits.h"
 int padui_title_pre(void *hook, int lay_id, int si, int xi, int yi, int ai);  /* padui.c, finding 14 */
 void padui_title_post(void);
 
@@ -72,6 +73,8 @@ static int hk_lay_entry(g32 *c, gaddr pc, void *u) {
     g_gfx = c->r[1];
     g_lay_id = (int)c->r[2];
     hk_clear(c, 0, NULL);
+    int ddx, ddy = (int32_t)gld32(c->r[13]);  /* portraits: a record of a page laid out around the faces (1.2.0 twin: textfit.c). DrawLayoutData(gc, gfx, id, dx r3, dy [sp]) */
+    if (portraits_layout_delta(g_lay_id, &ddx, &ddy)) { c->r[3] = (uint32_t)((int32_t)c->r[3] + ddx); gst32(c->r[13], (uint32_t)((int32_t)gld32(c->r[13]) + ddy)); }
     return G32_HOOK_CONTINUE;
 }
 int fourjob113_menu_label(int id, const char *label, char *o, size_t n);
@@ -87,6 +90,12 @@ static int hk_lay_str(g32 *c, gaddr pc, void *u) {  /* GameClass::DrawString / D
         if (fourjob113_menu_label(g_lay_id, gs(c->r[2]), t, sizeof t) && (*a || (*a = g_malloc(sizeof t)))) { memcpy(G2H(*a), t, sizeof t); c->r[2] = *a; room = anchor & 2 ? 118 : 140; }
     }
     if (fit_log()) g32_log("fit: layout %#x '%s' x %d anchor %#x room %d\n", g_lay_id, gs(c->r[2]), x, anchor, room);
+    if (pc != IMG32(0xc7754) && portraits_low_rec(g_lay_id) && c->r[2] && *gs(c->r[2])) portraits_low_next(portraits_low_rec(g_lay_id));
+    if (pc == IMG32(0xc7754)) {
+        int pdx = 0;
+        if (portraits_row_text(g_lay_id, portraits_wants_width(g_lay_id) ? width(c, c->r[2]) : 0, &pdx)) g_fit_set = 1;
+        if (pdx) c->r[3] = (uint32_t)((int32_t)c->r[3] + pdx);
+    }  /* portraits: a member row's name and labels (1.2.0 twin: textfit.c) */
     if (room > 0 && !strchr(gs(c->r[2]), '\n')) fit_set(width(c, c->r[2]), room, anchor & 2 ? 1 : 0);
     return G32_HOOK_CONTINUE;
 }
@@ -120,10 +129,12 @@ int g_fit113_magic;  /* textfit owns 0xe4770: the controller look's row (finding
 static int hk_magic(g32 *c, gaddr pc, void *u) {  /* GameClass::DrawString(gc, str, x, y, [sp] anchor); 0xe4770 = the category list */
     (void)u;
     if (pc - IMG32(0) != 0xe4770) return G32_HOOK_CONTINUE;
-    cui113_pre_at(c, 0xe4770);  /* finding 22b: the name moves into the E slot first */
-    int w = width(c, c->r[1]), room = 203 - 0x37;  /* to the scrollbar, as 1.2.0 (textfit.c MAGIC_CAT_END) */
-    if (fit_log()) g32_log("fit: magic category '%s' x %d w %d room %d\n", gs(c->r[1]), (int)c->r[2], w, room);
-    fit_set(w, room, 0);
+    if (!portraits_rows_on()) {  /* (the page around the portraits has its own places and room: magicpage.c) */
+        const int w = width(c, c->r[1]), room = 203 - 0x37;  /* to the scrollbar, as 1.2.0 (textfit.c MAGIC_CAT_END) */
+        if (fit_log()) g32_log("fit: magic category '%s' x %d w %d room %d\n", gs(c->r[1]), (int)c->r[2], w, room);
+        fit_set(w, room, 0);
+    }
+    cui113_pre_at(c, 0xe4770);  /* the name's place (finding 22b) and colour: after the fit, as in 1.2.0 */
     return G32_HOOK_CONTINUE;
 }
 static int hk_menu_place(g32 *c, gaddr pc, void *u) {  /* MtxGraphics3D::DrawString(gfx, str, x, y, [sp] anchor) */

@@ -1361,9 +1361,12 @@ static int frame_cell(int w, int h, int cols120, int k) {  /* B105 5.2: the 2010
 typedef struct { short id, s[4], d[4]; } oneoff_t;
 static const oneoff_t k_oneoff[] = {
 #define F61(i) {i, {0, 0, 32, 33}, {0, 0, 64, 64}}, {i, {32, 0, 32, 33}, {64, 0, 64, 64}}, {i, {64, 0, 32, 33}, {192, 0, 64, 64}}, {i, {64, 0, 32, 33}, {128, 0, 64, 64}}, \
-    {i, {96, 0, 48, 33}, {256, 0, 96, 64}}, {i, {0, 33, 72, 44}, {0, 65, 160, 80}}, {i, {72, 33, 72, 44}, {160, 65, 160, 80}}, {i, {0, 77, 64, 35}, {0, 145, 160, 80}}, \
-    {i, {64, 77, 80, 35}, {160, 145, 160, 80}}
+    {i, {96, 0, 48, 33}, {256, 0, 96, 64}}
     F61(61), F61(161),
+    /* the wings' frames (issue #31): each figure's own box; up to converter 3 both sheets were cut as if they were alike, through wings and heads.
+     * 79 high, not 80: the row above the next cell stays empty, as in 1.2.0's own art, for the game's smoothing reads it (a thin line over the gliding ones) */
+    {61, {0, 33, 64, 40}, {0, 65, 160, 79}}, {61, {64, 33, 64, 40}, {160, 65, 160, 79}}, {61, {0, 73, 58, 39}, {0, 145, 160, 79}}, {61, {58, 73, 60, 39}, {160, 145, 160, 79}},
+    {161, {0, 33, 64, 44}, {0, 65, 160, 79}}, {161, {64, 33, 64, 44}, {160, 65, 160, 79}}, {161, {0, 77, 64, 35}, {0, 145, 160, 79}}, {161, {64, 77, 80, 35}, {160, 145, 160, 79}},
     {85, {0, 0, 16, 24}, {8, 0, 32, 48}}, {85, {16, 0, 16, 24}, {56, 0, 32, 48}}, {85, {32, 0, 16, 24}, {104, 0, 32, 48}}, {85, {48, 0, 16, 24}, {152, 0, 32, 48}},
     {86, {0, 0, 16, 24}, {0, 0, 48, 48}}, {86, {16, 0, 16, 24}, {48, 0, 48, 48}}, {86, {32, 0, 16, 24}, {96, 0, 48, 48}},
     {88, {0, 0, 13, 13}, {0, 0, 26, 26}}, {155, {0, 0, 12, 12}, {0, 0, 26, 26}}, {108, {0, 0, 13, 9}, {0, 0, 26, 18}},
@@ -2538,9 +2541,11 @@ void *pix2010_game_obb(void) {
         ffd_paths_t pth;
         if (!datadir_ready(order[i])) continue;
         datadir_paths(order[i], &pth);
-        void *obb = ffobb_open(pth.obb);
+        /* (whole: datadir_ready asks that only where the main program has set its check, not in the 1.1.3 library and not in the commands
+         * without a window. From a cut-off .obb the import took every picture behind the cut for "not used by this game" and said it was done) */
+        void *obb = ffobb_whole(pth.obb) ? ffobb_open(pth.obb) : NULL;
         if (obb) return obb;
-        SDL_Log("pix2010: the %s game files are imported, but their .obb cannot be opened", order[i] == FFD_V120 ? "1.2.0" : "1.1.3");
+        SDL_Log("pix2010: the %s game files are imported, but their .obb is cut off or cannot be opened", order[i] == FFD_V120 ? "1.2.0" : "1.1.3");
     }
     return NULL;
 }
@@ -2938,6 +2943,7 @@ static const struct { const char *name; uint32_t rgb; int how; } k_c22[] = {
     {"fldchr32_6", 0x4b76d8, 0},                                                             /* Diana's Monk: the dress, as blue as her hair */
     {"fldchr49_6", 0xd8d001, 1}, {"fldchr49_6", 0xae8414, 1}, {"fldchr49_6", 0x6c520d, 1},   /* Magus: the hat's moon, where 1.2.0 has hair */
     {"fldchr49_7", 0xd8d001, 1}, {"fldchr49_7", 0xae8414, 1}, {"fldchr49_7", 0x6c520d, 1},
+    {"fldchr61_1", 0xac2b3f, 1},                                                             /* the red drake (issue #31): the dark red of its body, in reach of 1.2.0's blue wings */
     {"fldchr72_1", 0x641e32, 2}};                                                            /* the White Mage in pink: a dark red robe in the i-mode game */
 static int pc_find(pc_t *t, int cap, uint32_t rgb, int *nc) {
     uint32_t h = (rgb * 2654435761u) & (uint32_t)(cap - 1);

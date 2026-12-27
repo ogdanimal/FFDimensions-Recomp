@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 #include <time.h>
 #include "../runtime/edgeload.h"
+#include "../runtime/sheetahead.h"
 #include "../runtime/tilefill.h"
 #include "../runtime/tilehole.h"
 
@@ -86,6 +87,7 @@ int proto_boot(const char *lib, const char *obb, const char *raw, int w, int h) 
                         "can write to it, then start the game again.", err); }
     g_c = g32_thread_new(8u << 20);
     jni32_init(files, obb_dir, obb_name, raw);
+    edge_first = sheetahead_open;
     edge_start(obb);  /* the wide-view edge tables, built in the background (runtime/edgeload.h) */
     double t0 = proto_now_ms();
     if (g32_image_load(lib) != 0) return 1;

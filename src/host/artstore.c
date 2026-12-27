@@ -19,6 +19,7 @@ void as_begin(void) {
     g_room = e ? atoll(e) * 1024 : -1;
 }
 int as_failed(void) { return g_bad; }
+void as_fail(const char *what, const char *path) { bad(what, path); }
 SDL_IOStream *as_open(const char *path) {
     SDL_IOStream *io = SDL_IOFromFile(path, "wb");
     if (!io) bad("cannot create", path);
@@ -57,7 +58,7 @@ long as_png(const char *path, int w, int h, const uint8_t *rgba) {
 /* ---- the swap ---- */
 static int exists(const char *p) { return SDL_GetPathInfo(p, NULL); }
 /* Windows refuses to rename a folder while a file in it is open (a virus scanner, an Explorer preview): half a second of tries */
-static int move(const char *from, const char *to) {
+int as_move(const char *from, const char *to) {
     for (int i = 0; i < 10; i++) {
         if (i) SDL_Delay(50);
         if (SDL_RenamePath(from, to)) return 0;
@@ -70,7 +71,7 @@ void as_recover(const char *set, as_rm_t rm) {
     snprintf(old, sizeof old, "%s.old", set);
     if (!exists(old)) return;
     if (!exists(set)) {
-        if (move(old, set) == 0) rt_log("art import: %s was left moved aside by an interrupted import: put back\n", set);
+        if (as_move(old, set) == 0) rt_log("art import: %s was left moved aside by an interrupted import: put back\n", set);
         return;  /* (not moved: kept, tried again at the next start) */
     }
     rm(old);
@@ -103,10 +104,10 @@ int as_swap(const char *set, as_rm_t rm) {
     as_recover(set, rm);
     if (exists(old)) { rt_log("art import: %s cannot be removed\n", old); return -1; }
     int had = exists(set);
-    if (had && move(set, old)) return -1;
+    if (had && as_move(set, old)) return -1;
     if (t && !SDL_strcmp(t, "exit")) _Exit(9);
-    if ((t && !SDL_strcmp(t, "in")) || move(neu, set)) {
-        if (had) move(old, set);  /* (this one failing too: as_recover at the next start) */
+    if ((t && !SDL_strcmp(t, "in")) || as_move(neu, set)) {
+        if (had) as_move(old, set);  /* (this one failing too: as_recover at the next start) */
         return -1;
     }
     if (had) rm(old);

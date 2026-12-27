@@ -43,6 +43,7 @@ int datadir_in_use(void);
 void datadir_paths(ffd_ver_t v, ffd_paths_t *p);
 const char *datadir_settings_path(void);       /* D6a: <root>/settings.ini for both versions */
 const char *datadir_version_name(ffd_ver_t v); /* "1.2.0" / "1.1.3" */
+const char *datadir_app_version(void);         /* this app's own number, as the release has it ("dev" without one) */
 
 /* config.txt. imported = an import= line for v; ready = imported (Android 1.2.0: or adb-pushed files without one) and lib + obb present. */
 int datadir_imported(ffd_ver_t v);

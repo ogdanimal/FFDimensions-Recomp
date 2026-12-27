@@ -34,8 +34,20 @@ static void hk_scene_draw(g32 *c, gaddr pc, void *user) {
      * 4: FieldClass::SceneDraw 0xa10b0 tests the same word) the layer records are freed: no field blending there */
     if ((gld32(f + 0xb74) >> 16) == 4) return;
     gaddr lay = gld32(f + FIELD_LAYERS);
+    const gaddr info = gld32(f + 0xbf2c);
+    interp_core_look((int)gld32(f + 0x8ecc), info ? (const uint8_t *)G2H(info) : NULL, 0x1c, (int)gld32(f + 0xbf28));
     interp_core_scene_draw(f, (uint8_t *)G2H(f + FIELD_CHARA), lay ? (uint8_t *)G2H(lay) : NULL);
     interp_more_field((uint8_t *)G2H(f), f, FIELD_CHARA, 0xd6b4, 0xd6c8, 0xa5c);  /* height / y offset, world-map tilt / zoom (B98) */
+    for (gaddr j = 0; !gld32(f + 0xa5c) && j < 13; j++) {  /* the 13 field effects, as 1.2.0 (interp.c) */
+        const gaddr r = f + 100 + 0x30 * j, e = gld32(r) ? gld32(f + 0x2d4 + 4 * j) : 0;
+        for (gaddr k = 0; e && k < 2; k++)
+            if ((gld32(r + 8) >> k & 0x14) == 0x14) {
+                float kx, ky;
+                memcpy(&kx, G2H(f + 0xbea8), 4); memcpy(&ky, G2H(f + 0xbeac), 4);
+                interp_more_field_effect(e, (int)gld32(r + 0xc + 4 * k), kx, ky);
+                break;
+            }
+    }
 }
 
 /* v0.5.0 (M, B98): BattleClass::BattleSceneDraw 0x7f8e8 (r0 = battle): the 13 battlers' drawn positions. BTLACT = battle + 0x180 +
@@ -104,6 +116,21 @@ static int hk_cam(g32 *c, gaddr pc, void *user) {
     return G32_HOOK_CONTINUE;
 }
 
+/* even walking (issue 30): the exact scroll and place of a chara, added to r0 right after __aeabi_i2f (as hk_cam). DrawMapChips 0xaa4d8: the scroll y (i2f at
+ * 0xaa514) and x (0xaa626), the layer at [sp, #0x58]; the inner DrawChara 0xab300: the screen x (0xab36c) and y (0xab374), the record at [sp, #0x14]; the
+ * y offset for the shadow (0xab47c) and minus the height in the 3D view (0xab456) */
+static int hk_even(g32 *c, gaddr pc, void *user) {
+    (void)pc;
+    if (!g_interp_smooth) return G32_HOOK_CONTINUE;
+    const int k = (int)(intptr_t)user;
+    float r;
+    if (k < 2) r = interp_core_res_layer((int)gld32(c->r[13] + 0x58), k == 0);
+    else { const gaddr rec = gld32(c->r[13] + 0x14); const uint8_t *h = rec ? (const uint8_t *)G2H(rec) : NULL;
+           r = !h ? 0 : k < 4 ? interp_core_res_chara(h, k == 3) : k == 4 ? interp_core_res_mem(h + 0x38) : -interp_core_res_mem(h + 0x14); }
+    if (r != 0) { float v; uint32_t u = c->r[0]; memcpy(&v, &u, 4); v += r; memcpy(&u, &v, 4); c->r[0] = u; }
+    return G32_HOOK_CONTINUE;
+}
+
 void interp113_install(void) {
     interp_core_init();
     g32_hook_observe(IMG32(0x9f293), hk_step, NULL, "App::run(interp)");
@@ -116,6 +143,12 @@ void interp113_install(void) {
     g32_hook_call(IMG32(0x80eab), hk_intro, (void *)0, "DrawBtlBg zoom(interp+)");
     g32_hook_call(IMG32(0x80ee9), hk_intro, (void *)1, "DrawBtlBg alpha(interp+)");
     g32_hook_call(IMG32(0x7f951), hk_intro, (void *)2, "BattleSceneDraw overlay(interp+)");
+    g32_hook_call(IMG32(0xaa519), hk_even, (void *)0, "DrawMapChips scroll y(even)");
+    g32_hook_call(IMG32(0xaa62b), hk_even, (void *)1, "DrawMapChips scroll x(even)");
+    g32_hook_call(IMG32(0xab371), hk_even, (void *)2, "DrawChara x(even)");
+    g32_hook_call(IMG32(0xab379), hk_even, (void *)3, "DrawChara y(even)");
+    g32_hook_call(IMG32(0xab481), hk_even, (void *)4, "DrawChara shadow(even)");
+    g32_hook_call(IMG32(0xab45b), hk_even, (void *)5, "DrawChara height(even)");
     g32_hook_call(IMG32(0xa43ad), hk_cam, (void *)0, "Set3DMode zoom(interp+)");
     g32_hook_call(IMG32(0xa441b), hk_cam, (void *)1, "Set3DMode z(interp+)");
     g32_hook_call(IMG32(0xa4435), hk_cam, (void *)2, "Set3DMode tilt(interp+)");

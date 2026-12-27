@@ -29,6 +29,7 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <mutex>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -43,8 +44,8 @@
 extern "C" int g_fixed_clock;  // runtime: deterministic runs (imports_libc.c)
 extern "C" int padui_scene(void);  // the game's scene: 1 = the title screen
 extern "C" int padui_menu_off_px(int win_w, int win_h);  // BACKLOG #9: the controller look's menu pages move down (wsaxis.h ws_menu_off_px)
-static struct { bool on, anchored; float sx, sy, ax, ay; int halign; } g_fit;  // text fit (gl1_text_fit)
-static struct { bool on, anchored; float dx, w; bool only; float right; } g_tc;  // text centre (gl1_text_centre): finding 8, the game's centre anchor uses a wider measure
+static struct { bool on, anchored; float sx, sy, ax, ay; int halign; bool tint; float tr, tg, tb; } g_fit;  // text fit (gl1_text_fit), with a colour for the string (gl1_text_tint)
+static struct { bool on, anchored; float dx, w; } g_tc;  // text centre (gl1_text_centre): finding 8, the game's centre anchor uses a wider measure
 // owner finding 13 (option D): an inactive list's text grey. gl1_grey_capture: the next draw (the game's dim FillRect over a waiting list) is not
 // drawn; its box (target clip space) greys, in the next frame, every font-atlas draw (GL_ALPHA texture) centred inside it: colour min(c, 0x80).
 // Only draws that came BEFORE the fill in the frame (seq): the fill dimmed what was under it; windows drawn after it (Magic's type column) stayed lit
@@ -155,6 +156,8 @@ struct Tex {
     uint32_t alt = 0;              // Pixel mode: the name of this texture's pack version (gl1_tex_pack_alt), 0 = none; record() picks per draw
     bool hand = false;             // .. and this pack version has a second one for the pointing hand, under its name | kHandBit (issue #25)
     uint8_t pack_kind = 0, pack_auto = 0;  // its kind (pixpack.h PIX_*) and whether it is a half-size 1.2.0 version (rule B only)
+    uint8_t pack_layout = 0;       // a battle background's layout (wsaxis.h PIXBG_*: pixpack_bg_layout at its upload) and, for PIXBG_OWN, its size
+    uint16_t pack_iw = 0, pack_ih = 0;
     uint32_t top_avg = 0;          // mean colour (0xRRGGBBAA) of the opaque texels of rows 0..3 (gl1_tex_top_avg), 0 = none
 };
 
@@ -180,7 +183,9 @@ struct Vtx { float pos[4]; float col[4]; float uv[2]; float fog; float pad; floa
 struct PipeKey {
     uint8_t blend_on, topo, depth_cmp, depth_write, color_write;
     uint16_t src, dst;
-    bool operator==(const PipeKey &o) const { return memcmp(this, &o, sizeof *this) == 0; }
+    bool operator==(const PipeKey &o) const {  // (not memcmp: there is a filler byte before src, and a copy may leave anything in it)
+        return blend_on == o.blend_on && topo == o.topo && depth_cmp == o.depth_cmp && depth_write == o.depth_write && color_write == o.color_write && src == o.src && dst == o.dst;
+    }
 };
 struct PipeKeyHash { size_t operator()(const PipeKey &k) const {
     return (size_t)k.blend_on | (size_t)k.topo << 1 | (size_t)k.depth_cmp << 3 | (size_t)k.depth_write << 7 |
@@ -490,6 +495,7 @@ bool map_tiles(std::vector<Vtx> &tv, int count, bool game, double &ppu_out) {
 // Gate (2D view): the sheet is LINEAR (the game sets NEAREST in 3D view), the projection is an orthographic one, the blend is the
 // map's, no fog / depth, and every quad corner sits on the integer canvas grid (a constant sub-unit offset is kept). Anything else
 // (3D view, the encounter zoom) keeps the step 1 path: returns false.
+float g_map_ppu, g_map_ppu_last;  // screen pixels of one map unit in this frame's flat map draws, and in the last frame's (0 = no flat map)
 struct MapXf { float a, b, c, d, sx, ox, sy, oy; } g_mxf;  // record(): model x -> clip a*x+b, y -> c*y+d; clip -> target clip sx*x+ox, sy*y+oy
 bool map_canvas(uint32_t start, uint32_t n, DrawCmd &d) {
     static const bool off = test_getenv("FFD_NO_MAPLAYER") != nullptr;
@@ -502,6 +508,7 @@ bool map_canvas(uint32_t start, uint32_t n, DrawCmd &d) {
     if (t.mag_f != GL_LINEAR || pm.m[3] != 0 || pm.m[7] != 0 || pm.m[11] != 0 || pm.m[15] != 1) return false;
     for (int i : {1, 2, 3, 4, 6, 7, 8, 9, 11}) if (m.m[i] != 0) return false;  // scale + translate only
     if (m.m[0] <= 0 || m.m[5] == 0 || m.m[15] != 1) return false;
+    g_map_ppu = g_mxf.a * g_mxf.sx * (float)g_tw * 0.5f;
     if (!S.blend || S.blend_src != GL_SRC_ALPHA || S.blend_dst != GL_ONE_MINUS_SRC_ALPHA || S.fog || S.depth_test || S.env_mode != GL_MODULATE) return false;
     if (n == 0 || n % 6) return false;
     const MapXf &X = g_mxf;
@@ -891,13 +898,11 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
     if (tc && !g_tc.anchored) {  // the string's first glyph draw (its shadow, when it has one): the glyph quads' box in its own space (origin = the anchor)
         float x0 = 1e30f, x1 = -1e30f;
         for (int i = 0; i < count; i++) { float p[4] = {0, 0, 0, 1}; fetch(S.vtx, index(i), p, false); x0 = std::min(x0, p[0]); x1 = std::max(x1, p[0]); }
-        g_tc.dx = g_tc.only ? 0 : -(x0 + x1) * 0.5f;
+        g_tc.dx = -(x0 + x1) * 0.5f;
         g_tc.anchored = true;
         // the game's text projection is an ortho over its surface (surface px = these vertex units): 384 lines tall
         float m5 = S.proj.cur().m[5], sxm = S.mv.cur().m[0];
         g_tc.w = m5 != 0.0f ? (x1 - x0) * (sxm != 0.0f ? sxm : 1.0f) * 384.0f / (2.0f / std::fabs(m5)) : 0.0f;
-        const float r = fit ? x0 + (x1 - x0) * g_fit.sx : x1;  // (a fit keeps the left edge)
-        g_tc.right = m5 != 0.0f ? r * (sxm != 0.0f ? sxm : 1.0f) * 384.0f / (2.0f / std::fabs(m5)) : 0.0f;
     }
     if (fit && !g_fit.anchored) {  // the first glyph draw of the string (the shadow, when it has one): its box gives the anchor
         float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
@@ -926,6 +931,7 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
             c[0] = c[1] = c[2] = 0; c[3] = 1;
             fetch(S.col, k, c, true);
         } else memcpy(c, S.color, sizeof c);
+        if (fit && g_fit.tint) { c[0] *= g_fit.tr; c[1] *= g_fit.tg; c[2] *= g_fit.tb; }  // (multiplied: a white label takes the colour, its dark shadow stays dark)
         memcpy(v.col, c, sizeof c);
         if (S.tc.on && S.tc.ptr) {
             fetch(S.tc, k, t, false);
@@ -958,6 +964,34 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
             g_fitbox_cur.push_back(b);
     }
     int grey_seq = g_grey.seq++;
+    {   // TEST FFD_TEXT_BOXES=1: where every string of a frame landed, in target pixels (one line of glyph quads in one draw), clipped by the scissor; a frame is
+        // written when it differs from the one before (tools/smoke/text-touch.py looks for strings that touch)
+        static const bool tb = test_getenv("FFD_TEXT_BOXES") != nullptr;
+        if (tb && mode == GL_TRIANGLES && S.enabled_tex2d && count >= 6 && count % 6 == 0 && g_tw > 0 && g_th > 0) {
+            static std::string now, last;
+            static int at = -1;
+            if (at != g_frame_no) {
+                if (now != last) fprintf(stderr, "textboxes: frame %d of %dx%d\n%s", at, g_tw, g_th, now.c_str());
+                last.swap(now); now.clear(); at = g_frame_no;
+            }
+            float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f, qh = 0;
+            for (int i = 0; i < count; i++) {
+                const Vtx &v = tv[(size_t)i];
+                const float w = v.pos[3] != 0.0f ? v.pos[3] : 1.0f, x = (v.pos[0] / w + 1) * 0.5f * g_tw, y = (1 - v.pos[1] / w) * 0.5f * g_th;
+                x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y);
+                if (i == 5) qh = y1 - y0;
+            }
+            int cx, cy, cw, ch;
+            current_scissor(cx, cy, cw, ch, true);
+            const float full = x1 - x0;
+            x0 = std::max(x0, (float)cx); x1 = std::min(x1, (float)(cx + cw)); y0 = std::max(y0, (float)cy); y1 = std::min(y1, (float)(cy + ch));
+            if (qh > 6 && y1 - y0 <= qh + 1 && x1 > x0 && y1 > y0 && now.size() < 60000) {  // one line, something of it inside the scissor
+                char t[128];
+                snprintf(t, sizeof t, "tb %.1f %.1f %.1f %.1f n%d w%.1f h%.1f c%02x%02x%02x%02x\n", x0, y0, x1, y1, count / 6, full, qh, (int)(tv[0].col[0] * 255), (int)(tv[0].col[1] * 255), (int)(tv[0].col[2] * 255), (int)(tv[0].col[3] * 255));
+                now += t;
+            }
+        }
+    }
     {   // TEST FFD_TINT_LOG=1 (owner 12-14, map 2116): during the widened / zoomed field pass, the frame's blended untextured quads of one
         // colour (a screen tint / flash, maybe split into strips by the wide fill rule) whose union covers much of the target but not all of
         // it (sized for the original screen): checked at the frame's end (tint_frame_end), once per map + colour + size
@@ -1530,6 +1564,23 @@ wgpu::ShaderModule make_shader(const char *src) {
     return G.device.CreateShaderModule(&d);
 }
 
+// Dawn's compiled shaders, kept in memory until the game ends. All our pipelines share one shader, but without this Dawn compiled it anew for each new
+// blend or depth state: about 35 ms on Windows (D3D12), four of them in the first picture of the first map (12-27). Now only the first one compiles
+// (Dawn may ask from any thread, also while the program ends: both are never destroyed)
+std::mutex &g_blob_lock = *new std::mutex;
+std::unordered_map<std::string, std::string> &g_blobs = *new std::unordered_map<std::string, std::string>;
+size_t blobs_load(size_t kn, const uint8_t *k, size_t vn, uint8_t *v) {  // the size; the data too when there is room for it. 0 = not there
+    std::lock_guard<std::mutex> l(g_blob_lock);
+    auto it = g_blobs.find(std::string((const char *)k, kn));
+    if (it == g_blobs.end()) return 0;
+    if (v && vn >= it->second.size()) memcpy(v, it->second.data(), it->second.size());
+    return it->second.size();
+}
+void blobs_store(size_t kn, const uint8_t *k, size_t vn, const uint8_t *v) {
+    std::lock_guard<std::mutex> l(g_blob_lock);
+    g_blobs[std::string((const char *)k, kn)] = std::string((const char *)v, vn);
+}
+
 wgpu::BlendFactor bf(uint32_t f) {
     switch (f) {
     case GL_ZERO: return wgpu::BlendFactor::Zero;
@@ -1547,54 +1598,112 @@ wgpu::BlendFactor bf(uint32_t f) {
     }
 }
 
+// Everything Dawn needs to build the pipeline of a blend / depth state (it copies it: this may go right after the call)
+struct PipeDesc {
+    wgpu::VertexAttribute at[5]{};
+    wgpu::VertexBufferLayout vbl{};
+    wgpu::BlendState bs{};
+    wgpu::ColorTargetState cts{};
+    wgpu::FragmentState fs{};
+    wgpu::DepthStencilState ds{};
+    wgpu::RenderPipelineDescriptor pd{};
+    PipeDesc(const PipeDesc &) = delete;
+    explicit PipeDesc(const PipeKey &k) {
+        at[0] = {nullptr, wgpu::VertexFormat::Float32x4, offsetof(Vtx, pos), 0};
+        at[1] = {nullptr, wgpu::VertexFormat::Float32x4, offsetof(Vtx, col), 1};
+        at[2] = {nullptr, wgpu::VertexFormat::Float32x2, offsetof(Vtx, uv), 2};
+        at[3] = {nullptr, wgpu::VertexFormat::Float32, offsetof(Vtx, fog), 3};
+        at[4] = {nullptr, wgpu::VertexFormat::Float32x4, offsetof(Vtx, mc), 4};
+        vbl.stepMode = wgpu::VertexStepMode::Vertex;
+        vbl.arrayStride = sizeof(Vtx);
+        vbl.attributeCount = 5;
+        vbl.attributes = at;
+        bs.color = {wgpu::BlendOperation::Add, bf(k.src), bf(k.dst)};
+        bs.alpha = bs.color;
+        cts.format = wgpu::TextureFormat::RGBA8Unorm;
+        cts.blend = k.blend_on ? &bs : nullptr;
+        cts.writeMask = k.color_write ? wgpu::ColorWriteMask::All : wgpu::ColorWriteMask::None;
+        fs.module = G.shader;
+        fs.entryPoint = "fs";
+        fs.targetCount = 1;
+        fs.targets = &cts;
+        static const wgpu::CompareFunction cmp[8] = {
+            wgpu::CompareFunction::Never, wgpu::CompareFunction::Less, wgpu::CompareFunction::Equal,
+            wgpu::CompareFunction::LessEqual, wgpu::CompareFunction::Greater, wgpu::CompareFunction::NotEqual,
+            wgpu::CompareFunction::GreaterEqual, wgpu::CompareFunction::Always};
+        ds.format = wgpu::TextureFormat::Depth32Float;
+        ds.depthWriteEnabled = k.depth_write ? wgpu::OptionalBool::True : wgpu::OptionalBool::False;
+        ds.depthCompare = cmp[k.depth_cmp & 7];
+        pd.layout = G.layout;
+        pd.vertex.module = G.shader;
+        pd.vertex.entryPoint = "vs";
+        pd.vertex.bufferCount = 1;
+        pd.vertex.buffers = &vbl;
+        pd.primitive.topology = k.topo == 0 ? wgpu::PrimitiveTopology::TriangleList
+                                : k.topo == 1 ? wgpu::PrimitiveTopology::LineList : wgpu::PrimitiveTopology::PointList;
+        pd.primitive.cullMode = wgpu::CullMode::None;
+        pd.depthStencil = &ds;
+        pd.fragment = &fs;
+    }
+};
+
+double pipe_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+bool pipe_log() { static const bool on = test_getenv("FFD_PIPE_LOG") != nullptr; return on; }  // TEST: a line per new pipeline
+void pipe_said(const char *how, const PipeKey &k, double ms) {
+    log_msg("pipe: %s {%d, %d, %d, %d, %d, %#x, %#x} %.1f ms, frame %d\n", how, k.blend_on, k.topo, k.depth_cmp, k.depth_write, k.color_write, k.src, k.dst, ms, g_frame_no);
+}
+
 wgpu::RenderPipeline pipeline(const PipeKey &k) {
     auto it = G.pipes.find(k);
     if (it != G.pipes.end()) return it->second;
-    wgpu::VertexAttribute at[5]{};
-    at[0] = {nullptr, wgpu::VertexFormat::Float32x4, offsetof(Vtx, pos), 0};
-    at[1] = {nullptr, wgpu::VertexFormat::Float32x4, offsetof(Vtx, col), 1};
-    at[2] = {nullptr, wgpu::VertexFormat::Float32x2, offsetof(Vtx, uv), 2};
-    at[3] = {nullptr, wgpu::VertexFormat::Float32, offsetof(Vtx, fog), 3};
-    at[4] = {nullptr, wgpu::VertexFormat::Float32x4, offsetof(Vtx, mc), 4};
-    wgpu::VertexBufferLayout vbl{};
-    vbl.stepMode = wgpu::VertexStepMode::Vertex;
-    vbl.arrayStride = sizeof(Vtx);
-    vbl.attributeCount = 5;
-    vbl.attributes = at;
-    wgpu::BlendState bs{};
-    bs.color = {wgpu::BlendOperation::Add, bf(k.src), bf(k.dst)};
-    bs.alpha = bs.color;
-    wgpu::ColorTargetState cts{};
-    cts.format = wgpu::TextureFormat::RGBA8Unorm;
-    cts.blend = k.blend_on ? &bs : nullptr;
-    cts.writeMask = k.color_write ? wgpu::ColorWriteMask::All : wgpu::ColorWriteMask::None;
-    wgpu::FragmentState fs{};
-    fs.module = G.shader;
-    fs.entryPoint = "fs";
-    fs.targetCount = 1;
-    fs.targets = &cts;
-    static const wgpu::CompareFunction cmp[8] = {
-        wgpu::CompareFunction::Never, wgpu::CompareFunction::Less, wgpu::CompareFunction::Equal,
-        wgpu::CompareFunction::LessEqual, wgpu::CompareFunction::Greater, wgpu::CompareFunction::NotEqual,
-        wgpu::CompareFunction::GreaterEqual, wgpu::CompareFunction::Always};
-    wgpu::DepthStencilState ds{};
-    ds.format = wgpu::TextureFormat::Depth32Float;
-    ds.depthWriteEnabled = k.depth_write ? wgpu::OptionalBool::True : wgpu::OptionalBool::False;
-    ds.depthCompare = cmp[k.depth_cmp & 7];
-    wgpu::RenderPipelineDescriptor pd{};
-    pd.layout = G.layout;
-    pd.vertex.module = G.shader;
-    pd.vertex.entryPoint = "vs";
-    pd.vertex.bufferCount = 1;
-    pd.vertex.buffers = &vbl;
-    pd.primitive.topology = k.topo == 0 ? wgpu::PrimitiveTopology::TriangleList
-                            : k.topo == 1 ? wgpu::PrimitiveTopology::LineList : wgpu::PrimitiveTopology::PointList;
-    pd.primitive.cullMode = wgpu::CullMode::None;
-    pd.depthStencil = &ds;
-    pd.fragment = &fs;
-    wgpu::RenderPipeline p = G.device.CreateRenderPipeline(&pd);
+    const double t = pipe_log() ? pipe_ms() : 0;
+    PipeDesc d(k);
+    wgpu::RenderPipeline p = G.device.CreateRenderPipeline(&d.pd);
+    if (pipe_log()) pipe_said("in a picture", k, pipe_ms() - t);
     G.pipes[k] = p;
     return p;
+}
+
+// The pipelines made ahead, while the logos and the title run. A new one takes 12 to 35 ms on a handheld, where the graphics driver builds each one itself,
+// and four of them came in the first picture of the first map (12-27). One at a time, on Dawn's own thread. The game never waits for them: one that is not
+// there yet, or not in this list, is made in the picture that needs it, as before
+struct WarmPipe { uint8_t blend_on, topo, depth_cmp, depth_write, color_write; uint16_t src, dst; };  // (as PipeKey)
+const WarmPipe kWarm[] = {  // in the order the games need them (FFD_PIPE_LOG=1 lists the new ones). Not here: the two of the very first picture
+    {1, 0, 3, 1, 1, GL_SRC_ALPHA, GL_ONE},                  // the title
+    {1, 0, 7, 0, 1, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA},
+    {1, 1, 3, 1, 1, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA},  // lines: the frames of the windows
+    {0, 0, 7, 0, 1, GL_ZERO, GL_ZERO},                      // the first map: its layers
+    {1, 0, 7, 0, 1, GL_ONE, GL_ONE_MINUS_SRC_ALPHA},
+    {1, 0, 7, 0, 1, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA},
+    {1, 0, 7, 0, 1, GL_ONE, GL_ONE},
+    {1, 0, 7, 0, 1, GL_SRC_ALPHA, GL_ONE},                  // light, spells
+    {1, 0, 7, 0, 1, GL_ZERO, GL_SRC_COLOR},                 // shade on some maps
+    {1, 0, 7, 0, 1, GL_ONE_MINUS_DST_COLOR, GL_ZERO},       // the game's other three ways to blend (1.2.0 0x370884): never seen in 102 test runs
+    {1, 0, 7, 0, 1, GL_ONE_MINUS_DST_COLOR, GL_ONE},
+    {1, 0, 7, 0, 1, GL_ONE_MINUS_DST_COLOR, GL_ONE_MINUS_SRC_COLOR},
+};
+struct { size_t next; bool busy, stop; double t; wgpu::Future f; } g_warm;
+void warm_pipes() {  // after each picture (not before the first one: that would come later)
+    if (g_warm.busy) G.instance.ProcessEvents();  // (its callback runs in here, on this thread)
+    static const bool off = test_getenv("FFD_TEST_NO_WARM") != nullptr;  // TEST: as before
+    while (!off && !g_warm.busy && !g_warm.stop && g_warm.next < std::size(kWarm)) {
+        const WarmPipe &w = kWarm[g_warm.next++];
+        PipeKey k;
+        memset(&k, 0, sizeof k);  // (keys are compared as bytes)
+        k.blend_on = w.blend_on; k.topo = w.topo; k.depth_cmp = w.depth_cmp; k.depth_write = w.depth_write; k.color_write = w.color_write; k.src = w.src; k.dst = w.dst;
+        if (G.pipes.count(k)) continue;
+        PipeDesc d(k);
+        g_warm.busy = true;
+        g_warm.t = pipe_ms();
+        g_warm.f = G.device.CreateRenderPipelineAsync(&d.pd, wgpu::CallbackMode::AllowProcessEvents,
+            [k](wgpu::CreatePipelineAsyncStatus st, wgpu::RenderPipeline p, wgpu::StringView) {
+                g_warm.busy = false;
+                if (st != wgpu::CreatePipelineAsyncStatus::Success) { g_warm.stop = true; return; }  // (the device is gone, say)
+                if (pipe_log()) pipe_said(G.pipes.count(k) ? "ahead, too late" : "ahead", k, pipe_ms() - g_warm.t);
+                G.pipes.emplace(k, std::move(p));
+            });
+        if (pipe_log()) log_msg("pipe: asking took %.2f ms\n", pipe_ms() - g_warm.t);
+    }
 }
 
 void make_targets() {
@@ -1985,6 +2094,13 @@ int gl1_tex_pack_active(uint32_t name) {
     auto it = g_tex.find(name);
     return it != g_tex.end() && it->second.alt && g_tex.count(it->second.alt) && pixpack_use(it->second.pack_kind, it->second.pack_auto);
 }
+int gl1_tex_pack_layout(uint32_t name, int *iw, int *ih) {
+    auto it = g_tex.find(name);
+    if (it == g_tex.end() || !it->second.alt) return 0;
+    if (iw) *iw = it->second.pack_iw;
+    if (ih) *ih = it->second.pack_ih;
+    return it->second.pack_layout;
+}
 void gl1_tex_pack_alt(int w, int h, const uint8_t *rgba, int kind, int is_auto) { gl1_tex_pack_alt_for(S.bound, w, h, rgba, kind, is_auto); }  // the bound texture's
 uint32_t gl1_bound_texture(void) { return S.bound; }
 void gl1_tex_drop_alt(uint32_t name) { drop_alt(name); }
@@ -2011,6 +2127,7 @@ void gl1_tex_pack_alt_for(uint32_t name, int w, int h, const uint8_t *rgba, int 
         g_tex[an].hand = true;
     }
     Tex &o2 = g_tex[name];  // upload may have rehashed the map
+    { int biw = 0, bih = 0; o2.pack_layout = (uint8_t)pixpack_bg_layout(&biw, &bih); o2.pack_iw = (uint16_t)biw; o2.pack_ih = (uint16_t)bih; }  // (of the take that made rgba)
     o2.alt = an; o2.pack_kind = (uint8_t)kind; o2.pack_auto = (uint8_t)(is_auto < 0 ? 0 : is_auto > 2 ? 2 : is_auto);  // 2 = custom art (pixpack_use)
 }
 void gl1_draw_arrays(GLenum1 mode, int first, int count) { record(mode, count, nullptr, nullptr, nullptr, first); }
@@ -2021,32 +2138,20 @@ void gl1_draw_elements(GLenum1 mode, int count, GLenum1 type, const void *ind) {
     else if (type == GL_UNSIGNED_INT) record(mode, count, (const uint32_t *)ind, nullptr, nullptr, 0);
 }
 void gl1_line_width(float) {}
-
-void gl1_host_sign_e(float x, float y, float h) {
-    const Mat4 m = mul(S.proj.cur(), S.mv.cur());
-    // units <-> the target's pixels, y down; the viewport's part as the draw before had it (record() moves the box)
-    const float kx = m.m[0] * g_mxf.sx * 0.5f * g_tw, bx = (m.m[12] * g_mxf.sx + g_mxf.ox + 1) * 0.5f * g_tw;
-    const float ky = -m.m[5] * g_mxf.sy * 0.5f * g_th, by = (1 - (m.m[13] * g_mxf.sy + g_mxf.oy)) * 0.5f * g_th;
-    if (!(kx > 0.01f) || !(ky > 0.01f)) return;
-    const int want = std::max(5, (int)std::lround(h * ky)), t = std::max(1, (int)std::lround(want / 6.0)), gap = std::max(1, (want - 3 * t) / 2);  // a line, the room between two
-    const int high = 3 * t + 2 * gap, wide = std::max(3 * t, (int)std::lround(high * 0.7));
-    const int X = (int)std::lround(x * kx + bx), Y = (int)std::lround(y * ky + by - high * 0.5f), drop = std::max(1, (int)std::lround(ky * 0.5f));
-    const int part[4][4] = {{0, 0, t, high}, {t, 0, wide - t, t}, {t, t + gap, wide - t, t}, {t, 2 * (t + gap), wide - t, t}};
+void gl1_host_quad(uint32_t tex, float x, float y, float w, float h, float r, float g, float b, float a) { gl1_host_quad_uv(tex, x, y, w, h, 0, 0, 1, 1, r, g, b, a); }
+void gl1_host_quad_uv(uint32_t tex, float x, float y, float w, float h, float u0, float v0, float u1, float v1, float r, float g, float b, float a) {
     const State saved = S;
-    S.col.on = false; S.nrm.on = false; S.tc.on = false;
-    S.enabled_tex2d = 0;
+    const float pos[8] = {x, y, x + w, y, x, y + h, x + w, y + h};
+    const float uv[8] = {u0, v0, u1, v0, u0, v1, u1, v1};
+    S.vtx = {2, GL_FLOAT, 0, (const uint8_t *)pos, true};
+    S.tc = {2, GL_FLOAT, 0, (const uint8_t *)uv, true};
+    S.col.on = false; S.nrm.on = false;
+    S.bound = tex; S.enabled_tex2d = 1;
     S.blend = 1; S.blend_src = GL_SRC_ALPHA; S.blend_dst = GL_ONE_MINUS_SRC_ALPHA;
     S.alpha_test = 0; S.depth_test = 0; S.fog = 0; S.env_mode = GL_MODULATE;
-    for (int pass = 0; pass < 2; pass++) {
-        const int d = pass ? 0 : drop;
-        S.color[0] = S.color[1] = S.color[2] = pass ? 1.0f : 0.0f; S.color[3] = pass ? 1.0f : 0.5f;
-        for (const auto &r : part) {
-            const float x0 = (X + d + r[0] - bx) / kx, y0 = (Y + d + r[1] - by) / ky, x1 = x0 + r[2] / kx, y1 = y0 + r[3] / ky;
-            const float pos[8] = {x0, y0, x1, y0, x0, y1, x1, y1};
-            S.vtx = {2, GL_FLOAT, 0, (const uint8_t *)pos, true};
-            record(GL_TRIANGLE_STRIP, 4, nullptr, nullptr, nullptr, 0);
-        }
-    }
+    S.color[0] = r; S.color[1] = g; S.color[2] = b; S.color[3] = a;
+    gl1_matrix_mode(GL_TEXTURE); gl1_load_identity();
+    record(GL_TRIANGLE_STRIP, 4, nullptr, nullptr, nullptr, 0);
     S = saved;
 }
 
@@ -2293,9 +2398,8 @@ void gl1_discard_frame(void) {
 
 void gl1_text_fit(float sx, float sy, int halign) { g_fit = {true, false, sx, sy, 0, 0, halign}; }
 void gl1_text_fit_off(void) { g_fit.on = false; }
+void gl1_text_tint(float r, float g, float b) { if (!g_fit.on) g_fit = {true, false, 1, 1, 0, 0, 0}; g_fit.tint = true; g_fit.tr = r; g_fit.tg = g; g_fit.tb = b; }
 void gl1_text_centre(int on) { if (on) g_tc = {true, false, 0.0f, 0.0f}; else g_tc.on = false; }
-void gl1_text_measure(void) { g_tc = {true, false, 0.0f, 0.0f, true, 0.0f}; }
-float gl1_text_measured(void) { const float r = g_tc.on && g_tc.only && g_tc.anchored ? g_tc.right : -1.0f; g_tc.on = false; return r; }
 float gl1_text_centre_w(void) { return g_tc.anchored ? g_tc.w : 0.0f; }
 void gl1_grey_capture(void) { g_grey.capture = true; }
 void gl1_tint_map(int map) { g_tint_map = map; }
@@ -2341,6 +2445,7 @@ int gl1_pixel_frame(void) {
 static float g_field_zoom = 1.0f;  /* field zoom-out (docs/FIELD-ZOOM.md): the field's view = z x the canvas; 1 = off */
 void gl1_set_field_zoom(float z) { if (z < 1.0f) z = 1.0f; if (z != g_field_zoom) log_msg("field zoom: %.2f\n", z); g_field_zoom = z; }
 float gl1_field_zoom(void) { return g_field_zoom; }
+float gl1_map_ppu(void) { return g_map_ppu_last; }
 void gl1_window_size(int *w, int *h) { *w = g_tw; *h = g_th; }
 void gl1_drop_game_draws(int on) { g_drop = on != 0; }
 
@@ -2425,6 +2530,10 @@ int gl1_gpu_init(const void *surface_desc, int width, int height) {
             log_msg("device lost: %.*s\n", (int)m.length, m.data);
             g_gpu_lost.store(1);  // (any thread) the host's loop asks gl1_gpu_lost
         });
+    WGPUDawnCacheDeviceDescriptor cache = WGPU_DAWN_CACHE_DEVICE_DESCRIPTOR_INIT;  // (the C form: the C++ setters do not compile in this Dawn)
+    cache.dawnLoadCacheDataCallbackInfo.callback = [](size_t kn, uint8_t const *k, size_t vn, uint8_t *v, void *, void *) -> size_t { return blobs_load(kn, k, vn, v); };
+    cache.dawnStoreCacheDataCallbackInfo.callback = [](size_t kn, uint8_t const *k, size_t vn, uint8_t const *v, void *, void *) { blobs_store(kn, k, vn, v); };
+    if (!test_getenv("FFD_TEST_NO_BLOBS")) dd.nextInChain = reinterpret_cast<const wgpu::ChainedStruct *>(&cache.chain);  // TEST: as before
     auto f2 = G.adapter.RequestDevice(&dd, wgpu::CallbackMode::WaitAnyOnly,
         [](wgpu::RequestDeviceStatus st, wgpu::Device d, wgpu::StringView msg) {
             if (st == wgpu::RequestDeviceStatus::Success) G.device = std::move(d);
@@ -2619,6 +2728,7 @@ void gl1_gpu_end_frame(void) {
     g_grey.seq = 0;
     g_frame_no++;
     pixpack_frame_end();  // Pixel mode: the next frame's field draw tells its map again
+    g_map_ppu_last = g_map_ppu; g_map_ppu = 0;
     g_trace = trace_wanted(g_frame_no);
     if (g_trace) log_msg("trace frame %d\n", g_frame_no);
     if (!G.ready) { g_verts.clear(); g_unis.clear(); g_draws.clear(); g_game_draws = SIZE_MAX; g_overlay_n = 0; g_layer_n = 0; g_ll.ltex = 0; g_lt.clear(); return; }
@@ -2973,6 +3083,7 @@ void gl1_gpu_end_frame(void) {
     if (present) g_n_shown++;
     if (present && g_hidden && !g_n_wrong++) log_msg("FAULT: a hidden frame was shown\n");  // (screenshots copy the frame before the window gets it: they cannot see this)
     use.end();
+    warm_pipes();
     if (!G.surface) {  // offscreen: don't let hundreds of frames queue up (a screenshot map waits for all of them)
         static int n;
         if (++n % 4 == 0) {
@@ -3073,6 +3184,8 @@ void gl1_gpu_shutdown(void) {
     G.uni_bg = nullptr; G.blit_bg = nullptr;
     G.vbuf = nullptr; G.ubuf = nullptr;
     G.target_view = nullptr; G.depth_view = nullptr; G.target = nullptr; G.depth = nullptr;
+    g_warm.stop = true;
+    if (g_warm.busy) G.instance.WaitAny(g_warm.f, 5000000000ull);  // a pipeline that is being made: its thread uses the device
     if (G.queue) {  // let queued work finish before the device goes
         auto f = G.queue.OnSubmittedWorkDone(wgpu::CallbackMode::WaitAnyOnly, [](wgpu::QueueWorkDoneStatus, wgpu::StringView) {});
         G.instance.WaitAny(f, 5000000000ull);

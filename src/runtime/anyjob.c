@@ -1,5 +1,6 @@
 /* Any job for either side (anyjob.h). The side of a hero (+0x32) and the learned jobs are changed for single calls of the game, never stored. */
 #include "anyjob.h"
+#include "portraits.h"
 #include "cui_eng.h"
 #include "ff.h"  /* ff_eng_playtime */
 #include "font.h"
@@ -108,7 +109,8 @@ int anyjob_switch(uint64_t menu) {
     g_own_call = 1;
     cui_call(CUI_FN_CREATE_JOB_LIST, 2, a);  /* (its own hook asks anyjob_list) */
     g_own_call = 0;
-    cui_wr32(menu + cui_off(CUI_MENU_28), 0);  /* the hand on the first job, as the game does for the next hero */
+    const int n = cui_rd32(menu + 0x3c0), at = cui_rd32(menu + 0x74);  /* + 0x74: the hero's current job in the list just made, 0 when it is not there */
+    cui_wr32(menu + cui_off(CUI_MENU_28), portraits_rows_on() && at > 0 && at < n ? at : 0);  /* the hand on the first job, as the game does for the next hero; on the page around the portraits: on the hero's own */
     cui_call(CUI_FN_RESERVE_SE, 2, se);
     rt_log("anyjob: hero %d, the %s side's list, %d jobs\n", id, g_view ? "other" : "own", cui_rd32(menu + 0x3c0));
     return 1;

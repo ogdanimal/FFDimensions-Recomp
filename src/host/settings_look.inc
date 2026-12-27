@@ -50,7 +50,7 @@ static void look_draw(int w, int h) {
 /* once, after the first pixel art: art that was imported while there was none, and never again in this data folder */
 static int g_look_had = 1, g_look_due;
 static void look_import(int begins, const pa_report_t *r) {
-    if (begins) { g_look_had = pix2010_ready() || custom_ready(); return; }
+    if (begins) { g_look_had = pix2010_ready() || custom_any(); return; }
     if (!g_look_had && ((r->imode && r->imode_rc == 0) || (r->custom && r->custom_rc == 0 && r->cu.total))) g_look_due = 1;
     g_look_had = 1;
 }
@@ -71,6 +71,9 @@ static void look_poll(void) {
     if (frames < 60) {
         if (++frames < 60) return;
         if (getenv("FFD_FIRST_ART")) { unsetenv("FFD_FIRST_ART"); g_look_due = 1; }  /* the desktop's first start imported it before the game began (main_sdl.c) */
+        char due[1300];  /* the first run's own look page was open and the app was closed on it (import.c first_run_look): .look-asked is still missing then */
+        snprintf(due, sizeof due, "%s/.look-due", datadir_root());
+        if (datadir_root()[0] && SDL_GetPathInfo(due, NULL)) g_look_due = 1;
     }
     static int test, at = -1;  /* TEST FFD_TEST_LOOK=from[:frame]: open it, LOOK_FROM_* */
     if (at < 0) { const char *t = test_getenv("FFD_TEST_LOOK"), *c = t ? strchr(t, ':') : NULL; at = t && *t ? c ? atoi(c + 1) : 60 : 0; }

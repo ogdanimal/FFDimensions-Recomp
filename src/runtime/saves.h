@@ -26,6 +26,18 @@ const char *saves_dir_for_game(int slot, const char *dir);
 const char *saves_real_path(const char *path, char *buf, size_t n);
 FILE *saves_fopen(const char *path, const char *mode);       /* the guest's fopen: write opens go through <path>.tmp */
 int saves_fclose(FILE *f, int *rc);                          /* 1 = f was a tracked save file (closed, *rc = result) */
+/* The save the game makes by itself on every map (not a Quick Save): save.bin gets these bytes at this place, on a thread of its own. 1 = taken; 0 = the game writes
+ * it itself, as ever (limited saving, no thread, FFD_SAVE_ON_MAIN=1). The game's thread only */
+int saves_map_save(long at, const void *bytes, size_t n);
+/* A save by hand (a slot, a Quick Save), here and now: 1 = it is on the drive. The game's own saveFile answers only whether the file could be OPENED: a save that failed
+ * after that (the drive, another program that holds save.bin) was shown as saved, and limited saving counted it. With 0 the game shows its own "Failed to save."; one line in the log names the
+ * kind, the step and the error */
+int saves_hand_save(int quick, long at, const void *bytes, size_t n);
+/* Before anything else reads, writes, copies or moves the save folder, and before the program ends: until no such save waits or is being written, or for
+ * max_ms (0 = without a limit). 1.1.3 is a library with a copy of saves.c of its own, and the thread is in THAT copy: call this on the engine's side
+ * (settings_ui.c, datadir.c, the end of main_win.c's loop), not in the program's import.c or launcher.c */
+void saves_idle(int max_ms);
+#define SAVES_MAP_THREAD 1  /* tools/win/mapsave-test.c */
 int saves_check_dir(const char *dir, char *err, size_t en);  /* before the game starts: 0 = fine, else the reason in err */
 void saves_load_check(const char *path);                     /* loadSaveFile's open / whole read, before the game's body: exits as the game's Error Code dialog */
 /* Limited saving in a run (savelimit.h): the Quick Save stays in save.bin (slot 16); the game's own save on each map goes to place.bin beside it, a file with

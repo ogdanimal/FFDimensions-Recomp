@@ -1,0 +1,27 @@
+--- a/src/hidapi/SDL_hidapi.c
++++ b/src/hidapi/SDL_hidapi.c
+@@ -159,6 +159,9 @@
+ #include <initguid.h>
+ DEFINE_GUID(GUID_DEVINTERFACE_USB_DEVICE, 0xA5DCBF10L, 0x6530, 0x11D2, 0x90, 0x1F, 0x00, 0xC0, 0x4F, 0xB9, 0x51, 0xED);
+ 
++// FFDimensions: tools/win/package.sh looks for this text in SDL3.dll
++__attribute__((used)) static const char ffd_patch[] = "FFDimensions sdl-devices.patch: only input devices start a search";
++
+ static LRESULT CALLBACK ControllerWndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+ {
+     switch (message) {
+@@ -166,8 +169,13 @@
+         switch (wParam) {
+         case DBT_DEVICEARRIVAL:
+         case DBT_DEVICEREMOVECOMPLETE:
++            // FFDimensions: only an input device (HID) can change what hid_enumerate() lists. Without this, any device that comes or goes
++            // (a printer on the network, say) made the main thread ask every input device again: 170 ms with some mainboards and monitors
+             if (((DEV_BROADCAST_HDR *)lParam)->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE) {
+-                ++SDL_HIDAPI_discovery.m_unDeviceChangeCounter;
++                static const GUID hid = { 0x4D1E55B2L, 0xF16F, 0x11CF, { 0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30 } }; // GUID_DEVINTERFACE_HID
++                if (SDL_memcmp(&((DEV_BROADCAST_DEVICEINTERFACE_A *)lParam)->dbcc_classguid, &hid, sizeof(hid)) == 0) {
++                    ++SDL_HIDAPI_discovery.m_unDeviceChangeCounter;
++                }
+             }
+             break;
+         }

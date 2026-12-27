@@ -17,6 +17,7 @@
 #define STBI_ONLY_PNG
 #define STBI_NO_STDIO
 #include "../third_party/stb/stb_image.h"
+#include "artkeep.h"
 #include "testhooks.h"  /* test_getenv: compiled out of release builds (Fable 6.3) */
 
 enum { J_CLASS = 1, J_STRING, J_BYTES, J_INTS, J_METHOD };
@@ -146,9 +147,12 @@ static uint32_t bytes_of_file(const char *path) {
     return h;
 }
 static uint32_t load_texture(uint32_t png) {  /* int[] {w, h, ARGB...} as Bitmap.getPixels (see jni.c) */
-    int w = 0, h = 0, n = 0;
+    int w = 0, h = 0;
+    void *held = NULL;
+    artkeep_key key;
     jobj *p = png ? J(png) : NULL;
-    uint8_t *px = p ? stbi_load_from_memory(G2H(p->data), p->len, &w, &h, &n, 4) : NULL;
+    if (p) artkeep_key_bytes(&key, G2H(p->data), (size_t)p->len);
+    const uint8_t *px = p ? artkeep_png(&key, G2H(p->data), (size_t)p->len, &w, &h, &held) : NULL;
     if (!px) {
         uint32_t o = jints(3);
         gst32(J(o)->data, 1);
@@ -163,7 +167,7 @@ static uint32_t load_texture(uint32_t png) {  /* int[] {w, h, ARGB...} as Bitmap
         const uint8_t *q = px + 4 * i;
         d[i + 2] = (uint32_t)q[3] << 24 | (uint32_t)q[0] << 16 | (uint32_t)q[1] << 8 | q[2];
     }
-    stbi_image_free(px);
+    artkeep_give_back(held);
     jobart_pixels(d + 2, w, h);  /* a job worn by a hero of the other side */
     return o;
 }

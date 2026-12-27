@@ -53,6 +53,28 @@ Hooks: 1.2.0 `ENHANCE_PRE` 0x3c46a4, 0x3c46f0, 0x3c4718, 0x3c471c, 0x3c4abc, 0x3
 0xade92, 0xadf12, 0xadf3e, 0xadf70, 0xae27c, entries 0xae950 / 0xaea54 / 0xaee30 / 0xaed74 (x), 0xaea94, 0xaee60, 0xaeae8,
 0xaebf2, 0xaec92, 0xaec32, 0xaecd6, 0xaecf6, 0xaed12 (`enhance113.c` `hk_fmsg`). The layout is latched per message (`g_fm_dx`).
 
+**Faces in the message window** (0.9.3, owner 12-25, layout A: "The face sits in the window and the text moves right"; `runtime/dlgfaces.c`,
+`fm_hook` / `hk_fmsg`). The art pack's faces (`portraits.h`) for the speaker of a story message:
+
+1. **Who speaks**: a story file entry holds text and speaker name in six languages; the game keeps one. The English names are kept when the
+   file is loaded (`LoadMessageData_UTF8` called by `ReadStoryMessageData`: 1.2.0 by the return address `0x3e08d4`, 1.1.3 the one table read
+   from offset 0 with 2 strings an entry in 6 languages), before a language pack replaces anything. `SetMessage(0, entry)` gives the entry
+   (1.2.0 w28 / w27 at `0x3c46a4`; 1.1.3 `[sp+0x3c]` / `[sp+0x40]` at `0xadf12`). `<chaN>` = `member-NN.png`; any other name by the pack's
+   `speakers.txt` (`Name=file.png`); a name in neither (`???`, a townsman, a label such as `Argy 2`) has no face.
+2. **Layout** (game units; the window is 480 x 92): the face 86 x 86, 3 from the window's left and top, drawn after the window (at the clip
+   hook, 1.2.0 `0x3c548c`, 1.1.3 `0xaeae8`) in the window's own units, so Width, Position and Size move it. The text starts 102 from the
+   window's left (16 without a face in the controller look, 42 in the touch look) and its lines are that much shorter.
+3. **The wide box**: wrapped as before, at the shorter width.
+4. **The old 4:3 box** (ORCH 12-26): the game splits the message at today's width and at the width beside the face (`CalcStrLineCount`).
+   The same number of lines: its hand-made breaks and pages stay, split by the game at the new width. More lines: the whole message is
+   wrapped by us as in the wide box (`g_fm_keep`, `fm_ours()`).
+5. Latched per message; a message that goes on in the open window keeps its face; a changed box or setting wraps the open message again.
+6. Off (`dialog_portraits=off`), no pictures, or a speaker without one: no number changes. Battle talk is another window: no face.
+
+TEST: `FFD_TEST_FMSG_SPEAKER` = the speaker's name as the data has it, for every message; `FFD_PORTRAITS_DIR`; the log (`FFD_ENH_LOG`) says
+`fm: split into N lines ...` and, in the old box, `fm: a face in the old box: N lines today, M beside the face: ...`.
+Check: `tools/smoke/dialogue-faces.sh` (made-up one-colour faces).
+
 **Korean breaks at spaces** (0.9.2.2, ORCH 12-26: Korean readers expect whole words). The game's break rule follows the font's language
 (1.2.0 `MtxFont+0xa0`, 1.1.3 `+0x94`; `CalcWordEnd`): 8 = Korean breaks between any two characters. Where we give a Korean message a width, the
 split runs in the Latin mode (1: at spaces and after `-`) and the font's own value is put back right after it:

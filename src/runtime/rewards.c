@@ -5,7 +5,9 @@
  * pct * rate / 100 for the one call and restore them, so nothing is scaled twice and the item drop roll is untouched. */
 #include "runtime.h"
 #include "rewards.h"
+#include "interp_core.h"
 #include "savelimit.h"
+#include "sheetahead.h"
 #include "testhooks.h"
 
 #include <stdlib.h>
@@ -250,6 +252,7 @@ static int run_hook(ctx_t *c, uint64_t off) {
     g_in_speed = 0;
     c->x[30] = lr;
     int f = (int)c->x[0], walk = walk_frames();
+    interp_core_run(0);
     if (!run_active()) return 1;
     int v = f >= walk ? run_scale_frames(f) : f;  /* faster than a walk (a ride set by the script's CHARA_SPEED): unchanged */
     if (tlog) rt_log("run: speed %d frames %d -> %d (walk %d)\n", idx, f, v, walk);
@@ -312,6 +315,10 @@ static int guard_hook(ctx_t *c, uint64_t off) {
     static int inside;  /* call_indirect re-enters this hook: the second time the body runs */
     if (inside) return 0;
     uint64_t lr = c->x[30];
+    {   /* its sheets are unpacked ahead (sheetahead.c) */
+        const uint64_t app = rd64(IMG(0x465268)), gc = app ? rd64(app) : 0;
+        sheetahead_map(gc ? rd32(gc + 0x19fe0) : 0, rd32(fc + 0xdc10), (const uint8_t *)(uintptr_t)c->x[1]);
+    }
     inside = 1;
     call_indirect(c, IMG(off));
     inside = 0;

@@ -1,5 +1,6 @@
 /* See hostfatal.h */
 #include "hostfatal.h"
+#include "hidewin.h"
 #include "datadir.h"
 #include "../gfx/gl1.h"
 #include "winlog.h"
@@ -66,6 +67,7 @@ void host_fatal_poll(void) {
 #ifdef _WIN32
     win32_log_drain(1000);
 #endif
+    saves_idle(2000);
     if (rt_no_boxes()) abort();  /* as rt_fatal_end */
     _exit(1);
 }

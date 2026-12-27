@@ -11,6 +11,11 @@
 static int ends_ci(const char *s, const char *ext) { size_t a = strlen(s), b = strlen(ext); return a > b && !SDL_strcasecmp(s + a - b, ext); }
 static const char *base_name(const char *p) { const char *b = p; for (; *p; p++) if (*p == '/' || *p == '\\') b = p + 1; return b; }
 
+/* 0.9.2: a backup of the game is known by what is in it, whatever its ending: .apks (SAI and others), .xapk (parts named by package, a
+ * manifest.json), .apkm when it is a plain zip, or a .zip someone made of the files. ".apks file" stays the word on the pages. */
+static int backup_name(const char *n) { return ends_ci(n, ".apks") || ends_ci(n, ".xapk") || ends_ci(n, ".apkm") || ends_ci(n, ".zip"); }
+static const char *backup_word(const char *file) { return ends_ci(file, ".apks") || ends_ci(file, ".apks file") ? ".apks file" : "backup file"; }
+
 static void apks_clean(const char *st) {  /* only our own names, then the folder if it is empty */
     char f[2200];
     for (int i = 0; i < N_ARR(IMPORT_SPLITS); i++) { snprintf(f, sizeof f, "%s/%s", st, IMPORT_SPLITS[i].name); remove(f); }
@@ -85,7 +90,7 @@ static int apks_unpack(zip_t *z, const char *st, const char *file, char *err, si
     for (int i = 0; broken[0] && i < N_ARR(IMPORT_SPLITS); i++) {  /* a damaged part counts unless a good one was there too */
         snprintf(dest, sizeof dest, "%s/%s", st, IMPORT_SPLITS[i].name);
         if (!split_req(i) || !strstr(broken, IMPORT_SPLITS[i].name) || file_exists(dest)) continue;
-        snprintf(err, en, "The .apks file is damaged: %s cannot be unpacked. Export the game again with your backup app.\n\nFile: %s", broken, file);
+        snprintf(err, en, "The %s is damaged: %s cannot be unpacked. Export the game again with your backup app.\n\nFile: %s", backup_word(file), broken, file);
         return 1;
     }
     return 0;
@@ -96,14 +101,14 @@ static int import_apks(const char *file, char *err, size_t en) {  /* 0 ok, 1 pro
     FILE *f = fopen(file, "rb");
     if (!f) { snprintf(err, en, "Cannot read %s (%s)", file, strerror(errno)); return 1; }
     fclose(f);
-    if (zip_open(&z, file)) { snprintf(err, en, "The .apks file is damaged or not complete. Export the game again with your backup app.\n\nFile: %s", file); return 1; }
+    if (zip_open(&z, file)) { snprintf(err, en, "The %s is damaged or not complete. Export the game again with your backup app.\n\nFile: %s", backup_word(file), file); return 1; }
     z.cap = APKS_MAX_PART;
     snprintf(st, sizeof st, "%s/import-apks-tmp", datadir_root());
     if (!datadir_is_link(st)) { apks_clean(st); mkdir(st, 0755); }
     struct stat ss;
     if (datadir_is_link(st) || stat(st, &ss) != 0 || !S_ISDIR(ss.st_mode)) { zip_close(&z); snprintf(err, en, "Cannot write %s", st); return 1; }
     g_ph = 0;
-    g_phase = "opening the .apks file";
+    g_phase = "opening the .apks file";  /* (the page's words for every backup file) */
     if (!g_rl && !g_pw && !FR_ACTIVE) g_pw = SDL_CreateWindow("Importing game files...", 480, 72, 0);  /* as import120 */
     ui_pump(0, 1);
     int r = apks_unpack(&z, st, file, err, en);
@@ -120,14 +125,48 @@ static int import_apks(const char *file, char *err, size_t en) {  /* 0 ok, 1 pro
     return r;
 }
 
-/* what the player chose: a folder (as before; an .apks file directly in it counts too) or an .apks file */
-static int import_path(const char *path, char *err, size_t en) {
-    struct stat st;
-    if (stat(path, &st) == 0 && S_ISREG(st.st_mode)) {
-        if (ends_ci(path, ".apks")) return import_apks(path, err, en);
-        snprintf(err, en, "This file cannot be imported: %s\n\nChoose an .apks file, or the folder with your game files.\n\n" NEED, base_name(path));
+/* One file, whatever its ending (0.9.2): the whole game merged into one APK, or a backup of the game. A file that does not begin as a zip
+ * is refused with a word on what to choose; one of the three files chosen alone is told so. */
+static int import_file(const char *path, char *err, size_t en) {
+    if (!begins_zip(path)) {
+        if (ends_ci(path, ".apks")) return import_apks(path, err, en);  /* (its own words: damaged or not complete) */
+        if (ends_ci(path, ".apkm")) snprintf(err, en, "This file cannot be imported: %s\n\nIt is not a zip file. An .apkm file of the older kind is locked: make a backup of the game on your phone instead (an .apks file).\n\n" NEED, base_name(path));
+        else snprintf(err, en, "This file cannot be imported: %s\n\nChoose an .apks file (or .xapk, .apkm, .zip), or the folder with your game files.\n\n" NEED, base_name(path));
         return 1;
     }
+    int skip120 = 0;
+#ifdef FFD_WITH_V113
+    skip120 = g_skip & 1 << FFD_V120;
+#endif
+    zip_t z;
+    int mask = 0;
+    if (zip_open(&z, path) == 0) { mask = contents_kinds(&z); zip_close(&z); }
+    if (mask == 7 && !skip120) {  /* a merged APK: code, library and data in one file */
+        const int r = import120_file(path, err, en);
+        if (r == 0) g_imported = 1 << FFD_V120;
+        if (r >= 0) return r;
+    }
+    if (mask) {
+        snprintf(err, en, "This file cannot be imported alone: %s\n\nIt is one of the game's three files. Choose the folder that holds all three.\n\n" NEED, base_name(path));
+        return 1;
+    }
+    return import_apks(path, err, en);
+}
+
+static int zip_speaks(const char *path) {  /* a .zip whose refusal says something about the game: it holds an APK. Any other one just lies there */
+    zip_t z;
+    int apk = 0;
+    if (!ends_ci(path, ".zip")) return 1;
+    if (zip_open(&z, path)) return 0;
+    for (int i = 0; i < z.n && !apk; i++) apk = apks_part(&z.e[i]);
+    zip_close(&z);
+    return apk;
+}
+/* what the player chose: a folder (as before; a backup file directly in it counts too) or one file */
+static int import_path(const char *path, char *err, size_t en) {
+    struct stat st;
+    g_v7a_seen = 0;
+    if (stat(path, &st) == 0 && S_ISREG(st.st_mode)) return import_file(path, err, en);
     int r = import_from(path, err, en);
     if (r == 2 || (r == 0 && (g_imported & 1 << FFD_V120))) return r;
 #ifdef FFD_WITH_V113
@@ -135,16 +174,20 @@ static int import_path(const char *path, char *err, size_t en) {
 #endif
     char name[4][512];
     int n = 0;
-    DIR *d = opendir(path);
-    for (struct dirent *e; d && (e = readdir(d)); ) {  /* the first four by name */
-        if (e->d_name[0] == '.' || !ends_ci(e->d_name, ".apks") || strlen(e->d_name) >= sizeof name[0]) continue;
-        int k = n < 4 ? n++ : strcmp(e->d_name, name[3]) < 0 ? 3 : -1;
-        if (k < 0) continue;
-        for (; k > 0 && strcmp(e->d_name, name[k - 1]) < 0; k--) memcpy(name[k], name[k - 1], sizeof name[0]);
-        snprintf(name[k], sizeof name[0], "%s", e->d_name);
+    for (int pass = 0; pass < 2 && n < 4; pass++) {  /* the first four backup files by name: .apks, .xapk and .apkm before any .zip */
+        const int from = n;
+        DIR *d = opendir(path);
+        for (struct dirent *e; d && (e = readdir(d)); ) {
+            if (e->d_name[0] == '.' || !backup_name(e->d_name) || (pass == 1) != (ends_ci(e->d_name, ".zip") != 0) || strlen(e->d_name) >= sizeof name[0]) continue;
+            int k = n < 4 ? n++ : strcmp(e->d_name, name[3]) < 0 ? 3 : -1;
+            if (k < from) continue;
+            for (; k > from && strcmp(e->d_name, name[k - 1]) < 0; k--) memcpy(name[k], name[k - 1], sizeof name[0]);
+            snprintf(name[k], sizeof name[0], "%s", e->d_name);
+        }
+        if (d) closedir(d);
     }
-    if (d) closedir(d);
     const int had = r == 0 ? g_imported : 0;
+    int said = 0;
     static char e1[4096];
     for (int i = 0; i < n; i++) {
         char f[2700];
@@ -154,7 +197,7 @@ static int import_path(const char *path, char *err, size_t en) {
         if (a == 2) return 2;
         if (a == 0) { g_imported |= had; return 0; }
         fprintf(stderr, "import: %s:\n%s\n", name[i], e1);
-        if (r && i == 0) snprintf(err, en, "%s", e1);  /* (it says more than "no game files") */
+        if (r && !said && zip_speaks(f)) said = 1, snprintf(err, en, "%s", e1);  /* (it says more than "no game files") */
     }
     if (had) g_imported = had;
     return r;

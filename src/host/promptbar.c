@@ -4,6 +4,7 @@
  * width (none on the title: its own line reads PRESS (A) TO START, ctrlui_hooks.c title_prompt; in battle no bar, only an Auto / Escape badge at the top right), after the game frame. Hidden unless ctrlui_active(), and while a host box (settings menu, name-entry keyboard) is up. */
 #include <stdio.h>
 #include <string.h>
+#include "../runtime/portraits.h"
 #include "../runtime/anyjob.h"
 #include "touchq.h"
 #include "overlay.h"
@@ -13,6 +14,7 @@
 #include "../runtime/runtime.h"
 #include "../runtime/font.h"
 #include "../runtime/wsaxis.h"
+#include "../runtime/minimap.h"
 
 static ov_canvas g_cv;
 static const char *const k_pbname[PB_COUNT + 1] = {"up", "down", "left", "right", "A", "B", "X", "L", "R", "Start", "Y", "stick2"};
@@ -109,6 +111,11 @@ static void side_draw(int win_w, int win_h) {
     int th = (int)(22 * s), pad = (int)(9 * s), x = 0, bl, br;
     float ts = 13 * s;
     int w[2] = {ov_text_width(ts, anyjob_word(1)) + 2 * pad, ov_text_width(ts, anyjob_word(2)) + 2 * pad};
+    const float room = 230 * s;  /* the page around the portraits: from the AP numbers to the page's name; longer words (Spanish) are written smaller */
+    if (portraits_rows_on() && (float)(w[0] + w[1]) > room) {
+        ts *= (room - 4 * (float)pad) / ((float)(w[0] + w[1]) - 4 * (float)pad);
+        for (int i = 0; i < 2; i++) w[i] = ov_text_width(ts, anyjob_word(i + 1)) + 2 * pad;
+    }
     ov_begin(&cv, w[0] + w[1], th, 0xd0100c08u);
     for (int i = 0; i < 2; i++) {
         int on = now == i + 1;
@@ -118,7 +125,8 @@ static void side_draw(int win_w, int win_h) {
     }
     ov_outline(&cv, 0, 0, x, th, 1, 0xff504838u);
     ui_box(win_w, win_h, &bl, &br);
-    int left = bl + (int)(96 * s), top = (int)(oy + (ctrlui_active() ? 4 : 1) * s);
+    int left = bl + (int)(96 * s), top = (int)(oy + (ctrlui_active() ? 4 : 1) * s), tb[4];
+    if (portraits_rows_on() && padui_title_box(tb)) { left = tb[2] - x - (int)(9 * s); top = (int)(oy + 87 * s) - th - (int)(5 * s); }  /* the page around the portraits: in the top window's lower right corner, on the third line (the job's icons are on the second) */
     gl1_overlay_rgba(cv.px, cv.w, cv.h, left, top);
     int more = (int)(6 * s);  /* a little more room for a finger */
     g_side_r[0] = left - more; g_side_r[1] = top - more; g_side_r[2] = left + x + more; g_side_r[3] = top + th + more;
@@ -189,6 +197,7 @@ void promptbar_draw(int win_w, int win_h) {
     anyjob_note_draw(win_w, win_h);
     side_draw(win_w, win_h);
     padui_glyph_width = ov_glyph_width;  /* the title prompt's layout (ctrlui_hooks.c title_prompt) measures the glyph with it */
+    g_mm_prompt = 0;
     if (!ctrlui_active() || padui_modal || textbox_active()) { int r[4]; padui_title_glyph(win_w, win_h, r); return; }  /* (a stale slot never shows later) */
     (void)item_tag_draw;  /* owner 12-14: LB Use / RB Discard are in the hint line now (below) */
     {  /* the title's PRESS (A) TO START: the confirm glyph in the gap the game's text leaves (ctrlui_hooks.c title_prompt) */
@@ -255,7 +264,7 @@ void promptbar_draw(int win_w, int win_h) {
     if (battle && padui_target_hint(&hx, &hy, &xl, &sl)) {  /* FF6PR layout (owner 12-13 night): one hint line above the target window */
         int bh0 = win_h * 4 / 100 < 22 ? 22 : win_h * 4 / 100, gh0 = bh0 * 3 / 4, st = ctrlui_glyph_style(), gp = bh0 / 4;
         float ts0 = bh0 * 0.55f;
-        const char *xt = xl == 1 ? "All" : "Single", *stx = sl == 1 ? "Enemies" : "Allies";
+        const char *xt = padui_target_word(xl == 1 ? 0 : 1), *stx = padui_target_word(sl == 1 ? 2 : 3);
         int sg = padui_target_side_dir() < 0 ? OVG_DPAD_L : OVG_DPAD_R;  /* owner 12-14: the arm to press now lit (the other side's direction) */
         int wx = xl ? ov_glyph_width(gh0, st, ovg_of_pb(PB_X)) + gp + ov_text_width(ts0, xt) : 0;
         int ws = sl ? ov_glyph_width(gh0, st, sg) + gp + ov_text_width(ts0, stx) : 0;
@@ -283,6 +292,7 @@ void promptbar_draw(int win_w, int win_h) {
         gl1_overlay_rgba(g_cv.px, g_cv.w, g_cv.h, (int)(tr[0] + tr[2]) - cw0 - bh0 / 6, (int)(tr[1] + (tr[3] - bh0) * 0.5f));
     }
     if (n <= 0) return;
+    g_mm_prompt = !battle;  /* (the mini map in a lower corner stands above the line: its next picture) */
     const int bh0 = battle ? (win_h * 5 / 100 < 24 ? 24 : win_h * 5 / 100) : ws_hint_h(win_h), style = ctrlui_glyph_style();
     int bl, br;
     ui_box(win_w, win_h, &bl, &br);

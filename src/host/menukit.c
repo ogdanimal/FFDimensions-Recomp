@@ -14,6 +14,8 @@ static struct { float k, ox, oy, x, y, w, h; int back; } L;    /* the page drawn
 static void mix(uint64_t *h, const void *p, size_t n) { for (size_t i = 0; i < n; i++) *h = (*h ^ ((const uint8_t *)p)[i]) * 1099511628211ull; }
 static void view(ov_canvas *c, float k, float ox, float oy) { V.c = c; V.k = k; V.ox = ox; V.oy = oy; bp_view(c, k, ox, oy); }
 
+static int g_waits;
+int mk_waits(void) { return g_waits; }
 void mk_window(float x, float y, float w, float h) {
     if (bp_sig) { const float f[4] = {x, y, w, h}; const int key = settings_ui_window_key(), gen = custom_art_gen(); mix(bp_sig, f, sizeof f); mix(bp_sig, &key, sizeof key); mix(bp_sig, &gen, sizeof gen); return; }
     settings_ui_window(V.c, V.k, V.ox, V.oy, x, y, w, h);
@@ -38,6 +40,7 @@ int mk_picture(float x, float y, float w, float h, int kind, int src, const char
     static const uint32_t EDGE = 0xfffff2eeu, WAIT = 0xff602016u;
     const lookpic_t p = lookpic_get(kind, src, id, (int)lroundf(w * V.k), (int)lroundf(h * V.k));
     bp_rect(x - 3, y - 3, w + 6, h + 6, 2, EDGE, EDGE, 1);
+    g_waits += p.wait != 0;  /* (also while the one before it is still shown) */
     if (!p.px) { bp_rect(x, y, w, h, 0, WAIT, WAIT, 1); return p.wait ? 1 : 2; }
     const ov_canvas im = {(uint8_t *)(uintptr_t)p.px, p.w, p.h, 0};
     bp_image(x, y, w, h, &im, p.gen);
@@ -53,12 +56,21 @@ int mk_back_at(float wx, float wy) {
     float x, y;
     return mk_point(wx, wy, &x, &y) && L.back && x >= L.x + L.w - BACK_X - BACK_W && x < L.x + L.w - BACK_X && y >= L.y + L.h - BACK_Y - BACK_H && y < L.y + L.h - BACK_Y;
 }
-static void inside(const mk_page_t *p) {
-    p->draw(p->user);
-    if (!p->back) return;
+static void back_draw(void) {
     const float x = L.x + L.w - BACK_X - BACK_W, y = L.y + L.h - BACK_Y - BACK_H;
     mk_bar(x, y, BACK_W, BACK_H);
     bp_text_box(x, y, BACK_W, BACK_H, "Back", MK_BUTTON, MK_WHITE);
+}
+static void inside(const mk_page_t *p) {
+    p->draw(p->user);
+    if (p->back) back_draw();
+}
+void mk_canvas_back(void) { L.back = 1; back_draw(); }
+void mk_canvas(ov_canvas *c, float k, float ox, float oy, float x, float y, float w, float h) {
+    L.k = k; L.ox = ox; L.oy = oy; L.x = x; L.y = y; L.w = w; L.h = h; L.back = 0;
+    g_waits = 0;
+    view(c, k, ox, oy);
+    mk_window(x, y, w, h);
 }
 void mk_page(const mk_page_t *p, int win_w, int win_h) {
     static ov_canvas box, keys, back;  /* back: the empty window, kept: it is most of the work */

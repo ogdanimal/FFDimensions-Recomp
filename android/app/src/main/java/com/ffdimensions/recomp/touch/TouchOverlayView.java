@@ -258,6 +258,34 @@ public class TouchOverlayView extends View {
         }
     }
 
+    private static final int COVERS_MAX = 16;
+    /** The boxes last sent; null: none yet, so the first call always sends. */
+    private float[] coversSent;
+
+    /**
+     * Tell the game what the drawn controls cover, so that its mini map can stand clear of them ({@link NativeTouch#setCovers}). Polled; sent
+     * only when it changed. Not while the game's settings or the layout editor are open: the last boxes stay.
+     */
+    public void sendCovers() {
+        final float w = getWidth(), h = getHeight();
+        if (menuOpen || editing || w <= 0 || h <= 0) {
+            return;
+        }
+        List<TouchLayout.Geometry> drawn = isPadShown() ? pad.geometry() : java.util.Collections.<TouchLayout.Geometry>emptyList();
+        float[] boxes = new float[4 * Math.min(drawn.size(), COVERS_MAX)];
+        for (int i = 0; i < boxes.length / 4; i++) {
+            TouchLayout.Geometry g = drawn.get(i);
+            boxes[4 * i] = TouchLayout.clamp((g.cx - g.rx) / w, 0f, 1f);
+            boxes[4 * i + 1] = TouchLayout.clamp((g.cy - g.ry) / h, 0f, 1f);
+            boxes[4 * i + 2] = TouchLayout.clamp((g.cx + g.rx) / w, 0f, 1f);
+            boxes[4 * i + 3] = TouchLayout.clamp((g.cy + g.ry) / h, 0f, 1f);
+        }
+        if (!java.util.Arrays.equals(boxes, coversSent)) {
+            coversSent = boxes;
+            NativeTouch.setCovers(boxes);
+        }
+    }
+
     private int battle;
 
     /** What a touch-look battle leaves out ({@link TouchPad#setBattle}); never while the layout editor is open: it edits every control. */
@@ -777,11 +805,15 @@ public class TouchOverlayView extends View {
             // Volume and other system keys can arrive tagged with a pad source on some
             // devices; only a real button counts as "the player picked up a pad".
             int code = ((KeyEvent) event).getKeyCode();
+            // The D-pad (Linux BTN_DPAD_UP .. BTN_DPAD_RIGHT) has no key code of its own on
+            // some handhelds (Retroid Pocket Nova, 12-26).
+            int scan = ((KeyEvent) event).getScanCode();
             return KeyEvent.isGamepadButton(code)
                     || code == KeyEvent.KEYCODE_DPAD_UP
                     || code == KeyEvent.KEYCODE_DPAD_DOWN
                     || code == KeyEvent.KEYCODE_DPAD_LEFT
-                    || code == KeyEvent.KEYCODE_DPAD_RIGHT;
+                    || code == KeyEvent.KEYCODE_DPAD_RIGHT
+                    || (code == KeyEvent.KEYCODE_UNKNOWN && scan >= 544 && scan <= 547);
         }
         return true;
     }

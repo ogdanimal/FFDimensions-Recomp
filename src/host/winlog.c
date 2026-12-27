@@ -18,6 +18,7 @@
 #include <string.h>
 #include <time.h>
 #include <SDL3/SDL.h>
+#include "hidewin.h"
 
 #ifndef FFD_LOG_RELEASE
 #define FFD_LOG_RELEASE "dev"
@@ -292,6 +293,7 @@ int winlog_open_folder(const char *root) {  /* Explorer on the plain path (Fable
     char p[MAX_PATH * 3];
     if (!winlog_folder(p, sizeof p, root)) return 0;
     CreateDirectoryA(p, NULL);
+    if (hidewin_kept("opening a browser or a folder")) return 0;
     return (INT_PTR)ShellExecuteA(NULL, "open", p, NULL, NULL, SW_SHOWNORMAL) > 32;
 }
 #elif !defined(__APPLE__) && !defined(__ANDROID__)  /* macOS and Android: poslog.c */

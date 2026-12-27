@@ -175,6 +175,9 @@ void padui_dialog_ink(float w);
 int padui_dialog_btn(uint64_t item);
 int padui_dialog_fit(void);
 void padui_dialog_layout(int h, int tw, int lines, int titw, int win[4], int *msg_y, int *tit_y);
+void padui_dialog_line(float w);
+void padui_dialog_count(int on);
+void padui_dialog_arrow(const int win[4], float *x, float *y);
 /* shared centring (padui.c, owner findings 8 / 12): see the block comment there */
 float padui_centre_v(float top, float bot, float ht, float hr, float gap, float *row_top);
 void padui_centre_pair(float cx, float a, float b, float g, float *ca, float *cb);
@@ -198,6 +201,7 @@ void padui_hand_draw(ctx_t *c);                          /* controller UI step 3
 #endif
 void padui_select_apply(uint64_t widget);               /* controller UI step 2d: writes the pending B result into the select-list widget (ctrlui_hooks.c) */
 const char *padui_char_word(void);
+const char *padui_target_word(int k);          /* the battle target line: 0 all, 1 single, 2 enemies, 3 allies */
 int padui_title_pre(void *hook, int lay_id, int si, int xi, int yi, int ai);  /* padui.c finding 14: a sub-menu title draw (arg indices: str, x, y, anchor) */
 void padui_title_post(void);
 int padui_title_menu_box(int r[4]);  /* the title's own menu in window pixels, 0 = not open */
@@ -216,6 +220,7 @@ const char *padui_sysmsg(int id);                        /* the game's own strin
 void langpack_set(int on);
 int langpack_active(void);
 uint8_t *langpack_patch(const uint8_t *t, size_t limit, int per, int nlang, int lang, size_t *out_len);
+int padui_minimap(void);                      /* the mini map: 2 on the screen's map, 1 this map has none, 0 off in the game's Config, -1 no map is up */
 int padui_scene(void);                        /* GameClass+0x175f8: 1 title, 3 field, 4 battle; -1 before init */
 int padui_title_menu(void);                   /* 1 = the title's menu is up (not "press start") */
 void padui_title_run(int on);             /* the host, every frame: a Rift run is on (ctrlui_w.c: the logo leaves room for its sign) */

@@ -49,6 +49,8 @@ static uint64_t cui_gcall(g32 *c, int fn, int nargs, const uint64_t *args) {
                   fn == CUI_FN_START_SELECT_COMMAND ? 0x8bcb5 : fn == CUI_FN_SET_SELECT_TARGET ? 0x8efe1 : fn == CUI_FN_END_BATTLE_MENU ? 0x82ead :
                   fn == CUI_FN_ERR_ICONS ? 0x8e551 : fn == CUI_FN_ERR_WORD ? 0x8e5dd :  /* DrawPlayerErrorStatusIcon 0x8e550 / ...2Msg 0x8e5dc (symbols) */
                   fn == CUI_FN_CREATE_JOB_LIST ? 0xd3731 : fn == CUI_FN_CHANGE_JOB ? 0xc24f5 : fn == CUI_FN_EQUIP_FITS_BAG ? 0xdca11 :  /* anyjob.c */
+                  fn == CUI_FN_PASSIVE_DATA ? 0xc33e5 : fn == CUI_FN_ABILITY_DRAW ? 0xe6aa5 : fn == CUI_FN_KEY_SELECT ? 0xdca85 :  /* abilpage.c */
+                  fn == CUI_FN_MAGIC_HELP ? 0xe7385 : fn == CUI_FN_USE_SELECT_DRAW ? 0xe7095 :  /* magicpage.c */
                   fn == CUI_FN_CHECK_BTL_CMD ? 0x8a34d /* CheckBattleMenuCommand 0x8a34c (its hook runs: k_look) */ : 0;  /* GameClass::drawString(gc, str, x, y) 0x9ecd4 / MtxGraphics3D::GetFontSize(gfx) 0x72448 (Thumb, symbols) */  /* RESERVE_SE: SoundCtrlClass::ReserveSE(int) 0xeeef9 (V, hookmap) */  /* V: SetViewEnableItemID(list, cell), hookmap 0xd0995 (b1) */
     if (fn == CUI_FN_RESERVE_SE && nargs >= 2 && getenv("FFD_PADUI_LOG")) g32_log("cui: ReserveSE(this %#llx, id %d)\n", (unsigned long long)args[0], (int)args[1]);
     if (!fa) { g32_log("cui: guest fn %d not known on 1.1.3 (a2b-2)\n", fn); return 0; }
@@ -111,6 +113,7 @@ static const struct { uint32_t off120, fn113; const char *name; } k_look[] = {
     {0x40f06c, 0xe5af8, "MenuClass::DrawLR (ctrlui look)"},
     {0x40fcc0, 0xe6728, "MenuClass::DrawPlayerIconList (ctrlui look)"},
     {0x419458, 0xee078, "JobsMenuSlidePad::Draw (ctrlui look)"},
+    {0x40ffa4, 0xe69b0, "MenuClass::DrawScrollCursor (ctrlui look)"},
     {0x4187e4, 0xed30c, "JobsMenuScrollBar::Draw (ctrlui look, #11: hidden in a battle; B59)"},
     /* Lb4 battlefield translate (case 0x37ba38 group; idle while band_up() is 0, as 1.2.0) */
     {0x37ba38, 0x79a60, "MtxSpriteManager::Draw (ctrlui battle)"},
@@ -185,6 +188,13 @@ static const pre_site_t k_pre[] = {
     /* DrawShopBg tab labels (centring, cui_str_width): x8 (the string table) -> vreg0 (fix); one pc, the pass in r6 (0xc8 Buy / 0xc9 Sell) */
     {0x4081c0, 0xe0444, {{8, 96}, {-1, 0}, {-1, 0}}, NOM, 0, 0, fix_shoptab, 0, 0xc8},
     {0x4082a4, 0xe0444, {{8, 96}, {-1, 0}, {-1, 0}}, NOM, 0, 0, fix_shoptab, 0, 0xc9},
+    /* the same loop's test of [sp + 0x40] (this word is not the chosen one), in r0 at the cmp: its dark block over that half of the bar goes, as in 1.2.0 */
+    {0x4081c4, 0xe044a, {{28, 0}, {-1, 0}, {-1, 0}}, NOM},
+    /* B on Job / Ability / Magic / Equipment / Status: one step back, to the choice of the hero (UpdateMode 0xd4978 reads +0x44 as MenuFunc does in 1.2.0) */
+    {0x402c58, 0xdc2e8, {{19, 4}, {-1, 0}, {-1, 0}}, NOM}, {0x3fd7e4, 0xd71d6, {{19, 4}, {-1, 0}, {-1, 0}}, NOM},
+    {0x3fdd6c, 0xd73f2, {{19, 4}, {-1, 0}, {-1, 0}}, NOM}, {0x400458, 0xd9aea, {{19, 6}, {-1, 0}, {-1, 0}}, NOM},
+    /* DrawStatus page 2: the equipment rows' and the command rows' DrawBorderWindow (x = r2): no frame around each row */
+    {0x40ecb4, 0xe583c, NOM, NOM}, {0x40ef58, 0xe599c, NOM, NOM},
     {0x408874, 0xe094c, NOM, NOM}, {0x409354, 0xe12d2, NOM, NOM}, {0x3ae07c, 0x9f63a, NOM, NOM}, {0x3ae044, 0x9f5fa, NOM, NOM}, {0x40fc78, 0xe66cc, NOM, NOM},  /* B69: DrawWorldMap's panel DrawWindow (w / h / a on the stack) */ {0x3ae098, 0x9f656, NOM, NOM},  /* finding 10: label panel, label SetColor (r2) */ {0x4103e0, 0xe6d62, NOM, NOM}, {0x4105a8, 0xe6f0e, NOM, NOM},
     {0x40c1b4, 0xe3568, NOM, NOM}, {0x40c1cc, 0xe357e, NOM, NOM}, {0x40c390, 0xe3600, NOM, NOM},
     {0x3ac854, 0x9e2de, NOM, NOM}, {0x3ae9f0, 0x9fe6a, NOM, NOM}, {0x417278, 0xec302, NOM, NOM},  /* config rows' own hand (w1 = x = r1) */
@@ -196,8 +206,8 @@ static const pre_site_t k_pre[] = {
     {0x40c268, 0xe3584, NOM, NOM, SKIP}, {0x40c2f8, 0xe358c, NOM, NOM, SKIP},
     /* B69 (M, 12-14): DrawJob's grid cell DrawBorderWindow (r2 = x), the slider track DrawBorderWindow, the field target pick's item list
      * frame (DrawWindow type 1 / DrawBorderWindow type 2); its member rows' frames are finding 17's row (0x9fd46, above) */
-    {0x40d36c, 0xe4382, NOM, NOM},  /* walk W8 on 1.1.3 (W saw it 12-14): DrawMagic's spell-grid hand (r1 = x), off while the type list has the focus */
-    {0x40d8a4, 0xe4770, NOM, NOM}, {0x40d8a8, 0xe4774, NOM, NOM}, {0x40d950, 0xe4750, NOM, {{0, AREG(3)}, {1, 4}, {-1, 0}}}, {0x40d954, 0xe4754, NOM, NOM}, {0x40d9ac, 0xe47c0, NOM, NOM}, {0x40d2b0, 0xe42f8, NOM, {{0, AREG(3)}, {1, 4}, {-1, 0}}}, {0x40d334, 0xe4350, NOM, NOM},
+    {0x40d36c, 0xe4382, {{28, FRM(0x8c)}, {-1, 0}, {-1, 0}}, NOM},  /* walk W8 on 1.1.3 (W saw it 12-14): DrawMagic's spell-grid hand (r1 = x), off while the type list has the focus */
+    {0x40d8a4, 0xe4770, {{20, FRM(0x8c)}, {-1, 0}, {-1, 0}}, NOM}, {0x40d8a8, 0xe4774, NOM, NOM}, {0x40d950, 0xe4750, {{20, FRM(0x8c)}, {-1, 0}, {-1, 0}}, {{0, AREG(3)}, {1, 4}, {-1, 0}}}, {0x40d9ac, 0xe47c0, NOM, NOM}, {0x40d2b0, 0xe42f8, {{28, FRM(0x8c)}, {-1, 0}, {-1, 0}}, {{0, AREG(3)}, {1, 4}, {-1, 0}}}, {0x40d334, 0xe4350, {{28, FRM(0x8c)}, {-1, 0}, {-1, 0}}, NOM},
     {0x3c4bf4, 0xae398, {{22, 1}, {-1, 0}, {-1, 0}}, NOM}, {0x3c54bc, 0xaeb4c, {{21, 4}, {-1, 0}, {-1, 0}}, NOM},  /* finding 24 (B79): Yes / No list widget r1; message first-line y r4 */
     /* 22a (B78): the menu lists' first-row y: Item r0, the others the stack copy of set_windowListData's buf[1] */
     {0x40c4c4, 0xe36c6, NOM, NOM}, {0x40e3bc, 0xe4faa, {{0, FRM(0x7c)}, {-1, 0}, {-1, 0}}, NOM}, {0x40b9bc, 0xe2f38, {{0, FRM(0x84)}, {-1, 0}, {-1, 0}}, NOM},
@@ -210,7 +220,7 @@ static const pre_site_t k_pre[] = {
     {0x409f54, 0xe1c90, NOM, NOM},  /* walk W11 on 1.1.3 (ORCH 12-14): DrawMainMenu's shared DrawLayoutData (r1 = id): Row's empty window 0x2e */
     {0x3ef724, 0xcc70a, NOM, NOM}, {0x3ef754, 0xcc742, NOM, NOM},  /* finding 20: DrawMemberInfo's portrait boxes (DrawWindowFrame, arg 3 = y) */
     {0x40b794, 0xe2da2, NOM, NOM},  /* finding 19: DrawJob's popup hand DrawCursor (r1 = x) */
-    {0x40ad74, 0xe28aa, NOM, NOM}, {0x418bd8, 0xed742, NOM, NOM}, {0x3f61b0, 0xd1616, NOM, NOM}, {0x3f61b0, 0xd15da, NOM, NOM},
+    {0x40ad74, 0xe28aa, {{25, 6}, {24, 5}, {-1, 0}}, NOM}, {0x418bd8, 0xed742, NOM, NOM}, {0x3f61b0, 0xd1616, NOM, NOM}, {0x3f61b0, 0xd15da, NOM, NOM},
     {0x40b640, 0xe2d04, NOM, NOM, SKIP}, {0x40b6d0, 0xe2d0a, NOM, NOM, SKIP},
     /* item 4B, main menu single list (rt_cmd_layout): the per-entry DrawEdge (skip, x = -2000) and the hand (x = r1) */
     {0x40a0bc, 0xe1d20, NOM, NOM, SKIP}, {0x40a428, 0xe1e92, NOM, NOM, SKIP}, {0x40a6c8, 0xe2006, NOM, NOM},
@@ -231,7 +241,13 @@ static const pre_site_t k_pre[] = {
     {0x38886c, 0x8e1b8, NOM, NOM}, {0x38886c, 0x8e228, NOM, NOM}, {0x385580, 0x7fd5a, NOM, NOM}, {0x385584, 0x7fd5e, NOM, NOM},
     /* FF6PR layout (B59 7c330b8): DrawSkillInfoWindow's description window h ([sp+4]), name line x (r3), description y ([sp]) */
     {0x3873b0, 0x814f0, NOM, NOM},  /* (above) */
-    {0x3874a0, 0x815ac, NOM, NOM}, {0x387450, 0x8156c, NOM, {{0, AREG(3)}, {-1, 0}, {-1, 0}}},  /* #16 B6: the banner's DrawIcon (soft-float x = r3) */ {0x38749c, 0x815a8, NOM, NOM}, {0x3ae904, 0x9fd92, NOM, NOM}, {0x3ae908, 0x9fd96, NOM, NOM}, {0x3ef774, 0xcc760, NOM, NOM},  /* #16 portrait lists: DrawMemberInfo call / after; its portrait DrawLayoutData (r2 id, r3 x) */
+    {0x3874a0, 0x815ac, NOM, NOM}, {0x387450, 0x8156c, NOM, {{0, AREG(3)}, {-1, 0}, {-1, 0}}},  /* #16 B6: the banner's DrawIcon (soft-float x = r3) */ {0x38749c, 0x815a8, NOM, NOM}, {0x3ae904, 0x9fd92, NOM, NOM}, {0x3ae908, 0x9fd96, NOM, NOM}, {0x3ef774, 0xcc760, {{19, FRM(0x1c)}, {-1, 0}, {-1, 0}}, NOM}, {0x3ef7e4, 0xcc7ec, {{19, FRM(0x2c)}, {-1, 0}, {-1, 0}}, NOM}, {0x40e920, 0xe552c, {{21, 5}, {-1, 0}, {-1, 0}}, NOM}, {0x40ae94, 0xe29a4, NOM, NOM}, {0x40aec4, 0xe29c8, NOM, NOM}, {0x40af04, 0xe29fe, NOM, NOM}, {0x40ae48, 0xe2952, NOM, NOM},  /* portraits: the job grid's level texts */
+    {0x40ae0c, 0xe2918, NOM, {{0, AREG(3)}, {1, 4}, {-1, 0}}}, {0x40af40, 0xe2a32, NOM, NOM},  /* .. the mastered icon (soft floats: x r3, y [sp]), the hand */
+    {0x3fd490, 0xd6e56, {{8, 0}, {-1, 0}, {-1, 0}}, NOM}, {0x3fd4dc, 0xd6ea8, {{8, 0}, {-1, 0}, {-1, 0}}, NOM},  /* .. Up / Down */
+    {0x3fd594, 0xd6f2a, {{8, 0}, {20, 4}, {-1, 0}}, NOM}, {0x3fd594, 0xd6f46, {{8, 0}, {20, 4}, {-1, 0}}, NOM},
+    {0x3f7188, 0xd22ba, NOM, NOM}, {0x3fd42c, 0xd6e10, NOM, NOM},  /* (the store of 0 itself: the next instruction is a shared exit) */
+    {0x40b260, 0xe2a68, NOM, NOM},  /* portraits: DrawJob's SetScissor */
+    {0x40a94c, 0xe223c, {{23, FRM(0x50)}, {-1, 0}, {-1, 0}}, NOM},  /* portraits: DrawJob's figure call (record 0x58; the member at [sp + 0x50]: B's reading, checked by the id it gives) */  /* portraits: DrawStatus's figure call (r0 gc, r1 0xd4, r2 dx, r3 dy; the member in r5: B) */  /* portraits: the row's ailment sign (bl DrawUVData; [sp + 0x2c] = the status word's address) */  /* #16 portrait lists: DrawMemberInfo call / after; its portrait DrawLayoutData (r2 id, r3 x) */
     {0x3ae9a8, 0x9fe30, {{19, 4}, {-1, 0}}, NOM}, {0x3ae9c0, 0x9fe6a, NOM, NOM},  /* ... the row-hand test (r4 = the item) / its DrawCursor (x r1) */
     {0x3ae0d8, 0x9f6b4, NOM, NOM}, {0x3ae0dc, 0x9f6b8, NOM, NOM},  /* #16 B5: JobsMenuEquipList::Draw's hand label DrawString (x r3 = 32 + 294 hand) / after it */
     {0x3ae1a8, 0x9f79e, NOM, {{0, AREG(3)}, {-1, 0}, {-1, 0}}, 0, 0, NULL, 0x58}, {0x3ae288, 0x9f79e, NOM, {{0, AREG(3)}, {-1, 0}, {-1, 0}}, 0, 0, NULL, 0x59},  /* ... the item icon (soft-float x r3; [sp + 0x30] = 0x58 + hand: r6 holds the anchor by then, so these never matched before 12-24) */
@@ -273,6 +289,31 @@ static const pre_site_t k_pre[] = {
      * DrawUVData (position vector = the 5th argument, [sp]); the copyright drawString(gc, str, x r2, y) and after */
     {0x3db9e4, 0xbe2e2, NOM, NOM}, {0x3db9e8, 0xbe2e6, NOM, NOM}, {0x3dbad8, 0xbe3ae, NOM, NOM}, {0x3dbbb4, 0xbe484, NOM, NOM},
     {0x3dbc14, 0xbe4d2, NOM, NOM}, {0x3dbc18, 0xbe4d6, NOM, NOM}, {0x3dbddc, 0xbe610, NOM, NOM},
+    /* portraits: the Ability page (abilpage.c): MoveWidget and its end; AbilityFunc's list keys, their answer, the scroll to them; DrawAbility 0xe2e00: windows,
+     * the slots' frames (x r3) and texts, their hand, the call after them, the list's loop (`cmp r1, r0`; first row r0), its two texts, its hand, the
+     * window at the bottom; DrawMemberInfoSub's figure (the member [sp + 0x14]) and ailment signs (the status word's address [sp + 0x2c]) */
+    {0x3fa9d4, 0xd49ac, NOM, NOM}, {0x3fadfc, 0xd4e90, NOM, NOM},
+    {0x3fdf2c, 0xd7704, NOM, NOM}, {0x3fdf38, 0xd7708, NOM, NOM}, {0x3fdf78, 0xd773e, {{9, 3}, {-1, 0}, {-1, 0}}, NOM},
+    {0x40b85c, 0xe2e76, NOM, NOM}, {0x40b8c8, 0xe2eb0, NOM, {{1, 3}, {-1, 0}, {-1, 0}}}, {0x40b934, 0xe2eee, NOM, NOM}, {0x40b98c, 0xe2f2c, NOM, NOM},
+    {0x40b9a0, 0xe2f34, NOM, NOM}, {0x40bb70, 0xe302a, {{28, 1}, {19, 0}, {-1, 0}}, NOM}, {0x40bb0c, 0xe308c, NOM, NOM}, {0x40bbbc, 0xe30ae, NOM, NOM},
+    {0x40bb28, 0xe30c0, {{28, 1}, {8, 0}, {-1, 0}}, NOM}, {0x40bc14, 0xe3104, NOM, NOM}, {0x40bde0, 0xe32b0, NOM, NOM}, {0x40bf40, 0xe335e, NOM, NOM},
+    {0x40c000, 0xe338a, NOM, NOM}, {0x40c028, 0xe33b8, NOM, NOM},
+    {0x3efa90, 0xcc980, {{20, FRM(0x14)}, {-1, 0}, {-1, 0}}, NOM}, {0x3efb28, 0xcca0e, {{20, FRM(0x2c)}, {-1, 0}, {-1, 0}}, NOM},
+    /* portraits: the Equipment page (equippage.c), DrawEquip 0xe48f4: DrawWidget; name, job and figure (the member [sp + 0x5c]); the stats' labels and values; a
+     * slot's label and item; its hand, the pale one; a stat's arrow (its record [sp + 0x74]; x r3, y [sp], alpha [sp + 0xc]), colour, new value; count and name */
+    {0x40dc14, 0xe4992, NOM, NOM}, {0x40dc7c, 0xe49e0, {{21, FRM(0x5c)}, {-1, 0}, {-1, 0}}, NOM}, {0x40dcb0, 0xe4a1a, NOM, NOM}, {0x40df40, 0xe4bdc, NOM, NOM},
+    {0x40dec4, 0xe4b5e, NOM, NOM}, {0x40def4, 0xe4b88, NOM, NOM}, {0x40e014, 0xe4c9a, NOM, NOM}, {0x40e10c, 0xe4d9c, NOM, NOM},
+    {0x40e24c, 0xe4eb8, {{21, FRM(0x74)}, {-1, 0}, {-1, 0}}, {{0, AREG(3)}, {1, 4}, {5, 7}}}, {0x40e25c, 0xe4ec2, NOM, NOM},
+    {0x40e29c, 0xe4ef0, {{21, FRM(0x74)}, {-1, 0}, {-1, 0}}, NOM}, {0x40e46c, 0xe5142, NOM, NOM}, {0x40e48c, 0xe519a, NOM, NOM}, {0x40e490, 0xe519e, NOM, NOM},
+    /* portraits: the Magic page (magicpage.c), DrawMagic 0xe3fec: DrawWidget, `state <= 1` (r0), the spells' second window, after a name, `state == 0` (r0), the kinds'
+     * view, the help text; DrawMagicHelp 0xe7384: name, kind and level, a fusion's two, the cost's label (the spell's record [sp + 0x30]), the cost, the description;
+     * DrawMemberInfoSub2's figure (the member [sp + 0x14]) and ailment signs (the status word's address [sp + 0x2c]) */
+    {0x3ff6cc, 0xd9106, NOM, NOM},  /* MagicFunc 0xd8bc8: KeyTrigger(gc, X or Left or Right) of the target step */
+    {0x40d028, 0xe40b2, NOM, NOM}, {0x40d034, 0xe40b8, {{8, 0}, {-1, 0}, {-1, 0}}, NOM}, {0x40d0fc, 0xe4126, NOM, NOM}, {0x40d338, 0xe4354, NOM, NOM},
+    {0x40d3bc, 0xe43ac, {{8, 0}, {-1, 0}, {-1, 0}}, NOM}, {0x40d710, 0xe4590, NOM, NOM}, {0x40da68, 0xe4832, NOM, NOM},
+    {0x410d8c, 0xe7402, NOM, NOM}, {0x410ef0, 0xe7518, NOM, NOM}, {0x410e70, 0xe74cc, NOM, NOM}, {0x410e98, 0xe74ec, NOM, NOM},
+    {0x410f68, 0xe7596, {{21, FRM(0x30)}, {-1, 0}, {-1, 0}}, NOM}, {0x410f90, 0xe75c4, NOM, NOM}, {0x410fb0, 0xe75e0, NOM, NOM},
+    {0x3efdcc, 0xccb94, {{20, FRM(0x14)}, {-1, 0}, {-1, 0}}, NOM}, {0x3efe64, 0xccc22, {{20, FRM(0x2c)}, {-1, 0}, {-1, 0}}, NOM},
     /* W #11 P2: s_ListRowCountAdj (0x28c6e4) per page: MenuClass::ResetWidget / DrawAbility / DrawItem / DrawMagic / DrawEquip entries (this = r0)
      * and their pop {r4-r7, pc} exits (1.1.3 has no tail calls there; ResetWidget runs to 0xd612c, past its symbol's size) */
     {0x3fae04, 0xd4f80, NOM, NOM}, {0x40b7c4, 0xe2e00, NOM, NOM}, {0x40c080, 0xe3460, NOM, NOM}, {0x40cf48, 0xe3fec, NOM, NOM}, {0x40db44, 0xe48f4, NOM, NOM},
@@ -297,13 +338,13 @@ static const pre_site_t k_pre[] = {
     {0x40db14, 0xe4876, NOM, NOM}, {0x40db18, 0xe487a, NOM, NOM},  /* DrawMagic's title (finding 14) */
     {0x407fc4, 0xe028c, NOM, NOM}, {0x407fc8, 0xe0290, NOM, NOM},  /* DrawShopBg's shop name (finding 14) */
     {0x3ac788, 0x9e1e2, NOM, NOM}, {0x3ac78c, 0x9e1e6, NOM, NOM},  /* JobsMenuButton label DrawString (finding 18) */
-    {0x3dc124, 0xbe888, NOM, NOM, SKIP}, {0x3dc180, 0xbe8f0, NOM, NOM, SKIP}, {0x3dc1a0, 0xbe914, NOM, NOM}, {0x3dc1a4, 0xbe918, NOM, NOM},  /* DialogDraw (finding 18b, N1) */
+    {0x3dc124, 0xbe888, NOM, NOM, SKIP}, {0x3dc180, 0xbe8f0, NOM, NOM, SKIP}, {0x3dc1a0, 0xbe914, NOM, NOM}, {0x3dc1a4, 0xbe918, NOM, NOM}, {0x3dc20c, 0xbe96e, NOM, NOM},  /* DialogDraw (finding 18b, N1; 0.9.3: its arrow) */
     {0x3e8900, 0xc7974, NOM, NOM}, {0x3e8904, 0xc7978, NOM, NOM},  /* its per-line DrawString and after it */
     {0x409454, 0xe13a8, NOM, {{1, 4}, {-1, 0}, {-1, 0}}}, {0x4094b0, 0xe13fc, NOM, NOM}, {0x4094d4, 0xe141c, NOM, NOM}, {0x40950c, 0xe1448, NOM, NOM},
     {0x3fc0cc, 0xd5ebe, NOM, NOM}, {0x40c078, 0xe33e4, NOM, NOM}, {0x40ce34, 0xe3ea8, NOM, NOM}, {0x40db40, 0xe4894, NOM, NOM}, {0x40e7cc, 0xe5388, NOM, NOM},
     {0x40a310, 0xe1de8, NOM, NOM},
-    {0x3f50b8, 0xd0794, {{20, FRM(0x54)}, {-1, 0}, {-1, 0}}, {{0, AREG(3)}, {-1, 0}, {-1, 0}}},
-    {0x3f5118, 0xd07f4, {{20, FRM(0x54)}, {-1, 0}, {-1, 0}}, {{0, AREG(3)}, {1, 4}, {-1, 0}}},  /* + B69: float y = [sp] */
+    {0x3f50b8, 0xd0794, {{20, FRM(0x54)}, {-1, 0}, {-1, 0}}, {{0, AREG(3)}, {1, 4}, {5, 7}}},  /* soft floats: x r3, y [sp]; alpha [sp + 0xc] */
+    {0x3f5118, 0xd07f4, {{20, FRM(0x54)}, {-1, 0}, {-1, 0}}, {{0, AREG(3)}, {1, 4}, {5, 7}}},
     {0x388368, 0x8234a, NOM, {{0, AREG(3)}, {1, 4}, {-1, 0}}},  /* + the status icons: float y = [sp] */
     {0x388048, 0x825dc, NOM, NOM}, {0x38804c, 0x825e0, NOM, NOM}, {0x387b30, 0x81b56, NOM, NOM}, {0x387b34, 0x81b5a, NOM, NOM},  /* DrawPlayerMagicStatusIcon's calls */
     {0x38781c, 0x81b7e, NOM, NOM}, {0x387820, 0x81b82, NOM, NOM},  /* target select's DrawPlayerErrorStatus2Msg call */

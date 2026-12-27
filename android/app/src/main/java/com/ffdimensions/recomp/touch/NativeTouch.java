@@ -117,6 +117,18 @@ public final class NativeTouch {
         }
     }
 
+    /** What the drawn controls cover: left, top, right, bottom of each, 0..1 of the surface; at most 16 boxes, empty when none is drawn. */
+    public static void setCovers(float[] boxes) {
+        if (!available()) {
+            return;
+        }
+        try {
+            nativeSetCovers(boxes);
+        } catch (UnsatisfiedLinkError ignored) {
+            // an older library: its mini map stays where it is
+        }
+    }
+
     /** Whether one of the game's own buttons (Back, the member's name, the target list's small ones; the name entry page's) is at x, y (0..1 of the surface) in the touch look. */
     public static boolean overGameButton(float x, float y) {
         if (!available()) {
@@ -265,6 +277,8 @@ public final class NativeTouch {
     private static native int nativeGetBattle();
     private static native int nativeGetMenuRow();
     private static native void nativeSetMenuRowLeft(float left);
+
+    private static native void nativeSetCovers(float[] boxes);
     private static native boolean nativeOverGameButton(float x, float y);
     private static native boolean nativePageIgnores(int sdlButton);
 

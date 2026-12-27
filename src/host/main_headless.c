@@ -8,6 +8,7 @@
  * adapter); otherwise GL calls only update the state tracker. */
 #include "../runtime/win32.h"
 #include "../runtime/runtime.h"
+#include "../runtime/saves.h"  /* saves_idle */
 #include "../runtime/testhooks.h"
 #include <time.h>
 #include "../gfx/gl1.h"
@@ -109,6 +110,7 @@ int main(int argc, char **argv) {
         }
         if (f < 3 || f % 30 == 0) rt_log("frame %d done (%d draws)\n", f, gl1_last_frame_draws());
     }
+    saves_idle(0);
     rt_log("ran %d frames\n", frames);
     game_audio_close();
     rt_cov_dump();

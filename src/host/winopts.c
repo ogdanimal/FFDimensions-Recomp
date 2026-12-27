@@ -1,5 +1,7 @@
 /* Window options shared by the window hosts, see winopts.h (moved out of main_sdl.c so 1.1.3's main_win.c uses the same code). */
+#include "../runtime/artkeep.h"
 #include "winopts.h"
+#include "hidewin.h"
 #include "reopen.h"
 #include "winfit.h"
 #include "remap.h"
@@ -17,8 +19,29 @@ static SDL_Window *g_win;
 static void fp_before_present(void);
 static int g_last_fs = WM_BORDERLESS;
 
+#ifdef __APPLE__
+/* full screen at the start (M 12-26): right after another full-screen program closed (this game before it, say), macOS is still leaving that one's space
+ * and sometimes drops the wish without a word: the game stayed a window. So look half a second later, and ask the window itself, twice at most */
+int mac_fullscreen_ask(void *nswindow);  /* shareout_mac.m */
+static uint64_t g_fs_look;          /* when to look (SDL ticks); 0 = no more */
+static int g_fs_start, g_fs_left;   /* the start wants full screen; tries left */
+static void fs_poll(void) {
+    if (!g_fs_look || SDL_GetTicks() < g_fs_look) return;
+    const int full = (SDL_GetWindowFlags(g_win) & SDL_WINDOW_FULLSCREEN) != 0;
+    g_fs_look = 0;
+    if (full && g_fs_left < 2) rt_log("settings: full screen is there now\n");
+    if (full || g_settings.window_mode == WM_WINDOWED || g_fs_left-- <= 0) return;
+    if (!mac_fullscreen_ask(SDL_GetPointerProperty(SDL_GetWindowProperties(g_win), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, NULL))) return;
+    rt_log("settings: full screen has not come, asked again\n");
+    g_fs_look = SDL_GetTicks() + 1500;
+}
+#endif
+
 void winopts_init(SDL_Window *win) {
     g_win = win;
+#ifdef __APPLE__
+    g_fs_start = g_settings.window_mode != WM_WINDOWED && !hidewin_on();
+#endif
     gl1_set_before_present(fp_before_present);  /* v0.5.0 even presents (below) */
     if (g_settings.window_mode != WM_WINDOWED) g_last_fs = g_settings.window_mode;
     reopen_window(win);  /* opened again by itself: where it was, before it is shown and before fullscreen takes its display */
@@ -59,6 +82,11 @@ void winopts_apply_window(void) {
     }
     SDL_SyncWindow(g_win);
     if (st->window_mode == WM_WINDOWED) winopts_fit_window("size");
+#ifdef __APPLE__
+    g_fs_look = g_fs_start ? SDL_GetTicks() + 500 : 0;  /* (any later call is the player's: no more looking) */
+    g_fs_left = 2;
+    g_fs_start = 0;
+#endif
     int w = 0, h = 0;
     SDL_GetWindowSize(g_win, &w, &h);
     rt_log("settings: window mode %d, size %dx%d (asked %dx%d)\n", st->window_mode, w, h, st->width, st->height);
@@ -124,6 +152,9 @@ static int cmp_size(const void *a, const void *b) {
 
 /* every frame: a fit held back by a mouse button runs once the button is up */
 void winopts_fit_poll(void) {
+#ifdef __APPLE__
+    fs_poll();
+#endif
 #if FFD_TEST_HOOKS
     reopen_frame(g_win);
 #endif
@@ -219,7 +250,10 @@ int winopts_scripted(void) { return g_scripted; }
  * worked around was our own window, BACKLOG #13, now gone). The larger side one (B FULLWIDTH-FIT, W 12-20; a notch / rounded corner): Full
  * width stops short of it (wsaxis.h ws_win_dx). TEST: FFD_TEST_SAFE_INSET=l,t,r,b (window pixels), as the settings menu's */
 extern int g_ws_hint_inset, g_ws_side_inset;  /* runtime/ctrlui.c, one copy per engine */
+static bool SDLCALL low_memory(void *u, SDL_Event *e) { (void)u; if (e->type == SDL_EVENT_LOW_MEMORY) artkeep_forget(); return true; }  /* Android; also while the game stands still in the background */
 void winopts_safe_insets(int win_w, int win_h) {
+    static int told;
+    if (!told) { told = 1; SDL_AddEventWatch(low_memory, NULL); }
     int l = 0, t = 0, r = 0, b = 0, n = 0;
     SDL_Window **ws = SDL_GetWindows(&n);
     if (ws && n > 0) {
@@ -686,12 +720,16 @@ void winopts_frame_wait(void) {
     const int every = vs && !noeven && (hz < disp - 0.5f || !fifo) ? fp_every((int)(hz + 0.5f), disp) : 0;
     const int locked = every && g_win && fp_locked(disp);
     uint64_t now = SDL_GetTicksNS();
-    {   /* the log says what paces, once for each choice (a lock at once, else after 5 s), not at every change */
-        static uint64_t since; static int key = -1, said;
+    {   /* the log says what paces, once for each choice (a lock at once, else after 5 s), and once when the lock comes later; not at every change */
+        static uint64_t since; static int key = -1, said;  /* said: 1 = the line, 2 = the lock is in it, or in the one that came later */
         const int k = g_settings.frame_rate * 8 + (vs ? 4 : 0) + (fifo ? 2 : 0) + (g_settings.low_latency ? 1 : 0);
         if (k != key) { key = k; said = 0; since = now; }
+        if (said == 1 && locked) {
+            said = 2;
+            rt_log("frame rate: %d: locked to the screen now, after %.0f s\n", g_settings.frame_rate, (double)(now - since) / 1e9);
+        }
         if (!said && (locked || now - since > 5000000000u)) {
-            said = 1;
+            said = locked ? 2 : 1;
             rt_log("frame rate: %d on a %.2f Hz display: paced by %s (vsync %s, low latency %s)\n", g_settings.frame_rate, disp,
                    locked ? "our timer, locked to the screen" : fifo && disp > 1 && hz >= disp - 0.5f && !g_fp_fifo_floor ? "the display" : "our timer",
                    vs ? "on" : "off", g_settings.low_latency ? "on" : "off");

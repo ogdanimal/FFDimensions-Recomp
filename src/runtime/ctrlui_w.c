@@ -8,6 +8,7 @@
 #include "runtime.h"
 #include "cui_eng.h"
 #include "cmdlay.h"
+#include "portraits.h"
 #include "fourjob.h"
 #include "testhooks.h"
 #include "font.h"
@@ -110,9 +111,9 @@ static int rows_g(uint64_t menu) {
      * (h 180: 176 / 8 = 22 units, 62 px); page 0 (main menu) and the rest keep the game's rows */
     switch (page) {
     case 3: return ROWS_G_ITEM;
-    case 4: return ROWS_G_MAGIC;
-    case 2: return ROWS_G_ABILITY;
-    case 5: return ROWS_G_EQUIP;
+    case 4: return portraits_rows_on() ? PT_AB_ROWS_G : ROWS_G_MAGIC;  /* .. seven (magicpage.c) */
+    case 2: return portraits_rows_on() ? PT_AB_ROWS_G : ROWS_G_ABILITY;  /* the controller look's page: seven lines (abilpage.c) */
+    case 5: return portraits_rows_on() ? PT_EQ_ROWS_G : ROWS_G_EQUIP;  /* .. six (equippage.c) */
     }
     return 0;
 }
@@ -162,11 +163,13 @@ static void shop_relayout(uint64_t m) {
 static int shop_y(int y) { return y - g_shop_k * (SHOP_ROW0 - g_shop_p) - (SHOP_ROW0 - g_shop_p) / 2; }  /* a row draw's y at the new pitch, the same offset from the row centre */
 
 static int g_svm_lines;        /* finding 8: lines of the save message still to draw (gl1_text_centre per line) */
+static uint64_t g_low_sp;     /* the stack to go back to after a DrawString with a text of ours on it (the Ability page's three-line texts) */
 static int g_dlg_msg;          /* finding 18b: DialogDraw's message is the next DrawStringMultiLine */
 static int g_dlg_tc;           /* finding 18: a popup Yes / No label is being drawn centred */
 static int g_title_tc;         /* 0.9.2: a title menu line is */
 static int g_title_run;        /* the host: a Rift run is on (its sign stands on the title's window) */
 void padui_title_run(int on) { g_title_run = on; }
+static int g_dlg_win[4], g_dlg_arrow;  /* 0.9.3: the fitted window of a message with an arrow */
 static uint64_t g_dlg_title;   /* its title (drawn by us after the fitted window), 0 = none */
 static int g_dlg_tx, g_dlg_ty; /* the title's own x / y (DialogDraw 0x3dc180) */
 
@@ -258,17 +261,31 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
         uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET))), menu = cui_hook_arg(c, 0);
         if (addr == 0x3fae04) g_rw_menu = 0;
         if (!gc || !menu || cui_rd32(gc + O(CUI_GAME_175F8)) == 4) return 1;  /* in a battle: M's lists */
-        if (addr == 0x3fae04) g_rw_menu = menu;
+        if (addr == 0x3fae04) { g_rw_menu = menu; cmdlay_page_recs_sync(); }  /* portraits: the page's windows, before the game reads them */
         int page = (int)cui_rd32(menu + 0x10), g;
         if (addr == 0x3fae04) { g_rows_page = page; g_rows_g = g = ctrlui_active() ? rows_g(menu) : 0; }
         else if (page == g_rows_page && (ctrlui_active() ? rows_g(menu) : 0) != g_rows_g) {
             /* controller_ui=auto flipped on an open page: the game lays the page again (ResetWidget(menu, false, false): rects + scroll
              * pitch, no item / scroll state reset) with the new look's g, so the touch look is the game's own page; the scroll keeps its row */
+            const int was = g_rows_g;
             int op = (int)cui_rd32(menu + O(CUI_MENU_BF4)), sc = (int)cui_rd32(menu + O(CUI_MENU_BE4));
             uint64_t a[3] = {menu, 0, 0};
             cui_call_nested(c, CUI_FN_RESET_WIDGET, 3, a);  /* its entry hook above sets g_rows_g */
             int np = (int)cui_rd32(menu + O(CUI_MENU_BF4));
-            if (op > 0 && np > 0) cui_wr32(menu + O(CUI_MENU_BE4), sc / op * np);
+            int row = op > 0 ? sc / op : 0;
+            if (page == 2 && (was == PT_AB_ROWS_G) != (g_rows_g == PT_AB_ROWS_G) && np > 0) {  /* Ability, the page around the portraits came or went: two entries a line <-> one; the hand stays in view */
+                const int cols = g_rows_g == PT_AB_ROWS_G ? 2 : 1, at = (int)cui_rd32(menu + 0x2c) / cols, view = (int)cui_rd32(menu + O(CUI_MENU_BF8)) / np;
+                int last = ((int)cui_rd32(menu + O(CUI_MENU_BE8)) + cols - 1) / cols - view;
+                row = row * (3 - cols) / cols;
+                if (cui_rd32(menu + 0x40) == 1) row = at < row ? at : at >= row + view ? at - view + 1 : row;
+                row = row > last ? last : row; row = row < 0 ? 0 : row;
+            }
+            if (page == 5 && (was == PT_EQ_ROWS_G) != (g_rows_g == PT_EQ_ROWS_G) && np > 0) {  /* Equipment: fewer or more lines in view: the same */
+                const int at = (int)cui_rd32(menu + 0x30), view = (int)cui_rd32(menu + O(CUI_MENU_BF8)) / np, last = (int)cui_rd32(menu + O(CUI_MENU_BE8)) - view;
+                if (cui_rd32(menu + 0x40) == 2) row = at < row ? at : at >= row + view ? at - view + 1 : row;
+                row = row > last ? last : row; row = row < 0 ? 0 : row;
+            }
+            if (op > 0 && np > 0) cui_wr32(menu + O(CUI_MENU_BE4), row * np);
             g = g_rows_g;
         } else g = page == g_rows_page ? g_rows_g : 0;
         if (!g) return 1;
@@ -296,7 +313,7 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
             uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)));
             uint64_t a[5] = {gc, cui_hook_arg(c, 1), 1, (uint64_t)(uint32_t)(bx - 4), (uint64_t)(uint32_t)(by - 4)};
             if (gc && sc > 0) cui_call_nested(c, CUI_FN_LAYOUT_CURSOR, 5, a);
-            a[2] = 2; a[4] = (uint64_t)(uint32_t)(by + bh - 10);  /* inside the window's foot (-4 sat on the frame) */
+            a[2] = 2; a[4] = (uint64_t)(uint32_t)(by + bh - SCROLL_DOWN);
             if (gc && sc + view < tot) cui_call_nested(c, CUI_FN_LAYOUT_CURSOR, 5, a);
             return 1;
         }
@@ -307,10 +324,12 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
         int bx = (int)(int32_t)cui_hook_arg(c, 5), by = (int)(int32_t)cui_hook_arg(c, 6), bh = (int)(int32_t)cui_hook_arg(c, 7);
         cui_hook_set_arg(c, 6, (uint32_t)-2000);
         int sc = (int)cui_rd32(m + O(CUI_MENU_BE4)), end = (int)cui_rd32(m + O(CUI_MENU_BF4)) * (int)cui_rd32(m + O(CUI_MENU_BE8)) - (int)cui_rd32(m + O(CUI_MENU_BF8));
+        if (portraits_rows_on() && cmdlay_menu_mode() == 2)  /* the Ability page: its list has two entries a line (abilpage.c) */
+            end = (int)cui_rd32(m + O(CUI_MENU_BF4)) * (((int)cui_rd32(m + O(CUI_MENU_BE8)) + 1) / 2) - (int)cui_rd32(m + O(CUI_MENU_BF8));
         uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)));
         uint64_t a[5] = {gc, cui_hook_arg(c, 1), 1, (uint64_t)(uint32_t)(bx - 4), (uint64_t)(uint32_t)(by - 4)};
         if (gc && sc > 0) cui_call_nested(c, CUI_FN_LAYOUT_CURSOR, 5, a);
-        a[2] = 2; a[4] = (uint64_t)(uint32_t)(by + bh - 4);
+        a[2] = 2; a[4] = (uint64_t)(uint32_t)(by + bh - SCROLL_DOWN);  /* as far from the frame as the up arrow (owner 12-26, ctrlui_hooks.c list_arrow) */
         if (gc && sc < end) cui_call_nested(c, CUI_FN_LAYOUT_CURSOR, 5, a);
         if (getenv("FFD_UI11_LOG")) { static int n; if (n++ < 3) rt_log("ui11: scroll arrows page %d: rec %d scroll %d pitch %d rows %d view %d\n", (int)cui_rd32(m + 0x10),
             (int)cui_rd32(m + O(CUI_MENU_BEC)), (int)cui_rd32(m + O(CUI_MENU_BE4)), (int)cui_rd32(m + O(CUI_MENU_BF4)), (int)cui_rd32(m + O(CUI_MENU_BE8)), (int)cui_rd32(m + O(CUI_MENU_BF8))); }
@@ -482,6 +501,7 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
         return 1;
     case 0x3e88c8: {  /* finding 8: GameClass::DrawStringMultiLine with its block measured (y w19, height [sp] / 1.1.3 [sp+0x30], wrap width
                        * w25): the save scene's message (record 0x141, the only 244-wide multi-line text there) is centred with its Yes / No */
+        portraits_low_block((int)(int32_t)cui_rd32(cui_hook_sp(c) + (cui_ptr_size == 4 ? 0x38 : 8)), (int)(int32_t)cui_rd32(cui_hook_sp(c) + (cui_ptr_size == 4 ? 0x34 : 4)));
         if (g_dlg_msg) {  /* owner finding 18b: DialogDraw's message (0x3dc1a0): the fitted window, the title, then the message moved */
             g_dlg_msg = 0;
             uint64_t sp = cui_hook_sp(c);
@@ -492,6 +512,7 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
             if (h < 0 || h > 300 || lines < 0 || lines > 12 || tw < 0 || tw > 640) { dlg_game_window(c, gc, gfx); return 1; }  /* N1 */
             int win[4], my, ty;
             padui_dialog_layout(h, tw, lines, titw, win, &my, &ty);
+            memcpy(g_dlg_win, win, sizeof win); g_dlg_arrow = padui_dialog_fit() == 2; padui_dialog_count(1);
             /* the message's registers first: on 1.1.3 the register map is set only around this case, and the nested draws below run other
              * hooked sites that reset it */
             cui_hook_set_reg(c, 19, (uint64_t)(uint32_t)my);
@@ -506,7 +527,7 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
                 uint64_t t[4] = {gc, g_dlg_title, 320, (uint64_t)(uint32_t)ty};
                 padui_centre_text(1);
                 cui_call_nested(c, CUI_FN_DRAW_STRING, 4, t);
-                padui_centre_text(0);
+                padui_dialog_line(padui_centre_text(0));
             }
             cui_hook_set_sp(c, sp);
             return 1;
@@ -541,14 +562,14 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
         return 1;
     case 0x40db14: case 0x407fc4:  /* owner finding 14: DrawMagic's title / DrawShopBg's shop name (record 0x14f, centred) DrawString(gc, str x1,
                                     * x w2, y w3, anchor w4) (1.1.3 0xe4876 / 0xe028c): in the title window */
-        padui_title_pre(c, -1, 1, 2, 3, 4);
+        padui_title_pre(c, addr == 0x40db14 && portraits_rows_on() ? 0x99 : -1, 1, 2, 3, 4);
         return 1;
     case 0x40db18: case 0x407fc8:  /* after them (1.1.3 0xe487a / 0xe0290) */
         padui_title_post();
         return 1;
     case 0x3dc124:  /* owner finding 18b: DialogDraw's DrawWindow(gc, gfx, x w2, y w3, w, h, a) (1.1.3 0xbe888): the Yes / No popup's window is
                      * drawn at the message's measure instead (0x3e88c8), fitted to the text */
-        g_dlg_title = 0;
+        g_dlg_title = 0; g_dlg_arrow = 0;
         if (padui_dialog_fit()) cui_hook_set_arg(c, 2, (uint32_t)-2000);
         return 1;
     case 0x3dc180:  /* its title drawString(gc, str x1, x w2, y w3) (1.1.3 0xbe8f0): drawn after the fitted window */
@@ -561,8 +582,18 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
     case 0x3dc1a0:  /* its message DrawStringMultiLine (1.1.3 0xbe914) */
         g_dlg_msg = padui_dialog_fit();
         return 1;
+    case 0x3dc20c: {  /* 0.9.3: its arrow, DrawUVData(.., vector3 &pos x4 = sp + 8, ..) (1.1.3 0xbe96e, sp + 0x2c) */
+        if (!g_dlg_arrow) return 1;
+        g_dlg_arrow = 0;
+        const uint64_t pos = cui_hook_sp(c) + (cui_ptr_size == 4 ? 0x2c : 8);
+        float x = cui_rdf(pos), y = cui_rdf(pos + 4);
+        padui_dialog_arrow(g_dlg_win, &x, &y);
+        cui_wrf(pos, x); cui_wrf(pos + 4, y);
+        return 1;
+    }
     case 0x3dc1a4: {  /* after it (1.1.3 0xbe918), Fable N1: DrawStringMultiLine left early (no font 0x3e8830, no lines 0x3e8874) without
                        * reaching 0x3e88c8: the game's window and title, and the flag no longer waits for the next multi-line text */
+        padui_dialog_count(0);
         if (!g_dlg_msg) return 1;
         g_dlg_msg = 0;
         uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET))), gfx = gc ? cui_rd_ptr(gc + cui_off(CUI_GAME_172F8)) : 0;
@@ -571,9 +602,31 @@ int ctrlui_w_pre(cui_hook_t c, uint64_t addr) {
     }
     case 0x3e8900:  /* DrawStringMultiLine's per-line GameClass::DrawString (1.1.3 0xc7974): the save message's line, centred by the renderer */
         if (g_svm_lines > 0) padui_centre_text(1);
+        if (portraits_low_on()) {  /* portraits: the bottom window's lines (M, 0.9.3) */
+            /* the Ability page's line 3 is "Slots needed", the Job page's "Equip OK": a third line of text (Spanish) goes on after the second. The second is drawn empty and kept; the third
+             * call draws both from the stack, below what the game has there (the sp goes back after it) */
+            static char two[256];
+            const int join = portraits_low_join(), y = (int)(int32_t)cui_hook_arg(c, 4);
+            const uint64_t str = cui_hook_arg(c, 2);
+            const size_t n = strlen(cui_cstr(str));
+            if (join == 1) two[0] = 0;
+            if (join == 1 && n < sizeof two / 2) { memcpy(two, cui_cstr(str), n); two[n] = ' '; two[n + 1] = 0; cui_hook_set_arg(c, 2, str + n); }
+            if (join == 2 && two[0] && strlen(two) + n < sizeof two) {
+                memcpy(two + strlen(two), cui_cstr(str), n + 1);
+                const uint64_t sp = cui_hook_sp(c), buf = (sp - sizeof two - 0x20) & ~(uint64_t)15;
+                for (size_t k = 0; k <= strlen(two); k++) cui_wr8(buf + k, (uint8_t)two[k]);
+                for (int k = 0; k < 16; k += 4) cui_wr32(buf - 0x40 + (uint64_t)k, cui_rd32(sp + (uint64_t)k));  /* 1.1.3: y and the anchor are there */
+                g_low_sp = sp;
+                cui_hook_set_sp(c, buf - 0x40);
+                cui_hook_set_arg(c, 2, buf);
+            }
+            cui_hook_set_arg(c, 4, (uint64_t)(uint32_t)portraits_low_line(y));
+        }
         return 1;
     case 0x3e8904:  /* after it (1.1.3 0xc7978) */
-        if (g_svm_lines > 0) { padui_centre_text(0); g_svm_lines--; }
+        if (g_low_sp) { cui_hook_set_sp(c, g_low_sp); g_low_sp = 0; }
+        portraits_low_line_end();
+        if (g_svm_lines > 0) { padui_dialog_line(padui_centre_text(0)); g_svm_lines--; }
         return 1;
     case 0x3ef6b8: {  /* the join (cbz x23 / ldr r0, [sp, #0x24]) */
         if (!g_mem_both) return 1;

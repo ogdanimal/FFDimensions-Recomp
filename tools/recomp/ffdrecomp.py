@@ -149,6 +149,7 @@ HOST_REPLACE = {
     0x3d292c,  # FieldClass::MoveScript(char*, int*): op 0x5A on an event without a character is skipped (scenario 6 map 625)
     # limited saving in a run (saves_rt.c limit_hook): each returns at once in the normal game and in a run without a limit
     0x3f1c8c,  # GameClass::SaveSuspendData(): Quick Save, or the game's own save on each map
+    0x3ad700,  # GameClass::saveData(name, offset, bytes, length): the map's own save goes to a thread (saves.c saves_map_save)
     0x3eddd4,  # GameClass::SaveGameData(int slot): counted
     0x3ee190,  # GameClass::LoadSuspendData(): the title's Resume
     0x3e1680,  # GameClass::StartSaveScene(int mode): 3 = the title's Resume page
@@ -398,6 +399,9 @@ INTERP_PRE = {
     0x386e18,  # DrawBtlBg: add w1 = ctr*128/10 + 0x80 (bg alpha): w8 from the blended counter
     0x385054,  # BattleSceneDraw: bl MATH_MIN(255, w1 = (10 - ctr)*255/10) (the white overlay alpha): w1 from the blended counter
     0x3b57d4, 0x3b580c, 0x3b5814,  # B107 Set3DMode: after scvtf of zoom (s0), tilt (s1), look chara z (s11): the unrounded blends
+    0x3bf22c, 0x3bf3fc,  # issue 30: DrawMapChips: after scvtf of the scroll y (s2; w2 = the layer) and x (s0; x11 = the layer): the exact scroll
+    0x3c038c, 0x3c03b0,  # issue 30: DrawChara (the inner one): after scvtf of the screen x (s8) and y (s9); x2 = the chara record: the exact place
+    0x3c0484, 0x3c045c,  # issue 30: .. after scvtf of the y offset for the shadow (s0) and of the height in the 3D view (s10); x23 = the record
 }
 
 TITLE_PRE = {
@@ -416,6 +420,7 @@ CTRLUI_HOOKS = {
     0x4138e4,  # MenuWidget::Draw(widget, gfx): step 2c, BattleClass+0x6e38 (the slide-out AUTO / PAUSE / ESCAPE drawer + the AUTO pill) is not drawn
     0x3ae7fc,  # walk W1: JobsMenuMemberInfoItem::Draw: in the member pick the row hand follows the pad's member (+0x38)
     0x40f06c, 0x40fcc0,  # walk W7: MenuClass::DrawLR (header edge arrows) and DrawPlayerIconList (portrait tabs) not drawn (LB / RB switch members)
+    0x40ffa4,  # owner 12-26 (scroll arrows): MenuClass::DrawScrollCursor: the Job page's two jobs: at the right edge
     0x388740,  # issue #16: BattleClass::BattleMenuDraw: then the Row / Defend side window (padui side_keys)
     0x3921f8,  # issue #16 (owner 12-21): BattleClass::CheckBattleMenuCommand: in the controller look Defend / Row leave the command list (Left / Right)
     0x37ba38, 0x3776b8, 0x386f3c, 0x3f3a04, 0x397850,  # owner 12-08: in a battle the fighters (MtxSpriteManager::Draw), particles, status icons, turn marker (DrawBtlIconAnime) and target hand (DrawTargetCursor) are drawn band_up() higher
@@ -427,6 +432,22 @@ CTRLUI_PRE = {
     0x38827c, 0x3882b4, 0x3882e8, 0x388330, 0x387a64, 0x387a9c, 0x387ad0, 0x387b18,  # party rows: HP / MP columns + labels + MP max (owner 12-13 night)
     0x39b700, 0x399f8c, 0x39a138, 0x391e08, 0x3a7904, 0x3a7b10, 0x390b64, 0x3a3c24, 0x3a3c2c, 0x3a591c, 0x3a5924, 0x3a60a0, 0x3a60a8, 0x3a5448, 0x3a4fcc,  # party x shift (owner 12-14, B61)
     0x3ae904, 0x3ae908, 0x3ef774, 0x3ae9a8, 0x3ae9c0,  # #16 (M, owner 12-15): member-portrait lists at hand spacing A
+    0x40e920,  # portraits (M, owner's job for 0.9.3): DrawStatus's DrawLayoutData of record 0xd4, the member's figure at the page's top left
+    0x40ae94, 0x40aec4, 0x40af04, 0x40ae48, 0x40ae0c, 0x40af40,  # portraits: DrawJob's grid: a job's level (n, "/", most, "--/--", the mastered icon) and the hand
+    0x3fd490, 0x3fd4dc, 0x3fd594,  # portraits: JobFunc's Up / Down in the grid (rows of seven)
+    0x3f7188, 0x3fd42c,  # portraits: the job list was made (the page opens; another hero): the hand on the hero's job
+    # portraits: the Ability page (abilpage.c): MoveWidget and its ret; AbilityFunc's MenuKeySelect call for the list, its answer, the scroll to it;
+    # DrawAbility's windows, slots, hands, list loop and texts; DrawMemberInfoSub's figure and ailment signs
+    0x3fa9d4, 0x3fadfc, 0x3fdf2c, 0x3fdf38, 0x3fdf78, 0x40b85c, 0x40b8c8, 0x40b904, 0x40b934, 0x40b98c, 0x40b9a0, 0x40bb70, 0x40bb0c, 0x40bbbc, 0x40bb28,
+    0x40bc14, 0x40bde0, 0x40bf40, 0x40c000, 0x40c028, 0x3efa90, 0x3efb28,
+    # portraits: the Equipment page (equippage.c): DrawEquip's DrawWidget, name / job / figure, stats, slots, hands, arrows and new values, the list's counts and names
+    0x40dc14, 0x40dc7c, 0x40dcb0, 0x40df40, 0x40dec4, 0x40def4, 0x40e014, 0x40e10c, 0x40e24c, 0x40e25c, 0x40e29c, 0x40e46c, 0x40e48c, 0x40e490,
+    # portraits: the Magic page (magicpage.c): DrawMagic's DrawWidget, its two tests of the page's state, the spells' second window, after a name, the kinds' view, the help
+    # text; MagicFunc's Left / Right / X while a spell's target is picked; DrawMagicHelp's strings; DrawMemberInfoSub2's figure and ailment signs (the other places of DrawMagic are listed below)
+    0x3ff6cc, 0x40d028, 0x40d034, 0x40d0fc, 0x40d338, 0x40d3bc, 0x40d710, 0x40da68, 0x410d8c, 0x410ef0, 0x410e70, 0x410e98, 0x410f68, 0x410f90, 0x410fb0, 0x3efdcc, 0x3efe64,
+    0x40b260,  # portraits: DrawJob's SetScissor around the picked job's abilities
+    0x40a94c,  # portraits: DrawJob's DrawLayoutData of record 0x58, the member's figure in the page's top strip
+    0x3ef7e4,  # portraits: DrawMemberInfo's ailment signs (bl MtxAnmData::DrawUVData, one per set bit): one at a time at the row layout's place
     0x3ae0d8, 0x3ae0dc, 0x3ae1a8, 0x3ae288, 0x3ae1ec, 0x3ae2f0, 0x3ade50,  # #16 (M, B5 owner): equip header groups swapped + centred; touch by half
     0x3887d4, 0x3887f8,  # issue #24 (owner 12-24): the equipment change's two windows (header, list): into the band, as the item list
     0x3887fc,  # #16 (M, B5): BattleMenuDraw's inlined equip-change draw after its two windows: the header / list items move with the window
@@ -473,6 +494,7 @@ CTRLUI_PRE = {
     0x40db14, 0x40db18, 0x407fc4, 0x407fc8,  # DrawMagic's title / DrawShopBg's shop name DrawString and after: in the title window (finding 14)
     0x3ac788, 0x3ac78c,  # JobsMenuButton::Draw's label DrawString and after it: the popup's Yes / No centred by drawn width (finding 18)
     0x3dc124, 0x3dc180, 0x3dc1a0, 0x3dc1a4,  # DialogDraw's window, title, message and after it: the Yes / No popup fitted to its text (finding 18b, N1)
+    0x3dc20c,  # 0.9.3: DialogDraw's arrow (DrawUVData): in the corner of the fitted message window
     # second pass: shop buy list (DrawShopItemBuy): entry, the row loop's cmp / top, the row draws (DrawString, DrawIcon, DrawValueString, DrawCursor)
     0x408768, 0x4088b0, 0x4088b8, 0x4089b0, 0x4089e0, 0x408a00, 0x408a2c,
     # shop sell list (DrawShopItemSeal): entry, the cell loop's cmp, the row draws (DrawIcon, DrawString, DrawValueString, DrawCursor)
@@ -509,7 +531,7 @@ CTRLUI_PRE = {
     0x385278, 0x38527c,  # owner 12-08: BattleDraw's DrawBtlBg call: push + translate up by band_up() before, pop after
     0x3880c4,  # step 6j: DrawPlayerParamWindow's per-member DrawBorderWindow (w4 = width): widened by the wide margin over the hidden drawer's space
     0x40a6c8,  # step 4a: the main-menu cursor DrawCursor(w1 = rec x - 8, ...): the hand moved 22 left, off the left-aligned label
-    0x40d8a4, 0x40d8a8, 0x40d950, 0x40d954, 0x40d9ac, 0x40d2b0, 0x40d334, 0x3c4bf4, 0x3c54bc, 0x40c4c4, 0x40e3bc, 0x40b9bc, 0x4087cc, 0x409270,  # finding 22b: DrawMagic type label / equipped E icon (+ after it: pop)
+    0x40d8a4, 0x40d8a8, 0x40d950, 0x40d9ac, 0x40d2b0, 0x40d334, 0x3c4bf4, 0x3c54bc, 0x40c4c4, 0x40e3bc, 0x40b9bc, 0x4087cc, 0x409270,  # finding 22b: DrawMagic type label / equipped E icon (+ after it: pop)
     0x385618, 0x385654, 0x3856b4, 0x3856d0, 0x385774, 0x3848b0,  # finding 23: the spoils block + its A paging (IsBtlWait)
     0x385678,  # B75: BattleResultDraw's spoils list window full width
     0x3ef724, 0x3ef754,  # finding 20: DrawMemberInfo's portrait boxes

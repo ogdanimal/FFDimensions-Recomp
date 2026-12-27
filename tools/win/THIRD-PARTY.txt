@@ -1,6 +1,7 @@
 Third-party software in this package
 
 SDL 3 (SDL3.dll)                                zlib licence         https://libsdl.org
+  (altered: one condition in src/hidapi/SDL_hidapi.c, so that only input devices start a new search for gamepads)
 Dawn WebGPU (webgpu_dawn.dll)                    BSD 3-Clause         https://dawn.googlesource.com/dawn
 DirectX Shader Compiler (dxcompiler.dll,          University of Illinois/NCSA licence (LLVM) and the Microsoft
   dxil.dll)                                       DirectX redistributable terms   https://github.com/microsoft/DirectXShaderCompiler

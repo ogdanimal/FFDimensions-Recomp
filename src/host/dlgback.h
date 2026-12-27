@@ -3,6 +3,7 @@
  * after the dialog is done. Elsewhere nothing. */
 #pragma once
 #include <SDL3/SDL.h>
+#include "hidewin.h"
 static inline void dialog_back(void) {
 #ifdef __APPLE__
     int n = 0;

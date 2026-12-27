@@ -11,6 +11,7 @@
 #include "../runtime/runtime.h"
 #include "../runtime/testhooks.h"
 #include <SDL3/SDL.h>
+#include "hidewin.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

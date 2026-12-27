@@ -6,7 +6,7 @@
 
 /* page units (1920 x 1080), in menukit.h's window */
 enum { TITLE_Y = 251, ROW_X = 190, ROW_Y = 302, ROW_W = 950, ROW_H = 57, ROW_STEP = 62, NAME_X = 240, VAL_X0 = 800, VAL_X1 = 1116, ARROW = 24, GAP = 10,
-       PIC_X = 1184, PIC_Y = 306, PIC_W = 582, PIC_H = 327, TEXT_Y = 691, TEXT_STEP = 36, TEXT_END = 830, HINT_Y = 868 };
+       PIC_X = 1184, PIC_Y = 306, PIC_W = 582, PIC_H = 327, TEXT_Y = 691, TEXT_STEP = 36, TEXT_END = 830, HINT_Y = 868, STAR_STEP = 38 };
 static const char TITLE[] = "Customize Pixel Mode", HINT[] = "The picture changes with your choice.";
 #define ARROW_SOFT 0xffd0a894u
 
@@ -76,7 +76,10 @@ void custpage_draw(void *page) {
     mk_picture(PIC_X, PIC_Y, PIC_W, PIC_H, g->kind, g->src, g->id);
     const float z = text_fit(g->text, &wide);
     lines(g->text, z, wide, 1);
-    bp_text(960, HINT_Y, HINT, mk_fit(HINT, z < MK_HINT ? z : MK_HINT, 16, 1200), mk_soft(), 1);
+    /* a page with starred values: the hint one line higher, and below it whose art the chosen row's mix shows (the hint stays where it is as the hand moves) */
+    const float hz = mk_fit(HINT, z < MK_HINT ? z : MK_HINT, 16, 1200);
+    bp_text(960, g->stars ? HINT_Y - STAR_STEP : HINT_Y, HINT, hz, mk_soft(), 1);
+    if (g->credit) bp_text(960, HINT_Y + 2, g->credit, mk_fit(g->credit, hz - 2, 14, 1200), mk_soft(), 1);
 }
 int custpage_at(const custpage_t *g, float x, float y) {
     if (x < ROW_X || x >= ROW_X + ROW_W || y < ROW_Y) return -1;

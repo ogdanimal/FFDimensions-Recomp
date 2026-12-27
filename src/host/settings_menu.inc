@@ -3,7 +3,7 @@
  * (owner 12-22: as the main menu's commands), the chosen category's groups on the left, one help window below, the key line at the bottom. The default since 12-20 (owner);
  * FFD_SETTINGS_V2=0 brings back the old tabbed menu in test builds only (v2_on). Page units: a 1920 x 1080 page scaled to the window (bp_view), as the first start. */
 
-#define V2_NG 4
+#define V2_NG 6
 #define V2_NR 12
 typedef struct { const char *name; int rows[V2_NR]; } v2_group_t;  /* name NULL = unused, "" = no heading; rows end with -1 */
 typedef struct { const char *name, *help; v2_group_t g[V2_NG]; } v2_cat_t;
@@ -11,9 +11,11 @@ typedef struct { const char *name, *help; v2_group_t g[V2_NG]; } v2_cat_t;
 #ifdef __ANDROID__
 #define V2_SCREEN_GROUP "Screen"
 #define V2_DISPLAY_HELP "The screen and the picture."
+#define V2_SCREEN_ROWS R_MODE, R_SIZE, R_FPS, R_VSYNC, R_LOWLAT, R_PAUSE  /* (no window rows there: the last row of Screen) */
 #else
 #define V2_SCREEN_GROUP "Window"
 #define V2_DISPLAY_HELP "The window and the picture."
+#define V2_SCREEN_ROWS R_MODE, R_SIZE, R_PAUSE, R_FPS, R_VSYNC, R_LOWLAT
 #endif
 static const v2_cat_t k_cats[] = {  /* SETTINGS-REDESIGN-DRAFT.md: every existing row (R_CUSTIMP is gone: one import); owner 12-23: Gameplay is part of Game (8 categories) */
     {"Game", "Version, language, ways to play, challenge and rewards.",
@@ -21,17 +23,19 @@ static const v2_cat_t k_cats[] = {  /* SETTINGS-REDESIGN-DRAFT.md: every existin
       {"Rewards", {R_EXP, R_GIL, R_JP, -1}}, {"Help", {R_INVINCIBLE, R_ANYJOB, R_CHEATS, -1}}}},
     {"Saves & Data", "Save backups, importing and exporting saves, the game files and the data folder.",
      {{"Saves", {R_RESTORE, R_SAVEIMP, R_SAVEEXP, -1}}, {"Game files", {R_IMPORT, R_REMOVE, -1}}, {"Data", {R_DATADIR, R_SHORTCUT, R_LOGDIR, -1}}}},
-    {"Display", V2_DISPLAY_HELP, {{V2_SCREEN_GROUP, {R_MODE, R_SIZE, R_FPS, R_VSYNC, R_LOWLAT, -1}}, {"Picture", {R_WS, R_SCALING, R_FZOOM, -1}}}},
+    /* owner 12-25: "Pause in background" is a display matter: after Window mode and Window size; on Android the last row of Screen */
+    {"Display", V2_DISPLAY_HELP, {{V2_SCREEN_GROUP, {V2_SCREEN_ROWS, -1}}, {"Picture", {R_WS, R_SCALING, R_FZOOM, -1}}}},
     {"Graphics", "Filters, supersampling, the art upscaler and motion smoothing.", {{"", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_MOTION, -1}}}},
     {"Pixel Mode", "The pixel art, the menu style and the font.",
      {{"", {R_PIXEL, R_PXPRESET, R_PXCUST, R_PIXIMP, R_PXRM, -1}},
       {"Rules", {R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS, -1}},
       {"Look", {R_MSTYLE, R_FONT, -1}}}},
-    {"Interface", "The controller look, the menu colour, the turn marker and the battle and dialog windows.",
-     {{"Look", {R_CUI, R_GLYPH, R_WINPOP, -1}}, {"Battle", {R_TURNMARK, -1}}, {"Battle windows", {R_BWIDTH, R_BPOS, R_BSIZE, -1}}, {"Dialog windows", {R_DWIDTH, R_DPOS, R_DSIZE, -1}}}},
+    {"Interface", "The controller look, the menu colour, the turn marker, the battle and dialog windows, the portraits and the mini map.",
+     {{"Look", {R_CUI, R_GLYPH, R_WINPOP, -1}}, {"Battle", {R_TURNMARK, -1}}, {"Battle windows", {R_BWIDTH, R_BPOS, R_BSIZE, -1}}, {"Dialog windows", {R_DWIDTH, R_DPOS, R_DSIZE, -1}},
+      {"Portraits", {R_MFACES, R_DFACES, -1}}, {"Mini map", {R_MMPLACE, R_MMSIZE, R_MMAREA, -1}}}},  /* ORCH 12-26: the two face switches together (M's menu_portraits, B's dialog_portraits) */
     {"Controls", "Buttons and keys, fast-forward and the touch controls.",
      {{"Buttons", {R_REMAP, R_DEADZONE, -1}}, {"Fast-forward", {R_FF, R_FFMODE, -1}}, {"Touch", {R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, -1}}}},
-    {"Sound", "Volume, menu sounds and music.", {{"", {R_VOLUME, R_SOUNDS, R_MUSRES, R_PAUSE, -1}}}},
+    {"Sound", "Volume, menu sounds and music.", {{"", {R_VOLUME, R_SOUNDS, R_MUSRES, -1}}}},
 };
 #define NCATS (int)(sizeof k_cats / sizeof k_cats[0])
 #define V2_PIXEL_CAT 4
@@ -123,12 +127,14 @@ static int v2_turn_pics(void) {  /* the two close views of the last battle (save
 static int v2_has_preview(int r) {
     if (!v2_preview_row(r)) return 0;
     if (r == R_TURNMARK) return v2_turn_pics();
+    if (r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA) return !row_off(r);  /* the live map, else a drawing (v2_mm_draw) */
     if (r == R_BWIDTH || r == R_BPOS || r == R_BSIZE || r == R_DWIDTH || r == R_DPOS || r == R_DSIZE) return 1;  /* (their own condition, below) */
     if (v2_battle_row(r)) return padui_scene() == 4 || savedpics_replay_possible() || v2_saved_battle();
     return v2_live_scene();
 }
 static int v2_preview_row(int r) {  /* the rows that can show a picture */
     return r == R_WS || r == R_SCALING || r == R_FZOOM || r == R_TURNMARK || r == R_PIXEL || r == R_FONT || r == R_MSTYLE || r == R_PXPRESET || (r >= R_PXSRC0 && r <= R_PXVARIANTS && r != R_PXGRID && r != R_PXVARIANTS) ||
+           r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA ||
            ((r == R_BWIDTH || r == R_BPOS || r == R_BSIZE) && (padui_scene() == 4 || v2_winprev_has(r))) ||
            ((r == R_DWIDTH || r == R_DPOS || r == R_DSIZE) && ((rt_msg_shown() && !gl1_pixel_pending()) || v2_winprev_has(r)));  /* live, else the saved pictures (settings_winprev.inc); a Picture size that waits for the open message: its box is of the old size, not live */
 }
@@ -169,7 +175,7 @@ static int v2_style_load(int st) {
     if (g_v2s.st == st && gen == custom_art_gen()) return g_v2s.ok;  /* (read again after an import or a removal) */
     g_v2s.st = st; g_v2s.ok = 0; gen = custom_art_gen();
     char p[1300];
-    snprintf(p, sizeof p, "%s/styles/%s/sysimg0_0.png", custom_dir(), st == 1 ? "thin" : "thick");
+    snprintf(p, sizeof p, "%s/%s/sysimg0_0.png", custom_styles_dir(), st == 1 ? "thin" : "thick");
     FILE *f = fopen(p, "rb");
     if (!f) return 0;
     fseek(f, 0, SEEK_END);
@@ -188,7 +194,7 @@ static int v2_style_load(int st) {
     g_v2s.cs = cs;
     static const uint8_t k[8][3] = {{56,56,160},{50,50,149},{44,44,139},{38,38,129},{33,33,118},{27,27,108},{21,21,98},{16,16,88}};  /* pixpack.c's */
     memcpy(g_v2s.bands, k, sizeof k);
-    snprintf(p, sizeof p, "%s/styles/%s/Bands.csv", custom_dir(), st == 1 ? "thin" : "thick");
+    snprintf(p, sizeof p, "%s/%s/Bands.csv", custom_styles_dir(), st == 1 ? "thin" : "thick");
     if ((f = fopen(p, "rb"))) {
         char line[128];
         int b, r, g, bl;
@@ -240,7 +246,8 @@ static void v2_window(ov_canvas *c, float x, float y, float w, float h) {
 }
 
 static void v2_capture(void);
-static int g_v2_redraw_key[16];  /* (tentative; set below) */
+static int g_v2_redraw_key[17];  /* (tentative; set below) */
+static int v2_mmkey(void) { return mm_drawn(g_settings.mini_map_place, mm_touch()) * 1000 + g_settings.mini_map_size + g_settings.mini_map_area * 10000; }  /* the mini map as it is drawn */
 static int v2_pxkey(void) { uint32_t k = src_hash(); return (int)((k * 64 + (uint32_t)(g_settings.pix_missing * 8 + g_settings.pix_smooth * 4 + g_settings.pix_novariants)) * 2 + (uint32_t)g_settings.pix_c120); }  /* the art sources, one number */
 static int g_v2_peek;
 static void v2_peek(int down) { g_v2_peek = down; }
@@ -325,9 +332,9 @@ static void v2_open(void) {
     g_v2_pop = g_v2_cf = g_v2_peek = g_v2_more = 0; g_v2_xt = 0;
     v2t_reset();
     v2_capture();  /* the frame the menu opens over, for the picture previews */
-    memcpy(g_v2_redraw_key, (int[16]){g_settings.widescreen, settings_scaling(&g_settings), settings_field_zoom(&g_settings), g_settings.battle_full, g_settings.battle_lower,
+    memcpy(g_v2_redraw_key, (int[17]){g_settings.widescreen, settings_scaling(&g_settings), settings_field_zoom(&g_settings), g_settings.battle_full, g_settings.battle_lower,
                                       g_settings.battle_large, g_settings.dialog_full, g_settings.dialog_lower, g_settings.dialog_large, g_settings.pixel_mode,
-                                      g_settings.custom_assets, g_settings.font_custom, g_settings.menu_style, settings_language(), v2_pxkey(), ctrlui_host_pad_on()}, sizeof g_v2_redraw_key);
+                                      g_settings.custom_assets, g_settings.font_custom, g_settings.menu_style, settings_language(), v2_pxkey(), ctrlui_host_pad_on(), v2_mmkey()}, sizeof g_v2_redraw_key);
     g_v2_left = g_v2_cat;
     v2_set_cat(g_v2_cat);
     if (test_getenv("FFD_TEST_F1_PIXIMP")) { g_v2_cat = g_v2_left = 4; g_v2_col = 1; select_row(R_PIXIMP); }  /* TEST: on the pixel assets import row */
@@ -590,6 +597,11 @@ static const char *v2_label(int r) {
     case R_BWIDTH: case R_DWIDTH: return "Width";
     case R_BPOS: case R_DPOS: return "Position";
     case R_BSIZE: case R_DSIZE: return "Size";
+    case R_MMPLACE: return "Place";  /* under the heading "Mini map" */
+    case R_MMSIZE: return "Size";
+    case R_MMAREA: return "Screen area";
+    case R_MFACES: return "Menus";  /* under the heading "Portraits" */
+    case R_DFACES: return "Dialogue";
     case R_WINR: return "Red";
     case R_WING: return "Green";
     case R_WINB: return "Blue";
@@ -669,14 +681,32 @@ static int v2_help_fit(const char *s, float z0, float zmin, float maxw, int maxl
     }
     return 0;
 }
-/* the scroll marks under / over the rows: a small triangle pointing down (d > 0) or up, centred at x */
-static void v2_arrow_ud(float x, float y, int d) {
-    const float w = 30, h = 16;
-    if (bp_arrow_art(x, y + h / 2, h, d > 0 ? 'd' : 'u', V2_WHITE)) return;
-    for (int i = 0; i < (int)(h * g_v2_k); i++) {
-        float t = (float)i / (h * g_v2_k), ww = (d > 0 ? 1 - t : t) * w;
-        bp_rect(x - ww / 2, y + (float)i / g_v2_k, ww, 1 / g_v2_k, 0, V2_WHITE, V2_WHITE, 1);
+/* the scroll arrows (owner 12-26, scroll-arrows.png): the game's own, as large and in the same place as on its menu pages: at the window's right edge, up
+ * under the title's line, down at the bottom; black and white change places as they blink. lit: the white one. With the imported i-mode art: its steps */
+#define V2_SM_W 86.f
+#define V2_SM_H 26.f
+static void v2_scroll_mark(float cx, float y, int down, int lit) {
+    const uint32_t in = lit ? V2_WHITE : V2C(0, 0, 0), edge = lit ? V2C(0, 0, 0) : V2_WHITE;
+    y = (floorf(g_v2_oy + y * g_v2_k + .5f) - g_v2_oy) / g_v2_k;  /* whole pixels, or its rows shine through each other */
+    if (style_art(SA_DOWN)) {
+        const float a = 6;  /* one of its pixels */
+        for (int i = 0; i < 5; i++) {
+            const float n = i < 4 ? (float)(2 * i + 2) : 8, yy = y - 2 + a * (float)(down ? 4 - i : i);
+            bp_rect(cx - n / 2 * a, yy, n * a, a, 0, edge, edge, 1);
+            if (i) bp_rect(cx - (n / 2 - 1) * a, yy + (i == 4 && down ? a / 2 : 0), (n - 2) * a, i == 4 ? a / 2 : a, 0, in, in, 1);
+        }
+        return;
     }
+    const int rows = (int)(V2_SM_H * g_v2_k + .5f);
+    for (int i = 0; i < rows; i++) {
+        const float t = ((float)i + .5f) / (float)rows, u = down ? 1 - t : t, w = 10 + (V2_SM_W - 10) * u;  /* u: 0 at the tip */
+        const float yy = y + (float)i / g_v2_k, px = 1 / g_v2_k, iw = u * V2_SM_H < 3 || (1 - u) * V2_SM_H < 2.5f ? 0 : w - 19;
+        bp_rect(cx - w / 2, yy, w, px, 0, edge, edge, 1);
+        if (iw > 0) bp_rect(cx - iw / 2, yy, iw, px, 0, in, in, 1);
+    }
+}
+static int v2_scroll_lit(void) {  /* the game's blink; a test with the fixed clock: always lit */
+    return getenv("FFD_FIXED_CLOCK") || getenv("FFD113_FIXED_CLOCK") || (SDL_GetTicks() / 267 & 1);
 }
 
 /* a small solid triangle (the value arrows), page units, pointing left (d < 0) or right */
@@ -829,11 +859,11 @@ static void v2_capture(void) {
 /* B 12-20: a draw-only frame (game_redraw) re-lays out the picture with the live settings; the menu asks for one after a change to a row
  * the picture depends on, and copies that frame for the preview */
 static Uint64 g_cust_at;  /* settings_cust.inc: when the last value was changed that the game does not show yet; 0 = none */
-static int g_v2_redraw, g_v2_redraw_key[16];
+static int g_v2_redraw, g_v2_redraw_key[17];
 int settings_ui_take_redraw(void) {
     if (!g_open || !v2_on()) return 0;
-    int key[16] = {g_settings.widescreen, settings_scaling(&g_settings), settings_field_zoom(&g_settings), g_settings.battle_full, g_settings.battle_lower,
-                   g_settings.battle_large, g_settings.dialog_full, g_settings.dialog_lower, g_settings.dialog_large, g_settings.pixel_mode, g_settings.custom_assets, g_settings.font_custom, g_settings.menu_style, settings_language(), v2_pxkey(), ctrlui_host_pad_on()};
+    int key[17] = {g_settings.widescreen, settings_scaling(&g_settings), settings_field_zoom(&g_settings), g_settings.battle_full, g_settings.battle_lower,
+                   g_settings.battle_large, g_settings.dialog_full, g_settings.dialog_lower, g_settings.dialog_large, g_settings.pixel_mode, g_settings.custom_assets, g_settings.font_custom, g_settings.menu_style, settings_language(), v2_pxkey(), ctrlui_host_pad_on(), v2_mmkey()};
     /* Customize: a choice the game's pictures don't follow yet asks for no draw (it would show the choice before); cust_apply asks when they do */
     const int waits = g_pg == PG_CUST && g_cust_at;
     if (memcmp(key, g_v2_redraw_key, sizeof key)) { memcpy(g_v2_redraw_key, key, sizeof key); if (!waits) g_v2_redraw = 1; }
@@ -903,8 +933,42 @@ static void v2_px_draw(ov_canvas *c, const uint8_t *px, int W, int H, float bx, 
         }
     }
 }
+/* Interface > Mini map away from the world map (owner 12-26: the picture changes with the choice, everywhere): a drawing from plain shapes, no game
+ * art: a green field with brown peaks, the small map as a dark see-through square with a light land in it. Place and size come from the same
+ * function the game's own map uses (runtime/minimap.h), for this window and the chosen Picture size and Widescreen */
+static int v2_mm_draw(float bx, float by, float bw, float bh) {
+    const int W = g_pix_w, H = g_pix_h;
+    if ((g_sel != R_MMPLACE && g_sel != R_MMSIZE && g_sel != R_MMAREA) || padui_minimap() == 2) return 0;
+    if (W <= 0 || H <= 0) return 1;
+    const float fr = 3, f = fminf((bw - 2 * fr) / W, (bh - 2 * fr) / H), px = bx + (bw - W * f) / 2, py = by + (bh - H * f) / 2;
+    const v2_geo g = v2_geo_of(&g_settings, W, H);
+    const float vx = px + (W - g.vw) / 2 * f, vy = py + (H - g.vh) / 2 * f, vw = g.vw * f, vh = g.vh * f;
+    bp_rect(px - fr, py - fr, W * f + 2 * fr, H * f + 2 * fr, 0, V2_WHITE, V2_WHITE, 1);
+    bp_rect(px, py, W * f, H * f, 0, V2C(0, 0, 0), V2C(0, 0, 0), 1);
+    bp_rect(vx, vy, vw, vh, 0, V2C(126, 178, 96), V2C(70, 138, 58), 1);
+    static const float hill[][4] = {{.62f, .30f, .07f, .13f}, {.70f, .34f, .09f, .17f}, {.13f, .74f, .09f, .17f}, {.33f, .78f, .09f, .16f}, {.23f, .84f, .13f, .24f}};  /* parts of the view: the middle, the foot, half the width, the height */
+    for (size_t i = 0; i < sizeof hill / sizeof *hill; i++)
+        for (int n = 24, j = 0; j < n; j++) {  /* a peak: thin strips, lighter to the top */
+            const float t = (j + 1) / (float)n, w = hill[i][2] * vw * t, h = hill[i][3] * vh / n;
+            const uint32_t col = V2C((int)(196 - 74 * t), (int)(152 - 66 * t), (int)(104 - 52 * t));
+            bp_rect(vx + hill[i][0] * vw - w, vy + hill[i][1] * vh - h * (n - j), 2 * w, h + .7f, 0, col, col, 1);
+        }
+    const float fy = g.vh / g.s;  /* the field's own margins: enhance.c ws_ui_dx / ws_dy */
+    const int wide = ws_margin(g.vw / g.s, 640), dx = ws_ui_margin_canvas(wide, fy), dy = ws_margin(fy, 384);
+    const mm_in_t in = {1, dx, dy, wide - (int)ceilf((float)g_ws_side_inset / g.s), mm_touch(), 0, 0, (float)g_ws_hint_inset / g.s};
+    float tx, ty, k;
+    mm_free_layout(g_settings.mini_map_place, g_settings.mini_map_size, g_settings.mini_map_area, &in, (float)W, (float)H, g.s, &tx, &ty, &k);
+    const float u = g.s * f, side = MM_SIDE * k * u, mx = px + W * f / 2 + (514 * k + tx - 320) * u, my = py + H * f / 2 + (52 * k + ty - 192) * u;
+    bp_rect(mx, my, side, side, 0, V2C(0, 0, 0), V2C(0, 0, 0), .5f);
+    static const float land[][4] = {{.10f, .30f, .52f, .36f}, {.40f, .12f, .44f, .30f}, {.30f, .56f, .30f, .32f}};  /* parts of the square */
+    for (size_t i = 0; i < sizeof land / sizeof *land; i++)
+        bp_rect(mx + land[i][0] * side, my + land[i][1] * side, land[i][2] * side, land[i][3] * side, .09f * side, V2C(206, 212, 196), V2C(206, 212, 196), 1);
+    bp_rect(mx + .44f * side, my + .40f * side, .09f * side, .09f * side, 0, V2C(244, 226, 60), V2C(244, 226, 60), 1);  /* where the party is */
+    return 1;
+}
 /* the picture in a box (page units): the window's shape fitted in it, centred, in a white frame */
 static void v2_mini(ov_canvas *c, float bx, float by, float bw, float bh) {
+    if (v2_mm_draw(bx, by, bw, bh)) return;
     if (v2_winprev_draw(c, bx, by, bw, bh)) return;
     if (v2_replay_draw(c, bx, by, bw, bh)) return;
     { const char *sv = v2_saved_name(); if (sv && v2_saved_draw(c, sv, bx, by, bw, bh)) return; }
@@ -962,6 +1026,9 @@ static const char *v2_more_title(int r) {
     if (r == R_PIXIMP) return "Import pixel art";
     if (r == R_DATADIR) return "Data folder";  /* (its label is the path) */
     if (r == R_KEEPRM) return "Kept download";
+    if (r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA) return row_label(r);
+    if (r == R_MFACES) return "Menu portraits";  /* (their labels in the group are "Menus" and "Dialogue") */
+    if (r == R_DFACES) return "Dialogue portraits";
     const char *const w = r == R_BWIDTH || r == R_BPOS || r == R_BSIZE ? "Battle windows: " : r == R_DWIDTH || r == R_DPOS || r == R_DSIZE ? "Dialog windows: " :
                           r == R_FF || r == R_FFMODE ? "Fast-forward: " : r == R_TSIZE || r == R_TMOVE || r == R_TBATTLE || r == R_TMENUS ? "Touch controls: " : "";  /* (these labels need their group's name) */
     snprintf(t, sizeof t, "%s%s", w, v2_label(r));
@@ -997,6 +1064,8 @@ static void v2_info_i(float cx, float cy, float d, int on) {  /* the small "i", 
     bp_text_box(cx - d / 2, cy - d / 2, d, d, "i", d * .875f, on ? V2C(8, 12, 52) : V2_WHITE);
 }
 static int v2_info_shown(int r) { return g_v2_mouse && g_v2_col == 1 && r == g_sel && !g_v2_pop && !g_v2_cf && v2_more_has(r); }
+/* the "i" stands where the up arrow would be (the row under the mouse is the first one): it goes first */
+static int v2_info_near(float y) { return g_sel >= 0 && v2_info_shown(g_sel) && g_v2_oy + y * g_v2_k > (float)g_row_rect[g_sel][1] && g_row_rect[g_sel][3] > 0; }
 /* over either layout: a pop-up, the Yes / No window, the large preview (not cached: they change) */
 static void v2_overlays(ov_canvas *c, int w, int h, int pv) {
     float k = g_v2_k;
@@ -1047,7 +1116,8 @@ static void v2_overlays(ov_canvas *c, int w, int h, int pv) {
 }
 /* B ANDROID-SETTINGS-B.md 4: the page (1920 x 1080 units) fitted and centred inside the window's safe area (cutouts, gesture insets);
  * the backdrop still fills the window. TEST: FFD_TEST_SAFE_INSET=l,t,r,b (window pixels) as an inset on the desktop */
-static int v2_more_in(void) { return v2_style_now() == 2 ? 40 : 30; }  /* the "more below" arrow, from the window's lower edge: clear of the thick frame */
+static float v2_mark_x(void) { return RX + RW - (v2_style_now() == 2 ? 80 : 72); }  /* the scroll arrows' middle */
+static float v2_mark_y(float RHnow, int down) { return down ? RY + RHnow - (v2_style_now() == 2 ? 49 : 41) : RY + 103; }  /* clear of the thick frame */
 static int v2_left_in(void) { return v2_style_now() == 2 ? 14 : 0; }  /* the thick style's frame is wider: the categories stand further left, clear of it (12-24) */
 static int g_v2_lift, g_v2_inr;
 static void v2_fit(int w, int h) {
@@ -1091,7 +1161,9 @@ static void v2_fit(int w, int h) {
 #define V2_GLIDE_MS 150.f
 #define V2_ROWFADE_MS 110.f
 #define V2_ITEMS (V2_NG * (V2_NR + 1))
-typedef struct { int row; const char *head; } v2_item_t;  /* row -1 = a group's heading */
+typedef struct { int row; const char *head; } v2_item_t;  /* row -1 = a group's heading; -2 = the app's own version, a quiet line under the last row of Saves & Data */
+static const char *app_version_line(void) { static char t[48]; if (!t[0]) snprintf(t, sizeof t, "Version %s", datadir_app_version()); return t; }
+static int v2_cat_data(int c) { return k_cats[c].g[2].rows[2] == R_LOGDIR; }  /* Saves & Data */
 static int v2_items(v2_item_t *it) {
     int ni = 0;
     const v2_cat_t *C = &k_cats[g_v2_cat];
@@ -1105,23 +1177,25 @@ static int v2_items(v2_item_t *it) {
             it[ni].row = C->g[g].rows[i]; it[ni++].head = NULL;
         }
     }
+    if (v2_cat_data(g_v2_cat)) { it[ni].row = -2; it[ni++].head = app_version_line(); }
     return ni;
 }
 /* a heading takes 46 units, 52 after a group (the mockup's gap) */
-static float v2_item_h(const v2_item_t *it, int i, float rh) { return it[i].row < 0 ? (i ? 52.f : 46.f) : rh; }
-typedef struct { float tot, sely, groupy, showy, before, after; } v2_place_t;  /* the list's height; the selected row, its group's heading; what must show above it (its heading if it is the group's first); the row before it (as far as the pointer needs, below), the end of the row after it */
+static float v2_item_h(const v2_item_t *it, int i, float rh) { return it[i].row == -2 ? 42.f : it[i].row < 0 ? (i ? 52.f : 46.f) : rh; }
+typedef struct { float tot, sely, groupy, showy, before, after, tail; } v2_place_t;  /* tail: what stands under the selected row when it is the last (the version), to be seen with it; */ /* the list's height; the selected row, its group's heading; what must show above it (its heading if it is the group's first); the row before it (as far as the pointer needs, below), the end of the row after it */
 /* the list's row while a pop-up is open: the one that opened it (M 12-23: with the pop-up's own row, which is not in the list, the page went back to its top) */
 static int v2_list_row(void) { return g_v2_pop ? g_v2_pop_from : g_sel; }
 static v2_place_t v2_place(const v2_item_t *it, int ni, float rh) {
     const int sel = v2_list_row();
-    v2_place_t p = {0, 0, 0, 0, 0, 0};
+    v2_place_t p = {0, 0, 0, 0, 0, 0, 0};
     float hy = 0, last = 0, line = 0;  /* line: where the last row begins; last: the same, or the row before when it is under a heading (a pointer at the top edge must
                                        * meet a row, not the heading) */
     int next = 0;
     for (int i = 0; i < ni; i++) {
         if (it[i].row < 0) hy = p.tot;
         const float show = i && it[i - 1].row < 0 ? hy : p.tot;
-        if (next && it[i].row >= 0) { p.after = p.tot + rh; next = 0; }
+        if (next && it[i].row >= 0) { p.after = p.tot + rh; next = 0; p.tail = 0; }
+        else if (next) p.tail += v2_item_h(it, i, rh);
         if (it[i].row >= 0 && it[i].row == sel) { p.before = last; p.after = p.tot + rh; next = 1; p.sely = p.tot; p.groupy = hy; p.showy = show; }
         if (it[i].row >= 0) { last = show < p.tot ? line : p.tot; line = p.tot; }
         p.tot += v2_item_h(it, i, rh);
@@ -1131,7 +1205,7 @@ static v2_place_t v2_place(const v2_item_t *it, int ni, float rh) {
 static float v2_scroll_rest(const v2_place_t *p, float rh, float avail) {  /* when the rows do not all fit, the selected row's group starts at the top */
     if (p->tot <= avail) return 0;
     float s = p->groupy;
-    if (p->sely + rh - s > avail) s = p->sely + rh - avail;
+    if (p->sely + rh + p->tail - s > avail) s = p->sely + rh + p->tail - avail;
     if (s < 0) s = 0;
     if (s > p->tot - avail) s = p->tot - avail;
     return s;
@@ -1139,7 +1213,7 @@ static float v2_scroll_rest(const v2_place_t *p, float rh, float avail) {  /* wh
 /* chosen with the mouse: the row before and the one after stay in view too. The list has no other way to go on for a mouse (the pad steps past the last row) */
 static float v2_scroll_near(const v2_place_t *p, float rh, float avail, float s) {  /* as near to s as the row's own place allows */
     if (p->tot <= avail) return 0;
-    const float a = g_v2_mouse ? p->before : p->showy, b = g_v2_mouse ? p->after : p->sely + rh;
+    const float a = g_v2_mouse ? p->before : p->showy, b = (g_v2_mouse ? p->after : p->sely + rh) + p->tail;
     if (s > a) s = a;
     if (s < b - avail) s = b - avail;
     if (s > p->tot - avail) s = p->tot - avail;
@@ -1197,7 +1271,7 @@ static void v2_glide(const v2_item_t *it, int ni, float RH, float rh, int low, f
     float yy = top - g_gl.scroll;
     for (int i = 0; i < ni; i++) {  /* a row that is not whole in the window fades out, and back in (whole = its text: there is air above it) */
         const float ih = v2_item_h(it, i, h);
-        const int in = yy >= top - (v2_glides() == 3 ? 1 : it[i].row < 0 ? 16 : 6) && yy + ih + (it[i].row < 0 ? h : 0) <= top + room + 1;
+        const int in = yy >= top - (v2_glides() == 3 ? 1 : it[i].row < 0 ? 16 : 6) && yy + ih + (it[i].row == -1 ? h : 0) <= top + room + 1;
         float *a = &g_gl.alpha[i];
         if (!g_gl.on || g_gl.cat != g_v2_cat || it[i].row == g_sel) *a = (float)in;
         else if (*a != (float)in) { *a += in ? step : -step; *a = *a > 1 ? 1 : *a < 0 ? 0 : *a; if (*a != (float)in) g_gl.moving = 1; }
@@ -1322,7 +1396,7 @@ static void v2_keybar(ov_canvas *c, int style, int pv) {
 /* ---- the live menu in layers (12-23, the glide at 4K): drawing the whole page in software for every step of the glide took ~45 ms at 3840x2160. So every
  * piece (a window, a row, a line of help, the hand ..) is drawn once into a picture of its own, kept by the graphics card and drawn again only when what it
  * shows changes (its hash); a step of the glide only places the pictures. All positions are whole pixels: at rest the page is the one drawn in one piece */
-enum { VL_RIGHT, VL_KEYS, VL_TITLE = VL_KEYS + 2, VL_PWIN, VL_PIC, VL_HWIN, VL_LTXT = VL_HWIN + 3, VL_BAR = VL_LTXT + 2, VL_HAND, VL_ARROW, VL_ARROWS, VL_RWIN = VL_ARROWS + V2_AR_N, VL_OVER = VL_RWIN + 2, VL_INFO, VL_HEAD, VL_ROW = VL_HEAD + NCATS * V2_NG, VL_N = VL_ROW + R_COUNT };
+enum { VL_RIGHT, VL_KEYS, VL_TITLE = VL_KEYS + 2, VL_PWIN, VL_PIC, VL_HWIN, VL_LTXT = VL_HWIN + 3, VL_BAR = VL_LTXT + 2, VL_HAND, VL_MARK, VL_ARROWS = VL_MARK + 4, VL_RWIN = VL_ARROWS + V2_AR_N, VL_OVER = VL_RWIN + 2, VL_INFO, VL_HEAD, VL_ROW = VL_HEAD + NCATS * V2_NG, VL_N = VL_ROW + R_COUNT };
 _Static_assert(VL_N <= GL1_LAYERS, "gl1.h: more layers");
 static struct { int x, y, w, h; uint64_t hash; } g_vl[VL_N];  /* window pixels */
 static struct { int id; float x, y, w, h, u0, v0, u1, v1, a; } g_vq[128];  /* what the last page is made of */
@@ -1378,7 +1452,8 @@ static int v2l_show(void) {  /* the page as it was put together last; 0: a pictu
     if (!g_vqn) return 0;
     for (int i = 0; i < g_vqn; i++) if (!gl1_overlay_layer_has(g_vq[i].id, g_vl[g_vq[i].id].w, g_vl[g_vq[i].id].h)) return 0;
     if (!g_v2_big) gl1_overlay_fill(0, 0, g_vq_w, g_vq_h, 11 / 255.f, 14 / 255.f, 34 / 255.f, 180 / 255.f);  /* the mockup's dark background */
-    for (int i = 0; i < g_vqn; i++) gl1_overlay_layer_draw(g_vq[i].id, g_vq[i].x, g_vq[i].y, g_vq[i].w, g_vq[i].h, g_vq[i].u0, g_vq[i].v0, g_vq[i].u1, g_vq[i].v1, g_vq[i].a);
+    const int lit = v2_scroll_lit();
+    for (int i = 0; i < g_vqn; i++) gl1_overlay_layer_draw(g_vq[i].id + (g_vq[i].id == VL_MARK || g_vq[i].id == VL_MARK + 2 ? lit : 0), g_vq[i].x, g_vq[i].y, g_vq[i].w, g_vq[i].h, g_vq[i].u0, g_vq[i].v0, g_vq[i].u1, g_vq[i].v1, g_vq[i].a);
     return 1;
 }
 static void v2l_put_low(const v2l_low_t *s, int split, float a, float b) {  /* a lower window: alpha a above the row `split`, b from there down */
@@ -1397,6 +1472,12 @@ static uint64_t v2l_env(int w, int h, int colour) {  /* what every piece depends
     const float f[3] = {g_v2_k, g_v2_ox, g_v2_oy};
     const int n[6] = {w, h, v2_style_now(), font_gen, font_menu, colour ? g_settings.window_color : 0};
     return v2l_h(v2l_h(14695981039346656037ull, f, sizeof f), n, sizeof n);
+}
+static void v2l_mark(int down, float top, uint64_t env) {  /* a scroll arrow, dark and lit (VL_MARK + 2 down + lit); placed as the dark one, v2l_show takes the one of now */
+    for (int lit = 0; lit < 2; lit++) {
+        const int id = VL_MARK + 2 * down + lit;
+        if (v2l_begin(id, v2_mark_x() - V2_SM_W / 2 - 2, top - 4, V2_SM_W + 4, V2_SM_H + 10, env)) { v2_scroll_mark(v2_mark_x(), top, down, lit); v2l_end(id); }
+    }
 }
 static void v2l_ahead(int w, int h) {  /* the menu rests: one window that a later press may need, so that no press has to draw it */
     const uint64_t env = v2l_env(w, h, 1);
@@ -1483,7 +1564,7 @@ static void v2l_draw(int w, int h, const v2_item_t *it, int ni, float RH, float 
                 const float ih = v2_item_h(it, i, rhn), al = g_gl.alpha[i];
                 const int r = it[i].row, id = r < 0 ? VL_HEAD + g_v2_cat * V2_NG + heads++ : VL_ROW + r;
                 if (al > 0 && r < 0) {
-                    if (v2l_begin(id, RX + 60, top, RW - 80, 52, v2l_hs(env_t, it[i].head))) { bp_text(RX + 68, top + 46 - 6, it[i].head, 27, V2_GROUP, 0); v2l_end(id); }
+                    if (v2l_begin(id, RX + 60, top, RW - 80, 52, v2l_hs(env_t, it[i].head))) { bp_text(RX + 68, top + 46 - 6, it[i].head, r == -2 ? 24 : 27, r == -2 ? V2_DIM : V2_GROUP, 0); v2l_end(id); }
                     v2l_put(id, 0, VPX(yy + ih - 46 - top), c0, c1, al);
                 } else if (al > 0) {
                     const int sel = r == g_sel;
@@ -1517,9 +1598,10 @@ static void v2l_draw(int w, int h, const v2_item_t *it, int ni, float RH, float 
             if (g_v2_col == 1 && !g_v2_pop) v2l_put(VL_HAND, 0, VPX(g_gl.now[GL_Y] + rhn / 2 - hy), -VL_FAR, VL_FAR, g_v2_cf ? BP_HAND_DIM : 1);
             if (hand >= 0) v2l_put(VL_HAND, VPX(LX + 86 - v2_left_in() - hx), VPX(hand - hy), -VL_FAR, VL_FAR, g_v2_col || g_v2_cf ? BP_HAND_DIM : 1);  /* (dimmed: the hand is on the rows, or on the Yes / No) */
             if (g_gl.scroll < yy + g_gl.scroll - top - avail - .5f) {
-                if (v2l_begin(VL_ARROW, RX + RW / 2 - 18, top, 36, 18, env_t)) { v2_arrow_ud(RX + RW / 2, top, 1); v2l_end(VL_ARROW); }
-                v2l_put(VL_ARROW, 0, VPX(RY + RHn - v2_more_in() - top), -VL_FAR, VL_FAR, 1);
+                v2l_mark(1, top, env_t);
+                v2l_put(VL_MARK + 2, 0, VPX(v2_mark_y(RHn, 1) - top), -VL_FAR, VL_FAR, 1);
             }
+            if (g_gl.scroll > .5f && !v2_info_near(top + 34)) { v2l_mark(0, top, env_t); v2l_put(VL_MARK, 0, VPX(v2_mark_y(RHn, 0) - top), -VL_FAR, VL_FAR, 1); }
         }
         if (g_v2_pop || g_v2_cf || g_v2_more) {
             if (v2l_begin(VL_OVER, -g_v2_ox / k, -g_v2_oy / k, w / k, h / k, v2l_hi(env, (int)page))) { v2_overlays(&g_vld.c, g_vld.c.w, g_vld.c.h, pv); v2l_end(VL_OVER); }
@@ -1674,7 +1756,8 @@ static void v2_draw_page(int w, int h) {
         for (int i = 0; i < ni; i++) {
             const float ih = v2_item_h(it, i, rh);
             if (yy >= top - 1 && yy + ih <= top + avail + 1) {
-                if (it[i].row < 0) { if (yy + ih + rh <= top + avail + 1) bp_text(RX + 68, yy + ih - 6, it[i].head, 27, V2_GROUP, 0); }  /* (not a heading alone at the bottom) */
+                if (it[i].row == -2) bp_text(RX + 68, yy + ih - 6, it[i].head, 24, V2_DIM, 0);
+                else if (it[i].row < 0) { if (yy + ih + rh <= top + avail + 1) bp_text(RX + 68, yy + ih - 6, it[i].head, 27, V2_GROUP, 0); }  /* (not a heading alone at the bottom) */
                 else {
                     v2_row_at(it[i].row, RX, RW, yy, rh, g_v2_col == 1 && !g_v2_pop && it[i].row == g_sel);
                     if (v2_info_shown(it[i].row)) v2_info_i(RX + RW - 64, yy + rh / 2, 32, 1);
@@ -1682,7 +1765,8 @@ static void v2_draw_page(int w, int h) {
             }
             yy += ih;
         }
-        if (scroll < pl.tot - avail - .5f) v2_arrow_ud(RX + RW / 2, RY + RH - v2_more_in(), 1);
+        if (scroll < pl.tot - avail - .5f) v2_scroll_mark(v2_mark_x(), v2_mark_y(RH, 1), 1, 1);  /* (drawn in one piece: tests only, no blink) */
+        if (scroll > .5f && !v2_info_near(top + 34)) v2_scroll_mark(v2_mark_x(), v2_mark_y(RH, 0), 0, 1);
     }
 
     v2_low_draw(&cv, &L, 3);

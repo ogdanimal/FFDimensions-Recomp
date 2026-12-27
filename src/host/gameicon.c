@@ -1,5 +1,6 @@
 /* The game's own window icon, see gameicon.h. */
 #include "gameicon.h"
+#include "hidewin.h"
 #include "datadir.h"
 #include <stdio.h>
 #include <stdlib.h>

@@ -33,7 +33,7 @@ static gaddr game_class(void) {
     return app ? gld32(app) : 0;
 }
 int64_t ff_eng_ref_ns(void) {
-    if (g32_fixed) return (int64_t)(g32_clock_frame * 1000000000ull / 60);
+    if (g32_fixed) return (int64_t)rt_test_fixed_ref_ns(g32_clock_frame);  /* TEST FFD_TEST_FIXED_HZ */
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000000000ll + ts.tv_nsec;

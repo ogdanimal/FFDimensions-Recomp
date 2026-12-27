@@ -2,7 +2,8 @@
  * A pick is read as a handoff (Inventory.csv: its texture rows; Keep-originals.csv, selection Hold and Review/ keep the game's art) or as
  * plain PNGs named like the game's textures; plus one .ttf / .otf. Every picture is checked against the 1.2.0 texture it replaces (its
  * size from main.obb): the texture's size, half of it (written at 2x nearest) or the picture's own size (pixpack pads it). The result
- * goes to <data dir>/custom.new and replaces <data dir>/custom whole only when the import worked (artstore.h). */
+ * goes to <data dir>/custom.new and replaces <data dir>/custom whole only when the import worked (artstore.h). Loose pictures and handoffs without a
+ * Set.txt are the player's own: they are added to custom.sets/own, which no pack touches (ORCH 12-26; before, they and a pack replaced each other). */
 #include "artsets.h"
 #include "../runtime/win32.h"  /* Windows: setenv (nothing elsewhere) */
 #include "custom_assets.h"
@@ -38,27 +39,63 @@ const char *custom_dir(void) {
 static int is_file(const char *p) { SDL_PathInfo pi; return SDL_GetPathInfo(p, &pi) && pi.type == SDL_PATHTYPE_FILE; }
 static int is_dir(const char *p) { SDL_PathInfo pi; return SDL_GetPathInfo(p, &pi) && pi.type == SDL_PATHTYPE_DIRECTORY; }
 int custom_ready(void) { char p[1300]; snprintf(p, sizeof p, "%s/import.txt", custom_dir()); return is_file(p); }
+int custom_any(void) { return custom_ready() || artsets(NULL) > 0; }
+static const char *own_dir(char *out, size_t n) { return artset_dir(PXSET_OWN, out, n); }
+int custom_own_there(void) { char d[1300]; return SDL_GetPathInfo(own_dir(d, sizeof d), NULL); }
+/* custom/ holds the player's own pictures: an import of a version before 0.9.3 without a Set.txt (loose pictures, or a pack older than 0.8.0) */
+static int first_is_own(void) {
+    char p[1300];
+    artset_t s;
+    snprintf(p, sizeof p, "%s/Set.txt", custom_dir());
+    return custom_ready() && (artset_read(p, &s) != 0 || !strcmp(s.id, PXSET_OWN));
+}
+/* ... a pack's all the same: the record has what only a pack's lists give */
+static int first_was_pack(void) {
+    char p[1300];
+    int n = 0, pack = 0;
+    snprintf(p, sizeof p, "%s/import.txt", custom_dir());
+    char *t = SDL_LoadFile(p, NULL);
+    for (char *l = t; l; l = strchr(l, '\n'), l = l ? l + 1 : NULL)
+        pack |= (sscanf(l, "map variants %d", &n) == 1 || sscanf(l, "menu styles %d", &n) == 1 || sscanf(l, "kept %d", &n) == 1 || sscanf(l, "held %d", &n) == 1) && n > 0;
+    SDL_free(t);
+    return pack;
+}
 
 static SDL_EnumerationResult SDLCALL first_cb(void *u, const char *dir, const char *name) {
     char *out = u;
     if (name[0] != '.') { snprintf(out, 1300, "%s%s%s", dir, dir[0] && dir[strlen(dir) - 1] == '/' ? "" : "/", name); return SDL_ENUM_SUCCESS; }
     return SDL_ENUM_CONTINUE;
 }
-int custom_styles(void) {
+static int styles_in(const char *dir) {
     static const char *const nm[2] = {"thin", "thick"};
-    char p[1400];
+    char p[1500];
     int st = 0;
-    for (int i = 0; i < 2; i++) { snprintf(p, sizeof p, "%s/styles/%s/sysimg0_0.png", custom_dir(), nm[i]); st |= is_file(p) << i; }
+    for (int i = 0; i < 2; i++) { snprintf(p, sizeof p, "%s/%s/sysimg0_0.png", dir, nm[i]); st |= is_file(p) << i; }
     return st;
 }
-int custom_font_file(char *out, size_t n) {
-    char d[1300], f[1300] = "";
-    snprintf(d, sizeof d, "%s/fonts", custom_dir());
+const char *custom_styles_dir(void) {
+    static char d[1400];
+    char o[1300];
+    snprintf(d, sizeof d, "%s/styles", custom_dir());
+    if (!styles_in(d)) {
+        snprintf(o, sizeof o, "%s", own_dir(d, sizeof d)); snprintf(d, sizeof d, "%s/styles", o);
+        if (!styles_in(d)) snprintf(d, sizeof d, "%s/styles", custom_dir());
+    }
+    return d;
+}
+int custom_styles(void) { return styles_in(custom_styles_dir()); }
+static int font_in(const char *set, char *out, size_t n) {
+    char d[1400], f[1300] = "";
+    snprintf(d, sizeof d, "%s/fonts", set);
     if (!is_dir(d)) return 0;
     SDL_EnumerateDirectory(d, first_cb, f);
     if (!f[0] || !is_file(f)) return 0;
     snprintf(out, n, "%s", f);
     return 1;
+}
+int custom_font_file(char *out, size_t n) {  /* the player's own font, else the pack's */
+    char d[1300];
+    return font_in(own_dir(d, sizeof d), out, n) || font_in(custom_dir(), out, n);
 }
 /* owner 12-21 (Pixel lookup order): each picture of the player's art against the i-mode conversion of the same name, written to
  * custom/groups.txt ("<name> <group>") for pixpack.c:
@@ -71,6 +108,8 @@ int custom_font_file(char *out, size_t n) {
  *   b  no conversion of that name (fills a blank): shown with both
  * After the group, for a few map sheets: what else pixpack.c does with it (k_sheet_fix).
  * A character sheet is also compared with the conversion as converters 1 and 2 (up to 0.7.6) cropped it (crop_as_v2): the same shape = x. Without a conversion of that name nothing is superseded (their old copy is better than none).
+ * The drake and the eagle (issue #31, old_cut below): the conversion's own old pixels, now that it has them whole: x in every pack's set,
+ * b (shown as they are) among the player's own pictures.
  * Remade when missing, made by other rules (GROUPS_RULE), or older than the art or the conversion (a later import of either). */
 static int old_conversion(const char *name, const char *hex), wrong_art(const char *name, const char *hex);  /* (below, with their lists) */
 static const char *sheet_fix(const char *name, const char *hex);
@@ -162,6 +201,30 @@ static char grp_of_art(const uint8_t *a, const uint8_t *now, int w, int h, int s
     }
     return g;
 }
+/* issue #31: the drake's and the eagle's sheets as converters up to 3 made them, cut through wings and heads; converter 4 has them whole. Known by their
+ * pixels (SHA-256 of the RGBA, see-through ones as 0): the packs hold them in files of different bytes */
+static int old_cut(const char *name, const uint8_t *a, int w, int h) {
+    static const struct { const char *name, *sha; } k[] = {
+        {"fldchr61_0", "6d776b2413f181a099ef00476d339a799ec758b05cae61551ecfe6cbe4d444e6"},
+        {"fldchr61_1", "7b734658183207f305d9e4d78fc0464b56d65e2e21c1ea5aeef2ba43879c7fac"},
+        {"fldchr161_0", "8515742e0fa304309696a29cd20d4e8ae001256d29c58d55a66b56250bb2566a"},
+    };
+    uint8_t row[512 * 4];
+    if (w != 512 || h != 256) return 0;
+    for (size_t i = 0; i < sizeof k / sizeof k[0]; i++) {
+        if (strcmp(name, k[i].name)) continue;
+        sha256_t sh; char hex[65];
+        sha256_init(&sh);
+        for (int y = 0; y < h; y++) {
+            memcpy(row, a + (size_t)y * sizeof row, sizeof row);
+            for (int x = 0; x < w; x++) if (!row[x * 4 + 3]) memset(row + x * 4, 0, 4);
+            sha256_update(&sh, row, sizeof row);
+        }
+        sha256_hex(&sh, hex);
+        return !strcmp(hex, k[i].sha);
+    }
+    return 0;
+}
 /* a menu strip made by the import from a sheet of group sg: when the strip differs from the conversion's in one frame only (the cut KO pose),
  * it goes with its sheet */
 static int one_frame_differs(const uint8_t *a, const uint8_t *b, int w, int h) {
@@ -172,7 +235,7 @@ static int one_frame_differs(const uint8_t *a, const uint8_t *b, int w, int h) {
     }
     return x1 >= x0 && x1 - x0 < 50;
 }
-typedef struct { const char *art, *pix; SDL_IOStream *out; int n[6]; } grp_ctx_t;
+typedef struct { const char *art, *pix; SDL_IOStream *out; int n[6], own; } grp_ctx_t;  /* own: the player's own pictures, not a pack's */
 static char grp_sheet(const char *art, const char *pix, const char *name) {  /* the group of a character sheet, for its strips; 0 = none */
     char pa[1400], pp[1400], g = 0;
     snprintf(pa, sizeof pa, "%s/%s.png", art, name);
@@ -214,6 +277,7 @@ static SDL_EnumerationResult SDLCALL grp_cb(void *ud, const char *dir, const cha
         else if (an == pn && ad && pd && !memcmp(ad, pd, an)) grp = 'm';
         else if (!apx || !ppx || aw != pw || ah != ph) grp = 's';  /* (a picture of another size: theirs) */
         else grp = grp_of_art(apx, ppx, aw, ah, sheet);
+        if (grp == 's' && sheet && apx && old_cut(name, apx, aw, ah)) grp = g->own ? 'b' : 'x';  /* ('s': the conversion has another outline by now) */
         if (grp == 'c' && !strncmp(name, "mc", 2) && same_colours(apx, ppx, (size_t)aw * ah)) grp = 't';
         if (strip && grp != 'm' && grp != 'x') {
             char sname[40];
@@ -235,7 +299,7 @@ static SDL_EnumerationResult SDLCALL grp_cb(void *ud, const char *dir, const cha
     if (grp == 'x') rt_log("custom: %s is an old i-mode conversion or shows something else: not used\n", name);
     return SDL_ENUM_CONTINUE;
 }
-#define GROUPS_RULE "groups-rule 5\n"  /* the file's first line; another one (the rules changed): made again. (pixpack.c reads it as a name it never asks for) */
+#define GROUPS_RULE "groups-rule 6\n"  /* the file's first line; another one (the rules changed): made again. (pixpack.c reads it as a name it never asks for) */
 static int groups_rule_ok(const char *gp) {
     char l[sizeof GROUPS_RULE] = "";
     SDL_IOStream *io = SDL_IOFromFile(gp, "rb");
@@ -253,7 +317,9 @@ static void groups_in(const char *set, int force) {  /* set: a set's folder */
     if (!force && tg >= 0 && tg >= ta && tg >= tp && groups_rule_ok(gp)) return;
     snprintf(tmp, sizeof tmp, "%s.new", gp);
     as_begin();
-    grp_ctx_t g = {art, pix && is_dir(pix) ? pix : "", as_open(tmp), {0}};
+    char od[1300];
+    const int own = !strcmp(set, own_dir(od, sizeof od)) || (!strcmp(set, custom_dir()) && first_is_own() && !first_was_pack());  /* (the latter: from before 0.9.3) */
+    grp_ctx_t g = {art, pix && is_dir(pix) ? pix : "", as_open(tmp), {0}, own};
     if (!g.out) return;
     as_write(g.out, GROUPS_RULE, sizeof GROUPS_RULE - 1);
     SDL_EnumerateDirectory(art, grp_cb, &g);
@@ -326,11 +392,11 @@ void custom_env(void) {
     char p[1300];
     as_recover(custom_dir(), custom_rm_tree);  /* an import that was cut off between its two renames */
     as_tidy(custom_dir(), custom_rm_tree);
-    {   /* what an import that was cut off had unpacked (the same ten minutes as as_tidy: one may be running) */
+    for (int i = 0; i < 2; i++) {  /* what an import that was cut off had unpacked: the pack, and a set in it (the same ten minutes as as_tidy: one may be running) */
         char u[1300];
         SDL_PathInfo pi;
         SDL_Time now = 0;
-        snprintf(u, sizeof u, "%s/custom.pixel-unzip", datadir_root());
+        snprintf(u, sizeof u, "%s/%s", datadir_root(), i ? "custom.set-unzip" : "custom.pixel-unzip");
         if (SDL_GetPathInfo(u, &pi) && SDL_GetCurrentTime(&now) && now - pi.modify_time > SDL_SECONDS_TO_NS(600)) custom_rm_tree(u);
     }
     sets_list(&l);
@@ -347,6 +413,7 @@ void custom_env(void) {
     if (is_dir(p)) setenv("FFD_CUSTOM_DIR", p, 0);
     custom_art_changed();  /* (the sets are read again: this runs after an import too) */
     artsets_env();
+    if (custom_styles()) setenv("FFD_STYLES_DIR", custom_styles_dir(), 1); else unsetenv("FFD_STYLES_DIR");
     if (custom_font_file(p, sizeof p)) setenv("FFD_FONT_FILE", p, 0);
 }
 
@@ -835,6 +902,167 @@ static int copy_file(const char *from, const char *to, size_t max) {  /* a small
     SDL_free(d);
     return rc;
 }
+/* 0.9.3: a set's faces for the menus and the dialogue (docs/orch/PACK-LAYOUT.md "Portraits"): Portraits/<name>.png and Portraits/speakers.txt
+ * of the set go to <set>/portraits/ as they are; runtime/portraits.h reads them there. Names: small letters, digits, hyphens. Not game
+ * textures, so nothing is checked against the game's files; a picture too large or with another kind of name is left out */
+typedef struct { const char *from, *to; int n; } faces_t;
+static SDL_EnumerationResult SDLCALL faces_cb(void *u, const char *dir, const char *name) {
+    faces_t *f = u;
+    char a[1500], b[1500];
+    const size_t l = strlen(name);
+    int ok = l > 4 && l < 60 && (!strcmp(name + l - 4, ".png") || !strcmp(name, "speakers.txt"));
+    for (size_t i = 0; ok && i + 4 < l; i++) ok = (name[i] >= 'a' && name[i] <= 'z') || (name[i] >= '0' && name[i] <= '9') || name[i] == '-';
+    (void)dir;
+    if (!ok || f->n >= 96) return SDL_ENUM_CONTINUE;
+    snprintf(a, sizeof a, "%s/%s", f->from, name); snprintf(b, sizeof b, "%s/%s", f->to, name);
+    if (!f->n) SDL_CreateDirectory(f->to);
+    if (copy_file(a, b, 1u << 20) == 0) f->n++;
+    return SDL_ENUM_CONTINUE;
+}
+/* ---- the own set ---- */
+typedef struct { const char *from, *to; char *made; int depth, styles; } cp_t;
+static SDL_EnumerationResult SDLCALL cp_cb(void *u, const char *dir, const char *name) {
+    cp_t *c = u;
+    char a[1600], b[1600], ln[120];
+    (void)dir;
+    if (as_failed()) return SDL_ENUM_FAILURE;
+    snprintf(a, sizeof a, "%s/%s", c->from, name); snprintf(b, sizeof b, "%s/%s", c->to, name);
+    /* links are followed: an artist's art folder may be a link to their working folder (12-21), and what it shows must not be lost when the old
+     * folder goes (rm_tree takes the link away, never what it points to). So only the files the game reads, and no folders but the two styles */
+    if (is_dir(a)) {
+        static const char *const part[] = {"art", "fonts", "styles", "variants"};  /* (c120, groups.txt and the records are made anew) */
+        int ok = c->depth == 1 && c->styles && (!strcmp(name, "thin") || !strcmp(name, "thick"));
+        for (int i = 0; i < 4 && !c->depth; i++) ok |= !strcmp(name, part[i]);
+        if (!ok) return SDL_ENUM_CONTINUE;
+        cp_t s = {a, b, c->made, c->depth + 1, c->styles || !strcmp(name, "styles")};
+        SDL_CreateDirectory(b);
+        SDL_EnumerateDirectory(a, cp_cb, &s);
+    } else if (c->depth && is_file(a) && (ends_ci(name, ".png") || ends_ci(name, ".ttf") || ends_ci(name, ".otf") || ends_ci(name, ".csv"))) {
+        snprintf(ln, sizeof ln, "\n%.100s\n", name);
+        if ((c->made && c->depth == 1 && strstr(c->made, ln))) return SDL_ENUM_CONTINUE;  /* a strip made from a sheet: made again */
+        size_t len = 0;
+        void *d = SDL_LoadFile(a, &len);
+        if (!d || as_save(b, d, len)) { if (!d) as_fail("cannot read", a); }
+        SDL_free(d);
+    }
+    return SDL_ENUM_CONTINUE;
+}
+#define OWN_MADE "made-strips.txt"  /* the menu strips the import made from the own character sheets: "\n<file>\n" each */
+static void own_copy(const char *from, const char *to) {  /* one folder of own art over what is in to */
+    char p[1500], q[1500];
+    if (font_in(from, p, sizeof p)) { snprintf(q, sizeof q, "%s/fonts", to); rm_tree(q); }  /* one font: the later one */
+    snprintf(p, sizeof p, "%s/" OWN_MADE, from);
+    cp_t c = {from, to, SDL_LoadFile(p, NULL), 0, 0};
+    SDL_EnumerateDirectory(from, cp_cb, &c);
+    SDL_free(c.made);
+}
+static void own_start(const char *to) {  /* the own pictures there are, into the new folder; the later import wins (an older version may have run in between) */
+    char o[1300], a[1400], b[1400];
+    own_dir(o, sizeof o);
+    snprintf(a, sizeof a, "%s/import.txt", o); snprintf(b, sizeof b, "%s/import.txt", custom_dir());
+    const int own = is_file(a), first = first_is_own(), last = first && mtime_of(b) > mtime_of(a);
+    if (first && !last) own_copy(custom_dir(), to);
+    if (own) own_copy(o, to);
+    if (first && last) own_copy(custom_dir(), to);
+}
+static int pixpack_cat_of_file(const char *f) { char n[96]; snprintf(n, sizeof n, "%.*s", (int)strcspn(f, "."), f); return pixpack_cat_of(n); }
+typedef struct { nset_t had; SDL_IOStream *out; } strips_t;
+static int is_strip(const char *n) { size_t l = strlen(n); return l > 6 && !strcmp(n + l - 6, "_1.png") && pixpack_cat_of_file(n) == PXC_PORTRAIT; }
+static SDL_EnumerationResult SDLCALL strips_cb(void *u, const char *dir, const char *name) {
+    strips_t *s = u;
+    char l[120];
+    (void)dir;
+    if (!is_strip(name)) return SDL_ENUM_CONTINUE;
+    if (!s->out) nset_add(&s->had, name);
+    else if (!nset_has(&s->had, name)) as_write(s->out, l, (size_t)snprintf(l, sizeof l, "\n%.100s\n", name));
+    return SDL_ENUM_CONTINUE;
+}
+/* Two small files of the own set. Set.txt: its name for versions before 0.9.3 (this one knows it). show.txt: the kinds that are to show it
+ * (settings_own_import), until the settings have it (custom_own_shown): an import that is cut off, or a game closed right after it, is caught up on
+ * at the next start */
+#define OWN_SHOW "show.txt"
+static int own_notes(const char *set, unsigned fresh, unsigned moved) {
+    static const char t[] = "id=" PXSET_OWN "\nname=Your pixel art\norder=1000\n";
+    char p[1500], l[64], *old;
+    unsigned a = 0, b = 0;
+    snprintf(p, sizeof p, "%s/Set.txt", set);
+    if (as_save(p, t, sizeof t - 1)) return -1;
+    snprintf(p, sizeof p, "%s/" OWN_SHOW, set);
+    if ((old = SDL_LoadFile(p, NULL)) && sscanf(old, "%u %u", &a, &b) == 2) { fresh |= a; moved |= b; }
+    SDL_free(old);
+    if (!(fresh | moved)) return 0;
+    return as_save(p, l, (size_t)snprintf(l, sizeof l, "%u %u\n", fresh, moved));
+}
+int custom_own_pending(unsigned *fresh, unsigned *moved) {
+    char d[1300], p[1400];
+    *fresh = *moved = 0;
+    snprintf(p, sizeof p, "%s/" OWN_SHOW, own_dir(d, sizeof d));
+    char *t = SDL_LoadFile(p, NULL);
+    const int ok = t && sscanf(t, "%u %u", fresh, moved) == 2;
+    SDL_free(t);
+    return ok;
+}
+void custom_own_shown(void) {
+    char d[1300], p[1400];
+    snprintf(p, sizeof p, "%s/" OWN_SHOW, own_dir(d, sizeof d));
+    if (is_file(p)) SDL_RemovePath(p);
+}
+static void own_finish(void *obb, const char *to) {  /* the menu strips and the recoloured copies, for all own pictures */
+    char ad[1400], p[1400];
+    strips_t s = {{0}, NULL};
+    snprintf(ad, sizeof ad, "%s/art", to);
+    SDL_EnumerateDirectory(ad, strips_cb, &s);
+    pix2010_portraits(obb, ad, NULL);
+    snprintf(p, sizeof p, "%s/" OWN_MADE, to);
+    if ((s.out = as_open(p))) { SDL_EnumerateDirectory(ad, strips_cb, &s); as_close(s.out); }
+    nset_free(&s.had);
+    snprintf(p, sizeof p, "%s/c120", to);
+    pix2010_colours_art(obb, ad, p);
+}
+static SDL_EnumerationResult SDLCALL kinds_cb(void *u, const char *dir, const char *name) {
+    (void)dir;
+    if (ends_ci(name, ".png")) *(unsigned *)u |= 1u << pixpack_cat_of_file(name);
+    return SDL_ENUM_CONTINUE;
+}
+static unsigned kinds_in(const char *set) {
+    char p[1400];
+    unsigned k = 0;
+    snprintf(p, sizeof p, "%s/art", set);
+    if (is_dir(p)) SDL_EnumerateDirectory(p, kinds_cb, &k);
+    return k & ~(1u << PXC_OTHER);
+}
+static void own_parent(void) { char p[1300]; snprintf(p, sizeof p, "%s/custom.sets", datadir_root()); SDL_CreateDirectory(p); }
+/* before a pack takes custom/: own pictures an older version left there go to the own set. Nothing is deleted here: a rename, or a copy that is
+ * complete before it is used. *moved = by the rename (the caller puts it back when the pack does not come after all). 0 = custom/ is free to be replaced */
+static int own_keep_first(custom_report_t *r, int *moved) {
+    char o[1300], tmp[1400], p[1400], q[1400];
+    *moved = 0;
+    if (!first_is_own()) return 0;
+    const unsigned kinds = first_was_pack() ? 0 : kinds_in(custom_dir());  /* (an old pack is kept too, but what shows is the new one) */
+    own_dir(o, sizeof o);
+    own_parent();
+    if (!SDL_GetPathInfo(o, NULL)) {
+        if (own_notes(custom_dir(), 0, kinds) || as_move(custom_dir(), o)) return -1;
+        *moved = 1;
+    } else {
+        snprintf(tmp, sizeof tmp, "%s.new", o);
+        rm_tree(tmp);
+        SDL_CreateDirectory(tmp);
+        void *obb = pix2010_game_obb();
+        if (!obb) return -1;
+        own_start(tmp);
+        own_finish(obb, tmp);
+        ffobb_close(obb);
+        snprintf(p, sizeof p, "%s/import.txt", custom_dir()); snprintf(q, sizeof q, "%s/import.txt", tmp);
+        copy_file(p, q, 65536);
+        own_notes(tmp, 0, kinds);
+        if (as_failed() || as_swap(o, custom_rm_tree)) { rm_tree(tmp); return -1; }
+        groups_in(o, 1);
+    }
+    r->own_moved = kinds;
+    rt_log("custom: your own pictures from before are kept as a set of their own (custom.sets/own)\n");
+    return 0;
+}
 /* the files of one set in the folder src, to its own folder: custom/, or custom.sets/<id>/ when the Set.txt next to its Inventory.csv names a
  * further set. inner: a zip inside a pack, which must be a further set. pick: for the record */
 static int import_set(const char *src, const char *pick, int inner, custom_report_t *r, artset_t *id) {
@@ -863,15 +1091,19 @@ static int import_set(const char *src, const char *pick, int inner, custom_repor
         snprintf(p, sizeof p, "%s/Set.txt", base);
         if (artset_read(p, id)) memset(id, 0, sizeof *id);
     }
-    const int bad_id = !strcmp(id->id, PXSET_MIXED) || !strcmp(id->id, PXSET_IMODE), further = id->id[0] && !bad_id && strcmp(id->id, PXSET_FIRST);
+    const int bad_id = !strcmp(id->id, PXSET_MIXED) || !strcmp(id->id, PXSET_IMODE) || !strcmp(id->id, PXSET_OWN), further = id->id[0] && !bad_id && strcmp(id->id, PXSET_FIRST);
+    const int own = !id->id[0] || bad_id;  /* no pack: the player's own */
     if (inner && !further) { list_free(&fl); return fail(r, "An art set inside the pack has no usable Set.txt."); }
-    artset_dir(further ? id->id : PXSET_FIRST, setd, sizeof setd);
+    artset_dir(own ? PXSET_OWN : further ? id->id : PXSET_FIRST, setd, sizeof setd);
     snprintf(tmp, sizeof tmp, "%s.new", setd);
+    r->own = own;
     void *obb = pix2010_game_obb();
     if (!obb) { list_free(&fl); return fail(r, "The game files could not be read."); }
     rm_tree(tmp);
+    if (own) own_parent();
     snprintf(p, sizeof p, "%s/art", tmp);
     SDL_CreateDirectory(p);
+    if (own) own_start(tmp);  /* what is there stays; the new pictures go over it */
     if (inv) {
         char kp[1400];
         snprintf(kp, sizeof kp, "%s/Keep-originals.csv", base);
@@ -991,7 +1223,17 @@ static int import_set(const char *src, const char *pick, int inner, custom_repor
             take_picture(obb, p, nm, NULL, kind_of(nm), tmp, r, &done);
         }
     }
-    {   /* issue #18 (owner 12-20): the menu / save-list strips (fldchr<id>_<k>_1) from the set's character sheets, where it has none */
+    if (own) {
+        for (int i = 0; i < done.n; i++) {  /* a new sheet without a strip of its own: the strip of the old one goes, it is made from the new sheet */
+            char st[100];
+            const int c = pixpack_cat_of(done.name[i]);
+            r->own_new |= 1u << c;
+            snprintf(st, sizeof st, "%.90s_1", done.name[i]);
+            if (pixpack_cat_of(st) == PXC_PORTRAIT && !nset_has(&done, st)) { snprintf(p, sizeof p, "%s/art/%s.png", tmp, st); SDL_RemovePath(p); }
+        }
+        r->own_new &= ~(1u << PXC_OTHER);
+        own_finish(obb, tmp);
+    } else {   /* issue #18 (owner 12-20): the menu / save-list strips (fldchr<id>_<k>_1) from the set's character sheets, where it has none */
         char ad[1400];
         snprintf(ad, sizeof ad, "%s/art", tmp);
         int np = pix2010_portraits(obb, ad, NULL);
@@ -1014,6 +1256,7 @@ static int import_set(const char *src, const char *pick, int inner, custom_repor
         const char *b = strrchr(fl.p[i], '/');
         char dst[1400], fd[1400];
         snprintf(fd, sizeof fd, "%s/fonts", tmp);
+        if (own) rm_tree(fd);  /* (one font: the new one) */
         SDL_CreateDirectory(fd);
         snprintf(dst, sizeof dst, "%s/%s", fd, b ? b + 1 : fl.p[i]);
         if (d && as_save(dst, d, len) == 0) { snprintf(r->font, sizeof r->font, "%s", fam[0] ? fam : (b ? b + 1 : fl.p[i])); r->font_chars = nc; }
@@ -1024,6 +1267,11 @@ static int import_set(const char *src, const char *pick, int inner, custom_repor
     if (id->id[0] && !bad_id) {
         static const char *const txt[2] = {"Set.txt", "Credits.txt"};
         for (int i = 0; i < 2; i++) { char q[1400]; snprintf(p, sizeof p, "%s/%s", base, txt[i]); snprintf(q, sizeof q, "%s/%s", tmp, txt[i]); copy_file(p, q, 65536); }
+        char fa[1400], fb[1400];
+        snprintf(fa, sizeof fa, "%s/Portraits", base); snprintf(fb, sizeof fb, "%s/portraits", tmp);
+        faces_t fc = {fa, fb, 0};
+        if (is_dir(fa)) SDL_EnumerateDirectory(fa, faces_cb, &fc);
+        if (fc.n) rt_log("custom: %d faces (portraits) of the set %s\n", fc.n, id->id);
     }
     if (!r->total && !r->font[0] && !as_failed()) { rm_tree(tmp); return fail(r, "No pictures or fonts this game uses were found there."); }
     /* the record: what was used and skipped (the summary shows the first names) */
@@ -1033,11 +1281,34 @@ static int import_set(const char *src, const char *pick, int inner, custom_repor
     o += snprintf(rec + o, sizeof rec - (size_t)o, "font %s (%d characters)\nkept %d: %s\nheld %d: %s\nunknown %d: %s\nsize %d: %s\ndamaged %d: %s\nmissing %d: %s\n",
                   r->font[0] ? r->font : "none", r->font_chars, r->nkept, r->kept, r->nheld, r->held, r->nunknown, r->unknown, r->nsize, r->size, r->ndamaged, r->damaged,
                   r->nmissing, r->missing);
+    if (own) {
+        const int older = first_is_own() && !first_was_pack();
+        unsigned a, b;
+        if (custom_own_pending(&a, &b)) { r->own_new |= a; r->own_moved |= b; }  /* (of an import that was cut off) */
+        if (older) r->own_moved |= kinds_in(custom_dir());
+        own_notes(tmp, r->own_new, r->own_moved);
+    }
     snprintf(p, sizeof p, "%s/import.txt", tmp);
     as_save(p, rec, (size_t)o);
     /* Fable B1 / B10: a write that failed anywhere above, or a swap that did not work, leaves the old set as it was */
     if (as_failed()) { rm_tree(tmp); return fail(r, AS_NO_WRITE); }
-    if (as_swap(setd, custom_rm_tree)) { rm_tree(tmp); return fail(r, AS_NO_SWAP); }
+    int moved = 0;
+    char od[1300];
+    if (!own && !further && own_keep_first(r, &moved)) { rm_tree(tmp); return fail(r, as_failed() ? AS_NO_WRITE : AS_NO_SWAP); }
+    if (as_swap(setd, custom_rm_tree)) {
+        if (moved && as_move(own_dir(od, sizeof od), setd) == 0) {  /* as it was, without the two notes */
+            r->own_moved = 0;
+            snprintf(p, sizeof p, "%s/Set.txt", setd); SDL_RemovePath(p);
+            snprintf(p, sizeof p, "%s/" OWN_SHOW, setd); SDL_RemovePath(p);
+        }
+        rm_tree(tmp);
+        return fail(r, AS_NO_SWAP);
+    }
+    if (moved) groups_in(own_dir(od, sizeof od), 0);
+    if (own && first_is_own()) {  /* all of it is in the own set now: the old folder can go */
+        rm_tree(custom_dir());
+        rt_log("custom: your own pictures from before are in the own set too\n");
+    }
     groups_in(setd, 1);  /* owner 12-21: each picture against the i-mode conversion, in the log (the i-mode part of one import runs first) */
     pct(100);
     if (further) rt_log("custom: the art set %s (%s)\n", id->id, id->name);
@@ -1047,7 +1318,7 @@ static int import_set(const char *src, const char *pick, int inner, custom_repor
 }
 
 /* a pack's further sets (docs/orch/PACK-LAYOUT.md): Sets/<name>.zip, each a zip of its own, and the list Sets/Mixed.txt. src: the pack's folder */
-typedef struct { char zip[16][700], mixed[700]; int n; size_t base; } inner_t;
+typedef struct { char zip[16][700], mixed[700], rows[700]; int n; size_t base; } inner_t;
 static int in_sets(const char *rel) {  /* Sets/<file>, or one folder deeper (a folder around the pack) */
     const char *s = strchr(rel, '/');
     if (s && strncmp(rel, "Sets/", 5)) { rel = s + 1; s = strchr(rel, '/'); }
@@ -1067,11 +1338,13 @@ static void inner_find(const char *src, inner_t *in) {
         if (strncmp(fl.p[i], first, (size_t)(strrchr(first, '/') - first) + 1)) continue;  /* (a folder with several packs in it: one of them) */
         if (ends_ci(b, ".zip") && in->n < 16) snprintf(in->zip[in->n++], sizeof in->zip[0], "%s", fl.p[i]);
         else if (!strcmp(b, "Mixed.txt") && !in->mixed[0]) snprintf(in->mixed, sizeof in->mixed, "%s", fl.p[i]);
+        else if (!strcmp(b, "Rows.txt") && !in->rows[0]) snprintf(in->rows, sizeof in->rows, "%s", fl.p[i]);
     }
     list_free(&fl);
 }
-/* Mixed.txt checked line by line and written anew: "default=<set id>", "<picture>=<set id>" */
-static int import_mixed(const char *file) {
+/* Mixed.txt checked line by line and written anew: "default=<set id>", "<picture>=<set id>"; rows: Rows.txt beside it ("" = none), kept as it is up to
+ * 4 KB (artsets.c reads it with its own rules; it goes with the mix) */
+static int import_mixed(const char *file, const char *rows) {
     char setd[1300], tmp[1400], p[1400];
     SDL_PathInfo pi;
     size_t len = 0;
@@ -1093,12 +1366,19 @@ static int import_mixed(const char *file) {
         if (!v) continue;
         *v++ = 0;
         if (!strcmp(l, "id") || !strcmp(l, "name")) continue;
-        if (!good_name(l) || strlen(l) >= 40 || !artset_id_ok(v) || !strcmp(v, PXSET_MIXED) || !strcmp(v, PXSET_IMODE)) { bad++; continue; }
+        if (!good_name(l) || strlen(l) >= 40 || !artset_id_ok(v) || !strcmp(v, PXSET_MIXED) || !strcmp(v, PXSET_IMODE) || !strcmp(v, PXSET_OWN)) { bad++; continue; }
         as_write(io, out, (size_t)snprintf(out, sizeof out, "%s=%s\n", l, v));
         lines++;
     }
     SDL_free(t);
     int rc = !io || as_close(io) || as_failed() || !lines;
+    if (!rc && *rows && SDL_GetPathInfo(rows, &pi) && pi.type == SDL_PATHTYPE_FILE && pi.size <= 4096 && (t = SDL_LoadFile(rows, &len))) {
+        snprintf(p, sizeof p, "%s/Rows.txt", tmp);
+        io = as_open(p);
+        if (io) { as_write(io, t, len); as_close(io); }
+        SDL_free(t);
+        rc = as_failed();
+    }
     if (rc || as_swap(setd, custom_rm_tree)) { rm_tree(tmp); return -1; }
     rt_log("custom: Mixed: %d lines%s\n", lines, bad ? " (some were not usable)" : "");
     return 0;
@@ -1126,6 +1406,11 @@ int custom_import_part(const char *pick, custom_report_t *r) {
         if (s) *s = 0;
         if (!is_dir(src)) return fail(r, "The chosen folder could not be read.");
     }
+    {   /* an import that was cut off between its two renames: what was there goes back first, the own pictures are read from it */
+        char od[1300];
+        as_recover(custom_dir(), custom_rm_tree);
+        as_recover(own_dir(od, sizeof od), custom_rm_tree);
+    }
     static inner_t in;
     artset_t id;
     inner_find(src, &in);
@@ -1148,13 +1433,15 @@ int custom_import_part(const char *pick, custom_report_t *r) {
             continue;
         }
         if (rc) { *r = q; r->nsets = 0; rc = 0; }  /* (a pack with nothing but further sets) */
-        if (!id.hidden && r->nsets < CUSTOM_SETS) { snprintf(r->set[r->nsets].name, sizeof r->set[0].name, "%s", id.name); r->set[r->nsets++].total = q.total; }
+        /* named on the last page: the sets offered as a choice, and an artist's own one that only the mix uses (PowerPanda's; not "Mix tiles") */
+        if ((!id.hidden || (id.name[0] && !strcmp(id.name, id.maker))) && r->nsets < CUSTOM_SETS) { snprintf(r->set[r->nsets].name, sizeof r->set[0].name, "%s", id.name); r->set[r->nsets++].total = q.total; }
     }
     if (!rc && in.mixed[0] && !as_failed()) {
-        char z[2100];
+        char z[2100], rows[2100] = "";
         snprintf(z, sizeof z, "%s/%s", src, in.mixed);
+        if (in.rows[0]) snprintf(rows, sizeof rows, "%s/%s", src, in.rows);
         as_begin();
-        r->mixed = import_mixed(z) == 0;
+        r->mixed = import_mixed(z, rows) == 0;
     }
     rm_tree(unz);
     g_pc0 = 0; g_pcn = 100;

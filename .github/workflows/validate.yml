@@ -31,7 +31,9 @@ on:
         default: ''
   workflow_dispatch:
   push:
-    branches: [dev, main]
+    # dev only: main moves to a commit that has passed here already (tools/release.sh insists on it), so a second build of the same code
+    # would only wait for the scarce Mac runners again. Main can still be built by hand (workflow_dispatch).
+    branches: [dev]
     paths-ignore:
       - '**.md'
       - '.gitignore'

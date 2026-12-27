@@ -12,12 +12,14 @@
 
 void as_begin(void);   /* start of an import: no failure yet */
 int as_failed(void);   /* a write since as_begin failed */
+void as_fail(const char *what, const char *path);  /* something else an import cannot do without did not work (a picture to keep cannot be read) */
 SDL_IOStream *as_open(const char *path);                      /* "wb"; NULL = failed (remembered) */
 int as_write(SDL_IOStream *io, const void *d, size_t n);      /* 0 = all of it written */
 int as_close(SDL_IOStream *io);                               /* 0 = closed with everything written */
 int as_save(const char *path, const void *d, size_t n);       /* a whole file; 0 = ok */
 long as_png(const char *path, int w, int h, const uint8_t *rgba);  /* its size in bytes, -1 = not written */
 
+int as_move(const char *from, const char *to);  /* a rename, tried for half a second (Windows: a file of the folder open somewhere); 0 = done */
 typedef void (*as_rm_t)(const char *dir);  /* deletes one of our folders with everything in it (a link as a link) */
 /* SET.new becomes SET. 0 = done; -1 = SET is what it was before (SET.new stays: the caller deletes it) */
 int as_swap(const char *set, as_rm_t rm);

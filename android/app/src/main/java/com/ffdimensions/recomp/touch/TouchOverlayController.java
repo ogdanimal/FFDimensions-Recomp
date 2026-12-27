@@ -76,6 +76,7 @@ public final class TouchOverlayController {
                     view.setLayout(layout);
                 }
             }
+            view.sendCovers();  // last: the size, the mode and the row are this tick's
             handler.postDelayed(this, MENU_POLL_MS);
         }
     };

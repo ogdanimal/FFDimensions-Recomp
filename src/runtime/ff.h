@@ -17,3 +17,7 @@ int64_t rt_clock_interval_ns(void);       /* one cell in ff_eng_ref_ns terms (33
 void rt_clock_note_step(void);            /* a logic step ran (interp_core_step) */
 int rt_clock_steps_total(void);           /* TEST stats: logic steps so far */
 int rt_clock_steps_owed(void);            /* cells begun since the last step's cell (0 = none due), capped at 8 */
+/* TEST FFD_TEST_FIXED_HZ (ff.c): the fixed test clock at another render rate */
+int rt_test_fixed_hz(void);
+uint64_t rt_test_fixed_ref_ns(uint64_t frame);   /* the reference clock (the blend) */
+uint64_t rt_test_fixed_game_ns(uint64_t frame);  /* the clock the game reads */

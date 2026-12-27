@@ -7,6 +7,7 @@
 #include "winlog.h"
 
 #include <SDL3/SDL.h>
+#include "hidewin.h"
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,8 +15,10 @@
 #include <sys/stat.h>
 #include <time.h>
 #include "../runtime/sha256.h"
+#include "../runtime/obbfile.h"
 #include "../runtime/overlay.h"  /* ov_check: Dimensional Shuffle */
 #include "../runtime/saves.h"  /* rt_no_dialogs */
+#include "../runtime/sheetahead.h"
 #include "../runtime/savecheck.h"
 #ifdef _WIN32
 #include "../runtime/win32.h"
@@ -54,6 +57,7 @@ static int exists(const char *p) { struct stat st; return stat(p, &st) == 0; }
 const char *datadir_root(void) { return g_root; }
 const char *datadir_settings_path(void) { return g_settings; }
 const char *datadir_version_name(ffd_ver_t v) { return VNAME[v]; }
+const char *datadir_app_version(void) { return FFD_APP_VERSION; }
 
 /* <root>/v120/<rel> if it exists, else the old <root>/<rel> if that exists (fallback reader), else where a new one goes. */
 static void pick120(char *out, size_t n, const char *rel) {
@@ -452,6 +456,7 @@ int datadir_remove_game(ffd_ver_t v) {
     /* Fable 1.8: import= is cleared only once the files are gone; a failed delete leaves the version imported (its files are still there) */
     if (v == FFD_V113) datadir_drop_jit_list();
     if (!is_dir(p.game)) return datadir_set_imported(v, 0) != 0 ? -1 : 0;
+    obbfile_let_go();
 #ifndef _WIN32
     if (nftw(p.game, rm_entry, 16, FTW_DEPTH | FTW_PHYS) != 0) { fprintf(stderr, "datadir: cannot remove all of %s (%s)\n", p.game, strerror(errno)); return -1; }
 #else
@@ -832,9 +837,12 @@ int datadir_move_status(int *pct, char *msg, size_t n) {
 }
 
 int datadir_move_start(const char *new_root) {
+    saves_idle(0);
+    sheetahead_stop();
     int st = SDL_GetAtomicInt(&g_mv_state);
     if (st == DM_RUNNING || st == DM_DONE) return -1;
     datadir_run_wait();
+    obbfile_no_more();  /* the old folder is removed after the copy */
     SDL_SetAtomicInt(&g_mv_state, DM_IDLE);
     g_mv_total = g_mv_done = 0;
     char nw[1024];
@@ -1217,6 +1225,7 @@ static int save_played(const unsigned char *b) {  /* the play time of the slot l
     return best;
 }
 int datadir_run_played(const char *id) {
+    saves_idle(0);
     char p[1300];
     size_t m = 0;
     if (!run_id_ok(id)) return -1;

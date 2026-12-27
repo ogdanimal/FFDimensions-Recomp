@@ -316,6 +316,7 @@ static int run_place_ok(const unsigned char *b) {  /* its slot is there and whol
 /* ---- one run as a file (runfile.h). The bytes only: import.c asks for the place and reads or writes there */
 int datadir_run_pack(const char *id, unsigned char *out, size_t *n, int *saved, char *msg, size_t mn) {
     datadir_run_t r;
+    saves_idle(0);
     *n = 0;
     if (run_read(id, &r) != DATADIR_RUN_OK) { snprintf(msg, mn, "Only a run that this version can play can be exported."); return -1; }  /* (a newer one may hold more than we know of) */
     char p[1300];

@@ -33,6 +33,7 @@ int rt_msg_shown(void);  /* enhance113.c */
 #include "../host/controls_page.h"
 #include "../runtime/runtime.h"  /* KEYS_*, PB_* */
 #include "../runtime/testhooks.h"
+#include "../runtime/saves.h"  /* saves_idle */
 #include "../host/reopen.h"
 #include "../host/rifts_title.h"
 #include "../host/runresult.h"
@@ -42,6 +43,7 @@ int rt_msg_shown(void);  /* enhance113.c */
 #include "../host/remap.h"  /* buttons / keys (owner 12-12) */
 
 #include <SDL3/SDL.h>
+#include "../host/hidewin.h"
 #include <SDL3/SDL_metal.h>
 #include <webgpu/webgpu.h>
 
@@ -107,6 +109,7 @@ static int paused;
 static void lifecycle_background(void) {
     g32_jit_user_save();  /* Android may end the process in the background */
     settings_ui_flush();
+    saves_idle(3000);  /* ... and the last map's own save is on the drive */
     if (paused) return;
     paused = 1;
     rt_ff_hold(0);
@@ -303,6 +306,7 @@ int main(int argc, char **argv) {
     if (getenv("FFD_HANGDOG")) g32_hangdog_start();  /* 12-21: stall dumps (plain getenv: M sets it in args.txt) */
     host_errors_init();  /* the boxes for the player: save errors, FATALs, a failed start */
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) return host_start_failed(HOST_NO_DISPLAY, SDL_GetError());
+    hidewin_started();
     SDL_WindowFlags fl = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #ifdef __APPLE__
     fl |= SDL_WINDOW_METAL;
@@ -372,7 +376,10 @@ int main(int argc, char **argv) {
             if (!strcmp(n, "f1")) { if (d) { if (settings_ui_active()) settings_ui_menu_button(SDL_GetTicks()); else menu_open(); } }
             else if (!strcmp(n, "f11")) { if (d) winopts_toggle_fullscreen(); }
             else if (sscanf(n, "minimize-%d", &cx) == 1) {  /* TEST: minimised, restored cx ms later from a timer (frames stop while minimised) */
-                if (d) { SDL_Event e = {0}; e.type = SDL_EVENT_WINDOW_MINIMIZED; e.window.windowID = SDL_GetWindowID(win); SDL_PushEvent(&e); SDL_AddTimer((Uint32)cx, restore_timer113, (void *)(uintptr_t)SDL_GetWindowID(win)); }
+                if (d) { rt_log("script: key %s down at frame %d\n", n, frame); SDL_Event e = {0}; e.type = SDL_EVENT_WINDOW_MINIMIZED; e.window.windowID = SDL_GetWindowID(win); SDL_PushEvent(&e); SDL_AddTimer((Uint32)cx, restore_timer113, (void *)(uintptr_t)SDL_GetWindowID(win)); }
+            }
+            else if (!strcmp(n, "unfocus") || !strcmp(n, "focus")) {  /* TEST: another window is used, ours again (as SDL reports it) */
+                if (d) { rt_log("script: key %s down at frame %d\n", n, frame); SDL_Event e = {0}; e.type = *n == 'u' ? SDL_EVENT_WINDOW_FOCUS_LOST : SDL_EVENT_WINDOW_FOCUS_GAINED; e.window.windowID = SDL_GetWindowID(win); SDL_PushEvent(&e); }
             }
             else if (!strcmp(n, "quit")) { if (d) { SDL_Event e = {0}; e.type = SDL_EVENT_QUIT; SDL_PushEvent(&e); } }  /* TEST: the window's close button (memory checks) */
             else if (!strcmp(n, "f12")) {  /* a real F12 key event through SDL's queue (tests the screenshot path) */
@@ -550,9 +557,9 @@ int main(int argc, char **argv) {
             case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
                 winopts_fit_window(ev.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ? "display" : "scale");
                 break;
-            case SDL_EVENT_WINDOW_FOCUS_LOST: focused = 0; pad113_release_all(); break;
+            case SDL_EVENT_WINDOW_FOCUS_LOST: focused = 0; pad113_release_all(); settings_ui_flush(); break;
             case SDL_EVENT_WINDOW_FOCUS_GAINED: focused = 1; break;
-            case SDL_EVENT_WINDOW_MINIMIZED: minimized = 1; break;
+            case SDL_EVENT_WINDOW_MINIMIZED: minimized = 1; settings_ui_flush(); break;
             case SDL_EVENT_WINDOW_RESTORED: case SDL_EVENT_WINDOW_MAXIMIZED: minimized = 0; break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 SDL_GetWindowSizeInPixels(win, &pw, &ph);
@@ -723,6 +730,7 @@ int main(int argc, char **argv) {
             if (frame == crash_at) { g32_log("test: crashing at frame %d (FFD_TEST_CRASH_FRAME)\n", frame); { volatile int *volatile z = (volatile int *)(uintptr_t)8; *z = 1; } }
         }
     }
+    saves_idle(0);  /* the last map's own save is on the drive before the program ends or opens again: here, the program's copy of saves.c knows nothing of it */
     if (settings_ui_active()) settings_ui_close();
     datadir_run_started();  /* an orderly end, also before the title */
     {   /* keep a window size the user dragged to */

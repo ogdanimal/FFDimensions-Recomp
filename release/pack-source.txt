@@ -1,5 +1,5 @@
-drive=https://drive.usercontent.google.com/download?id=1993ZcOrVxM4rOaynpFKL1CALDzopH1VQ&export=download&confirm=t
-page=https://www.mediafire.com/file/y3jyxpv97tsg4mh/FFLegends_assets-Complete_2026_12_24.zip/file
-size=44862542
-sha256=1d2c057b85fe3a0299857fb5b57c935416f163ed4caa13e8e983c0a0b0477a79
-list=b3146adca497e7ffa3ddf7131c73d18d2a0c9c03b7c937a400936771d6db04f2
+drive=https://drive.usercontent.google.com/download?id=1G9N6qhPL8hMFr8g5elvlFu451VRq8fMw&export=download&confirm=t
+page=https://www.mediafire.com/file/2an04iixvfiq5ql/FFLegends_assets-Complete_2026_12_27.zip/file
+size=50547034
+sha256=4ced90fa5e46e752a43fbcdd92b70071877e701300b76b8dfb6224d4f3633ec0
+list=86001924ae177c5a20fc8f1d30d542ba0b3d1ae8f70c62d0f872b2b1c0f549e9

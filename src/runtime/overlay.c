@@ -101,7 +101,7 @@ void ov_boot(const char *obb) {
     if (ov_start(obb, fj_lock_settings(), g_expect, &why)) rt_error_exit("Dimensional Rifts", "%s\n\nYour saves are not affected.", why);
 }
 
-void ov_apply(int64_t at, void *buf, size_t n) {
+static int lay(int64_t at, void *buf, size_t n, int *laid) {
     int lo = 0, hi = g_nch;  /* the first change that ends after `at` (they don't overlap) */
     while (lo < hi) {
         int m = (lo + hi) / 2;
@@ -114,9 +114,16 @@ void ov_apply(int64_t at, void *buf, size_t n) {
             const int64_t i = c->at + k - at;
             if (i < 0 || i >= (int64_t)n) continue;
             uint8_t *b = (uint8_t *)buf + i;
-            if (*b != c->was[k]) rt_error_exit("Dimensional Rifts", "The game's files have changed while the game was running. Please close the game and import them again.\n\nYour saves are not affected.");
+            if (*b != c->was[k]) return -1;
             *b = c->now[k];
         }
     }
-    if (lo > first) rt_log("shuffle: %d changes laid over a read of %zu bytes\n", lo - first, n);
+    *laid = lo - first;
+    return 0;
+}
+int ov_apply_quiet(int64_t at, void *buf, size_t n) { int k; return lay(at, buf, n, &k); }
+void ov_apply(int64_t at, void *buf, size_t n) {
+    int k = 0;
+    if (lay(at, buf, n, &k)) rt_error_exit("Dimensional Rifts", "The game's files have changed while the game was running. Please close the game and import them again.\n\nYour saves are not affected.");
+    if (k > 0) rt_log("shuffle: %d changes laid over a read of %zu bytes\n", k, n);
 }

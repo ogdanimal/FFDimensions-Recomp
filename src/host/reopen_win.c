@@ -4,6 +4,7 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include "hidewin.h"
 #include "reopen.h"
 #include "winlog.h"
 #include "datadir.h"  /* datadir_unlock */
@@ -48,7 +49,7 @@ static int start(wchar_t *cmd, wchar_t *env, const wchar_t *cwd, HANDLE out, HAN
     memset(&si, 0, sizeof si);
     si.cb = sizeof si;
     if (out || err) { si.dwFlags = STARTF_USESTDHANDLES; si.hStdOutput = out; si.hStdError = err; }
-    if (!CreateProcessW(g_exe, cmd, NULL, NULL, TRUE, CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, env, cwd && *cwd ? cwd : NULL, &si, pi)) return 0;
+    if (!CreateProcessW(g_exe, cmd, NULL, NULL, TRUE, CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT | (hidewin_on() ? CREATE_NO_WINDOW : 0), env, cwd && *cwd ? cwd : NULL, &si, pi)) return 0;
     if (job && !AssignProcessToJobObject(job, pi->hProcess)) {  /* the game plays all the same; only "one ends, all end" is lost */
         char t[80];
         DWORD n;
@@ -62,7 +63,7 @@ static void failed(int ask, HANDLE err) {  /* err: where the log goes (stderr is
     DWORD n;
     const int len = snprintf(t, sizeof t, "reopen: %s\r\n", reopen_failed(ask));
     if (err && err != INVALID_HANDLE_VALUE) WriteFile(err, t, (DWORD)len, &n, NULL);
-    if (!reopen_env("FFD_NO_DIALOGS", t, sizeof t)) MessageBoxA(NULL, reopen_failed(ask), "Final Fantasy Dimensions", MB_OK | MB_ICONWARNING);
+    if (!reopen_env("FFD_NO_DIALOGS", t, sizeof t) && !hidewin_kept("a message box")) MessageBoxA(NULL, reopen_failed(ask), "Final Fantasy Dimensions", MB_OK | MB_ICONWARNING);
 }
 static int keeper(shared_t *s, HANDLE map) {  /* no window, no log, no game: starts it, waits, starts it again when it asked for that */
     HANDLE job = job_make();

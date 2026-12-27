@@ -7,6 +7,7 @@
 #include "proto_game.h"
 #include "proto_script.h"
 #include "../gfx/gl1.h"
+#include "../runtime/saves.h"  /* saves_idle */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -136,6 +137,7 @@ int main(int argc, char **argv) {
     g32_log("jit: %llu guest instructions translated in all\n", (unsigned long long)g32_xlat_insns);
     g32_log("ran %d frames: render avg %.2f ms, worst (after frame 10) %.2f ms\n", frames, frames ? total / frames : 0, worst);
     g32_hook_report();
+    saves_idle(0);
     gl1_gpu_shutdown();
     return 0;
 }

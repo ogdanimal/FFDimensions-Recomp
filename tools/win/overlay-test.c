@@ -49,6 +49,14 @@ int main(void) {
     memcpy(got, file, N); got[15] ^= 1;
     if (!setjmp(g_out)) ov_apply(1000, got, N);
     OK(g_said == 1, "a byte that is not the known one stops the game");
+    {   /* the same for a thread: an answer instead of the message */
+        const int said = g_said;
+        uint8_t mine[N];
+        memcpy(mine, file, N); mine[15] ^= 1;
+        const int no = ov_apply_quiet(1000, mine, N);
+        memcpy(mine, file, N);
+        OK(no == -1 && ov_apply_quiet(1000, mine, N) == 0 && !memcmp(mine, want, N) && g_said == said, "on a thread: the same bytes, and only an answer when one is not the known one");
+    }
     g_nch = 0;
     ov_apply(1000, got, N);
     OK(got[15] == (uint8_t)(file[15] ^ 1), "no list: nothing is touched or compared");

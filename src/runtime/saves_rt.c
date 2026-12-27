@@ -1,4 +1,5 @@
 /* 1.2.0 entry point of the shared save rules (saves.c): the generator's HOST_REPLACE of loadSaveFile 0x38123c. */
+#include "dlgfaces.h"
 #include "runtime.h"
 #include "saves.h"
 #include "savelimit.h"
@@ -21,6 +22,16 @@ static int langpack_hook(ctx_t *c) {
     static uint8_t *prev;
     free(prev);
     prev = NULL;
+    /* the story file (ReadStoryMessageData's call, 0x3e08d0: 2 strings an entry, 6 languages): the English speaker names, for the faces (dlgfaces.h) */
+    if (c->x[1] && c->x[30] == IMG(0x3e08d4)) {
+        /* the file's real length (ORCH 12-26: a cut-off file must not be read past its end): ReadStoryMessageData keeps the loaded bytes as
+         * {pointer, length} at its [sp+0x18] ("stp x0, x1, [sp, #0x18]" after LoadFile, 0x3e0844; freed from there at 0x3e094c), and its sp is
+         * ours here, at its callee's first instruction. Not that buffer: no names, so no faces, and the log says so */
+        const uint64_t sp = c->sp, buf = *(uint64_t *)(uintptr_t)(sp + 0x18), len = *(uint32_t *)(uintptr_t)(sp + 0x20), off = (uint32_t)c->x[2];
+        if (buf == c->x[1] && len > off && len <= ((uint64_t)64 << 20))
+            dlgfaces_table((const uint8_t *)(uintptr_t)(c->x[1] + off), (size_t)(len - off), (int)(int32_t)c->x[4], (int)(int32_t)c->x[5]);
+        else rt_log("dlgfaces: the story file's buffer is not where it is expected: no speaker names\n");
+    }
     if (!text_patch_on() || !c->x[1]) return 0;
     size_t n = 0;
     uint8_t *t = text_patch((const uint8_t *)(uintptr_t)(c->x[1] + (uint32_t)c->x[2]), (size_t)64 << 20, (int)(int32_t)c->x[4],
@@ -40,15 +51,17 @@ static int again(ctx_t *c, uint64_t off) {  /* the game's own body from its hook
     c->x[30] = lr;
     return (int)(uint32_t)c->x[0];
 }
+static int g_map_own;  /* the last SaveSuspendData was the map's own, not a Quick Save */
 static int limit_hook(ctx_t *c, uint64_t off) {
     static int in;
     const int mine = off == 0x3f1c8c || off == 0x3eddd4 || off == 0x3ee190 || off == 0x3e1680 || off == 0x3fc4e8 || off == 0x409e80 || off == 0x3d05fc || off == 0x3d0624 || off == 0x391168;
     if (!mine) return -1;
+    const int quick = off == 0x3f1c8c && c->x[30] >= IMG(0x401968) && c->x[30] < IMG(0x401b70);
+    if (off == 0x3f1c8c && !in) g_map_own = !quick;
     if (in || !sl_on()) return 0;
     const uint64_t self = c->x[0], app = *(uint64_t *)(uintptr_t)IMG(0x465268), gc = app ? *(uint64_t *)(uintptr_t)app : 0;
     const int scn = gc ? (int)U32(gc + 0x19fe0) : -1;
     if (off == 0x3f1c8c) {  /* SaveSuspendData: from MenuClass::SuspendFunc = Quick Save, else FieldClass::MoveMainProcess = the map's own */
-        const int quick = c->x[30] >= IMG(0x401968) && c->x[30] < IMG(0x401b70);
         in = 1; saves_suspend(quick);
         const int ok = again(c, off) & 1;
         saves_suspended(quick, ok); in = 0;
@@ -88,6 +101,19 @@ int rt_host_replace(ctx_t *c, uint64_t off) {
     if (off == 0x41a888) return menu_se_off((int)(uint32_t)c->x[1], c->x[30] >= IMG(0x3d292c) && c->x[30] < IMG(0x3d5944));  /* ReserveSE (rewards_core.c) */
     if (rewards_is_hook(off)) return rewards_hook(c, off);
     { int done = limit_hook(c, off); if (done >= 0) return done; }
+    if (off == 0x3ad700) {  /* saveData(name, offset, bytes, length) from SaveSuspendData (0x3f1d70) or SaveGameData (0x3ede74) */
+        const int suspend = c->x[30] == IMG(0x3f1d74), own = suspend && g_map_own;
+        if ((!suspend && c->x[30] != IMG(0x3ede78)) || strcmp((const char *)(uintptr_t)c->x[1], "save.bin")) return 0;
+        const long at = (long)(int32_t)c->x[2];
+        const void *bytes = (const void *)(uintptr_t)c->x[3];
+        const size_t n = (size_t)(uint32_t)c->x[4];
+        if (own) {  /* the map's own save: on a thread (saves.c). Its answer is not looked at */
+            g_map_own = 0;
+            if (!saves_map_save(at, bytes, n)) return 0;
+            c->x[0] = 1;
+        } else c->x[0] = (uint64_t)saves_hand_save(suspend, at, bytes, n);
+        return 1;
+    }
     if (off != 0x38123c) return oggahead_hook(c, off);  /* the BGM decode-ahead's hooks (oggahead.c) */
     if (inside) return 0;
     const char *name = (const char *)(uintptr_t)c->x[0];

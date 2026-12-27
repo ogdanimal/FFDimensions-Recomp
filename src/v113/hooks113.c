@@ -186,13 +186,30 @@ static uint32_t limit_again(g32 *c, gaddr pc, int n) {
     return ret;
 }
 #define LIMIT_IN() do { (void)pc; (void)u; if (g_limit_in || !sl_on()) return G32_HOOK_CONTINUE; } while (0)
+static int g_map_own;  /* the last SaveSuspendData was the map's own, not a Quick Save */
 static int limit_suspend(g32 *c, gaddr pc, void *u) {  /* SaveSuspendData: from MenuClass::SuspendFunc = Quick Save, else FieldClass::MoveMainProcess = the map's own */
-    LIMIT_IN();
     const uint32_t lr = c->r[14] & ~1u;
     const int quick = lr >= IMG32(0xdb0f0) && lr < IMG32(0xdb2a4);
+    if (!g_limit_in) g_map_own = !quick;
+    LIMIT_IN();
     saves_suspend(quick);
     c->r[0] = limit_again(c, pc, 1);
     saves_suspended(quick, c->r[0] & 1);
+    return G32_HOOK_RETURN;
+}
+static int save_data(g32 *c, gaddr pc, void *u) {  /* saveData(name, offset, bytes, length on the stack) from SaveSuspendData (0xcdf52) or SaveGameData (0xcb6da) */
+    (void)pc; (void)u;
+    const uint32_t lr = c->r[14] & ~1u;
+    const int suspend = lr == IMG32(0xcdf56), own = suspend && g_map_own;
+    if ((!suspend && lr != IMG32(0xcb6de)) || strcmp(gstr(c->r[1]), "save.bin")) return G32_HOOK_CONTINUE;
+    const long at = (long)(int32_t)c->r[2];
+    const void *bytes = G2H(c->r[3]);
+    const uint32_t n = gld32(c->r[13]);
+    if (own) {  /* the map's own save: on a thread (saves.c). Its answer is not looked at */
+        g_map_own = 0;
+        if (!saves_map_save(at, bytes, n)) return G32_HOOK_CONTINUE;
+        c->r[0] = 1;
+    } else c->r[0] = (uint32_t)saves_hand_save(suspend, at, bytes, n);
     return G32_HOOK_RETURN;
 }
 static int limit_slot(g32 *c, gaddr pc, void *u) {  /* SaveGameData(slot) */
@@ -283,6 +300,7 @@ static int hk_utf8_char(g32 *c, gaddr pc, void *user) {
 void saves113_install(void) {
     g32_hook_call(IMG32(F_LOAD_SAVE_FILE), load_save_file, NULL, "loadSaveFile");
     g32_hook_call(IMG32(0xcdec1), limit_suspend, NULL, "GameClass::SaveSuspendData");
+    g32_hook_call(IMG32(0x9eda9), save_data, NULL, "GameClass::saveData");
     g32_hook_call(IMG32(0xcb661), limit_slot, NULL, "GameClass::SaveGameData");
     g32_hook_call(IMG32(0xcb8cd), limit_load, NULL, "GameClass::LoadSuspendData");
     g32_hook_call(IMG32(0xc2935), limit_resume, NULL, "GameClass::StartSaveScene");

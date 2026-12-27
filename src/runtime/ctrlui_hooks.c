@@ -9,6 +9,8 @@
 #include "textwrap.h"
 #include "../gfx/gl1.h"
 #include "cmdlay.h"
+#include "portraits.h"
+#include "font.h"
 #include "testhooks.h"
 
 #include <math.h>
@@ -24,8 +26,20 @@
 #ifdef FFD_V113
 int ctrlui_w_pre113(cui_hook_t c, uint64_t addr);
 #define ctrlui_w_pre ctrlui_w_pre113
+int abilpage_pre113(cui_hook_t c, uint64_t addr);
+#define abilpage_pre abilpage_pre113
+void abilpage_job_level113(cui_hook_t c, int slide);
+#define abilpage_job_level abilpage_job_level113
+int equippage_pre113(cui_hook_t c, uint64_t addr);
+#define equippage_pre equippage_pre113
+int magicpage_pre113(cui_hook_t c, uint64_t addr);
+#define magicpage_pre magicpage_pre113
 #else
 int ctrlui_w_pre(cui_hook_t c, uint64_t addr);
+int abilpage_pre(cui_hook_t c, uint64_t addr);
+void abilpage_job_level(cui_hook_t c, int slide);
+int equippage_pre(cui_hook_t c, uint64_t addr);
+int magicpage_pre(cui_hook_t c, uint64_t addr);
 #endif
 extern int g_band_nobleed;
 static int g_bl_nobleed;  /* the band skill / item list window (0x38886c) set g_band_nobleed: cleared after its list's rows */
@@ -84,6 +98,9 @@ static uint64_t g_wm_list;
 #else
 #define MI_HAND 7       /* #16: target-pick hand (looks 1 / 2) */
 #endif
+/* Portraits (M, 0.9.3): the thin line between a member row and the one above it, drawn with the row (the party's first member has none above). The rows'
+ * records are no guide to the order (they lie by member id at times, by the party's order at others): the party list says who is first. */
+static void pt_row_line(cui_hook_t c, int id, int back);
 static int g_mi_draw, g_mi_look;
 #define BL_HAND_IN 2
 static int is_docked(uint64_t list);
@@ -409,11 +426,6 @@ static void title_prompt(cui_hook_t c) {
 #define LIST_TOP 16
 #define MSG_UP 6       /* finding 24 (3): the field message text 6 higher (its first line at LIST_TOP) */
 #define IL_DY 4        /* the menu lists (Item, Equipment candidates, Ability, shops): their first row 12 -> 16 below the frame */
-#define SIGN_E_H 6.6f     /* the small "E" behind the name of the kind that is equipped (owner 12-26; the same as on the page around the portraits): half of the game's */
-#define SIGN_E_GAP 2.8f   /* .. its left edge, this far right of the name's last letter */
-#define SIGN_E_DY -0.4f   /* .. its middle against the name's */
-static int g_kind_e;      /* the kind whose name is drawn next has the "E" */
-static float g_kind_x, g_kind_y;
 static __attribute__((unused)) void target_tab(cui_hook_t c) {
     uint64_t f = field_class();
     if (!f) return;
@@ -516,7 +528,7 @@ static void tp_layout(uint64_t w, uint64_t gc) {
         }
         return;
     }
-    cui_wrf(list + O(CUI_ITEM_28), TP_LX);
+    cui_wrf(list + O(CUI_ITEM_28), cmdlay_menu_mode() == 4 ? (float)PT_MG_ROW_X : TP_LX);  /* (the Magic page: magicpage.c) */
     if (all) cui_wrf(all + O(CUI_ITEM_28), -3000.0f);
     g_tp.applied = 1;
 }
@@ -562,6 +574,8 @@ static void list_sel_bar(cui_hook_t c) {
     cui_hook_set_sp(c, sp);
     cui_regs_restore(c, sv, sizeof sv / sizeof sv[0]);
 }
+/* "HP" / "MP" beside the numbers in battle: the game's own words, as in its menus (French and Spanish: PV, PM) */
+static const char *hpmp_word(int mp) { const char *t = padui_sysmsg(mp ? 84 : 83); return t && strlen(t) < 12 ? t : mp ? "MP" : "HP"; }
 
 /* FF6PR layout step 2: target select's small info window above the party window's right end: the acting member's name and "MP cur/max"
  * (BattleClass+0x6e20 = the BTLACT whose command is being aimed; +8 its name, MP +0x38 / +0x34; B60). GameClass::DrawWindow + drawString
@@ -596,7 +610,8 @@ static void target_info(cui_hook_t c, uint64_t bc, uint64_t gfx) {
     wm = cui_str_width(c, buf);
     if (wm <= 0) wm = 60;
     uint64_t lab = buf + 0x20;
-    cui_wr8(lab, 'M'); cui_wr8(lab + 1, 'P'); cui_wr8(lab + 2, 0);
+    const char *m = hpmp_word(1);
+    for (int i = 0; ; i++) { cui_wr8(lab + (uint64_t)i, (uint8_t)m[i]); if (!m[i]) break; }
     b[1] = lab; b[2] = (uint64_t)(uint32_t)(x + 12); b[3] = (uint64_t)(uint32_t)(y + 34);
     cui_call_nested(c, CUI_FN_DRAW_STRING, 4, b);
     b[1] = buf; b[2] = (uint64_t)(uint32_t)(x + w - 12 - wm); b[3] = (uint64_t)(uint32_t)(y + 58);
@@ -640,8 +655,8 @@ static void pr_col(cui_hook_t c, int k, int n, uint64_t mxa) {
     const int xs[4] = {o[PR_HP], o[PR_SL], o[PR_HPM], o[PR_MP]};
     if (k == 1) {
         if (n == 180) { g_hp_wait = 1; g_hp_y = y; }  /* the normal window's "HP" is drawn at the row's end: it steps aside for ailments that need its room (ail_row) */
-        else pr_text(c, "HP", n + o[PR_HPL], y, 0);
-        pr_text(c, "MP", n + o[PR_MPL], y, 0);
+        else pr_text(c, hpmp_word(0), n + o[PR_HPL], y, 0);
+        pr_text(c, hpmp_word(1), n + o[PR_MPL], y, 0);
     }
     if (k == 3 && mxa) {
         char t[16];
@@ -1028,6 +1043,14 @@ int rt_ctrlui(cui_hook_t c, uint64_t off) {
     }
     if (!f || !item) return 0;
     switch (off) {
+    case 0x40ffa4: {  /* MenuClass::DrawScrollCursor(menu, gfx): the abilities of the Job page's two jobs: the arrows at the right edge like every list's (ctrlui_w.c 0x4062a8) */
+        if (!portraits_rows_on() || cmdlay_menu_mode() != 1) return 0;
+        const int sc = (int)cui_rd32(item + O(CUI_MENU_BE4)), end = (int)cui_rd32(item + O(CUI_MENU_BF4)) * (int)cui_rd32(item + O(CUI_MENU_BE8)) - (int)cui_rd32(item + O(CUI_MENU_BF8));
+        uint64_t a[5] = {cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET))), cui_hook_arg(c, 1), 1, SCROLL_X, PT_CMP_UP_Y};
+        if (sc > 0) cui_call_nested(c, CUI_FN_LAYOUT_CURSOR, 5, a);
+        a[2] = 2; a[4] = PT_CMP_DOWN_Y;
+        if (sc < end) cui_call_nested(c, CUI_FN_LAYOUT_CURSOR, 5, a);
+        return 1; }
     case 0x388740:  /* issue #16: BattleClass::BattleMenuDraw(B, gfx): run it, then the Row / Defend side window over it (the command list's own
                      * hand not drawn while it is open: the cursor is in the window) */
         { static int inside;
@@ -1071,6 +1094,7 @@ int rt_ctrlui(cui_hook_t c, uint64_t off) {
          * label at full alpha (the switch's default), then the type is put back; hit rects and states are untouched. */
         static int inside;
         if (!inside) padui_config_row(c, item);  /* gap step: config option values re-spaced (controller mode) / put back (off) */
+        if (!inside && cmdlay_pick_name(item)) return 1;
         if (inside || !padui_frameless_button(item)) return 0;
         uint32_t type = cui_rd32(item + O(CUI_ITEM_A4)), zero = 0;
         uint8_t cur = cui_rd8(item + O(CUI_ITEM_B4)), nocur = 0;
@@ -1423,7 +1447,50 @@ static int party_k_raw(void) {
 }
 static uint64_t g_info_gfx;
 
+static void pt_row_line(cui_hook_t c, int id, int back) {
+#ifdef FFD_V113
+    enum { PARTY = 0x2049c };  /* GameClass: the party in use, then three lists of member ids (anyjob.c GC_PARTY) */
+#else
+    enum { PARTY = 0x21424 };
+#endif
+    static const float rgb[3] = {PT_ROW_LINE_RGB};
+    const uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)));
+    const int p = gc ? (int)cui_rd32(gc + PARTY) : -1;
+    if (p < 0 || p > 2 || (int)cui_rd32(gc + PARTY + 4 + 0x20u * (uint32_t)p) == id || !portraits_white()) return;
+    const float x = (float)((int32_t)cui_hook_arg(c, 3) - (back ? 16 : 0) - (g_mi_draw ? MI_PORTRAIT : 0)), y = (float)(int32_t)cui_hook_arg(c, 4), h = portraits_units(PT_ROW_LINE_H);
+    gl1_host_quad(portraits_white(), x + portraits_units(PT_ROW_LINE_X0), y + 2.16f - h / 2, portraits_units(PT_ROW_LINE_X1) - portraits_units(PT_ROW_LINE_X0), h, rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, 1);
+}
+#ifdef FFD_V113
+#define ctrlui_ail_mine ctrlui_ail_mine113
+#endif
+/* a member's ailment signs (pictures 0 .. 5 from 0x34; st = MEMBER_STATUS + 0x120, 0x02 and 0x80 have no sign) take turns by the battle bar's clock: 1 = it is pic's */
+int ctrlui_ail_mine(int pic, unsigned st) {
+    static const uint8_t k_mask[6] = {0x01, 0x04, 0x08, 0x10, 0x20, 0x40};
+    int set[6], n = 0;
+    for (int i = 0; i < 6; i++) if (st & k_mask[i]) set[n++] = i;
+    return n && pic == set[ail_turn() % n];
+}
+/* the scroll arrows (owner 12-26, scroll-arrows.png): one rule for every list in the controller look: both at its window's right edge, up at the top and
+ * down at the bottom, as far from the frame (SCROLL_GAP), solid, the game's own blink. The menu pages' lists: ctrlui_w.c 0x4062a8; our settings: v2_scroll_mark.
+ * Here JobsMenuListControl::Draw's two DrawIcon calls (x = the arrow's middle, y = the up arrow's top / the down arrow's tip, alpha: arg 5), in the
+ * list's own units: wx = its window's right edge, y0 / y1 = the window's top and bottom */
+#define LIST_ARROW_IN 25.4f   /* the arrow's middle from the right edge: the menu pages' place */
+static void list_arrow(cui_hook_t c, uint64_t l, int down) {
+    float wx, y0 = 0, y1 = 109;
+    if (!ctrlui_active() || !l) return;
+    const int b = bl_find(l);
+    if (padui_worldmap_on() && g_wm.frame == g_hook_frame) { wx = (float)(g_wm.W - 8 + WM_IN); y0 = -4; y1 = 272; }  /* its window: 44 .. 320, the list from 48 */
+    else if (is_docked(l)) wx = cui_rdf(l + O(CUI_ITEM_30)) + DOCK_IN;
+    else if (b >= 0) wx = (float)(ws_band_w(cui_ws_dx()) + BL_HAND_IN) - g_bl[b].v[BL_X];
+    else return;
+    cui_hook_set_argf(c, 0, wx - LIST_ARROW_IN);
+    cui_hook_set_argf(c, 1, down ? y1 - SCROLL_GAP : y0 + SCROLL_GAP);
+    cui_hook_set_arg(c, 5, 255);
+}
 void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
+    if (equippage_pre(c, addr)) return;  /* .. the Equipment page (equippage.c) */
+    if (magicpage_pre(c, addr)) return;  /* .. the Magic page (magicpage.c): 0 where the older rules below have the same place and the page is the game's */
+    if (abilpage_pre(c, addr)) return;  /* portraits: the Ability page (abilpage.c); none of its places is anyone else's */
     if (addr == 0x3e1a8c || addr == 0x3e1ac0) {  /* #11 P1: DrawWindow's two gradient fills */
         if (ctrlui_active()) win_fill(c, addr == 0x3e1a8c ? 100 : 55, addr == 0x3e1a8c ? 55 : 30);
         return;
@@ -1492,11 +1559,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
     }
     /* v0.1.5 (owner 12-14): DrawSkillInfoWindow's name window DrawWindow(0, 275, 640, 25) at the band list's width (x from the translate); for
      * items the "MP cur" pair (DrawString x 226 at 0x387c7c, the value x 298 at 0x387cb8) goes: an item costs no MP (the name stays) */
-    if (addr == 0x3f5118 && padui_worldmap_on() && g_wm.frame == g_hook_frame) {  /* B69: JobsMenuListControl::Draw's down arrow DrawIcon (float y = the
-                              * list's bottom; 1.1.3 soft-float [sp]): in the world-map panel below the last row (the list window leaves room), not over it */
-        cui_hook_set_argf(c, 1, cui_hook_argf(c, 1) + 12.0f);
-        return;
-    }
+    if (addr == 0x3f50b8 || addr == 0x3f5118) { list_arrow(c, cui_hook_reg(c, 20), addr == 0x3f5118); return; }
     if (addr == 0x40fc78) {  /* B69 (owner 12-14): DrawWorldMap's right panel DrawWindow(388 + dx, 44, 252, 292) in the controller look = two
                               * style-A windows from the map's right edge (384 - dx: no gap strip) to the screen edge: a tab window (y 0..44) and
                               * the list window (44..336; the hint line sits below it) */
@@ -1633,10 +1696,252 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
      * 6 from the frame. Looks 1 / 2: the hand MI_HAND right. Both: hand-left ->
      * portrait-left ~27.7 */
     if (addr == 0x3ae904 || addr == 0x3ae908) { g_mi_draw = addr == 0x3ae904 && ctrlui_active(); return; }
-    if (addr == 0x3ef774) { if (g_mi_draw && cui_hook_arg(c, 2) == 0x16) cui_hook_set_arg(c, 3, (uint32_t)((int32_t)cui_hook_arg(c, 3) + MI_PORTRAIT)); return; }
+    if (addr == 0x3ef7e4) {  /* portraits (M, 0.9.3; B's reading 12-26): a member row's ailment sign. The game draws every set one at a fixed place under the name
+                              * (row x + 96 + 16 i, row y + 48; w3 = the picture, 0x34 + i; the place as two floats at [sp + SX]). In the rows laid out around
+                              * the faces: one at a time on line 1, right of the level, taking turns by the battle bar's clock (ORCH 12-26) */
+        if (!portraits_rows_on() || !cmdlay_member_rows()) return;
+#ifdef FFD_V113
+        enum { SX = 0x44, SY = 0x48 };  /* 1.1.3 (0xcc7ec, B): the floats at [sp + 0x44]; no register holds the member: [sp + 0x2c] = the address of its status word (the site's map gives it as register 19) */
+        const uint64_t sp = cui_hook_sp(c), mem = cui_hook_reg(c, 19) > 0x120 ? cui_hook_reg(c, 19) - 0x120 : 0;
+#else
+        enum { SX = 0x18, SY = 0x1c };
+        const uint64_t mem = cui_hook_reg(c, 19), sp = cui_hook_sp(c);
+#endif
+        const int pic = (int)(int32_t)cui_hook_arg(c, 3) - 0x34;  /* (the six pictures are 0x34 .. 0x39) */
+        const unsigned st = mem ? cui_rd8(mem + 0x120) : 0;
+        { static int told; if (told++ < 8 && test_getenv("FFD_PORTRAITS_LOG")) rt_log("portraits: sign: picture %#x, status %02x, at %.1f, %.1f\n", pic + 0x34, st, cui_rdf(sp + SX), cui_rdf(sp + SY)); }
+        if (pic < 0 || pic > 5 || !(st & 0x7d)) return;
+        if (!ctrlui_ail_mine(pic, st)) { cui_wrf(sp + SY, -2000.0f); return; }  /* not its turn */
+        static float ax = -1e9f, ay;  /* TEST FFD_PORTRAITS_AILXY=x,y: the sign's place from the row's own (game units), while it is worked out */
+        if (ax < -1e8f) { const char *e = test_getenv("FFD_PORTRAITS_AILXY"); ax = portraits_units(PT_ROW_AIL_X); ay = portraits_units(PT_ROW_AIL_Y); if (e) sscanf(e, "%f,%f", &ax, &ay); }
+        cui_wrf(sp + SX, cui_rdf(sp + SX) - 96.0f - 16.0f * (float)pic + ax);
+        cui_wrf(sp + SY, cui_rdf(sp + SY) - 48.0f + ay);
+        return;
+    }
+    /* ---- portraits (M, 0.9.3): the Job page's grid (ORCH's drawing 12-26; B's reading). The game takes a cell's place from its literals and draws figure,
+     * level and hand from it: the two registers with that place get the new one at the cell's first draw. 1.1.3 keeps copies in its frame. */
+    if (addr == 0x40ad74 && portraits_rows_on() && cmdlay_menu_mode() == 1) {
+#ifdef FFD_V113
+        const uint64_t sp = cui_hook_sp(c);
+        const int i = (int)cui_rd32(sp + 0x48);
+#else
+        const int i = (int)cui_hook_reg(c, 22);
+#endif
+        int x, y;
+        if (portraits_job_cell(i, &x, &y)) {
+            cui_hook_set_reg(c, 25, (uint64_t)(uint32_t)x); cui_hook_set_reg(c, 24, (uint64_t)(uint32_t)y);
+#ifdef FFD_V113
+            cui_wr32(sp + 0x5c, x); cui_wr32(sp + 0x44, y);
+#endif
+        }
+    }
+    if (addr == 0x40ae94 || addr == 0x40aec4 || addr == 0x40af04 || addr == 0x40ae48) {  /* the level under its figure: from "right of it" (x + 76 / 80 / 112, "--/--" x + 83) */
+        if (!portraits_rows_on() || cmdlay_menu_mode() != 1) return;
+        const int d = addr == 0x40ae94 ? 24 - 76 : addr == 0x40aec4 ? 28 - 80 : addr == 0x40af04 ? 54 - 112 : 30 - 83;  /* n ends 6 left of the figure's middle, the most ends 24 right of it */
+        cui_hook_set_arg(c, 2, (uint32_t)((int32_t)cui_hook_arg(c, 2) + d));
+        cui_hook_set_arg(c, 3, (uint32_t)((int32_t)cui_hook_arg(c, 3) + PT_JOB_LV_UNITS));
+        return;
+    }
+    if (addr == 0x40ae0c) {  /* a mastered job's icon in the level's place, centred */
+        if (!portraits_rows_on() || cmdlay_menu_mode() != 1) return;
+        cui_hook_set_argf(c, 0, cui_hook_argf(c, 0) - 50.0f); cui_hook_set_argf(c, 1, cui_hook_argf(c, 1) + (float)PT_JOB_LV_UNITS);
+        return;
+    }
+    if (addr == 0x40af40) {  /* the hand: left of the figure, never on it (the game: 8 left of the cell, 12 under its top) */
+        if (!portraits_rows_on() || cmdlay_menu_mode() != 1) return;
+        cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) + PT_JOB_HAND_UNITS));
+        return;
+    }
+    if (addr == 0x3fd490 || addr == 0x3fd4dc || addr == 0x3fd594) {  /* Up / Down: rows of seven. First hook: 8 in the game's index register, so that every case comes past
+                                                                      * the comparison (second hook), where the new index and the real one stand: the game does the sound and the store */
+        static int from = -1, down;
+        if (addr != 0x3fd594) {
+            from = -1;
+            if (!portraits_rows_on() || cmdlay_menu_mode() != 1) return;
+            from = (int)(int32_t)cui_hook_reg(c, 8); down = addr == 0x3fd4dc;
+            cui_hook_set_reg(c, 8, 8);
+        } else if (from >= 0) {
+            const uint64_t mn = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET))) + O(CUI_GAME_MENU);
+            cui_hook_set_reg(c, 20, (uint64_t)(uint32_t)portraits_job_move(from, (int)cui_rd32(mn + 0x3c0), down));
+            cui_hook_set_reg(c, 8, (uint64_t)(uint32_t)from);
+            from = -1;
+        }
+        return;
+    }
+    if (addr == 0x3f7188 || addr == 0x3fd42c) {  /* the list was just made: the hand starts on the hero's current job (+ 0x74: its place, 0 when it is not in the list) */
+        const uint64_t mn = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET))) + O(CUI_GAME_MENU);
+        const int n = (int)cui_rd32(mn + 0x3c0), at = (int)cui_rd32(mn + 0x74);
+        if (portraits_rows_on() && n > 0 && at >= 0 && at < n) {
+            cui_wr32(mn + O(CUI_MENU_28), at);
+#ifdef FFD_V113
+            if (addr == 0x3fd42c) cui_hook_set_reg(c, 0, (uint64_t)(uint32_t)at);  /* 1.1.3: the hook stands on the game's own store of 0 (r0) */
+#endif
+        }
+        return;
+    }
+    if (addr == 0x40b260) {  /* portraits: the Job page's two jobs, the abilities' view: SetScissor(gfx, 0, y, 640, h) */
+        if (portraits_rows_on() && cmdlay_menu_mode() == 1) {
+            cui_hook_set_arg(c, 2, PT_CMP_VIEW_Y); cui_hook_set_arg(c, 4, PT_CMP_VIEW_H);
+            const uint64_t mn = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET))) + O(CUI_GAME_MENU);
+            cui_wr32(mn + O(CUI_MENU_BF8), 5 * (int)cui_rd32(mn + O(CUI_MENU_BF4)));  /* .. and for the scrolling: five of the game's rows */
+        }
+        return;
+    }
+    if (addr == 0x40a94c) {  /* portraits (M, 0.9.3): the Job page's figure in its top window (record 0x58; DrawLayoutData(gc, 0x58, slide, 0); the member x23: B): the face */
+        if (!portraits_rows_on() || cmdlay_menu_mode() != 1 || cui_hook_arg(c, 1) != 0x58) return;
+        const uint64_t mem = cui_hook_reg(c, 23);
+        { static int told; if (told++ < 3 && test_getenv("FFD_PORTRAITS_LOG")) rt_log("portraits: job page: args %d %d %d, x23 %llx, id byte %d\n", (int32_t)cui_hook_arg(c, 1), (int32_t)cui_hook_arg(c, 2), (int32_t)cui_hook_arg(c, 3), (unsigned long long)mem, mem > 0x10000 ? (int)cui_rd8(mem + 0x30) : -1); }
+        if (mem <= 0x10000) return;
+        const int id = (int)cui_rd8(mem + 0x30), hp = (int)cui_rd32(mem + 0x118), hpmax = (int)cui_rd32(mem + 0x1f0);
+        const int ko = hp == 0 || (cui_rd8(mem + 0x120) & 0x80), low = !ko && hp <= hpmax / 8;
+        const int sx = (int32_t)cui_hook_arg(c, 2), sy = (int32_t)cui_hook_arg(c, 3);
+        abilpage_job_level(c, sx);  /* "LV" and the number, which the game does not show here */
+        if (!portraits_hero_face(id, ko, low, PT_AB_FACE_X + (float)sx, PT_AB_FACE_Y + (float)sy, PT_MID_TOP_PX)) {  /* no face: the game's figure stands there */
+            cui_hook_set_arg(c, 2, (uint32_t)(sx + PT_JOB_FIG_DX)); cui_hook_set_arg(c, 3, (uint32_t)(sy + PT_JOB_FIG_DY));
+            return;
+        }
+        cui_hook_set_arg(c, 3, (uint32_t)-2000);
+        return;
+    }
+    if (addr == 0x40e920) {  /* portraits (M, 0.9.3): the status page's figure (record 0xd4; the member's record x21): its portrait, and the page's lines (drawing B) */
+        if (!portraits_rows_on()) return;
+        const uint64_t mem = cui_hook_reg(c, 21);
+        static int told;
+        if (told++ < 4) rt_log("portraits: status page: args %lld %lld %lld %lld, member id %d\n", (long long)(int32_t)cui_hook_arg(c, 0), (long long)(int32_t)cui_hook_arg(c, 1), (long long)(int32_t)cui_hook_arg(c, 2), (long long)(int32_t)cui_hook_arg(c, 3), mem ? (int)cui_rd8(mem + 0x30) : -1);
+        if (!mem || cui_hook_arg(c, 1) != 0xd4) return;
+        const int id = (int)cui_rd8(mem + 0x30), hp = (int)cui_rd32(mem + 0x118), hpmax = (int)cui_rd32(mem + 0x1f0);
+        const int ko = hp == 0 || (cui_rd8(mem + 0x120) & 0x80), low = !ko && hp <= hpmax / 8;
+        /* the page's view: MenuClass + 0x3ec, 0 = the stats, 1 = equipment and abilities (Left / Right) */
+        const uint64_t mn = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET))) + O(CUI_GAME_MENU);
+        enum { VIEW = 0x3ec };  /* the same place in both versions (found with TEST FFD_PORTRAITS_SCAN: it logs the menu object's bytes that change) */
+        if (test_getenv("FFD_PORTRAITS_SCAN")) {
+            static uint8_t was[0xc40]; static int have, said;
+            for (int k = 0; k < 0xc40; k++) { const uint8_t b = cui_rd8(mn + (uint64_t)k); if (have && b != was[k] && said < 60 && (k < 8 || k > 0x1b)) { rt_log("portraits: scan: menu +%#x: %d -> %d\n", k, was[k], b); said++; } was[k] = b; }
+            have = 1;
+        }
+        const int view2 = cui_rd8(mn + VIEW) != 0;
+        if (!view2)
+        {   /* the page's lines (drawing B), under everything else of the page. A window pixel px of the drawing is px / 1.875 - 21.34 (down: - 16.54) in
+             * the units a host picture is drawn in here (measured), plus the page's slide (the call's dx) */
+            static const float line[3] = {PT_ST_LINE_RGB}, dot[3] = {PT_ST_DOT_RGB};
+            static const int hy[] = PT_ST_LINE_Y, col[][2] = PT_ST_STAT_COLS;
+            const float sx = (float)(int32_t)cui_hook_arg(c, 2), sy = (float)(int32_t)cui_hook_arg(c, 3);
+#define PT_U(px) ((float)(px) / 1.875f - 21.34f + sx)
+#define PT_V(py) ((float)(py) / 1.875f - 16.54f + sy)
+            const uint32_t w = portraits_white(), d = portraits_dots();
+            if (w) {
+                for (size_t i = 0; i < sizeof hy / sizeof hy[0]; i++) gl1_host_quad(w, PT_U(PT_ST_LINE_X0), PT_V(hy[i] - 1), (PT_ST_LINE_X1 - PT_ST_LINE_X0) / 1.875f, 2 / 1.875f, line[0] / 255, line[1] / 255, line[2] / 255, 1);
+                gl1_host_quad(w, PT_U(PT_ST_LINE_VX - 1), PT_V(hy[0]), 2 / 1.875f, (float)(hy[1] - hy[0]) / 1.875f, line[0] / 255, line[1] / 255, line[2] / 255, 1);
+            }
+            if (d)
+                for (int r = 0; r < 5; r++) {
+                    for (size_t k = 0; k < sizeof col / sizeof col[0]; k++) {  /* under the ten stat rows */
+                        const int len = col[k][1] - col[k][0];
+                        gl1_host_quad_uv(d, PT_U(col[k][0]), PT_V(PT_ST_ROW_Y0 + PT_ST_ROW_STEP * r + PT_ST_DOT_DY - 1), (float)len / 1.875f, 3 / 1.875f, 0, 0, (float)len / 512, 1, dot[0] / 255, dot[1] / 255, dot[2] / 255, 1);
+                    }
+                    /* under EXP, TNL, JP, JLV and AP (the right block); none under LV / HP / MP (ORCH 12-26) */
+                    gl1_host_quad_uv(d, PT_U(PT_ST_TOP_X0), PT_V(PT_ST_TOP_Y0 + PT_ST_TOP_STEP * r + PT_ST_DOT_DY - 1), (float)(PT_ST_TOP_X1 - PT_ST_TOP_X0) / 1.875f, 3 / 1.875f, 0, 0, (float)(PT_ST_TOP_X1 - PT_ST_TOP_X0) / 512, 1, dot[0] / 255, dot[1] / 255, dot[2] / 255, 1);
+                }
+        }
+        if (!view2) {  /* the hero's battle commands at the lower right (drawing B; B's reading 12-26): the member's list (a count at + 0x412, then 16-bit command
+                        * ids), without Defend (3) and the row change (4), ids 0 and above 0x3f left out as the battle does, a command once; the names from the
+                        * game's own table in the language in use (read at every draw, never kept); the word "Commands" is the game's UI string 466 */
+#ifdef FFD_V113
+            enum { CMD_TAB = 0x32010, CMD_N = 0x3200c, CMD_REC = 0x28 };
+#else
+            enum { CMD_TAB = 0x343e8, CMD_N = 0x343e4, CMD_REC = 0x30 };
+#endif
+            static const float lab[3] = {PT_LABEL_RGB}, dot[3] = {PT_ST_DOT_RGB};
+            const uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET))), tab = gc ? cui_rd_ptr(gc + CMD_TAB) : 0, strs = gc ? cui_rd_ptr(gc + O(CUI_GAME_4DE00)) : 0;
+            const int nrec = gc ? (int)cui_rd32(gc + CMD_N) : 0, cnt = (int16_t)(cui_rd8(mem + 0x412) | cui_rd8(mem + 0x413) << 8);
+            const float sx = (float)(int32_t)cui_hook_arg(c, 2), sy = (float)(int32_t)cui_hook_arg(c, 3);
+            int ids[10], n = 0;
+            for (int i = 0; tab && i < cnt && i < 64 && n < 10; i++) {
+                const int id = (int16_t)(cui_rd8(mem + 0x414 + 2u * (uint32_t)i) | cui_rd8(mem + 0x415 + 2u * (uint32_t)i) << 8);
+                int dup = id <= 0 || id > 0x3f || id == 3 || id == 4 || id >= nrec;
+                for (int k = 0; k < n; k++) dup |= ids[k] == id;
+                if (!dup) ids[n++] = id;
+            }
+            {   /* TEST FFD_PORTRAITS_CMDS="1,5,6,.." (command ids): this list in place of the member's, to see eight and nine rows */
+                static int tn = -1, tid[10];
+                if (tn < 0) { const char *e = test_getenv("FFD_PORTRAITS_CMDS"); tn = 0; while (e && *e && tn < 10) { tid[tn++] = atoi(e); e = strchr(e, ','); if (e) e++; } }
+                if (tn) { n = 0; for (int k = 0; k < tn; k++) if (tid[k] > 0 && tid[k] < nrec) ids[n++] = tid[k]; }
+            }
+            const int per = n > PT_ST_CMD_PER ? PT_ST_CMD_PER9 : PT_ST_CMD_PER, step = n > 2 * PT_ST_CMD_PER ? PT_ST_CMD_STEP9 : PT_ST_CMD_STEP, y0 = n > 2 * PT_ST_CMD_PER ? PT_ST_CMD_Y9 : PT_ST_CMD_Y;
+            const int rows_per = n > 2 * PT_ST_CMD_PER ? PT_ST_CMD_PER9 : PT_ST_CMD_PER;
+            (void)per;
+            const uint64_t word = strs ? cui_rd_ptr(strs + cui_ptr_size * (uint64_t)466) : 0;
+            const uint32_t d = portraits_dots();
+#define PT_TX(px) ((uint64_t)(uint32_t)(int)lroundf((float)(px) / 1.875f - 21.3f + sx))
+#define PT_TY(py) ((uint64_t)(uint32_t)(int)lroundf((float)(py) / 1.875f - 24.0f + sy))
+#define PT_DU(px) ((float)(px) / 1.875f - 21.34f + sx)
+#define PT_DV(py) ((float)(py) / 1.875f - 16.54f + sy)
+            if (word && n) {
+                uint64_t a[4] = {gc, word, PT_TX(PT_ST_CMD_X0), PT_TY(PT_ST_ROW_Y0)};
+                const float s = font_custom_started > 0 ? 1 : PT_ROW_LABEL_PX / PT_FONT_PX;
+                gl1_text_fit(s, s, 0); gl1_text_tint(lab[0] / 255, lab[1] / 255, lab[2] / 255);
+                cui_call_nested(c, CUI_FN_DRAW_STRING, 4, a);
+                gl1_text_fit_off();
+                if (d) gl1_host_quad_uv(d, PT_DU(PT_ST_CMD_X0), PT_DV(PT_ST_ROW_Y0 + PT_ST_DOT_DY - 1), (float)(PT_ST_TOP_X1 - PT_ST_CMD_X0) / 1.875f, 3 / 1.875f, 0, 0, (float)(PT_ST_TOP_X1 - PT_ST_CMD_X0) / 512, 1, dot[0] / 255, dot[1] / 255, dot[2] / 255, 1);
+            }
+            for (int k = 0; k < n; k++) {
+                const uint64_t name = cui_rd_ptr(tab + (uint64_t)ids[k] * CMD_REC);
+                const int px = k / rows_per ? PT_ST_CMD_X1 : PT_ST_CMD_X0, py = y0 + step * (k % rows_per);
+                if (!name || k / rows_per > 1) continue;
+                uint64_t a[4] = {gc, name, PT_TX(px), PT_TY(py)};
+                const int w = cui_str_width(c, name);  /* a name longer than its column: drawn smaller, never cut (ORCH 12-26) */
+                const float room = (float)(font_custom_started > 0 ? PT_ST_CMD_X1 - PT_ST_CMD_X0 : PT_ST_CMD_ROOM) / 1.875f;  /* (the player's own font: a shrunken word loses strokes, so only beyond the next column) */
+                if (w > 0 && (float)w > room) gl1_text_fit(room / (float)w, room / (float)w, 0);
+                cui_call_nested(c, CUI_FN_DRAW_STRING, 4, a);
+                if (w > 0 && (float)w > room) gl1_text_fit_off();
+                if (d) gl1_host_quad_uv(d, PT_DU(px), PT_DV(py + PT_ST_DOT_DY - 1), (float)PT_ST_CMD_W / 1.875f, 3 / 1.875f, 0, 0, (float)PT_ST_CMD_W / 512, 1, dot[0] / 255, dot[1] / 255, dot[2] / 255, 1);
+            }
+        }
+        {
+            const float dx = (float)(int32_t)cui_hook_arg(c, 2), dy = (float)(int32_t)cui_hook_arg(c, 3), u0 = -21.34f, v0 = -16.54f;
+            if (!portraits_hero_face(id, ko, low, u0 + dx, v0 + dy, PT_MID_TOP_PX)) {  /* no picture of this member: the game's figure stands there (its middle, measured: 71.2, 56.3) */
+                cui_hook_set_arg(c, 2, (uint32_t)lroundf(dx + PT_HERO_FIG_PX / 1.875f + u0 - 71.2f)); cui_hook_set_arg(c, 3, (uint32_t)lroundf(dy + PT_MID_TOP_PX / 1.875f + v0 - 56.3f));
+                return;
+            }
+        }
+        cui_hook_set_arg(c, 3, (uint32_t)-2000);
+        return;
+    }
+    if (addr == 0x3ef774) {
+        if (g_mi_draw && cui_hook_arg(c, 2) == 0x16) cui_hook_set_arg(c, 3, (uint32_t)((int32_t)cui_hook_arg(c, 3) + MI_PORTRAIT));
+        if (cui_hook_arg(c, 2) == 0x16 && portraits_rows_on()) {  /* portraits (M, 0.9.3): the member's picture in place of the figure; layout numbers: portraits.h */
+            const uint64_t mem = cui_hook_reg(c, 19);
+            if (!mem) return;
+            { static int ail = -2; if (ail == -2) { const char *e = test_getenv("FFD_PORTRAITS_AIL"); ail = e ? (int)strtol(e, NULL, 16) : -1; }  /* TEST: every member shows these ailment bits in the rows */
+              if (ail >= 0) cui_wr8(mem + 0x120, (uint8_t)((cui_rd8(mem + 0x120) & 0x82) | (ail & 0x7d))); }
+            { static int told; if (told++ < 6 && test_getenv("FFD_PORTRAITS_LOG")) rt_log("portraits: row: member record %llx, id %d, back %d, HP %d / %d, dx %d dy %d\n", (unsigned long long)mem, cui_rd8(mem + 0x30), (int)cui_rd32(mem + 0x134), (int)cui_rd32(mem + 0x118), (int)cui_rd32(mem + 0x1f0), (int32_t)cui_hook_arg(c, 3), (int32_t)cui_hook_arg(c, 4)); }
+            /* +0x30: the member's id (0..7 the heroes, then the guests), not its place in the party; +0x134: 1 = back row. The member's state by
+             * the game's own test for its figure (B: DrawMemberInfo 0x3ef6bc..): lying = HP 0 or the status byte's 0x80, kneeling = HP at or below
+             * an eighth of the most. The picture: without colour and darker / a little darker. */
+            const int id = (int)cui_rd8(mem + 0x30), back = (int)cui_rd32(mem + 0x134) != 0, hp = (int)cui_rd32(mem + 0x118), hpmax = (int)cui_rd32(mem + 0x1f0);
+            const int ko = hp == 0 || (cui_rd8(mem + 0x120) & 0x80), low = !ko && hp <= hpmax / 8;
+            const uint32_t t = portraits_menu_tex(id, ko);
+            const float bx = portraits_units(portraits_save_rows() ? PT_SAVE_BACK : PT_ROW_BACK);
+            pt_row_line(c, id, back);
+            if (!t) {  /* no picture of this member: the game's figure, in the middle of the face's place (front and back row) */
+                const float mid = portraits_units(PT_ROW_LEFT) + portraits_units(PT_ROW_FACE) / 2 + (back ? bx : 0);
+                const int own = (int32_t)cui_hook_arg(c, 3) - (back ? 16 : 0) - (g_mi_draw ? MI_PORTRAIT : 0);  /* the row's own x */
+                cui_hook_set_arg(c, 3, (uint32_t)(own + (int)lroundf(mid - 33.9f)));  /* (33.9: the figure's record stands at 36, and a host picture's x 0 lies 2.1 left of a record's: measured) */
+                return;
+            }
+            /* the row's own x: the game's dx holds its back-row step (16) and, in an item list, the #16 shift (MI_PORTRAIT) */
+            const float row_x = (float)((int32_t)cui_hook_arg(c, 3) - (back ? 16 : 0) - (g_mi_draw ? MI_PORTRAIT : 0)), row_y = (float)(int32_t)cui_hook_arg(c, 4);
+            const float S = portraits_units(PT_ROW_FACE), Sb = back ? portraits_units(PT_ROW_BACKFACE) : S, tint = ko ? 0.62f : low ? 0.72f : 1;
+            float ml = 0, mr = 1;
+            portraits_span(id, &ml, &mr);  /* lined up by what is drawn: the see-through margin differs from face to face */
+            gl1_host_quad(t, row_x + portraits_units(PT_ROW_LEFT) + (back ? bx : 0) - ml * Sb, row_y + 35 - 3 - S / 2 + (S - Sb), Sb, Sb, tint, tint, tint, 1);
+            cui_hook_set_arg(c, 4, (uint32_t)-2000);  /* the figure: off the screen */
+        }
+        return;
+    }
     if (addr == 0x3ae9a8) { g_mi_look = (int)cui_rd32(cui_hook_reg(c, 19) + O(CUI_MIITEM_LOOK)); return; }  /* the row-hand test (+0xb8): x19 = the item (1.1.3: r4 is gone by the call) */
     if (addr == 0x3ae9c0) {
-        if (ctrlui_active() && g_mi_look != 0) cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) + MI_HAND));
+        if (ctrlui_active() && g_mi_look != 0) cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) + (portraits_cast_rows(-1) ? PT_MG_ROW_HAND : MI_HAND)));
         return;
     }
     if (addr == 0x3ade50 && ctrlui_eq_swap()) {  /* #16 B5: JobsMenuEquipList::TouchUp's hand index (w20 = local x / 294): the half of the header
@@ -1713,7 +2018,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
     if (!ctrlui_active() && (addr == 0x418c38 || addr == 0x418c74 || addr == 0x418ca8 || addr == 0x3f84e0 || addr == 0x3f876c ||
                              addr == 0x3f8538 || addr == 0x3f8584 || addr == 0x3f8824 || addr == 0x3880c4 || addr == 0x387f48 || addr == 0x387ffc || addr == 0x38869c ||
                              addr == 0x388700 || addr == 0x388724 || addr == 0x38778c || addr == 0x3877dc || addr == 0x387898 || addr == 0x394034 || addr == 0x3940c4 || addr == 0x3971e8 ||
-                             addr == 0x3f4980 || addr == 0x37f984 || addr == 0x38555c || addr == 0x3f50b8 || addr == 0x3f5118 ||
+                             addr == 0x3f4980 || addr == 0x37f984 || addr == 0x38555c ||
                              addr == 0x388368 || addr == 0x3884e4 || addr == 0x388520 || addr == 0x3885bc || addr == 0x388614 ||
                              addr == 0x388048 || addr == 0x387b30))
         return;  /* step 6d hooks: controller presentation only */
@@ -1897,6 +2202,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
     case 0x387f48: {  /* entry: x1 = gfx */
         int el, ew, pl, pw; band_rects(&el, &ew, &pl, &pw);
         g_st_row = 0;
+        g_st_m = 0;  /* target select leaves its last member here: an empty first place (the Row page allows one) showed that member's ailments for a frame */
         g_band_gfx = cui_hook_arg(c, 1); g_band_pushed = 1; g_band_nobleed = 1;
         cui_gfx_matrix(c, g_band_gfx, 0, 0);
         cui_gfx_translate(c, g_band_gfx, (float)party_shift(), (float)-BAND_UP);  /* #11 P5: contents right of the command window (was pl - 168) */
@@ -1967,11 +2273,6 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         cui_regs_restore(c, sv, sizeof sv / sizeof sv[0]);
         (void)target_info;  /* owner 12-14 (v0.1.5): no target info window (the party window already shows HP / MP); the command slot stays empty */
         break; }
-    /* the docked list's blinking scroll arrows (DrawIcon(gfx, x s0, y s1, id w2 with the blink in bit 0, align w3 ...), x20 = list): at the right
-     * edge inside the window. The y is the game's own, the list's top and foot (ITEM_34, dock_list_at) */
-    case 0x3f50b8: case 0x3f5118:
-        if (is_docked(cui_hook_reg(c, 20))) cui_hook_set_argf(c, 0, cui_rdf(cui_hook_reg(c, 20) + O(CUI_ITEM_30)) + (float)(DOCK_IN - 16));  /* its own width (command slot or enemy window) */
-        break;
     case 0x388368:  /* the gauge frame (x 422), once per row */
         g_st_row++;
         cui_hook_set_argf(c, 0, cui_hook_argf(c, 0) - (float)gauge_pad() + (float)GAUGE_DX);
@@ -1990,7 +2291,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         if (g_hp_wait) {  /* the row's "HP" (pr_col), white as the game set it for the "/" */
             g_hp_wait = 0;
             uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)));
-            if (!wide && gc) { int o[PR_N]; pr_layout(o); uint64_t col[2] = {gc, 0xffffffffu}; cui_call_nested(c, CUI_FN_SET_COLOR, 2, col); pr_text(c, "HP", 180 + o[PR_HPL], g_hp_y, 0); }
+            if (!wide && gc) { int o[PR_N]; pr_layout(o); uint64_t col[2] = {gc, 0xffffffffu}; cui_call_nested(c, CUI_FN_SET_COLOR, 2, col); pr_text(c, hpmp_word(0), 180 + o[PR_HPL], g_hp_y, 0); }
         }
         break; }  /* after it: the row's ailments (0.9.2); an empty slot comes here without the call before */
     case 0x387820: st_pop(c); break;  /* after the ailment word */
@@ -2271,32 +2572,11 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         if (ctrlui_active() && f && cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_MENU) + O(CUI_MENU_40)) == 0) cui_hook_set_arg(c, 1, (uint32_t)-2000);
         else if (ctrlui_active()) { cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) + MG_DX_HAND)); cui_hook_set_arg(c, 2, (uint32_t)((int32_t)cui_hook_arg(c, 2) + MG_DY)); }  /* finding 22a: with the grid rows */
         break; }
-    /* owner finding 22b (12-14): the Magic page's type list: "[hand] White Magic [E]". The names move into the E's slot (list x + 0x1f, they were at
-     * + 0x37); the E of the equipped kind stands right behind its name. The game draws a row's E DrawIcon 0x40d950 (x s0) just BEFORE its name, DrawString
-     * 0x40d8a4 (x w2, y w3), 1.1.3 too: the E is only noted there and a small one of our own (M's, page around the portraits) is drawn after the name, by where
-     * its letters really end. (Until 0.9.2.1 it took the place of the row drawn before it: issue 32, on top of a longer name.) */
-    case 0x40d950:
-        if (!ctrlui_active()) break;
-        g_kind_e = 1;
-        cui_hook_set_argf(c, 0, -2000.0f);
+    /* owner finding 22b (12-14): the Magic page's type list: "[hand] White Magic". The names move into the slot of the game's "E" (list x + 0x1f, they were
+     * at + 0x37). The "E" is gone since 0.9.3; what the hero can't use is grey (magicpage.c, before this) */
+    case 0x40d8a4:  /* DrawString(gc, name, x w2, y w3) */
+        if (ctrlui_active()) { cui_hook_set_arg(c, 2, (uint32_t)((int32_t)cui_hook_arg(c, 2) - E_SLOT)); cui_hook_set_arg(c, 3, (uint32_t)((int32_t)cui_hook_arg(c, 3) + MG_DY)); }
         break;
-    case 0x40d8a4:
-        if (ctrlui_active()) {
-            static int all = -1;
-            if (all < 0) { const char *v = test_getenv("FFD_TEST_ALL_E"); all = v ? *v == '0' ? 2 : 1 : 0; }  /* TEST: 1 = every kind has the "E", 0 = none */
-            if (all) g_kind_e = all == 1;
-            const int x = (int32_t)cui_hook_arg(c, 2) - E_SLOT, y = (int32_t)cui_hook_arg(c, 3) + MG_DY;
-            cui_hook_set_arg(c, 2, (uint32_t)x); cui_hook_set_arg(c, 3, (uint32_t)y);
-            g_kind_x = (float)x; g_kind_y = (float)y;
-            gl1_text_measure();
-        } else g_kind_e = 0;
-        break;
-    case 0x40d8a8: {  /* .. after the name (its fit is over, textfit.c) */
-        if (!ctrlui_active()) break;
-        const float end = gl1_text_measured();
-        if (g_kind_e && end > 0) gl1_host_sign_e(g_kind_x + end + SIGN_E_GAP, g_kind_y + SIGN_E_DY, SIGN_E_H);
-        g_kind_e = 0;
-        break; }
     case 0x40d9ac:  /* DrawMagic's type-list hand DrawCursor (x w1, y w2): inside the frame (owner, 22b follow-up), + the 22a top inset */
         if (ctrlui_active()) { cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) + E_HAND)); cui_hook_set_arg(c, 2, (uint32_t)((int32_t)cui_hook_arg(c, 2) + MG_DY)); }
         break;
@@ -2360,16 +2640,20 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
     case 0x3856b4: case 0x3856d0: case 0x385774: {  /* the row's name DrawString (x w3, y w4) / count DrawValueString (x w2, y w3) / icon (x s0, y s1);
                                                      * slot index = x25 + 10; one column, pitch SP_P, the count right-aligned 16 in */
         if (!(ctrlui_active() && sp_on())) break;
+        static int fit;  /* the name is drawn smaller: until its count's call, the next string */
         g_band_nobleed = 0;
+        if (fit && addr == 0x3856d0) { fit = 0; gl1_text_fit_off(); }
         int i = (int)(int64_t)cui_hook_reg(c, 25) + 10;
         int j = i - g_sp_page * 2 * SP_MAX, col = j / SP_MAX, row = j % SP_MAX, cw = sp_cols() == 2 ? SP_CW : SP_W1;
         if (j < 0 || col >= 2) { if (addr == 0x385774) cui_hook_set_argf(c, 0, -2000.0f); else cui_hook_set_arg(c, addr == 0x3856d0 ? 2 : 3, (uint32_t)-2000); break; }  /* TODO paging */
         int y = SP_Y + 32 + row * SP_P + SP_TY, x = SP_X + col * cw + 16;
         if (addr == 0x3856b4) {
             cui_hook_set_arg(c, 3, (uint32_t)(x + 16)); cui_hook_set_arg(c, 4, (uint32_t)y);
-            if (g_sp_page == 0 && j == 2 * SP_MAX - 1 && g_sp_n > 2 * SP_MAX) {  /* the last row shown and more follow: the small down arrow at the foot */
+            const int w = cui_str_width(c, cui_hook_arg(c, 2)), room = cw - 48 - 16;  /* up to a count of two digits (the width has the last letter's space in it): a longer name (Spanish) is drawn smaller */
+            if (w > room) { const float f = (float)room / (float)w; gl1_text_fit(f, f > 0.75f ? f : 0.75f, 0); fit = 1; }
+            if (g_sp_page == 0 && j == 2 * SP_MAX - 1 && g_sp_n > 2 * SP_MAX) {  /* the last row shown and more follow: the down arrow at the foot, right as in every list */
                 uint64_t gc = cui_rd_ptr(cui_rd_ptr(cui_img(CUI_IMG_MYAPPLET)));
-                uint64_t a[5] = {gc, cui_hook_arg(c, 1), 2, (uint64_t)(uint32_t)(SP_X + SP_W / 2 - 4), (uint64_t)(uint32_t)(SP_Y + 32 + SP_MAX * SP_P + 20 - 16)};
+                uint64_t a[5] = {gc, cui_hook_arg(c, 1), 2, (uint64_t)(uint32_t)(SP_X + SP_W - 39), (uint64_t)(uint32_t)(SP_Y + 32 + SP_MAX * SP_P + 20 - 15)};
                 if (gc) cui_call_nested(c, CUI_FN_LAYOUT_CURSOR, 5, a);
             }
         }
@@ -2426,8 +2710,9 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
         break;
     case 0x406100: case 0x406134: {  /* owner 12-08 night: DrawWidget's pressed / highlight FillRect(gfx, x w1, y, w, h, c0..c3): a zone whose pill is
                                        * hidden (k_pills) or drawn frameless (name entry, save Yes / No) showed its pressed rect while a host tap was down */
+        /* + owner 12-25 (the shop's Buy / Sell lit up between the two): any zone while the press is padui's own tap; the player's mouse or finger keeps the mark */
         int id = cui_rd32(cui_hook_reg(c, 26));
-        if (padui_pill_hidden(id) || padui_frame_hidden(id) || padui_save_yn(id)) cui_hook_set_arg(c, 1, (uint32_t)-2000);
+        if (padui_pill_hidden(id) || padui_frame_hidden(id) || padui_save_yn(id) || (ctrlui_active() && g_padui_own_press)) cui_hook_set_arg(c, 1, (uint32_t)-2000);
         break; }
     case 0x405f7c:  /* DrawIcon-style call, x = s0 */
         if (padui_pill_hidden(cui_rd32(cui_hook_reg(c, 26))) || padui_save_yn(cui_rd32(cui_hook_reg(c, 26)))) cui_hook_set_argf(c, 0, -1000.0f);

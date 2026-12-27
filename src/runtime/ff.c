@@ -9,6 +9,7 @@
  * The music does not speed up: audio_duck fades the mixed output out while fast-forward is HELD; battle speed keeps the sound. */
 #include "win32.h"  /* pthread mutex on Windows */
 #include "ff.h"
+#include "testhooks.h"
 #include <stdlib.h>
 #ifndef _WIN32
 #include <pthread.h>
@@ -138,4 +139,18 @@ void rt_ff_render_end(void) {
     int64_t real = (d * 100 + g_pt_rem) / g_rate;
     g_pt_rem = (int)((d * 100 + g_pt_rem) % g_rate);
     ff_eng_set_playtime(g_pt_before + real);
+}
+
+/* TEST FFD_TEST_FIXED_HZ=30|120|240 (issue 30, docs/decomp/EVEN-WALK.md): the fixed test clock advances 1 / HZ per render instead of 1 / 60, and
+ * the game's clock moves in whole 33.333 ms cells (as the real clock's quantiser does), so a logic step runs every HZ / 30 renders and the
+ * blend factor takes HZ / 30 even values. Not set = 60, the clock as before */
+int rt_test_fixed_hz(void) {
+    static int hz;
+    if (!hz) { const char *e = test_getenv("FFD_TEST_FIXED_HZ"); hz = e && *e ? atoi(e) : 60; if (hz < 30 || hz > 480) hz = 60; }
+    return hz;
+}
+uint64_t rt_test_fixed_ref_ns(uint64_t frame) { return frame * 1000000000ull / (uint64_t)rt_test_fixed_hz(); }
+uint64_t rt_test_fixed_game_ns(uint64_t frame) {
+    const int hz = rt_test_fixed_hz();
+    return hz == 60 ? frame * 1000000000ull / 60 : (frame * 30 / (uint64_t)hz) * 1000000000ull / 30;
 }

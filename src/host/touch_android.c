@@ -197,6 +197,24 @@ JNIEXPORT void JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeSetM
     SDL_SetFloatProperty(SDL_GetGlobalProperties(), "ffd.touch_row_left", left > 0.0f && left < 1.0f ? left : 0.0f);
 }
 
+/* what the drawn controls cover (0.9.3, the mini map stands clear of them): "ffd.touch_covers" boxes, box i = "ffd.touch_cover_<4i .. 4i+3>": left, top,
+ * right, bottom, 0..1 of the surface. The game thread reads them: the count is 0 while the numbers change */
+JNIEXPORT void JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeSetCovers(JNIEnv *env, jclass cls, jfloatArray boxes) {
+    (void)cls;
+    float v[4 * 16];
+    jsize n = boxes ? (*env)->GetArrayLength(env, boxes) / 4 : 0;
+    if (n > 16) n = 16;
+    if (n > 0) (*env)->GetFloatArrayRegion(env, boxes, 0, 4 * n, v);
+    const SDL_PropertiesID p = SDL_GetGlobalProperties();
+    SDL_SetNumberProperty(p, "ffd.touch_covers", 0);
+    for (int i = 0; i < 4 * n; i++) {
+        char name[32];
+        SDL_snprintf(name, sizeof name, "ffd.touch_cover_%d", i);
+        SDL_SetFloatProperty(p, name, v[i] >= 0.0f ? v[i] <= 1.0f ? v[i] : 1.0f : 0.0f);
+    }
+    SDL_SetNumberProperty(p, "ffd.touch_covers", n);
+}
+
 /* issue #7: Settings > Controls > Touch movement is D-pad: the stick's place shows a d-pad that sends d-pad buttons. Polled with the size. */
 JNIEXPORT jboolean JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeIsDpad(JNIEnv *env, jclass cls) {
     (void)env; (void)cls;

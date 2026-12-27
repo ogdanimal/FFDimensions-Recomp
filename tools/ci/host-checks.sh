@@ -7,7 +7,8 @@
 #   2-4. --rl-import (RecompLauncher's prepare step): no folder / an empty folder / three dummy files named like the Google Play files:
 #      exit 1 and the one-line "wrong-input game ..." the launcher shows
 #   5. the package's recomplauncher.json is the repository's (the launcher-json job checks that one against the schema)
-#   6. unit tests (Linux only: pure C, the same on every platform): tools/win/winfit-test.c, ratelist-test.c, padstate-test.c, fourjob-test.c, savelimit-test.c, rando-test.c, overlay-test.c, runfile-test.c, runcount-test.c, textsafe-test.c, savecheck-test.c, titleword-test.c, tilehole-test.c,
+#   6. unit tests (Linux only: pure C, the same on every platform): tools/win/obbfile-test.c, artkeep-test.c, winfit-test.c, ratelist-test.c, padstate-test.c, fourjob-test.c, savelimit-test.c, rando-test.c, overlay-test.c, runfile-test.c, runcount-test.c, textsafe-test.c, savecheck-test.c, titleword-test.c, tilehole-test.c, mapsave-test.c, sheetahead-test.c,
+#      tools/ci/hidewin-check.sh (no window past the guard of hidden runs),
 #      tools/ci/dl-rules.c (the download's rules), curl's numbers, tools/pack/test-pack-source.sh (wrong address files stop the build)
 #   7. ARCHIVE given: refuse-game + pathcheck on it (as release.yml does on the draft)
 # Exit 0 = all PASS. Prints one line per check; nothing is uploaded.
@@ -19,6 +20,12 @@ EXE="$PKG/ffd"; [ -f "$PKG/ffd.exe" ] && EXE="$PKG/ffd.exe"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 # ffd.exe gets Windows paths: Git Bash on the runner (cygpath), or WSL for a local run (wslpath; TMPDIR on a Windows drive)
 W() { if [ "$EXE" = "$PKG/ffd" ]; then echo "$1"; elif command -v cygpath > /dev/null; then cygpath -m "$1"; else wslpath -m "$1"; fi; }
+# From WSL a variable reaches ffd.exe only when WSLENV names it. Without that the checks would run in the real data folder of whoever is signed in: name them
+# here, and look with a harmless Windows program whether they arrive, before the first start
+if [ "$EXE" != "$PKG/ffd" ] && ! command -v cygpath > /dev/null; then
+    export WSLENV="FFD_DATA_DIR:FFD_NO_DIALOGS:FFD_HIDDEN_WINDOW${WSLENV:+:$WSLENV}"
+    [ "$(cd /mnt/c && FFD_DATA_DIR=X:/checks FFD_HIDDEN_WINDOW=1 cmd.exe /d /c 'echo %FFD_DATA_DIR%%FFD_HIDDEN_WINDOW%' 2> /dev/null | tr -d '\r')" = "X:/checks1" ] || { echo "FAIL the test data folder does not reach Windows programs: nothing started"; exit 1; }
+fi
 NP=0; NF=0
 ok() { echo "PASS $1"; NP=$((NP + 1)); }
 no() { echo "FAIL $1: $2"; NF=$((NF + 1)); }
@@ -28,7 +35,7 @@ run() {
     mkdir -p "$T/d-$n"
     # a Linux runner has no display: SDL's dummy video driver lets SDL_Init pass (the checks never draw)
     local vd=${SDL_VIDEO_DRIVER:-}; [ "$EXE" = "$PKG/ffd" ] && [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ -z "$vd" ] && vd=dummy
-    env ${vd:+SDL_VIDEO_DRIVER=$vd} FFD_DATA_DIR="$(W "$T/d-$n")" FFD_NO_DIALOGS=1 timeout 120 "$EXE" "$@" > "$T/$n.out" 2> "$T/$n.err"; RC=$?
+    env ${vd:+SDL_VIDEO_DRIVER=$vd} FFD_DATA_DIR="$(W "$T/d-$n")" FFD_NO_DIALOGS=1 FFD_HIDDEN_WINDOW=1 timeout 120 "$EXE" "$@" > "$T/$n.out" 2> "$T/$n.err"; RC=$?
     tr -d '\r' < "$T/$n.out" > "$T/$n.o"; tr -d '\r' < "$T/$n.err" > "$T/$n.e"
 }
 has() { grep -qF -- "$2" "$T/$1"; }
@@ -58,8 +65,8 @@ else no "recomplauncher.json" "missing or not the repository's"; fi
 
 if [ "$EXE" = "$PKG/ffd" ]; then
     CC=${CC:-cc}
-    for t in winfit-test padstate-test fourjob-test savelimit-test rando-test overlay-test runfile-test runcount-test textsafe-test savecheck-test titleword-test tilehole-test ratelist-test; do
-        if "$CC" -O1 -Wall -Werror -o "$T/$t" "$R/tools/win/$t.c" && "$T/$t" > "$T/$t.txt"; then ok "unit $t ($(grep -c '^PASS ' "$T/$t.txt") cases)"
+    for t in obbfile-test artkeep-test winfit-test padstate-test fourjob-test savelimit-test rando-test overlay-test runfile-test runcount-test textsafe-test savecheck-test titleword-test tilehole-test ratelist-test mapsave-test sheetahead-test; do
+        if "$CC" -O1 -Wall -Werror -o "$T/$t" "$R/tools/win/$t.c" -lm && "$T/$t" > "$T/$t.txt"; then ok "unit $t ($(grep -c '^PASS ' "$T/$t.txt") cases)"
         else no "unit $t" "$(grep FAIL "$T/$t.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
     done
     # a release must not go out with limited saving locked (fourjob.c): then every such code would "need a newer version". GitHub's build of a tag, or FFD_RELEASE=1
@@ -73,6 +80,7 @@ if [ "$EXE" = "$PKG/ffd" ]; then
     if echo '#include <curl/curl.h>' | "$CC" -E - > /dev/null 2>&1; then
         if "$CC" -w -fsyntax-only "$R/tools/ci/curl-opts.c"; then ok "curl's numbers"; else no "curl's numbers" "src/host/net_curl_opts.h differs from curl's own header"; fi
     else echo "SKIP curl's numbers (no curl/curl.h here: libcurl4-openssl-dev)"; fi
+    if bash "$R/tools/ci/hidewin-check.sh" > "$T/hw.txt" 2>&1; then ok "hidden test runs: $(sed -n 's/^PASS //p' "$T/hw.txt")"; else no "hidden test runs" "$(head -3 "$T/hw.txt" | tr '\n' ' ')"; fi
     if bash "$R/tools/pack/test-pack-source.sh" > "$T/ps.txt" 2>&1; then ok "pack-source.txt ($(tail -n 1 "$T/ps.txt"))"; else no "pack-source.txt" "$(grep FAILED "$T/ps.txt" | head -3 | tr '\n' ' ')"; fi
 fi
 

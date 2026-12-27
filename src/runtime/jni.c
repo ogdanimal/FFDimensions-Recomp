@@ -1,6 +1,7 @@
 /* Fake JNI: a JNIEnv whose function table is host thunks, and host versions of the Java methods
 #define _GNU_SOURCE
  * the native code calls on MainActivity (see docs/RECOMP-PLAN.md, "The Java side"). */
+#include "obbfile.h"
 #include "win32.h"  /* pthread mutex on Windows; before runtime.h */
 #include "imports.h"
 #include "font.h"
@@ -15,6 +16,7 @@
 #define STBI_ONLY_PNG
 #define STBI_NO_STDIO
 #include "../third_party/stb/stb_image.h"
+#include "artkeep.h"
 #include "jobart.h"
 #include "overlay.h"
 #include "testhooks.h"  /* test_getenv: compiled out of release builds (Fable 6.3) */
@@ -108,12 +110,12 @@ void jni_set_obb(const char *obb) { snprintf(g_obb_path, sizeof g_obb_path, "%s"
 
 /* MainActivity.loadAsset(offset, size): raw bytes of assets/main.obb */
 static jobj *load_asset(int64_t off, int64_t size) {
-    FILE *f = fopen(g_obb_path, "rb");
+    FILE *f = obbfile_open(g_obb_path);
     if (!f) { rt_log("[java] loadAsset: cannot open %s\n", g_obb_path); return NULL; }
     jobj *o = jbytes(NULL, (int)size);
     fseek(f, (long)off, SEEK_SET);
     size_t got = fread(o->data, 1, (size_t)size, f);
-    fclose(f);
+    obbfile_close(f);
     ov_apply(off, o->data, got);  /* a run with Dimensional Shuffle */
     if (got != (size_t)size) rt_log("[java] loadAsset(%lld, %lld): short read %zu\n", (long long)off, (long long)size, got);
     return o;
@@ -150,8 +152,11 @@ static jobj *bytes_of_file(const char *path) {
  * non-premultiplied 0xAARRGGBB. The game reads the first pixel of each ICP image as a channel-order
  * marker, so the decode has to be exact. */
 static jobj *load_texture(jobj *png) {
-    int w = 0, h = 0, n = 0;
-    uint8_t *px = png ? stbi_load_from_memory(png->data, png->len, &w, &h, &n, 4) : NULL;
+    int w = 0, h = 0;
+    void *held = NULL;
+    artkeep_key key;
+    if (png) artkeep_key_bytes(&key, png->data, (size_t)png->len);
+    const uint8_t *px = png ? artkeep_png(&key, png->data, (size_t)png->len, &w, &h, &held) : NULL;
     if (!px) {
         rt_log("[java] loadTexture: decode failed (%s)\n", stbi_failure_reason());
         jobj *o = jints(3);
@@ -167,7 +172,7 @@ static jobj *load_texture(jobj *png) {
         const uint8_t *p = px + 4 * i;
         d[i + 2] = (uint32_t)p[3] << 24 | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
     }
-    stbi_image_free(px);
+    artkeep_give_back(held);
     jobart_pixels(d + 2, w, h);  /* a job worn by a hero of the other side */
     return o;
 }

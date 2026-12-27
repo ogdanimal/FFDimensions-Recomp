@@ -14,4 +14,5 @@ int ov_check(const char *obb, const fj_settings_t *s, uint64_t expect, const cha
 uint64_t ov_digest(void);                                /* of the list in force; 0 = none */
 void ov_expect(uint64_t digest);                         /* from the run's file, before the engine starts (ov_boot) */
 void ov_boot(const char *obb);                           /* both engines: ov_start for the run in force (fj_lock_settings); ends the program with the sentence */
+int ov_apply_quiet(int64_t at, void *buf, size_t n);    /* the same on any thread: 0, or -1 = the file is another one than at the start (then ov_apply says so and ends the game) */
 void ov_apply(int64_t at, void *buf, size_t n);          /* buf = n bytes just read from the obb at offset `at`, still scrambled */

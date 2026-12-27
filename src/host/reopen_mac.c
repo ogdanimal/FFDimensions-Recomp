@@ -9,6 +9,7 @@
 #include "../runtime/testhooks.h"
 #include "../runtime/saves.h"  /* rt_no_boxes */
 #include <SDL3/SDL.h>
+#include "hidewin.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <objc/message.h>
 #include <crt_externs.h>

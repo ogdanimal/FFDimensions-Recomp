@@ -5,7 +5,9 @@
 #include "g32.h"
 #include "proto_game.h"
 #include "../runtime/rewards.h"
+#include "../runtime/interp_core.h"
 #include "../runtime/savelimit.h"
+#include "../runtime/sheetahead.h"
 #include "../runtime/testhooks.h"
 
 #include <stdlib.h>
@@ -263,6 +265,7 @@ static int hk_run_speed(g32 *c, gaddr pc, void *u) {
     g_in_speed = 1;
     int f = (int)g32_call(c, pc | 1u, 2, a);
     g_in_speed = 0;
+    interp_core_run(0);
     int walk = walk_frames(), v = run_active() && f >= walk ? run_scale_frames(f) : f;
     if (tlog && run_active()) g32_log("run: speed %d frames %d -> %d (walk %d)\n", (int)a[1], f, v, walk);
     c->r[0] = (uint32_t)v;
@@ -328,6 +331,10 @@ static int hk_guard_mapinfo(g32 *c, gaddr pc, void *u) {  /* LoadMapInfo(this, d
     if (inside) return G32_HOOK_CONTINUE;  /* g32_call of the hooked function comes back here: let the body run */
     uint32_t args[3] = {c->r[0], c->r[1], c->r[2]};
     gaddr fc = c->r[0];
+    {   /* its sheets are unpacked ahead (runtime/sheetahead.c) */
+        const gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
+        if (args[1]) sheetahead_map(gc ? (int)gld32(gc + 0x190c0) : 0, (int)gld32(fc + 0xbf00), (const uint8_t *)G2H(args[1]));
+    }
     inside = 1;
     g32_call(c, pc | 1u, 3, args);
     inside = 0;

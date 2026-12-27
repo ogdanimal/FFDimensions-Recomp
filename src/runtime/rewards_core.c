@@ -1,5 +1,6 @@
 /* Battle reward rates: the state shared by both engines (rewards.h). The engine hooks: rewards.c (1.2.0), src/v113/rewards113.c. */
 #include "rewards.h"
+#include "interp_core.h"
 #include "saves.h"
 #include "testhooks.h"
 #include "runtime.h"
@@ -83,6 +84,7 @@ void cheats_set(int refill, int gil) { g_cheat_refill = refill != 0; g_cheat_gil
 int run_active(void) { return g_run_src != 0 || g_run_always; }
 int run_scale_frames(int frames) {  /* half; an odd count alternates the rounding (5 -> 2, 3, 2, ...: 2.5 a tile = exactly 2x) */
     static int odd;
+    interp_core_run(frames);
     if (frames <= 1) return frames;
     if (!(frames & 1)) return frames / 2;
     odd ^= 1;

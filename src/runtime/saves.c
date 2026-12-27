@@ -16,7 +16,10 @@
  * that dialog itself. After a good read of save.bin (saves_after_load), slots whose checksum fails are marked as not
  * valid in the copy the game gets (never on disk), and so are slots the game cannot play (savecheck.h): it lists a slot without looking.
  * save.bin is copied to save.bin.damaged first, and the player is told (saves_notice_hook);
- * and a save.bin the title is about to wipe (system byte 5 != 3 with used slots) is first copied to save.bin.bak. */
+ * and a save.bin the title is about to wipe (system byte 5 != 3 with used slots) is first copied to save.bin.bak.
+ *
+ * The save the game makes by itself on every map is written on a thread of its own (saves_map_save): copying the file and waiting for the
+ * drive stopped the picture for 30 ms and more. Whatever else touches the save folder waits first until that write is over (saves_idle). */
 #define _GNU_SOURCE
 #include "win32.h"
 #include "saves.h"
@@ -39,6 +42,7 @@
 #define ftell _ftelli64
 #else
 #include <fcntl.h>
+#include <pthread.h>
 #include <unistd.h>
 #endif
 #include "testhooks.h"  /* test_getenv: compiled out of release builds (Fable 6.3) */
@@ -65,6 +69,7 @@ void rt_error_exit(const char *title, const char *fmt, ...) {
     win32_log_drain(1000);  /* the log file gets this line before the process ends (Fable A4) */
 #endif
     if (rt_error_hook && !rt_no_dialogs()) rt_error_hook(title, msg);
+    saves_idle(5000);
     _exit(1);  /* not exit(): this can run inside a guest call, and static destructors (GPU, audio) would crash */
 }
 
@@ -79,7 +84,9 @@ static void wait_forever(void) {
 }
 static atomic_int g_fatal;        /* a FATAL ended the game: its message may stay on screen for minutes, so ... */
 static __thread int g_fatal_here;
-static void no_save_after_fatal(void) { if (atomic_load(&g_fatal) && !g_fatal_here) wait_forever(); }  /* ... no other thread writes a save from the broken state */
+static _Thread_local int g_map_here;  /* this is the thread of saves_map_save */
+/* ... no other thread writes a save from the broken state. (The map's save was handed over before the fault: its thread finishes it) */
+static void no_save_after_fatal(void) { if (atomic_load(&g_fatal) && !g_fatal_here && !g_map_here) wait_forever(); }
 void rt_fatal_end(const char *detail) {
     fflush(stderr);
 #ifdef _WIN32
@@ -88,6 +95,7 @@ void rt_fatal_end(const char *detail) {
     if (g_fatal_here) abort();
     if (atomic_exchange(&g_fatal, 1)) wait_forever();  /* the first one is shown */
     g_fatal_here = 1;
+    saves_idle(2000);
     if (!rt_fatal_hook) abort();
     rt_fatal_hook(detail);  /* (FFD_NO_DIALOGS: only a line on stderr) */
 #ifdef _WIN32
@@ -122,7 +130,19 @@ static int copy_file(const char *from, const char *to) {
     return bad ? -1 : 0;
 }
 
+static struct { int direct, kill, slow, log; } g_test;  /* the test knobs, read once on the game's thread (the map's thread asks for no environment) */
+static void test_knobs(void) {
+    static int done;
+    if (done || g_map_here) return;
+    done = 1;
+    g_test.direct = test_env_on("FFD_DIRECT_SAVES");           /* the game's own in-place writes */
+    g_test.kill = test_env_on("FFD_SAVE_KILL_BEFORE_RENAME");  /* die with the new data only in .tmp */
+    const char *v = test_getenv("FFD_TEST_SAVE_SLOW_MS");      /* the map's own save takes N ms longer, on its thread */
+    g_test.slow = v ? atoi(v) : 0;
+    g_test.log = test_env_on("FFD_LOG_MAP_SAVES");             /* a line for every one of them */
+}
 static int sync_file(FILE *f) {
+    if (g_map_here && g_test.slow > 0) usleep((unsigned)g_test.slow * 1000u);
 #ifdef _WIN32
     return _commit(_fileno(f));
 #else
@@ -176,9 +196,11 @@ static int replace(const char *tmp, const char *path) {
 
 /* The game retries a failed boot write (makeSaveFile, CreateUUIDFile) every frame for ever: a white screen. Many
  * failures of one file within a few seconds are that loop (a full disk, a folder gone read-only): say so and stop. */
+static atomic_int g_map_bad, g_map_err;  /* map saves that failed on their thread and their errno, for the game's thread */
 static int g_write_bad;  /* a save file could not be opened for writing or not written, since saves_suspend */
 static void write_failed(const char *path, int err, int now_fatal) {
     static char last[1024];
+    if (g_map_here) { atomic_store(&g_map_err, err); atomic_fetch_add(&g_map_bad, 1); return; }  /* saves_map_save reports it next time */
     g_write_bad = 1;
     static int count;
     static time_t first;
@@ -243,6 +265,7 @@ int (*saves_resume_hook)(int have, int quick_left);
 static void place_name(char *out, size_t n, const char *name) { snprintf(out, n, "%s/%s", g_dir, name); }
 static int slot16(const char *name, uint8_t *slot) {  /* 1 = there and whole */
     char p[1200];
+    saves_idle(0);
     place_name(p, sizeof p, name);
     FILE *f = fopen(p, "rb");
     if (!f) return 0;
@@ -321,6 +344,7 @@ int saves_resume_chapter(void) {
     if (from && slot16(from == SAVES_PLACE ? "place.bin" : "save.bin", s)) return s[0x13];
     char p[1024];
     uint8_t last, h[0x14];
+    saves_idle(0);
     place_name(p, sizeof p, "save.bin");
     FILE *f = fopen(p, "rb");
     if (!f) return -1;
@@ -372,9 +396,14 @@ void saves_over(int what) {
     else if (what == SAVES_ON) { if (stat(lost, &st) == 0 && stat(p, &st) != 0 && rename(lost, p) == 0) rt_log("[save] limited: the story goes on\n"); }
     else { remove(p); remove(lost); rt_log("[save] limited: Game Over\n"); saves_test_kill(9); }
 }
+static int is_save_file(const char *path) {  /* .../save.bin, .../place.bin: what the map's save writes or stands in for */
+    const size_t n = strlen(path);
+    return (n > 8 && !strcmp(path + n - 9, "/save.bin")) || (n > 9 && !strcmp(path + n - 10, "/place.bin"));
+}
 FILE *saves_fopen(const char *path, const char *mode) {
     char real[1400];
     path = saves_real_path(path, real, sizeof real);
+    if (is_save_file(path)) saves_idle(0);
     char place[1024];
     const size_t pl = strlen(path);
     if (g_place && mode[0] == 'r' && strchr(mode, '+') && pl > 8 && !strcmp(path + pl - 9, "/save.bin")) {
@@ -384,10 +413,9 @@ FILE *saves_fopen(const char *path, const char *mode) {
         path = place;  /* (it cannot be made: the game's own open fails, as with a save.bin that is gone; the Quick Save is never written over) */
     }
     int w = mode[0] == 'w', rp = mode[0] == 'r' && strchr(mode, '+');
-    static int direct = -1;
-    if (direct < 0) direct = test_env_on("FFD_DIRECT_SAVES");  /* test knob: the game's own in-place writes */
+    test_knobs();
     if (w || rp) no_save_after_fatal();
-    if (!(w || rp) || direct) return fopen(path, mode);
+    if (!(w || rp) || g_test.direct) return fopen(path, mode);
     struct stat st;
     int exists = stat(path, &st) == 0;
     /* Whatever the game's own open would refuse (missing for r+, not a file, read-only), it still refuses. */
@@ -410,11 +438,13 @@ FILE *saves_fopen(const char *path, const char *mode) {
         remove(t->tmp);
     } else if (!(f = fopen(t->tmp, mode)))  /* folder not writable: as the game's own open */
         remove(t->tmp);
-    if (!f) { t->path[0] = 0; return open_direct(path, mode); }
-    t->f = f;
-    return f;
+    lock();
+    if (f) t->f = f; else t->path[0] = 0;
+    unlock();
+    return f ? f : open_direct(path, mode);
 }
 
+static _Thread_local struct { const char *step; int err; } g_close;  /* what failed in the last saves_fclose of this thread, for the line in the log */
 /* -> 1 when `f` was a tracked save file (closed here, *rc = fclose's result), else 0. */
 int saves_fclose(FILE *f, int *rc) {
     tracked_t *t = NULL;
@@ -424,22 +454,29 @@ int saves_fclose(FILE *f, int *rc) {
     if (!t) return 0;
     no_save_after_fatal();
     int bad = fflush(f) != 0 || ferror(f);
-    if (!bad && sync_file(f) != 0) bad = 1;
+    const char *step = "writing";
+    if (!bad && sync_file(f) != 0) { bad = 1; step = "the commit"; }
     int err = errno;
-    if (fclose(f) != 0 && !bad) { bad = 1; err = errno; }
+    /* From fclose on another thread can get this same FILE for a file of its own, and its close must not find it here: it would swap this file in, half way
+     * (the slot stays taken by its path) */
+    lock();
+    t->f = NULL;
+    unlock();
+    if (fclose(f) != 0 && !bad) { bad = 1; err = errno; step = "closing"; }
     if (!bad && t->backup) {
         char bak[1040];
         snprintf(bak, sizeof bak, "%s.bak", t->path);
         if (copy_file(t->path, bak) == 0) rt_log("[save] %s is rewritten; the old file is kept as %s\n", t->path, bak);
     }
-    if (!bad && test_env_on("FFD_SAVE_KILL_BEFORE_RENAME")) {  /* test knob: die with the new data only in .tmp */
+    if (!bad && g_test.kill) {
         rt_log("[save] FFD_SAVE_KILL_BEFORE_RENAME: exit before replacing %s\n", t->path);
         fflush(stderr);
         _exit(9);
     }
     no_save_after_fatal();
-    if (!bad && replace(t->tmp, t->path) != 0) { bad = 1; err = errno; }
+    if (!bad && replace(t->tmp, t->path) != 0) { bad = 1; err = errno; step = "the swap"; }
     if (bad) {
+        g_close.step = step; g_close.err = err;
         remove(t->tmp);
         fprintf(stderr, "[save] writing %s failed (%s); the previous file is unchanged\n", t->path, strerror(err));
         /* A whole-file rewrite is the boot's makeSaveFile / CreateUUIDFile: the game goes on as if it worked and then
@@ -448,10 +485,105 @@ int saves_fclose(FILE *f, int *rc) {
     }
     *rc = bad ? EOF : 0;
     lock();
-    t->f = NULL;
     t->path[0] = 0;
     unlock();
     return 1;
+}
+
+/* ------------------------------------------------------------------ the game's own save on every map, on a thread of its own
+ *
+ * One save can wait, a newer one takes its place; one is written at a time, with the same steps as every other save (copy, commit, rename). The game's thread
+ * copies 23 KB and goes on. It does not look at the answer of this save, so nothing is lost by not having one yet. A kill before the write is over costs
+ * this one save, the one from the map before is still there whole. */
+static struct {
+    pthread_mutex_t m;
+    pthread_cond_t cv;
+    uint8_t b[PLACE_SIZE];
+    long at;
+    size_t n;
+    int waiting;
+} g_map = {.m = PTHREAD_MUTEX_INITIALIZER, .cv = PTHREAD_COND_INITIALIZER};
+static atomic_int g_map_busy;  /* one waits or is being written */
+
+static void *map_thread(void *u) {
+    static uint8_t b[PLACE_SIZE];
+    char p[1024];
+    (void)u;
+    g_map_here = 1;
+    place_name(p, sizeof p, "save.bin");
+    pthread_mutex_lock(&g_map.m);
+    for (;;) {
+        while (!g_map.waiting) {
+            atomic_store(&g_map_busy, 0);
+            pthread_cond_wait(&g_map.cv, &g_map.m);
+        }
+        const long at = g_map.at;
+        const size_t n = g_map.n;
+        memcpy(b, g_map.b, n);
+        g_map.waiting = 0;
+        pthread_mutex_unlock(&g_map.m);
+        const int before = atomic_load(&g_map_bad);
+        FILE *f = saves_fopen(p, "rb+");  /* as the game does it */
+        if (f) {
+            int rc = 0, bad = fseek(f, at, SEEK_SET) != 0 || fwrite(b, 1, n, f) != n;
+            if (!saves_fclose(f, &rc)) rc = fclose(f);
+            if ((bad || rc) && atomic_load(&g_map_bad) == before) write_failed(p, errno, 0);  /* (written in place) */
+        }
+        const int ok = atomic_load(&g_map_bad) == before;
+        if (!ok || g_test.log) rt_log("[save] the map's own save: %s\n", ok ? "written" : "NOT WRITTEN");
+        pthread_mutex_lock(&g_map.m);
+    }
+    return NULL;
+}
+int saves_map_save(long at, const void *bytes, size_t n) {
+    static int way = -1;  /* 1 = the thread is there */
+    if (sl_on() || n > sizeof g_map.b) return 0;
+    if (way < 0) {
+        pthread_t t;
+        test_knobs();
+        way = !test_env_on("FFD_SAVE_ON_MAIN") && !g_test.direct && g_dir[0] && pthread_create(&t, NULL, map_thread, NULL) == 0;
+        rt_log("[save] the map's own save is written %s\n", way ? "on a thread of its own" : "while the game waits");
+    }
+    if (!way) return 0;
+    no_save_after_fatal();
+    for (int k = atomic_exchange(&g_map_bad, 0); k > 0; k--) {  /* here, not on the thread: it may end the game with a message */
+        char p[1024];
+        place_name(p, sizeof p, "save.bin");
+        write_failed(p, atomic_load(&g_map_err), 0);
+    }
+    pthread_mutex_lock(&g_map.m);
+    memcpy(g_map.b, bytes, n);
+    g_map.at = at;
+    g_map.n = n;
+    g_map.waiting = 1;
+    atomic_store(&g_map_busy, 1);
+    pthread_cond_broadcast(&g_map.cv);
+    pthread_mutex_unlock(&g_map.m);
+    if (g_test.log) rt_log("[save] the map's own save: handed over\n");
+    return 1;
+}
+int saves_hand_save(int quick, long at, const void *bytes, size_t n) {  /* the game's own steps (saveFile), but what writing and closing answer counts too */
+    char p[1024];
+    test_knobs();
+    place_name(p, sizeof p, "save.bin");
+    const char *step = NULL;  /* what failed */
+    int err = 0, rc = 0;
+    FILE *f = saves_fopen(p, "rb+");  /* (waits for a map's save that is under way) */
+    if (!f) { err = errno; step = "opening"; }
+    else {
+        if (fseek(f, at, SEEK_SET) != 0 || fwrite(bytes, 1, n, f) != n) { err = errno; step = "writing"; }
+        if (saves_fclose(f, &rc)) { if (rc && !step) { err = g_close.err; step = g_close.step; } }  /* (it reports its own failures) */
+        else if (fclose(f) != 0) {  /* written in place */
+            if (!step) { err = errno; step = "closing"; }
+            write_failed(p, err, 0);
+        }
+    }
+    if (step) rt_log("[save] a save by hand: NOT WRITTEN (%s, %s failed, error %d: %s)\n", quick ? "Quick Save" : "slot", step, err, strerror(err));
+    return !step;
+}
+void saves_idle(int max_ms) {
+    if (g_map_here) return;
+    for (int ms = 0; atomic_load(&g_map_busy) && (!max_ms || ms < max_ms); ms++) usleep(1000);
 }
 
 /* ------------------------------------------------------------------ save folder check (before the game starts) */
@@ -572,6 +704,7 @@ static void hide_damaged_slots(const char *path, uint8_t *b, int placed) {
 
 void saves_load_check(const char *path) {
     int code = 0;
+    saves_idle(0);
     FILE *f = fopen(path, "rb");
     if (!f) code = 1;
     else {

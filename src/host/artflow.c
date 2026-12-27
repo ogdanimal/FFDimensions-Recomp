@@ -10,6 +10,7 @@
 #include "../runtime/sha256.h"
 #include "../runtime/testhooks.h"
 #include <SDL3/SDL.h>
+#include "hidewin.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -214,7 +215,7 @@ static void show(int page) {
         break;
     case P_ABOUT:
         g_p.title = "Download the pixel art";
-        bp_line(&g_p, BP_BODY, "Fan art (FFLegends pack, Jorsall1), a font,", NULL);
+        bp_line(&g_p, BP_BODY, "Fan art (FFLegends pack, Jorsall1, PowerPanda), a font,", NULL);
         snprintf(g_about, sizeof g_about, "and the original i-mode game files. %s.", g_mb);
         bp_line(&g_p, BP_BODY, g_about, NULL);
         bp_line(&g_p, BP_BODY, "An optional extra, downloaded securely from Google Drive.", NULL);

@@ -17,8 +17,14 @@ void import_check_install(void);
 int import_prepare(char *lib, char *obb, char *raw, size_t n);
 #ifdef __ANDROID__  /* its first run has no pixel-asset page (the Java dialogs); F1 > Game turns the mode on itself */
 static inline int import_pixel_added(void) { return 0; }
+static inline unsigned import_own_kinds(unsigned *moved) { *moved = 0; return 0; }
+static inline void import_look_page(int (*page)(int added)) { (void)page; }
 #else
-int import_pixel_added(void);  /* the first run also imported the 2010 pixel art: Pixel mode is to be on */
+int import_pixel_added(void);
+unsigned import_own_kinds(unsigned *moved);  /* ... and the player's own pictures it had (settings_own_import) */
+/* the first run's look page, the host's: called after a pixel art import that added pictures, before the game starts (added: import_pixel_added).
+ * It returns 0 = start the game (it has written the settings), -1 = the window was closed, -2 = Back */
+void import_look_page(int (*page)(int added));  /* the first run also imported the 2010 pixel art: Pixel mode is to be on */
 #endif
 
 /* RecompLauncher prepare step (`ffd --rl-import --game=GAME_DIR [--v113=V113_DIR]`, or the folders as plain arguments,

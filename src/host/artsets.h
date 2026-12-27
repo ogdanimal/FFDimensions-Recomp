@@ -14,6 +14,10 @@ int artsets_choice(void);                         /* 1 when there is something t
 int artset_mix_uses(const char *id);              /* 1 = Mixed.txt takes pictures from this set (or it is its default): without it there is no mix */
 int artsets_several(void);                        /* 1 with two sets or more that are not hidden: one of them can be removed alone */
 int artset_mixed(void);                           /* Mixed can be used: its list, its default set and one more set are there */
+/* custom.sets/mixed/Rows.txt (docs/orch/PACK-LAYOUT.md): which choices the pack offers on a row ("pack", or a kind as in pixel_source_<kind>).
+ * ids: those of the line, in its order; returns how many, -1 = nothing said about this row: it lists all sets */
+int artset_row(const char *row, const char *ids[ARTSETS_MAX]);
+int artset_spoken(const char *id);                /* 1 = that list speaks for this set (its "sets=" line): it is offered where a row's line names it */
 const char *artset_name(const char *id);          /* "FFLegends pack", "Pixel Mix", "i-mode" */
 const char *artset_dir(const char *id, char *out, size_t n);  /* the set's folder (custom, custom.sets/<id>) */
 /* for both engines and settings.c (settings_art_set), at start and after every change: FFD_SETS_DIR (when there are further sets), FFD_SETS

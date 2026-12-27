@@ -95,6 +95,11 @@ void *ffobb_open(const char *path) {
     free(o);
     return NULL;
 }
+void *ffobb_list(const char *path) {
+    obb_t *o = ffobb_open(path);
+    if (o) { fclose(o->f); o->f = NULL; }
+    return o;
+}
 /* the archive opens and is not cut off: its last pack ends inside the file (a changed archive that is whole passes) */
 int ffobb_whole(const char *path) {
     obb_t o;
@@ -116,6 +121,7 @@ static _Atomic(ef_tables *) g_ef;
 static double rt_now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6; }
 static char g_obb[1024];
 
+void (*edge_first)(const char *obb);
 static void *build_main(void *arg) {
     (void)arg;
     anycore();
@@ -124,6 +130,7 @@ static void *build_main(void *arg) {
                                       67, 70, 72, 74, 75, 76, 77, 78, 79};
     obb_t o;
     double t0 = rt_now_ms();
+    if (edge_first) edge_first(g_obb);
     if (obb_open(&o, g_obb) != 0) { rt_log("edgefill: cannot read %s, map edges as before\n", g_obb); return NULL; }
     ef_files fs = {obb_read, &o};
     ef_config cfg = {outdoor, (int)sizeof outdoor, 1};
@@ -138,8 +145,9 @@ static void *build_main(void *arg) {
 }
 
 const char *edge_obb(void) { return g_obb; }
+static int started;
+void edge_obb_hint(const char *obb_path) { if (!started && obb_path) snprintf(g_obb, sizeof g_obb, "%s", obb_path); }
 void edge_start(const char *obb_path) {
-    static int started;
     if (started || !obb_path || !*obb_path) return;
     started = 1;
     snprintf(g_obb, sizeof g_obb, "%s", obb_path);

@@ -10,6 +10,7 @@
 #ifdef FFD_WITH_V113
 #include "import.h"
 #include <SDL3/SDL.h>
+#include "hidewin.h"
 #include "pix2010.h"
 #include "custom_assets.h"
 #ifdef __ANDROID__

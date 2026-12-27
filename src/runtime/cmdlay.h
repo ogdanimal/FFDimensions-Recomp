@@ -8,6 +8,13 @@ void cmdlay_sync(int dx, int cmd);   /* every frame before render: dx = widescre
 void cmdlay_scope(int on, int dx);   /* around DrawMainMenu / InitMenuItemCtrl (dx = the current ws_dx()) */
 void cmdlay_member_scope(int on);    /* around DrawMemberInfo */
 int cmdlay_member_rows(void);  /* v0.1.5: DrawMemberInfo draws the HP / MP and JLV / AP blocks together (ctrlui_w.c) */
+int cmdlay_menu_state(void);   /* the page's state (MenuClass + 0x40; the Job page: 0 popup, 1 picking, 2 the change preview, 10 a dialog) */
+void cmdlay_rec_dump(int from, int to);  /* TEST: records from .. to of the table into the log (type, parameter, x, y, w, h, flags) */
+void cmdlay_page_recs_sync(void);  /* portraits: the pages' windows in the layout table, as the page wants them now */
+int cmdlay_menu_mode(void);    /* the menu's page while it is up (0 main, 6 status), else -1 */
+int cmdlay_rec_xy(int id, int *x, int *y);  /* a layout record's own place */
+int cmdlay_status_view(void);  /* the status page: 0 the stats, 1 equipment and abilities */
+uint64_t cmdlay_rec_string(int id);  /* a type 1 record's text (the game's pointer) */
 int cmdlay_pick_fill(int x, int y, int w, int h);
 int cmdlay_title_x(void);  /* finding 14: the sub-menu title windows' x (8 at 4:3, 0 with side room) */
 int cmdlay_keep_begin(int mode);  /* issue #20: around DrawMainMenu's body, the mode to draw */
@@ -15,6 +22,7 @@ void cmdlay_keep_end(void);
 int cmdlay_id_patched(int id);       /* the record of this id moves with the layout (AddWidget leaves it alone) */
 int cmdlay_wanted(int dx);           /* the scope hooks have something to do */
 void cmdlay_list_note(int k, uint64_t item);  /* AddItem of the main page's party list (k 0) / member-pick list (k 1) */
+int cmdlay_pick_name(uint64_t item);   /* 1 = a row of the member-pick list: not drawn in the controller look */
 int cmdlay_jobpop_on(void);
 void cmdlay_jobpop(void);           /* every frame: finding 19, the Job page's choice box in the controller look (layout.dat 0x43 / 0x45 / 0x46) */
 void cmdlay_name(void);             /* every frame before render: the name entry screen's controller-mode column (layout.dat 0x15d..0x161) */

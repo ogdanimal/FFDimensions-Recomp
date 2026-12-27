@@ -12,6 +12,7 @@
 #include "runtime.h"
 #include "../gfx/gl1.h"
 #include "cmdlay.h"
+#include "portraits.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -55,7 +56,11 @@ static const struct { int id, end_x; } k_lay_room[] = {
  * scrollbar, MAGIC_CAT_END units right of the list's x (measured on the 16:9 shots, ES-WIDTH-AUDIT.md) */
 enum { MAGIC_CAT_X = 0x37, MAGIC_CAT_END = 203 };
 
-void textfit_layout_entry(ctx_t *c) { g_lay_id = (int)(int32_t)c->x[2]; fit_clear(); }
+void textfit_layout_entry(ctx_t *c) {
+    g_lay_id = (int)(int32_t)c->x[2]; fit_clear();
+    int ddx, ddy = (int32_t)c->x[4];  /* portraits: a record of a page laid out around the faces, at its place there (DrawLayoutData(gc, gfx, id, dx, dy)) */
+    if (portraits_layout_delta(g_lay_id, &ddx, &ddy)) { c->x[3] = (uint64_t)(uint32_t)((int32_t)c->x[3] + ddx); c->x[4] = (uint64_t)(uint32_t)((int32_t)c->x[4] + ddy); }
+}
 
 int textfit_pre(ctx_t *c, uint64_t addr) {
     switch (addr) {
@@ -86,6 +91,12 @@ int textfit_pre(ctx_t *c, uint64_t addr) {
         uint64_t str = c->x[2];
         int x = (int)(int32_t)c->x[3], anchor = (int)(c->x[5] & 0xff);
         if (!str) return 1;
+        if (addr == 0x3e8728 && portraits_low_rec(g_lay_id) && *(const char *)str) portraits_low_next(portraits_low_rec(g_lay_id));
+        if (addr != 0x3e8728) {
+            int pdx = 0;
+            if (portraits_row_text(g_lay_id, portraits_wants_width(g_lay_id) ? rt_str_width(c, str) : 0, &pdx)) g_fit_set = 1;
+            if (pdx) c->x[3] = (uint64_t)(uint32_t)(x += pdx);
+        }  /* portraits: a member row's name (bigger) and labels (smaller, light blue) */
         if (g_lay_id == 0x137) {  /* TEST FFD_FIT_TEST_PLACE=text: every Save / Load row shows this place name (the longest names' maps) */
             const char *t = test_getenv("FFD_FIT_TEST_PLACE");
             if (t && *t) c->x[2] = str = (uint64_t)(uintptr_t)t;
@@ -152,6 +163,7 @@ int textfit_pre(ctx_t *c, uint64_t addr) {
     }
     case 0x40d8a4: {  /* MenuClass::DrawMagic: GameClass::DrawString(gc, name, list x + 0x37, y, 0x11) of the category list */
         uint64_t str = c->x[1];
+        if (portraits_rows_on()) return 1;  /* the page around the portraits has its own places and room (magicpage.c) */
         int x = (int)(int32_t)c->x[2], room = MAGIC_CAT_END - MAGIC_CAT_X, w = str ? rt_str_width(c, str) : 0;
         if (fit_log() && w > 0) rt_log("fit: magic category '%s' x %d w %d room %d%s\n", (const char *)str, x, w, room, w > room ? " FIT" : "");
         fit_set(w, room, 0);

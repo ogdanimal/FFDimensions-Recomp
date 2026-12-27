@@ -6,7 +6,10 @@
 #include <stdio.h>
 #include <string.h>
 
+int hidewin_kept(const char *what);  /* hidewin.h: a hidden test run */
+
 int ffd_mac_pick_any(char *out, size_t n) {
+    if (hidewin_kept("a file dialog")) return 0;
     if (![NSThread isMainThread]) return -1;
     int r = 0;
     @autoreleasepool {

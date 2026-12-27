@@ -25,8 +25,9 @@ int pix2010_portraits(void *obb, const char *dir, struct SDL_IOStream *mf);
 int pix2010_colours_art(void *obb, const char *art, const char *out);  /* owner 12-20: the player's art recoloured (custom/c120) */
 int pix2010_remove(void);            /* owner 12-20 (Remove pixel art): deletes <data dir>/pixel2010; 0 = gone */
 /* the converter's version, written to <pack>/converter.txt; raise it when the pictures change: the settings then ask once for a new import
- * (settings_ui.c art_update_poll). 2 = 0.7.6 (the women's jobs, the same colours on every platform), 3 = KO and wave poses in full (B149) */
-#define PIX2010_CONVERTER 3
+ * (settings_ui.c art_update_poll). 2 = 0.7.6 (the women's jobs, the same colours on every platform), 3 = KO and wave poses in full (B149),
+ * 4 = the drake's and the eagle's wings in full (issue #31) */
+#define PIX2010_CONVERTER 4
 #define PIX2010_COLOURS 2     /* the rules of Colours = HD Redrawn (colours_core), noted in every c120/made.txt; 1 = up to v0.7.6 (no note), 2 = issue #22. Another
                                * number: the art sets' recoloured copies are made again at a start (custom_recolour); the conversion's come with PIX2010_CONVERTER */
 const char *pix2010_source(int i);  /* the .sp files the last import used, by their paths; NULL after the last (packkeep.c) */
@@ -37,7 +38,7 @@ void pix2010_recover(void);         /* at start, before pix2010_ready: an import
  * byte for byte (compared 12-25: 2,132 pictures; 1.2.0 has five more, its screen border and a title cloud, which no art code reads). With
  * 1.2.0 there the result is the one of before, byte for byte. */
 int pix2010_game_ready(void);       /* 1 = a version's game files are imported */
-void *pix2010_game_obb(void);       /* their .obb, opened (ffobb_close); NULL = no version is imported, or none can be read */
+void *pix2010_game_obb(void);       /* their .obb, opened (ffobb_close); NULL = no version is imported, or none is whole and can be read */
 int pix2010_ready(void);            /* <data dir>/pixel2010/manifest.txt exists */
 const char *pix2010_dir(void);      /* <data dir>/pixel2010 */
 

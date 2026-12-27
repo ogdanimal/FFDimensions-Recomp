@@ -143,13 +143,16 @@ static void done_page(bp_page_t *p, const char *btn, const pa_report_t *r) {
     else if (imode) snprintf(l, sizeof l, font ? "The original i-mode art and your font were added." : "The original i-mode art was added.");
     else snprintf(l, sizeof l, "%s", c->font1 || g_settings.font_custom ? "Your font was added. The game uses it now." : "Your font was added. It is off: Settings, Pixel Mode.");
     bp_line(p, BP_BODY, l, NULL);
-    if (art || imode) {
+    if (art && c->own) {
+        bp_line(p, BP_BODY, "The game shows your pictures now. Where you have none, it shows what you chose before.", NULL);
+        if (c->style1) bp_line(p, BP_BODY, "The menus now have the i-mode look too.", NULL);
+    } else if (art || imode) {
         int own = 0;
         for (int i = 1; i < PXC_COUNT; i++) own |= g_settings.pix_src[i] != PXS_AUTO;
         bp_line(p, BP_BODY, own ? "Pixel Mode is on. What you chose there stays." : !sets || !c->mixed ? "Pixel Mode is on." : "Pixel Mode is on and shows the Pixel Mix.", NULL);
         if (c->style1) bp_line(p, BP_BODY, "The menus now have the i-mode look too.", NULL);
     }
-    bp_line(p, BP_NOTE, sets ? "Choose another: Settings, Pixel Mode." : "You can change this: Settings, Pixel Mode.", NULL);
+    bp_line(p, BP_NOTE, art && c->own ? "To change it back: Settings, Pixel Mode, Customize." : sets ? "Choose another: Settings, Pixel Mode." : "You can change this: Settings, Pixel Mode.", NULL);
     if (r->imode && r->imode_rc != 0) { const char *t2; snprintf(l, sizeof l, "The i-mode art was not added: %s.", pix2010_failed(r->imode_rc, &t2)); bp_line(p, BP_MID, l, NULL); }
     if (r->custom && r->custom_rc != 0) { snprintf(l, sizeof l, "Your art was not added: %s", c->error); bp_line(p, BP_MID, l, NULL); }
     if (r->custom && r->custom_rc == 0) {

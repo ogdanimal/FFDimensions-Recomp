@@ -25,6 +25,11 @@ void mk_page(const mk_page_t *p, int win_w, int win_h);  /* each frame: draws wh
 int mk_back_at(float wx, float wy);                      /* 1 = that point of the screen is on the page's "Back" */
 int mk_point(float wx, float wy, float *x, float *y);    /* a point of the screen in units of the page drawn last; 1 = it is in its window */
 
+/* the same page on a canvas of the caller's, without the game's renderer (the first run, firstrun.c): the view and the page's window; then the caller
+ * draws what is in it with the pieces below, and goes on with the pictures itself (lookpic_step) */
+void mk_canvas(ov_canvas *c, float k, float ox, float oy, float x, float y, float w, float h);
+void mk_canvas_back(void);  /* "Back" at the window's foot, as mk_page_t.back draws it; then mk_back_at answers for it */
+int mk_waits(void);         /* how many pictures (mk_picture) were still being made since the last mk_canvas */
 void mk_window(float x, float y, float w, float h);      /* one more window (mk_page draws the page's own) */
 uint32_t mk_soft(void);                                  /* the colour of the lines below a name that is not chosen, and of the small line; white on a bright menu colour */
 void mk_bar(float x, float y, float w, float h);         /* the lighter box under the card or row that is chosen */

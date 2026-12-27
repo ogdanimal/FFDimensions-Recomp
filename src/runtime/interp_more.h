@@ -31,6 +31,10 @@ typedef struct {
     uint8_t *layers;           /* host: n records of 0xb4 bytes (the same layout in both versions) */
     int n;
 } im_efc_t;
+/* A field effect that belongs to a person or a spot of the map (the light of a torch on the wall, a sign over a head): FieldClass::MoveEffect 0x3c7a30 (1.1.3
+ * 0xb0380) puts it on the screen in whole units, once a step, while people and map stand at their exact place: it trembled against them. Said once a render
+ * from the field's draw; interp_more_efc then moves the whole effect by the difference. kx, ky = the view's scale. The hero's own: no difference, it stays */
+void interp_more_field_effect(uintptr_t efc, int chara, float kx, float ky);
 int interp_more_efc(const im_efc_t *e);
 void interp_more_efc_end(void);
 void interp_more_scene_reset(void);  /* a new map: every effect history goes */

@@ -48,13 +48,15 @@ uint32_t gl1_bound_texture(void);
 int gl1_tex_has_alt(uint32_t name);
 void gl1_tex_drop_alt(uint32_t name);  /* 1 = it has its pack version (or is gone) */
 void gl1_tex_pack_alt_for(uint32_t name, int w, int h, const uint8_t *rgba, int kind, int is_auto);  /* pixpack_refresh: a texture's pack version */
+int gl1_tex_pack_layout(uint32_t name, int *iw, int *ih);  /* its pack version's battle background layout (wsaxis.h PIXBG_*; PIXBG_OWN: with the picture's size) */
 int gl1_tex_pack_active(uint32_t name);  /* Pixel mode draws this texture's pack version now (the same pick as record()) */  /* Pixel mode (pixpack.c): the bound texture's pack version (RGBA, its size) */
 void gl1_compressed_tex_image_2d(GLenum1 target, int level, GLenum1 ifmt, int w, int h, int size, const void *data);
 void gl1_draw_arrays(GLenum1 mode, int first, int count);
 void gl1_draw_elements(GLenum1 mode, int count, GLenum1 type, const void *indices);
-/* The menu's small "E" (equipped), made of whole pixels of the picture so its lines are even at every size: its left edge at x, its middle at y, about h high,
- * in the units of the matrices set now; white, with a soft shadow like the text's. */
-void gl1_host_sign_e(float x, float y, float h);
+/* A host picture at this place of the frame, as the game would draw a 2D sprite (M 12-25, the menu's portraits): texture `tex` on the rectangle
+ * x, y, w, h in the units of the matrices set now, tinted r g b a, straight alpha. The GL state is the one from before afterwards. */
+void gl1_host_quad(uint32_t tex, float x, float y, float w, float h, float r, float g, float b, float a);
+void gl1_host_quad_uv(uint32_t tex, float x, float y, float w, float h, float u0, float v0, float u1, float v1, float r, float g, float b, float a);  /* the part u0, v0 .. u1, v1 of the picture */
 void gl1_line_width(float w);
 
 /* --- host side --- */
@@ -160,14 +162,14 @@ int gl1_pixel_frame(void);    /* at each frame start: 1 = a waiting change appli
  * centre. Off again before anything else is drawn. */
 void gl1_text_fit(float sx, float sy, int halign);
 void gl1_text_fit_off(void);
+void gl1_text_tint(float r, float g, float b);  /* after gl1_text_fit (or without one), until gl1_text_fit_off: that string's glyphs times this colour (M 12-26: light blue labels) */
 void gl1_text_centre(int on);  /* the next string's glyph quads centred on its origin (its own drawn box; 0 = off) */
 float gl1_text_centre_w(void);
-void gl1_text_measure(void);   /* the next string is only measured, not moved .. */
-float gl1_text_measured(void); /* .. after it: where its drawn letters end, in units right of its x; -1 = nothing was drawn */
 void gl1_grey_capture(void);
 void gl1_tint_map(int map);   /* TEST FFD_TINT_LOG: the field map being drawn */  /* the next draw (a dim fill over a waiting list) is not drawn: next frame, the text centred in its box is grey (min 0x80) */  /* the last centred string's drawn width in 640x384 units (its text projection: 384 lines), 0 = none */
 void gl1_set_field_zoom(float z);  /* field zoom-out: 1 off, 1.25, 1.5 (docs/FIELD-ZOOM.md) */
 float gl1_field_zoom(void);
+float gl1_map_ppu(void);  /* screen pixels of one unit of the flat field map, as the last frame drew it; 0 = it drew none (battle, menu, the world map's 3D view) */
 /* The mean colour (0xRRGGBBAA) of the opaque texels in the top 4 rows of GL texture `name` at its last upload, 0 if none (order B battle bg). */
 uint32_t gl1_tex_top_avg(uint32_t name);
 /* The window (drawable) size in pixels. */

@@ -4,6 +4,7 @@
 #include "../runtime/ff.h"
 #include "../runtime/testhooks.h"
 #include "../runtime/edgeload.h"  /* edge_obb */
+#include "../runtime/obbfile.h"
 #include "../runtime/overlay.h"
 #include "../host/anycore.h"
 void rt_guest_freed(uint64_t p, size_t n, const void *host);  /* src/runtime/freed.c */
@@ -179,7 +180,9 @@ static int is_obb(const char *path) {  /* by name: the engine puts folder and na
 }
 FN(fopen) {
     const char *path = gstr(A0), *mode = gstr(A1);
-    FILE *f = saves_fopen(path, mode);  /* writes go through a temporary file (src/runtime/saves.c) */
+    const int obb = is_obb(path) && mode[0] == 'r' && !strchr(mode, '+');
+    char real[1400];
+    FILE *f = obb ? obbfile_open(saves_real_path(path, real, sizeof real)) : saves_fopen(path, mode);  /* writes go through a temporary file (src/runtime/saves.c) */
     g32_log("[io] fopen(\"%s\", \"%s\") -> %s\n", path, mode, f ? "ok" : "fail");
     if (!f) { g32_ret(c, 0); return; }
     pthread_mutex_lock(&g_file_lock);
@@ -188,17 +191,19 @@ FN(fopen) {
     if (i == NFILES) g32_fatal("too many open files");
     if (!g_file_g[i]) g_file_g[i] = g_data_alloc(BIONIC_FILE_SIZE, 8);
     g_files[i] = f;
-    g_file_obb[i] = is_obb(path);
+    g_file_obb[i] = (uint8_t)obb;
     pthread_mutex_unlock(&g_file_lock);
     g32_ret(c, g_file_g[i]);
 }
 FN(fclose) {
     FILE *f = host_file(A0);
     pthread_mutex_lock(&g_file_lock);
-    for (int i = 0; i < NFILES; i++) if (g_files[i] == f) g_files[i] = NULL;
+    int obb = 0;
+    for (int i = 0; i < NFILES; i++) if (g_files[i] == f) { obb = g_file_obb[i]; g_files[i] = NULL; }
     pthread_mutex_unlock(&g_file_lock);
     int rc;
-    if (!saves_fclose(f, &rc)) rc = fclose(f);
+    if (obb) rc = obbfile_close(f);
+    else if (!saves_fclose(f, &rc)) rc = fclose(f);
     g32_ret(c, (uint32_t)rc);
 }
 FN(fread) {
@@ -329,7 +334,7 @@ FN(clock_gettime) {
     struct timespec ts;
     int r = 0;
     if (g32_fixed) {
-        uint64_t ns = 1000000000000ull + g32_clock_frame * 1000000000ull / 60;
+        uint64_t ns = 1000000000000ull + rt_test_fixed_game_ns(g32_clock_frame);  /* TEST FFD_TEST_FIXED_HZ (ff.c); / 60 as before without it */
         ts.tv_sec = (time_t)(ns / 1000000000ull);
         ts.tv_nsec = (long)(ns % 1000000000ull);
     } else r = clock_gettime(A0 == 0 ? CLOCK_REALTIME : CLOCK_MONOTONIC, &ts);
@@ -391,6 +396,7 @@ FN(abort) { (void)c; g32_fatal("guest abort()"); }
 /* guest exit(): flush and _exit, as rt_error_exit; exit() would run the host's static destructors under the running game (the upscaler's
  * std::thread among them) (Fable review 3.8) */
 FN(exit) {
+    saves_idle(5000);
     g32_log("guest exit(%d)\n", (int)A0); fflush(NULL);
 #ifdef _WIN32
     win32_log_drain(1000);  /* the log file gets this line before the process ends (Fable A4) */

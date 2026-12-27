@@ -15,6 +15,7 @@
 #include "winlog.h"
 #if defined(__APPLE__) || defined(__ANDROID__)
 #include <SDL3/SDL.h>
+#include "hidewin.h"
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>

@@ -43,7 +43,7 @@ const style_pic_t *style_art(int what) {
         char path[1300];
         int w = 0, h = 0, n = 0;
         g.style = st; g.gen = custom_art_gen();
-        snprintf(path, sizeof path, "%s/styles/%s/sysimg0_0.png", custom_dir(), st == 1 ? "thin" : "thick");
+        snprintf(path, sizeof path, "%s/%s/sysimg0_0.png", custom_styles_dir(), st == 1 ? "thin" : "thick");
         size_t len = 0;
         uint8_t *f = SDL_LoadFile(path, &len);
         uint8_t *s = f && len < 1 << 22 && stbi_info_from_memory(f, (int)len, &w, &h, &n) && w == 256 && h == 256 ? stbi_load_from_memory(f, (int)len, &w, &h, &n, 4) : NULL;

@@ -3,6 +3,7 @@
 #include "win32.h"
 #include "ff.h"
 #include "imports.h"
+#include "saves.h"  /* saves_idle */
 #include "../host/anycore.h"
 
 #include <errno.h>
@@ -362,6 +363,7 @@ void imp___errno(ctx_t *c) { RET(&errno); }
 void imp___stack_chk_fail(ctx_t *c) { (void)c; rt_fatal("guest stack protector tripped"); }
 void imp_abort(ctx_t *c) { (void)c; rt_fatal("guest abort()"); }
 void imp_exit(ctx_t *c) {
+    saves_idle(5000);
     rt_log("guest exit(%d)\n", (int)A(0)); fflush(NULL);
 #ifdef _WIN32
     win32_log_drain(1000);  /* the log file gets this line before the process ends (Fable A4) */
@@ -414,8 +416,8 @@ void imp_srand(ctx_t *c) { bsd_srandom((uint32_t)A(0)); }
 /* --fixed-clock (opt-in, for the reference diff runs, docs/REFERENCE.md): every time the game reads advances
  * 1/60 s per render() call, whatever the wall clock does. g_fixed_clock = 0 is the normal wall-clock behaviour. */
 int g_fixed_clock;
-static uint64_t g_fixed_ns;
-void rt_fixed_clock_set_frame(uint64_t frame) { g_fixed_ns = frame * 1000000000ull / 60; }
+static uint64_t g_fixed_ns, g_fixed_game_ns;  /* TEST FFD_TEST_FIXED_HZ (ff.c): the reference clock; the one the game reads (the same at 60) */
+void rt_fixed_clock_set_frame(uint64_t frame) { g_fixed_ns = rt_test_fixed_ref_ns(frame); g_fixed_game_ns = rt_test_fixed_game_ns(frame); }
 uint64_t rt_fixed_clock_ns(void) { return g_fixed_ns; }
 void imp_time(ctx_t *c) {
     time_t t = g_fixed_clock ? (time_t)(1700000000ull + g_fixed_ns / 1000000000ull) : time(NULL);
@@ -456,8 +458,8 @@ void imp_clock_gettime(ctx_t *c) {
     int r;
     if (g_fixed_clock) {
         uint64_t base = (A(0) == 0 || A(0) == 5) ? 1700000000ull : 1000ull;  /* realtime : the other clocks */
-        ts.tv_sec = (time_t)(base + g_fixed_ns / 1000000000ull);
-        ts.tv_nsec = (long)(g_fixed_ns % 1000000000ull);
+        ts.tv_sec = (time_t)(base + g_fixed_game_ns / 1000000000ull);
+        ts.tv_nsec = (long)(g_fixed_game_ns % 1000000000ull);
         r = 0;
     } else r = clock_gettime(host_clock(A(0)), &ts);
     int64_t ff = rt_ff_offset_ns();  /* fast-forward (enhance.c); 0 unless it was ever used */

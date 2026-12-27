@@ -8,10 +8,13 @@
 #include "runtime.h"
 #include "interp_core.h"
 #include "interp_more.h"
+#include "pixpack.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static float rdf(uint64_t a) { float v; memcpy(&v, (const void *)(uintptr_t)a, 4); return v; }
 
 int g_interp_on;  /* the INTERP_HOOKS run */
 uint64_t g_paint_scene, g_paint_gfx;  /* MainScene::Paint's arguments, latest render */
@@ -50,13 +53,25 @@ void rt_interp(ctx_t *c, uint64_t off) {
         break;
     case 0x3b0328: {  /* FieldClass::SceneDraw(field, gfx) */
         uint64_t f = c->x[0];
+        if (pixpack_on()) {  /* W41 Pixel mode: the map's rule for this frame, before the blend asks for it (issue 30), as 1.1.3 does. Scenario GameClass+0x19fe0, map
+                              * f + 0xdc10; LoadChipImage 0x3bb5e0 keeps chipset and palette at +0xdab0 / +0xdab4 + 16 slot */
+            uint64_t app = rd64(IMG(0x465268)), gc = app ? rd64(app) : 0;  /* g_myApplet */
+            const int set[2] = {(int)rd32(f + 0xdab0), (int)rd32(f + 0xdac0)}, pal[2] = {(int)rd32(f + 0xdab4), (int)rd32(f + 0xdac4)};
+            pixpack_scene(gc ? (int)rd32(gc + 0x19fe0) : -1, (int)rd32(f + 0xdc10), set, pal);
+        }
         /* issue #21 (W 12-21, a second reporter; found with ASan): in an encounter the field's mode word (+0xc18, high half) is 4 (battle)
          * while SceneDraw still runs and GameClass+0x175f8 still says field; the field's layer records (*(f + 0xdba8)) are freed there.
          * Reading them, and writing blended values back, corrupted whatever took that memory (with the battle pictures' captures: a crash
          * at the first turn). No field blending in battle mode */
         if (((uint32_t)rd32(f + 0xc18) >> 16) == 4) break;
+        interp_core_look(rd32(f + 0x9d78), (const uint8_t *)(uintptr_t)rd64(f + 0xdc40), 0x28, rd32(f + 0xdc38));
         interp_core_scene_draw((uintptr_t)f, (uint8_t *)(uintptr_t)(f + FIELD_CHARA), (uint8_t *)(uintptr_t)rd64(f + FIELD_LAYERS));
         interp_more_field((uint8_t *)(uintptr_t)f, (uintptr_t)f, FIELD_CHARA, 0xfa00, 0xfa14, 0xaf0);
+        for (uint32_t j = 0; !rd32(f + 0xaf0) && j < 13; j++) {  /* the 13 field effects (+100, 0x30 each): on [0], how they are placed [2], whose [3], [4]; the effect: +0x2d8 */
+            const uint64_t r = f + 100 + 0x30u * j, e = rd32(r) ? rd64(f + 0x2d8 + 8u * j) : 0;
+            for (uint32_t k = 0; e && k < 2; k++)
+                if ((rd32(r + 8) >> k & 0x14) == 0x14) { interp_more_field_effect((uintptr_t)e, rd32(r + 0xc + 4 * k), rdf(f + 0xdbb8), rdf(f + 0xdbbc)); break; }
+        }
         break;
     }
     case 0x384fd8: {  /* BattleClass::BattleSceneDraw(battle, gfx): the 13 battlers' drawn positions (B98 battle 1) */
@@ -141,6 +156,13 @@ void rt_interp_pre(ctx_t *c, uint64_t addr) {
         if (interp_more_cam((void *)(uintptr_t)(c->x[21] + 0x1e48), "tilt", &v)) c->v[1].f[0] = v;
         break;
     }
+    /* even walking (issue 30): the exact scroll and place of a chara, right after the game made floats of the ints */
+    case 0x3bf22c: c->v[2].f[0] += interp_core_res_layer((int)(uint32_t)c->x[2], 1); break;   /* DrawMapChips: s2 = (float)scroll y, w2 the layer */
+    case 0x3bf3fc: c->v[0].f[0] += interp_core_res_layer((int)(uint32_t)c->x[11], 0); break;  /* .. s0 = (float)scroll x, x11 the layer */
+    case 0x3c038c: c->v[8].f[0] += interp_core_res_chara((const uint8_t *)(uintptr_t)c->x[2], 0); break;  /* DrawChara: s8 = (float)screen x, x2 the record */
+    case 0x3c03b0: c->v[9].f[0] += interp_core_res_chara((const uint8_t *)(uintptr_t)c->x[2], 1); break;  /* .. s9 = (float)screen y */
+    case 0x3c0484: c->v[0].f[0] += interp_core_res_mem((const uint8_t *)(uintptr_t)c->x[23] + 0x38); break;   /* .. the shadow: s0 = (float)y offset, taken off s9 */
+    case 0x3c045c: c->v[10].f[0] -= interp_core_res_mem((const uint8_t *)(uintptr_t)c->x[23] + 0x14); break;  /* .. the 3D view: s10 = -(float)height; x23 the record */
     case 0x3b5814: {  /* s11 = (float)z of the look chara (x8 = field + look * 200; z at +0xc68 + 0x14 = +0xc7c): the camera height */
         float v;
         if (interp_more_cam((void *)(uintptr_t)(c->x[8] + 0xc7c), "z", &v)) c->v[11].f[0] = v;

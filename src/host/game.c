@@ -7,6 +7,7 @@
 
 #include "../runtime/win32.h"
 #include "../runtime/edgeload.h"
+#include "../runtime/sheetahead.h"
 #include "../runtime/tilefill.h"
 #include "../runtime/tilehole.h"
 #include "../runtime/runtime.h"
@@ -77,6 +78,7 @@ int game_load(const char *lib, const char *obb, const char *raw_dir) {
     if (g_save_src[0]) copy_save(files);
     jni_set_paths(files, storage, raw_dir);
     jni_set_obb(obb);
+    edge_first = sheetahead_open;
     edge_start(obb);  /* the wide-view edge tables, built in the background (edgeload.h) */
     if (image_load(lib) != 0) return 1;
     jni_init();

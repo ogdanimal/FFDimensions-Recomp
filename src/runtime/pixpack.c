@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "artkeep.h"
+#include "sheetahead.h"
 #include "jobart.h"
 #include "pixpack.h"
 #include "tilefill.h"
@@ -22,6 +24,7 @@ static unsigned g_art_gen;  /* the art or its choice changed (map_of_set) */
 static int g_grp_checked;  /* custom/groups.txt read again (pixpack_take): after the setting or a refresh, when it changed */
 static char g_cdir[1100];  /* owner 12-18: the player's custom art (<data dir>/custom/art, FFD_CUSTOM_DIR), looked up before g_dir */
 static char g_sdir[1100];  /* 12-22: the further art sets (<data dir>/custom.sets, FFD_SETS_DIR), each <id>/art, <id>/groups.txt, ... like custom/ */
+static char g_stdir[1100];  /* the imported menu styles (FFD_STYLES_DIR; without it custom/styles) */
 static int any_art(void) { return g_dir[0] || g_cdir[0] || g_sdir[0]; }
 static void load_manifest(void);
 static char g_tag[64];
@@ -61,6 +64,7 @@ static const char *style_dir(int st) { return st == 1 ? "thin" : st == 2 ? "thic
 static int g_style_refresh;  /* W 12-20: the style changed after it was latched: pixpack_refresh swaps the UI sheet's replacement */
 static int g_orig[PXC_COUNT];  /* the category in 1.2.0 art (per draw, pixpack_use: the file stays, so switching back is instant) */
 static struct { char id[PXSET_ID]; } g_pick[PXC_COUNT];  /* the art set per category ("" = the first) */
+static struct { char id[PXSET_ID]; int orig; } g_base[PXC_COUNT];  /* with the own set chosen: what shows where it has no picture ("" = the first set) */
 static int g_refresh_all;  /* the art source per category (PXS_*); a file choice changed: rebuild every pixel version */
 int pixpack_cat_has_imode(int cat) { return cat == PXC_TILES || cat == PXC_FIELDCHR || cat == PXC_BATTLECHR || cat == PXC_MON || cat == PXC_BTLBG || cat == PXC_PORTRAIT || cat == PXC_ICONS || cat == PXC_DIGITS; }  /* #18: portraits made from the sheets */
 void pixpack_source(int cat, int src, const char *id) {
@@ -70,6 +74,15 @@ void pixpack_source(int cat, int src, const char *id) {
     if (!id || !*id) id = PXSET_FIRST;
     if (strcmp(g_pick[cat].id[0] ? g_pick[cat].id : PXSET_FIRST, id)) { g_refresh_all = 1; g_art_gen++; }
     snprintf(g_pick[cat].id, sizeof g_pick[cat].id, "%s", id);
+}
+void pixpack_own_base(int cat, int src, const char *id) {
+    if (cat <= 0 || cat >= PXC_COUNT) return;
+    const int orig = src == PXS_ORIG;
+    if (!id || orig) id = "";
+    if (g_base[cat].orig == orig && !strcmp(g_base[cat].id, id)) return;
+    g_base[cat].orig = orig;
+    snprintf(g_base[cat].id, sizeof g_base[cat].id, "%s", id);
+    if (!strcmp(g_pick[cat].id, PXSET_OWN)) { g_refresh_all = 1; g_art_gen++; }
 }
 int pixpack_cat_of(const char *n) {  /* B section 6 */
     if (!strncmp(n, "mc", 2)) return PXC_TILES;
@@ -125,9 +138,8 @@ static void mix_load(void) {
 /* the sets to look in for a picture, in order (then the i-mode conversion, then 1.2.0; never another set). Mixed: the set its line names, then
  * its default, then the first set (a mix based on another one: what that one lacks); a menu strip (fldchr<id>_<k>_1) follows its sheet */
 typedef struct { const char *id; } cand_t;
-enum { CANDS = 3 };  /* the most set_cands gives */
-static int set_cands(int cat, const char *name, cand_t c[CANDS]) {
-    const char *id = g_pick[cat].id[0] ? g_pick[cat].id : PXSET_FIRST;
+enum { CANDS = 4 };  /* the most set_cands gives */
+static int cands_of(const char *id, const char *name, cand_t *c) {
     if (!strcmp(id, PXSET_IMODE)) return 0;
     if (strcmp(id, PXSET_MIXED)) { c[0].id = id; return 1; }
     mix_load();
@@ -141,15 +153,27 @@ static int set_cands(int cat, const char *name, cand_t c[CANDS]) {
     if (strcmp(g_mix_def, PXSET_FIRST) && (!r || strcmp(r->id, PXSET_FIRST))) c[n++].id = PXSET_FIRST;
     return n;
 }
+/* The own set (the player's loose pictures) is often one picture or a few: where it has none, what was chosen before it was imported (ORCH 12-26);
+ * every other set gives way to the conversion only */
+static int own_pick(int cat) { return !strcmp(g_pick[cat].id, PXSET_OWN); }
+static const char *pick_id(int cat) {  /* the set that stands for the kind: with the own set the one below it */
+    const char *id = own_pick(cat) ? g_base[cat].id : g_pick[cat].id;
+    return *id ? id : PXSET_FIRST;
+}
+static int set_cands(int cat, const char *name, cand_t c[CANDS]) {
+    if (!own_pick(cat)) return cands_of(pick_id(cat), name, c);
+    c[0].id = PXSET_OWN;
+    return g_base[cat].orig ? 1 : 1 + cands_of(pick_id(cat), name, c + 1);
+}
 int pixpack_style_path(char *out, size_t n, const char *file) {  /* the started style's file (custom/styles/<s>/<file>); 0 = none */
     const char *d = style_dir(g_style);
-    if (!d || !g_cdir[0]) return 0;
-    snprintf(out, n, "%s/../styles/%s/%s", g_cdir, d, file);
+    if (!d || !g_stdir[0]) return 0;
+    snprintf(out, n, "%s/%s/%s", g_stdir, d, file);
     FILE *f = fopen(out, "rb");
     if (f) fclose(f);
     return f != NULL;
 }
-static int style_want(void) { return g_custom_on && g_cdir[0] ? g_style_req : 0; }  /* (no custom folder while Pixel mode is off) */
+static int style_want(void) { return g_custom_on && g_stdir[0] ? g_style_req : 0; }  /* (no custom folder while Pixel mode is off) */
 static void style_latch(void) {
     if (g_style >= 0) return;
     g_style = style_want();
@@ -230,12 +254,17 @@ void pixpack_setting(int on) {
     if (on && ((d && *d && !g_dir[0]) || (g_custom_on && ((cd && *cd && !g_cdir[0]) || (sd && *sd && !g_sdir[0]))))) g_refresh_want = 1;  /* turned on: the images already loaded */
     if (on && g_custom_on && cd && *cd) snprintf(g_cdir, sizeof g_cdir, "%s", cd); else g_cdir[0] = 0;
     if (on && g_custom_on && sd && *sd) snprintf(g_sdir, sizeof g_sdir, "%s", sd); else g_sdir[0] = 0;
+    const char *st = getenv("FFD_STYLES_DIR");
+    if (on && g_custom_on && st && *st) snprintf(g_stdir, sizeof g_stdir, "%s", st);
+    else if (g_cdir[0]) snprintf(g_stdir, sizeof g_stdir, "%.1080s/../styles", g_cdir);
+    else g_stdir[0] = 0;
     pixpack_set(on && d && *d ? d : NULL);
     if (g_style >= 0 && g_style != style_want()) g_style_refresh = 1;  /* Pixel mode off / on: the windows' bands and the UI sheet go with it at once */
 }
 
 static char g_seen[64];  /* the last image file name the loader opened, Pixel mode on or off (pixpack_note) */
 void pixpack_tag(const char *name) {
+    sheetahead_want(name);
     g_tag[0] = 0;
     g_seen[0] = 0;
     if (!name) return;
@@ -277,6 +306,7 @@ void pixpack_forget(uint32_t tex) {
 }
 /* B review 12-20: a new import replaced the files: read its manifest again and rebuild the pixel versions already made (pixpack_refresh) */
 void pixpack_reimported(void) {
+    artkeep_forget();
     g_imports++;
     if (g_dir[0]) load_manifest();
     g_mix_read = 0;
@@ -309,6 +339,7 @@ void pixpack_refresh(int (*has_alt)(uint32_t), void (*put_alt)(uint32_t, int, in
     if (!g_refresh_want && !g_refresh_all) return;
     int all = g_refresh_all;
     g_refresh_want = g_refresh_all = 0;
+    if (all) artkeep_forget();  /* other art from here on: the old sheets only take room */
     if (!any_art()) return;
     int made = 0, skipped = 0;
     for (int i = 0; i < g_nknown; i++) {
@@ -339,7 +370,10 @@ static int g_halfsize = -1, g_grid = 1;  /* W 12-20 (owner 12-19 rule rows): hal
 void pixpack_rule(int r) { if (!getenv("FFD_PIX_RULE")) g_rule = r == 1 ? 'A' : r == 2 ? 'B' : 'C'; }  /* 0: 95 % covered, 1: complete maps, 2: always */
 void pixpack_halfsize(int on) { g_halfsize = on != 0; }
 void pixpack_grid(int on) { g_grid = on != 0; }
-int pixpack_grid_on(void) { return g_grid && pixpack_on(); }
+/* .. and only on a map that is drawn with the pack's tiles (issue 30, 12-26): with Pixel mode on and no map art (a folder with a font or faces, a map the
+ * pack does not have, Maps = 1.2.0's) the 1-unit HD art moved in 2-unit steps, uneven to the eye */
+int pixpack_field_art(void) { return pixpack_on() && g_field_ok && !g_orig[PXC_TILES]; }
+int pixpack_grid_on(void) { return g_grid && pixpack_field_art(); }
 void pixpack_variants(int on) { g_variants = on != 0; }
 /* owner 12-20: Colours "1.2.0 where they differ": the importer's recoloured copies (pixel2010/c120/<name>.png, B SETTINGS-B.md "Colours")
  * in place of the i-mode pictures that differ from 1.2.0; the others stay. A change rebuilds every pixel version */
@@ -350,6 +384,7 @@ int pixpack_colours_made(void) {
     FILE *f = NULL;
     if (g_dir[0]) { snprintf(p, sizeof p, "%s/c120/made.txt", g_dir); f = fopen(p, "rb"); }  /* the importer's marker (pix2010.c colours_pass) */
     if (!f && g_cdir[0]) { snprintf(p, sizeof p, "%s/../c120/made.txt", g_cdir); f = fopen(p, "rb"); }  /* the player's art (pix2010_colours_art) */
+    if (!f && g_sdir[0]) { snprintf(p, sizeof p, "%s/" PXSET_OWN "/c120/made.txt", g_sdir); f = fopen(p, "rb"); }
     if (f) fclose(f);
     return f != NULL;
 }
@@ -432,7 +467,7 @@ void pixpack_scene(int scenario, int map, const int set[2], const int pal[2]) { 
     else if (g_rule == 'A') g_field_ok = m->cov == m->drawn;
     else g_field_ok = (long)m->cov * 100 >= (long)g_thresh * m->drawn;
 }
-void pixpack_frame_end(void) { g_in_field = 0; }
+void pixpack_frame_end(void) { g_in_field = 0; sheetahead_frame(); }
 /* after LoadTextureFromICPFile: a monster whose 2010 picture is bigger than the 1.2.0 canvas gets its own size (MtxTexture +0x38 / +0x3c,
  * B106: the same offsets in 1.1.3) so the game draws it whole; the static enemy is centred on its place (B37), so it grows around it */
 int pixpack_override(int *w, int *h) {
@@ -511,10 +546,11 @@ static char grp_of(const char *id, const char *art, const char *name) {  /* 0 = 
     g_grp_fix = r ? r->fix : "";
     return r ? r->g : 0;
 }
-static uint8_t *file_bytes(const char *p, long *len) {  /* malloc'd; NULL = none, or 64 MB and more */
+enum { NO_FILE = -2 };
+static uint8_t *file_bytes(const char *p, long *len) {  /* malloc'd; NULL = none (*len = NO_FILE), or 64 MB and more */
     FILE *f = fopen(p, "rb");
     uint8_t *d = NULL;
-    if (!f) return NULL;
+    if (!f) { *len = NO_FILE; return NULL; }
     *len = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
     if (*len > 0 && *len < (64L << 20) && fseek(f, 0, SEEK_SET) == 0 && (d = malloc((size_t)*len)) && fread(d, 1, (size_t)*len, f) != (size_t)*len) { free(d); d = NULL; }
     fclose(f);
@@ -542,7 +578,9 @@ static void sheet_chips(uint8_t *px, int w, int h, const char *list, const char 
         sha256_init(&sh); sha256_update(&sh, file, (size_t)len); sha256_hex(&sh, hex);
         if (strncmp(hex, at + 1, 16)) { free(file); return; }
     }
-    uint8_t *c = file && stbi_info_from_memory(file, (int)len, &cw, &ch, &n) && cw == w && ch == h ? stbi_load_from_memory(file, (int)len, &cw, &ch, &n, 4) : NULL;
+    void *held = NULL;
+    artkeep_key key;
+    const uint8_t *c = file && stbi_info_from_memory(file, (int)len, &cw, &ch, &n) && cw == w && ch == h && artkeep_key_file(&key, p) ? artkeep_png(&key, file, (size_t)len, &cw, &ch, &held) : NULL;
     free(file);
     const int s = w / 16;
     int done = 0;
@@ -568,7 +606,7 @@ static void sheet_chips(uint8_t *px, int w, int h, const char *list, const char 
         }
         done++;
     }
-    if (c) stbi_image_free(c);
+    artkeep_give_back(held);
     if (g_log > 0) rt_log("pixpack: %s: %d chips from another sheet (%s)\n", name, done, list);
 }
 
@@ -688,19 +726,43 @@ uint8_t *pixpack_even_hand(int w, int h, const uint8_t *px, int kind) {
     #undef AT
     return (uint8_t *)o;
 }
-uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
-    if (!g_tag[0] || !any_art()) return NULL;
-    char name[64], path[1200];
-    snprintf(name, sizeof name, "%s", g_tag);
-    g_tag[0] = 0;
-    char *dot = strrchr(name, '.');
-    if (dot && !strcmp(dot, ".dat")) *dot = 0;
-    for (const char *p = name; *p; p++)  /* a plain file name only */
-        if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_')) return NULL;
-    int cat = pixpack_cat_of(name), pj, pk, ps;
-    if (jobart_pair(name, &pj, &pk, &ps) && !pair_own(cat, name, pj, pk, ps)) return pair_take(name, pj, pk, ps, w, h, kind, is_auto);
-    if (!strcmp(name, "feimg3_2")) g_dusk_imode = 0;  /* (set below when the conversion's is used) */
-    if (g_log < 0) { const char *e = getenv("FFD_PIXPACK_LOG"); g_log = e && *e && *e != '0'; }
+/* 0.9.3: how the battle background that pixpack_take gave last is laid out (wsaxis.h PIXBG_*); gl1 keeps it with the texture */
+static int g_bg_layout, g_bg_iw, g_bg_ih;
+int pixpack_bg_layout(int *iw, int *ih) { if (iw) *iw = g_bg_iw; if (ih) *ih = g_bg_ih; return g_bg_layout; }
+/* the set a picture file belongs to (<set>/art/x.png, <set>/c120/x.png) says backgrounds=whole in its Set.txt */
+static int bg_whole(const char *file) {
+    char p[1320];
+    snprintf(p, sizeof p, "%s", file);
+    for (int k = 0; k < 2; k++) { char *s = strrchr(p, '/'); if (!s) return 0; *s = 0; }
+    const size_t n = strlen(p);
+    snprintf(p + n, sizeof p - n, "/Set.txt");
+    FILE *f = fopen(p, "rb");
+    if (!f) return 0;
+    char l[160];
+    int whole = 0;
+    while (!whole && fgets(l, sizeof l, f)) { l[strcspn(l, "\r\n")] = 0; whole = !strcmp(l, "backgrounds=whole"); }
+    fclose(f);
+    return whole;
+}
+/* PIXBG_OWN: the texels around the picture repeat its edges (the right and bottom neighbours, and the texture's far side for a sampler that
+ * wraps), so a scale that blends two texels shows no dark line at the picture's edges or where its mirrored copies meet */
+static void bg_own_edges(uint8_t *px, int w, int h, int iw, int ih) {
+    for (int y = 0; y < ih; y++) {
+        uint8_t *r = px + (size_t)y * w * 4;
+        if (iw < w) memcpy(r + (size_t)iw * 4, r + (size_t)(iw - 1) * 4, 4);
+        if (iw < w - 1) memcpy(r + (size_t)(w - 1) * 4, r, 4);
+    }
+    if (ih < h) memcpy(px + (size_t)ih * w * 4, px + (size_t)(ih - 1) * w * 4, (size_t)w * 4);
+    if (ih < h - 1) memcpy(px + (size_t)(h - 1) * w * 4, px, (size_t)w * 4);
+}
+typedef struct {
+    char p[PIXPACK_TRIES][PIXPACK_PATH];
+    const char *from[PIXPACK_TRIES];  /* the set; NULL = the conversion */
+    char recol[PIXPACK_TRIES], fix[80], grp;  /* fix: a set's sheet with chips from another one (sheet_chips), fixat: its place in the order */
+    int fixat, n;
+} tries_t;
+/* the files that can stand for this sheet, the first one that is there and fits counts. The game's thread only */
+static void tries_of(const char *name, int cat, tries_t *o) {
     /* The order (docs/orch/MIX-AND-MATCH.md): the chosen art set (Mixed: up to three), the i-mode conversion, the 1.2.0 art (no file). 1.2.0 for a
      * whole category is a per-draw choice (pixpack_use), so the file is the same either way.
      * Within a set (owner 12-21): Colours i-mode = its shape fixes, then the conversion, then its art for blanks; Colours HD Redrawn = its shape
@@ -712,13 +774,12 @@ uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
      *   the others anew, where the conversion has a half-size stand-in or a guess. With HD Redrawn colours: its recoloured copy (group t);
      * - where the conversion had to guess the colours (its 'd' pictures: a flame was green).
      * A picture that cannot be read, or is too large, gives way to the next in the order (12-22; it was 1.2.0's) */
-    struct { char p[1300]; const char *from; char recol; } try_[12];
-    char fix[80] = "";  /* a set's sheet with chips from another one (sheet_chips): */
-    int fixat = -1;     /* its place in the order */
-    int nt = 0, broken = 0;
-    char grp = 0;
-    #define TRY(who, rc, ...) do { if (nt < 12) { snprintf(try_[nt].p, sizeof try_[nt].p, __VA_ARGS__); try_[nt].from = who; try_[nt++].recol = rc; } } while (0)
+    #define TRY(who, rc, ...) do { if (nt < PIXPACK_TRIES) { snprintf(o->p[nt], sizeof o->p[nt], __VA_ARGS__); o->from[nt] = who; o->recol[nt++] = rc; } } while (0)
+    char path[1200], *const fix = o->fix;
     const int tile = !strncmp(name, "mc", 2);
+    int nt = 0, fixat = -1;
+    char grp = 0;
+    fix[0] = 0;
     int style = 0;
     if (!strcmp(name, "sysimg0_0")) {
         style_latch();
@@ -731,6 +792,7 @@ uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
     const int guessed = r && r->src == 'd';
     cand_t cand[CANDS];
     const int nc = style ? 0 : set_cands(cat, name, cand);
+    int conv = !(own_pick(cat) && g_base[cat].orig);  /* 0: HD was chosen for what the own set lacks, so no i-mode picture either */
     for (int i = 0; i < nc; i++) {
         const char *art = set_art(cand[i].id);
         if (!art) continue;
@@ -741,52 +803,103 @@ uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
         if (!nt) grp = g;
         if (g == 'x') continue;  /* an old copy: as if the set had no such picture */
         if (variant_path(path, sizeof path, apath, name)) TRY(cand[i].id, 0, "%s", path);  /* (before the groups: they are about the sheet it replaces) */
-        if (g == 'm') break;     /* the conversion's own pixels */
+        if (g == 'm') { conv = 1; break; }     /* the conversion's own pixels */
         if (g == 'c' && !g_c120 && first && !tile && !guessed) break;
         const char *const fx = g_grp_fix;  /* "", "own" or a list of chips; another set's: in Mixed only, which stands for the best of both */
         if (g_c120 && !*fx && (g == 't' ? first : g != 'c' && g != 's')) TRY(cand[i].id, 1, "%s/../c120/%s.png", apath, name);  /* owner 12-20: their art, recoloured */
-        if (((*fx >= '0' && *fx <= '9') || (strchr(fx, '@') && !strcmp(g_pick[cat].id, PXSET_MIXED))) && fixat < 0) { snprintf(fix, sizeof fix, "%s", fx); fixat = nt; }
+        if (((*fx >= '0' && *fx <= '9') || (strchr(fx, '@') && !strcmp(pick_id(cat), PXSET_MIXED))) && fixat < 0) { snprintf(fix, sizeof o->fix, "%s", fx); fixat = nt; }
         TRY(cand[i].id, 0, "%s/%s.png", apath, name);
     }
     const int sky120 = g_c120 && (!strncmp(name, "feimg3", 6) || !strncmp(name, "feimg4", 6));  /* B154: with 1.2.0's colours, 1.2.0's sky and clouds (they fit its haze) */
-    if (!sky120 && g_dir[0] && g_c120) TRY(NULL, 1, "%s/c120/%s.png", g_dir, name);
-    if (!sky120 && g_dir[0]) TRY(NULL, 0, "%s/%s.png", g_dir, name);
+    if (conv && !sky120 && g_dir[0] && g_c120) TRY(NULL, 1, "%s/c120/%s.png", g_dir, name);
+    if (conv && !sky120 && g_dir[0]) TRY(NULL, 0, "%s/%s.png", g_dir, name);
     #undef TRY
+    o->n = nt; o->fixat = fixat; o->grp = grp;
+}
+/* a file name as the game asks for it -> the plain one; 0 = not one of ours */
+static int plain_name(char *out, size_t n, const char *file) {
+    snprintf(out, n, "%s", file);
+    char *dot = strrchr(out, '.');
+    if (dot && !strcmp(dot, ".dat")) *dot = 0;
+    for (const char *p = out; *p; p++)
+        if (!((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '_')) return 0;
+    return 1;
+}
+int pixpack_paths(const char *file, int scenario, int map, int slot, char (*paths)[PIXPACK_PATH]) {  /* sheetahead.c */
+    static tries_t t;
+    char name[64];
+    int pj, pk, ps;
+    if (!any_art() || !plain_name(name, sizeof name, file)) return 0;
+    const int cat = pixpack_cat_of(name), sc = g_vsc, m = g_vmap, sl = g_vslot;
+    if (jobart_pair(name, &pj, &pk, &ps) && !pair_own(cat, name, pj, pk, ps)) return 0;
+    if (slot >= 0) pixpack_chip_hint(scenario, map, slot);
+    tries_of(name, cat, &t);
+    pixpack_chip_hint(sc, m, sl);
+    memcpy(paths, t.p, (size_t)t.n * sizeof t.p[0]);
+    return t.n;
+}
+uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
+    g_bg_layout = g_bg_iw = g_bg_ih = 0;
+    if (!g_tag[0] || !any_art()) return NULL;
+    char name[64];
+    const int plain = plain_name(name, sizeof name, g_tag);
+    g_tag[0] = 0;
+    if (!plain) return NULL;
+    int cat = pixpack_cat_of(name), pj, pk, ps;
+    if (jobart_pair(name, &pj, &pk, &ps) && !pair_own(cat, name, pj, pk, ps)) return pair_take(name, pj, pk, ps, w, h, kind, is_auto);
+    if (!strcmp(name, "feimg3_2")) g_dusk_imode = 0;  /* (set below when the conversion's is used) */
+    if (g_log < 0) { const char *e = getenv("FFD_PIXPACK_LOG"); g_log = e && *e && *e != '0'; }
+    static tries_t tr;
+    tries_of(name, cat, &tr);
+    const int nt = tr.n, fixat = tr.fixat, tile = !strncmp(name, "mc", 2);
+    const char grp = tr.grp;
+    int broken = 0;
+    srcrow_t key, *r;
     int iw = 0, ih = 0, t = 0, padded = 0;
-    uint8_t *px = NULL;
-    for (; t < nt; t++) {
-        FILE *f = fopen(try_[t].p, "rb");
-        if (!f) continue;
-        fclose(f);
-        long len = 0;
-        uint8_t *file = file_bytes(try_[t].p, &len);
-        int n = 0;
+    const uint8_t *px = NULL;  /* (the store's: artkeep.h; read only) */
+    void *held = NULL;
+    if (!sheetahead_ours(name, tr.p[0], sizeof tr.p[0], nt, &t, &px, &iw, &ih, &held)) t = 0;
+    else if (iw > w || ih > h || ((iw != w || ih != h) && (iw * 2 <= w || ih * 2 <= h))) { artkeep_give_back(held); held = NULL; px = NULL; t = 0; }  /* (as below) */
+    else padded = iw != w || ih != h;
+    for (; !px && t < nt; t++) {
+        artkeep_key key;
+        if (!artkeep_key_file(&key, tr.p[t])) continue;
         iw = ih = 0;
-        /* the size first: a picture larger than its texture is never used, and a huge one would stop the game while it is decoded (Fable E6) */
-        const int fits = file && stbi_info_from_memory(file, (int)len, &iw, &ih, &n) && iw <= w && ih <= h;
-        px = fits ? stbi_load_from_memory(file, (int)len, &iw, &ih, &n, 4) : NULL;
-        free(file);
+        px = artkeep_take(&key, &iw, &ih, &held);
+        if (px && (iw > w || ih > h)) { artkeep_give_back(held); held = NULL; px = NULL; }  /* (as `fits` below: never used) */
+        else if (!px) {
+            long len = 0;
+            uint8_t *file = file_bytes(tr.p[t], &len);
+            if (len == NO_FILE) continue;
+            int n = 0;
+            /* the size first: a picture larger than its texture is never used, and a huge one would stop the game while it is decoded (Fable E6) */
+            const int fits = file && stbi_info_from_memory(file, (int)len, &iw, &ih, &n) && iw <= w && ih <= h;
+            px = fits ? artkeep_png(&key, file, (size_t)len, &iw, &ih, &held) : NULL;
+            free(file);
+        }
         /* a picture at its own size where the game uploads it in a power-of-two texture (an INP file: the picture at the top left, the rest
          * clear, as edgeload inp_read) is padded into the texture size (owner 12-18 v2 set: title cards, three field sheets). A picture of
          * the texture's size (every importer-written pack) takes the plain copy, as before. */
         padded = px && (iw != w || ih != h) && iw <= w && ih <= h && iw * 2 > w && ih * 2 > h;
         if (px && ((iw == w && ih == h) || padded)) break;
         broken = 1;
-        if (g_log) rt_log("pixpack: %s %s (%dx%d, texture %dx%d): %s\n", name, iw > 0 ? "size differs" : "unreadable", iw, ih, w, h, try_[t].p);
-        if (px) stbi_image_free(px);
+        if (g_log) rt_log("pixpack: %s %s (%dx%d, texture %dx%d): %s\n", name, iw > 0 ? "size differs" : "unreadable", iw, ih, w, h, tr.p[t]);
+        artkeep_give_back(held);
+        held = NULL;
         px = NULL;
     }
-    const int custom = px && try_[t].from, recol = px && try_[t].recol;
+    const int custom = px && tr.from[t], recol = px && tr.recol[t];
     if (g_log > 0) rt_log("pixpack: %s: %s%s%s (group %c, colours %s)\n", name, !px ? broken ? "none that can be read" : "none" : custom ? (recol ? "player art recoloured" : "player art") : "i-mode",
-                          custom ? " of " : recol ? " in 1.2.0 colours" : "", custom ? try_[t].from : "", grp ? grp : '-', g_c120 ? "HD" : "i-mode");
+                          custom ? " of " : recol ? " in 1.2.0 colours" : "", custom ? tr.from[t] : "", grp ? grp : '-', g_c120 ? "HD" : "i-mode");
     if (!px) return NULL;
     uint8_t *out = padded ? calloc((size_t)w * h, 4) : malloc((size_t)w * h * 4);
     if (out && padded) for (int y = 0; y < ih; y++) memcpy(out + (size_t)y * w * 4, px + (size_t)y * iw * 4, (size_t)iw * 4);
     else if (out) memcpy(out, px, (size_t)w * h * 4);
-    stbi_image_free(px);
-    if (out && t == fixat) sheet_chips(out, w, h, fix, name);
+    artkeep_give_back(held);
+    if (out && t == fixat) sheet_chips(out, w, h, tr.fix, name);
     if (out && tile) tilefill_sheet(name, out, w, h, 4, NULL);
-    if (out && cat == PXC_BTLBG && w == PIXBG_W && h == PIXBG_H) btlbg_gutter(out);
+    if (out && cat == PXC_BTLBG && w == PIXBG_W && h == PIXBG_H && !padded) { btlbg_gutter(out); if (bg_whole(tr.p[t])) g_bg_layout = PIXBG_WHOLE; }
+    if (out && cat == PXC_BTLBG && padded) { bg_own_edges(out, w, h, iw, ih); g_bg_layout = PIXBG_OWN; g_bg_iw = iw; g_bg_ih = ih; }
     *kind = (!strncmp(name, "mc", 2) ? PIX_TILE : !strncmp(name, "fldchr", 6) ? PIX_CHARA : !strncmp(name, "mon", 3) ? PIX_MON : PIX_OTHER) | cat << 4;
     snprintf(key.name, sizeof key.name, "%.23s", name);
     r = g_src ? bsearch(&key, g_src, (size_t)g_nsrc, sizeof *g_src, cmp_src) : NULL;

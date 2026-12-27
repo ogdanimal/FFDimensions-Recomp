@@ -345,6 +345,34 @@ static const char *const k_row_more[R_COUNT] = {
         "How big are the windows when somebody talks?\n"
         "• Standard: the usual size\n"
         "• Large: easier to read",
+    [R_MMPLACE] =
+        "Where do you want the mini map?\n"
+        "• Standard: the usual place\n"
+        "• Or pick one of the four corners\n"
+        "• With touch controls: only the two upper corners\n"
+        "You see it on the world map.",
+    [R_MMSIZE] =
+        "How big is the mini map?\n"
+        "• 75%: smaller, you see more around it\n"
+        "• 100%: the usual size\n"
+        "• 125% and 150%: easier to read",
+    [R_MMAREA] =
+        "How far out is the mini map?\n"
+        "• 4:3: closer to the middle\n"
+        "• 16:9: the usual place\n"
+        "• Full width: at the edge of a very wide screen\n"
+        "Only the mini map moves.",
+    [R_MFACES] =
+        "Do you want to see the heroes' faces in the menu?\n"
+        "• On: the main menu, Status and Job show them\n"
+        "• Off: the menu as before\n"
+        "It needs an art pack with face pictures\n"
+        "and the controller look.",
+    [R_DFACES] =
+        "Do you want to see who is talking?\n"
+        "• On: their face is in the message window\n"
+        "• Off: the message window as before\n"
+        "It needs an art pack with face pictures.",
     [R_REMAP] =
         "Do you want other buttons?\n"
         "• Pick what you want to do, then press the new button\n"
@@ -417,6 +445,7 @@ static const char *const k_row_more[R_COUNT] = {
     [R_PAUSE] =
         "You click on another window. What does the game do?\n"
         "• On: it waits for you, without sound\n"
-        "• Off: it goes on",
+        "• Off: it goes on\n"
+        "• A minimized game always waits",
 #endif
 };

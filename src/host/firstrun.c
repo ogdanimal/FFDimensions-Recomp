@@ -2,6 +2,11 @@
  * device exists yet. */
 #ifndef __ANDROID__
 #include "firstrun.h"
+#include "custpage.h"
+#include "lookpage.h"
+#include "lookpic.h"
+#include "menukit.h"
+#include "mouseidle.h"
 #include "overlay.h"
 #include "winopts.h"
 #include "../runtime/font.h"
@@ -9,6 +14,7 @@
 #include "../runtime/saves.h"  /* rt_no_dialogs */
 
 #include <SDL3/SDL.h>
+#include "hidewin.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -86,6 +92,7 @@ void fr_close(void) {
     SDL_JoystickID *ids = SDL_GetGamepads(&n);  /* the game opens the pads again itself (main_sdl.c pads_open_all) */
     for (int i = 0; ids && i < n; i++) { SDL_Gamepad *gp = SDL_GetGamepadFromID(ids[i]); if (gp) SDL_CloseGamepad(gp); }
     SDL_free(ids);
+    mouse_idle_end();
     SDL_DestroyWindow(g_w);
     g_w = NULL;
     free(g_cv.px); free(g_back.px);
@@ -107,13 +114,17 @@ static void pad_note(SDL_JoystickID id) {
     default: g_pad_style = CTRLUI_XBOX; break;
     }
 }
+static int (*g_at)(float x, float y);  /* a page that is not a bp_page_t: what is at a page point (fr_look, fr_cust) */
+static int g_in_vert, g_in_mouse;      /* the last IN_PREV / IN_NEXT came from up / down; the last IN_OK from the pointer */
 static int at_button(float wx, float wy, int nb) {  /* window coordinates (points) */
     int w = 1, h = 1;
     SDL_GetWindowSize(g_w, &w, &h);
+    if (g_at) return K > 0 ? g_at((wx * g_cv.w / w - OX) / K, (wy * g_cv.h / h - OY) / K) : -1;
     return nb ? bp_at(wx * g_cv.w / w, wy * g_cv.h / h) : -1;
 }
 static int input(const SDL_Event *ev, int nb) {
     static int stick, press = -1;
+    g_in_mouse = 0;
     switch (ev->type) {
     case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: return IN_CLOSE;
     case SDL_EVENT_WINDOW_EXPOSED: case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: case SDL_EVENT_WINDOW_RESTORED: g_back_ok = 0; return IN_PAINT;
@@ -121,8 +132,12 @@ static int input(const SDL_Event *ev, int nb) {
         if (ev->key.repeat) return IN_NONE;
         g_pad_look = 0;
         switch (ev->key.scancode) {
-        case SDL_SCANCODE_LEFT: case SDL_SCANCODE_UP: case SDL_SCANCODE_A: case SDL_SCANCODE_W: return IN_PREV;
-        case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_DOWN: case SDL_SCANCODE_D: case SDL_SCANCODE_S: case SDL_SCANCODE_TAB: return IN_NEXT;
+        case SDL_SCANCODE_LEFT: case SDL_SCANCODE_UP: case SDL_SCANCODE_A: case SDL_SCANCODE_W:
+            g_in_vert = ev->key.scancode == SDL_SCANCODE_UP || ev->key.scancode == SDL_SCANCODE_W;
+            return IN_PREV;
+        case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_DOWN: case SDL_SCANCODE_D: case SDL_SCANCODE_S: case SDL_SCANCODE_TAB:
+            g_in_vert = ev->key.scancode == SDL_SCANCODE_DOWN || ev->key.scancode == SDL_SCANCODE_S;
+            return IN_NEXT;
         case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: case SDL_SCANCODE_Z: return ev->key.mod & SDL_KMOD_ALT ? IN_NONE : IN_OK;
         case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_X: return IN_ESC;
         default: return IN_PAINT;
@@ -134,8 +149,8 @@ static int input(const SDL_Event *ev, int nb) {
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
         pad_note(ev->gbutton.which);
         switch (ev->gbutton.button) {
-        case SDL_GAMEPAD_BUTTON_DPAD_LEFT: case SDL_GAMEPAD_BUTTON_DPAD_UP: return IN_PREV;
-        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return IN_NEXT;
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT: case SDL_GAMEPAD_BUTTON_DPAD_UP: g_in_vert = ev->gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_UP; return IN_PREV;
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: case SDL_GAMEPAD_BUTTON_DPAD_DOWN: g_in_vert = ev->gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN; return IN_NEXT;
         case SDL_GAMEPAD_BUTTON_SOUTH: case SDL_GAMEPAD_BUTTON_START: return IN_OK;
         case SDL_GAMEPAD_BUTTON_EAST: return IN_ESC;
         default: return IN_PAINT;
@@ -143,6 +158,7 @@ static int input(const SDL_Event *ev, int nb) {
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
         if (ev->gaxis.axis != SDL_GAMEPAD_AXIS_LEFTX && ev->gaxis.axis != SDL_GAMEPAD_AXIS_LEFTY) return IN_NONE;
         int bit = 1 << ev->gaxis.axis, v = ev->gaxis.value;
+        g_in_vert = ev->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY;
         if (abs(v) < 11500) stick &= ~bit;
         if (abs(v) < 19700 || stick & bit) return IN_NONE;
         stick |= bit;
@@ -150,6 +166,7 @@ static int input(const SDL_Event *ev, int nb) {
         return v < 0 ? IN_PREV : IN_NEXT;
     }
     case SDL_EVENT_MOUSE_MOTION: {
+        if (g_at) return IN_NONE;  /* the look page: the hand chooses a look, so it does not follow the pointer */
         int b = at_button(ev->motion.x, ev->motion.y, nb);
         if (b == g_hover_btn) return IN_NONE;
         g_hover_btn = b;
@@ -167,6 +184,7 @@ static int input(const SDL_Event *ev, int nb) {
         if (ev->button.button != SDL_BUTTON_LEFT) return IN_NONE;
         int b = at_button(ev->button.x, ev->button.y, nb), same = b >= 0 && b == press;
         press = -1;
+        g_in_mouse = same;
         return same ? IN_OK : IN_NONE;
     }
     default: return IN_NONE;
@@ -204,12 +222,12 @@ static int script_step(void) {
         int w = 1, h = 1;
         sscanf(t + 6, "%f,%f", &x, &y);
         SDL_GetWindowSize(g_w, &w, &h);
-        e.type = SDL_EVENT_MOUSE_MOTION; e.motion.x = (OX + x * K) * w / g_cv.w; e.motion.y = (OY + y * K) * h / g_cv.h;
+        e.type = SDL_EVENT_MOUSE_MOTION; e.motion.windowID = SDL_GetWindowID(g_w); e.motion.x = (OX + x * K) * w / g_cv.w; e.motion.y = (OY + y * K) * h / g_cv.h;
         SDL_PushEvent(&e);
         float mx = e.motion.x, my = e.motion.y;
         for (int k = 0; k < 2; k++) {
             SDL_zero(e);
-            e.type = k ? SDL_EVENT_MOUSE_BUTTON_UP : SDL_EVENT_MOUSE_BUTTON_DOWN; e.button.button = SDL_BUTTON_LEFT; e.button.x = mx; e.button.y = my;
+            e.type = k ? SDL_EVENT_MOUSE_BUTTON_UP : SDL_EVENT_MOUSE_BUTTON_DOWN; e.button.windowID = SDL_GetWindowID(g_w); e.button.button = SDL_BUTTON_LEFT; e.button.x = mx; e.button.y = my;
             SDL_PushEvent(&e);
         }
     } else if (!strncmp(t, "size:", 5)) {
@@ -227,6 +245,7 @@ int fr_box(const fr_page_t *p) {
     draw_box(p);
     for (;;) {
         SDL_Event ev;
+        mouse_idle_tick(g_w);
         int had = SDL_WaitEventTimeout(&ev, 50), in = had ? input(&ev, p->nbtn) : IN_NONE;
         if (!had) { script_step(); continue; }
         switch (in) {
@@ -240,6 +259,120 @@ int fr_box(const fr_page_t *p) {
     }
 }
 
+/* ---- "How should your game look?" and "Customize Pixel Mode" as pages of the first run: the menu's own pages (lookpage.c, custpage.c) on this
+ * window's canvas. Only g_settings changes; the caller writes the file when the game starts ---- */
+static int pictures(void (*draw)(void)) {  /* one turn while pictures are being made: 1 = one is ready and the page was drawn again */
+    uint64_t sig = 0;
+    bp_sig = &sig;  /* asks for the pictures again without drawing (lookpic_step works only on what is still asked for) */
+    draw();
+    bp_sig = NULL;
+    return lookpic_step();
+}
+static custpage_t g_cust;
+static int g_cust_row;
+static void cust_inside(void) { custpage_draw(&g_cust); }
+static int draw_cust(void) {
+    static const int btn[2] = {OVG_DPAD_LR, OVG_B};
+    static const char *const label[2] = {"Change", "Back"};
+    custpage_fill(&g_cust, g_cust_row);
+    frame_begin();
+    mk_canvas(&g_cv, K, OX, OY, MK_WIN_X, MK_WIN_Y, MK_WIN_W, MK_WIN_H);
+    cust_inside();
+    mk_canvas_back();
+    bp_keys(&g_cv, K, key_style(), btn, label, 2);
+    present();
+    return mk_waits();
+}
+static int cust_at(float x, float y) {  /* custpage_at's row * 4 + part, CUST_BACK, -1 */
+    float px, py;
+    const float wx = OX + x * K, wy = OY + y * K;
+    if (mk_back_at(wx, wy)) return CUST_BACK;
+    return mk_point(wx, wy, &px, &py) ? custpage_at(&g_cust, px, py) : -1;
+}
+static int fr_cust(void) {  /* 0 = Back, -1 = the window was closed */
+    int rc = 0, waits;
+    g_cust_row = 0;
+    if (!custpage_fill(&g_cust, 0)) return 0;
+    g_at = cust_at;
+    rt_log("first run: page \"Customize Pixel Mode\"\n");
+    waits = draw_cust();
+    for (;;) {
+        SDL_Event ev;
+        int had;
+        mouse_idle_tick(g_w);
+        if (waits) { if (pictures(cust_inside)) waits = draw_cust(); had = SDL_PollEvent(&ev); }
+        else { had = SDL_WaitEventTimeout(&ev, 50); if (!had) { script_step(); continue; } }
+        const int in = had ? input(&ev, 1) : IN_NONE, n = g_cust.n;
+        if (in == IN_NONE) continue;
+        if (in == IN_CLOSE) { rc = -1; rt_log("first run: window closed\n"); break; }
+        if (in == IN_ESC) break;
+        if ((in == IN_PREV || in == IN_NEXT) && g_in_vert) g_cust_row = (g_cust_row + (in == IN_PREV ? n - 1 : 1)) % n;
+        else if (in == IN_PREV || in == IN_NEXT) custpage_step(g_cust_row, in == IN_PREV ? -1 : 1);
+        else if (in == IN_OK && !g_in_mouse) custpage_step(g_cust_row, 1);
+        else if (in == IN_OK) {  /* the pointer: Back, a row, or a row's arrow */
+            if (g_focus == CUST_BACK) break;
+            if (g_focus >= 0 && g_focus / 4 < n) { g_cust_row = g_focus / 4; if (g_focus % 4) custpage_step(g_cust_row, g_focus % 4 == CUST_LEFT ? -1 : 1); }
+        }
+        waits = draw_cust();
+    }
+    if (rc == 0) rt_log("first run: \"Back\" (Customize)\n");
+    g_at = lookpage_first_at;
+    return rc;
+}
+static lookfirst_t g_lookp;
+static void look_inside(void) { lookpage_first_draw(&g_lookp); }
+static int draw_look(void) {
+    static const int btn[2] = {OVG_A, OVG_B};
+    static const char *const label[2] = {"Select", "Back"};
+    g_lookp.focus = g_focus; g_lookp.chosen = look_now(&g_settings); g_lookp.pack = look_pack(&g_settings);
+    frame_begin();
+    mk_canvas(&g_cv, K, OX, OY, MK_WIN_X, MK_WIN_Y, MK_WIN_W, MK_WIN_H);
+    look_inside();
+    bp_keys(&g_cv, K, key_style(), btn, label, 2);
+    present();
+    return mk_waits();
+}
+int fr_look(void) {
+    int rc = -1, waits;
+    custpage_fill(&g_cust, 0);  /* (the kinds that have pictures are known from here on: look_now) */
+    g_focus = look_now(&g_settings);  /* the first visit: "All pixel art" is chosen already, the import has set it */
+    if (g_focus == LOOK_CUSTOM) g_focus = LOOK1_START;
+    g_hover_btn = -1;
+    g_at = lookpage_first_at;
+    rt_log("first run: page \"How should your game look?\"\n");
+    waits = draw_look();
+    for (;;) {
+        SDL_Event ev;
+        int had, in;
+        mouse_idle_tick(g_w);
+        if (waits) { if (pictures(look_inside)) waits = draw_look(); had = SDL_PollEvent(&ev); }
+        else { had = SDL_WaitEventTimeout(&ev, 50); if (!had) { script_step(); continue; } }
+        in = had ? input(&ev, LOOK1_N) : IN_NONE;
+        if (in == IN_NONE) continue;
+        const int chosen = look_now(&g_settings);
+        if (in == IN_CLOSE) { rt_log("first run: window closed\n"); break; }
+        if (in == IN_ESC || (in == IN_OK && g_focus == LOOK1_BACK)) { rc = -2; rt_log("first run: \"Back\"\n"); break; }
+        if ((in == IN_PREV || in == IN_NEXT) && g_in_vert) {  /* up / down: between the cards and the buttons */
+            if (in == IN_NEXT && g_focus <= LOOK_HD) g_focus = LOOK1_START;
+            else if (in == IN_PREV && g_focus > LOOK_HD) g_focus = chosen <= LOOK_HD ? chosen : LOOK_PIXEL;
+        } else if (in == IN_PREV || in == IN_NEXT) {  /* left / right: along the row */
+            const int lo = g_focus <= LOOK_HD ? LOOK_PIXEL : LOOK1_CUSTOM, hi = g_focus <= LOOK_HD ? LOOK_HD : LOOK1_BACK, to = g_focus + (in == IN_PREV ? -1 : 1);
+            if (to >= lo && to <= hi) g_focus = to;
+        } else if (in == IN_OK && g_focus <= LOOK_HD) {  /* a press on a card chooses that look; then "Start game" */
+            look_set(&g_settings, g_focus);
+            rt_log("first run: look %d chosen\n", g_focus);
+            g_focus = LOOK1_START;
+        } else if (in == IN_OK && g_focus == LOOK1_CUSTOM) {
+            if (fr_cust() < 0) break;
+            g_focus = LOOK1_START;
+        } else if (in == IN_OK && g_focus == LOOK1_START) { rc = 0; rt_log("first run: look %d, \"Start game\"\n", chosen); break; }
+        waits = draw_look();
+    }
+    g_at = NULL;
+    lookpic_free();
+    return rc;
+}
+
 int fr_progress(const char *title, const char *phase, const char *note, int pct, const char *stop) {
     const int can_quit = stop && !strcmp(stop, "Quit"), button = stop && !can_quit;
     int cancel = 0;
@@ -248,6 +381,7 @@ int fr_progress(const char *title, const char *phase, const char *note, int pct,
     static int last_style;
     int quit = 0;
     SDL_Event ev;
+    mouse_idle_tick(g_w);
     while (SDL_PollEvent(&ev)) { int in = input(&ev, button); if (in == IN_CLOSE || (in == IN_ESC && can_quit)) quit = 1; else if (button && (in == IN_ESC || in == IN_OK)) cancel = 1; }
     if (quit) rt_log("first run: quit while importing\n");
     if (cancel && !quit) { g_back_ok = 0; return 2; }

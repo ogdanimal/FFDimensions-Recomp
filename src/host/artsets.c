@@ -2,6 +2,7 @@
 #include "artsets.h"
 #include "custom_assets.h"
 #include "datadir.h"
+#include "../runtime/runtime.h"
 #include "../runtime/win32.h"  /* Windows: setenv (nothing elsewhere) */
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -70,15 +71,65 @@ static SDL_EnumerationResult SDLCALL set_cb(void *u, const char *dir, const char
     if (!exists(p)) return SDL_ENUM_CONTINUE;
     snprintf(p, sizeof p, "%s/Set.txt", d);
     artset_t *s = &g_sets[g_n];
-    if (artset_read(p, s) || strcmp(s->id, name)) { memset(s, 0, sizeof *s); snprintf(s->id, sizeof s->id, "%s", name); snprintf(s->name, sizeof s->name, "%s", name); s->order = 100; }
+    if (!strcmp(name, PXSET_OWN)) { memset(s, 0, sizeof *s); snprintf(s->id, sizeof s->id, "%s", name); snprintf(s->name, sizeof s->name, "Your pixel art"); s->order = 1000; }  /* the player's own pictures: after the packs */
+    else if (artset_read(p, s) || strcmp(s->id, name)) { memset(s, 0, sizeof *s); snprintf(s->id, sizeof s->id, "%s", name); snprintf(s->name, sizeof s->name, "%s", name); s->order = 100; }
     g_n++;
     return SDL_ENUM_CONTINUE;
+}
+/* Rows.txt, see artsets.h. Anything that cannot be read makes the lists longer, never shorter: a line that is no "<row>=<ids>", a file that is too
+ * large or without a usable "sets=" = as if there were no file; an id that breaks the rule, a row named twice = that row lists all sets */
+#define ROWS_MAX 16
+#define ROWS_SIZE 4096
+static struct { char name[16], ids[ARTSETS_MAX][PXSET_ID]; int n; } g_row[ROWS_MAX];  /* [0] = "sets"; n -1 = not usable */
+static int g_nrow;
+static int rows_line(char *l) {  /* 0 = read */
+    while (*l == ' ' || *l == '\t') l++;
+    size_t len = strlen(l);
+    while (len && (l[len - 1] == ' ' || l[len - 1] == '\t')) l[--len] = 0;
+    if (!len || *l == '#') return 0;
+    char *v = strchr(l, '=');
+    if (!v || v == l || v - l >= (int)sizeof g_row[0].name) return -1;
+    *v++ = 0;
+    int r = 0;
+    while (r < g_nrow && strcmp(g_row[r].name, l)) r++;
+    if (r < g_nrow && g_row[r].n) { g_row[r].n = -1; return 0; }  /* (a second line; [0] is there from the start, empty) */
+    if (r == g_nrow) { if (r == ROWS_MAX) return -1; g_nrow++; snprintf(g_row[r].name, sizeof g_row[r].name, "%s", l); }
+    g_row[r].n = 0;
+    for (char *id = v, *nx; id && *v; id = nx) {
+        nx = strchr(id, ',');
+        if (nx) *nx++ = 0;
+        if (!artset_id_ok(id) || g_row[r].n == ARTSETS_MAX) { g_row[r].n = -1; return 0; }
+        snprintf(g_row[r].ids[g_row[r].n++], PXSET_ID, "%s", id);
+    }
+    return 0;
+}
+static void rows_read(void) {
+    char p[1400];
+    SDL_PathInfo pi;
+    size_t len = 0;
+    memset(g_row, 0, sizeof g_row);
+    g_nrow = 0;
+    snprintf(p, sizeof p, "%s/custom.sets/" PXSET_MIXED "/Rows.txt", datadir_root());
+    if (!SDL_GetPathInfo(p, &pi) || pi.type != SDL_PATHTYPE_FILE) return;
+    char *t = pi.size <= ROWS_SIZE ? SDL_LoadFile(p, &len) : NULL;
+    int bad = !t || strlen(t) != len;
+    snprintf(g_row[0].name, sizeof g_row[0].name, "sets");
+    g_nrow = 1;
+    for (char *l = t, *nx; !bad && l && *l; l = nx) {
+        nx = strpbrk(l, "\r\n");
+        if (nx) *nx++ = 0;
+        if (!strncmp(l, "\xef\xbb\xbf", 3)) l += 3;
+        bad = rows_line(l) != 0;
+    }
+    SDL_free(t);
+    if (bad || g_row[0].n < 1) { g_nrow = 0; rt_log("custom: Rows.txt cannot be read: every row lists all sets\n"); }
 }
 static int has(const char *id) { for (int i = 0; i < g_n; i++) if (!strcmp(g_sets[i].id, id)) return 1; return 0; }
 static void scan(void) {
     if (g_gen == custom_art_gen() || !datadir_root()[0]) return;
     g_gen = custom_art_gen();
     g_n = g_mixed = 0;
+    rows_read();
     char p[1400];
     if (custom_ready()) {
         artset_t *s = &g_sets[g_n++];
@@ -89,6 +140,8 @@ static void scan(void) {
     }
     snprintf(p, sizeof p, "%s/custom.sets", datadir_root());
     if (exists(p)) SDL_EnumerateDirectory(p, set_cb, NULL);
+    if (has(PXSET_OWN) && !strcmp(g_sets[0].id, PXSET_FIRST) && !strcmp(g_sets[0].name, "Your pixel art"))  /* an older version ran in between: the next import puts them together */
+        snprintf(g_sets[0].name, sizeof g_sets[0].name, "Older pixel art");
     qsort(g_sets, (size_t)g_n, sizeof *g_sets, by_order);
     snprintf(p, sizeof p, "%s/custom.sets/" PXSET_MIXED "/Mixed.txt", datadir_root());
     size_t len = 0;
@@ -121,6 +174,19 @@ int artset_mix_uses(const char *id) {  /* Mixed.txt as pixpack.c reads it: "defa
     SDL_free(t);
     return uses || (!def && !strcmp(id, PXSET_FIRST));
 }
+int artset_row(const char *row, const char *ids[ARTSETS_MAX]) {
+    scan();
+    for (int r = 1; r < g_nrow; r++) if (!strcmp(g_row[r].name, row)) {
+        for (int i = 0; i < g_row[r].n; i++) ids[i] = g_row[r].ids[i];
+        return g_row[r].n;
+    }
+    return -1;
+}
+int artset_spoken(const char *id) {
+    scan();
+    for (int i = 0; g_nrow && i < g_row[0].n; i++) if (!strcmp(g_row[0].ids[i], id)) return 1;
+    return 0;
+}
 const char *artset_name(const char *id) {
     scan();
     if (!strcmp(id, PXSET_MIXED)) return "Pixel Mix";
@@ -131,7 +197,7 @@ const char *artset_name(const char *id) {
 static const char *def_set(void) {  /* "Pixel art" with no set chosen */
     if (g_mixed) return PXSET_MIXED;
     if (has(PXSET_FIRST)) return PXSET_FIRST;
-    for (int i = 0; i < g_n; i++) if (!g_sets[i].hidden) return g_sets[i].id;
+    for (int i = 0; i < g_n; i++) if (!g_sets[i].hidden) return g_sets[i].id;  /* (the own set comes last) */
     return PXSET_FIRST;  /* no art set: the conversion */
 }
 void artsets_env(void) {

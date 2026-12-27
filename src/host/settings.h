@@ -22,6 +22,7 @@ typedef struct {
     int volume;          /* master volume, percent 0..100 */
     int music_resume;    /* issue #15 (v0.6.1): 1 (default) = after a battle the area's song goes on where it was; 0 = from the top, as the original */
     int run_code;        /* 1 (default) = during a run its code stands small in the lower left corner (runmark.c, owner 12-23) */
+    int menu_portraits;  /* 0.9.3: 1 (default) = the controller look's menu pages show the members' portraits when the art pack has them (runtime/portraits.h); 0 = the pages as before */
     int menu_sounds;     /* 1 (default) = a sound for moving, choosing and going back in menus (the game's and ours); 0 = silent (owner 12-23) */
     int pause_unfocused; /* pause the game and its sound while the window is in the background */
     /* enhancements (gen 13; docs/NOTES.md "Image options", "Fast-forward", "Widescreen"); 0 = the original everywhere */
@@ -43,12 +44,14 @@ typedef struct {
     int difficulty;      /* owner 12-12: 0 easy, 1 normal (default, the original), 2 hard (rewards.h) */
     int level_cap;       /* owner v0.1.1: 99 (default, the original), 150, 255 (rewards.h levelcap_*) */
     int battle_full, battle_lower, battle_large;  /* owner 12-18, F1 Display: the battle windows Full width (Pixel-perfect), Lower, Large (Pixel-perfect); 0 = Compact / Standard / Standard */
+    int dialog_portraits;  /* 0.9.3: 1 (default) = the speaker's face in the message window when the art pack has one (runtime/dlgfaces.h); 0 = the window as before */
     int dialog_full, dialog_lower, dialog_large;  /* owner 12-18, F1 Display: the field message window Full width / Lower / Large, as the battle rows; 0 = Compact / Standard / Standard */
     int pixel_mode;      /* W41: 1 = draw the player's imported 2010 FF Legends art (pixpack.c; needs <data dir>/pixel2010) */
     int custom_assets;   /* owner 12-18: 1 (default) = the player's custom art (<data dir>/custom/art) over the i-mode pack, with Pixel mode on */
     int pix_preset;      /* owner 12-19 / issue #17: 0 Full (all Auto), 1 Characters (field + party pixel, the rest 1.2.0), 2 Custom */
     int pix_src[11];     /* owner 12-20: per category (pixpack.h PXC_*) PXS_AUTO = Pixel art (your art, else i-mode), PXS_ORIG = 1.2.0 */
     char pix_set[11][24];  /* 12-22: with PXS_SET: the art set's id (artsets.h; "mixed", "imode"), "" else */
+    char pix_before[11][30];  /* 12-26: with pix_set "own": what was chosen before the player's own art came ("original", "pixel", "set:<id>"; "" = nothing) */
     int pix_perfect;     /* owner 12-25: 1 = whole-number pixels while Pixel mode draws with its art, whatever Display's Picture size says (settings_scaling) */
     int pix_missing, pix_smooth, pix_zoom, pix_novariants, pix_c120;  /* pix_c120: Colours "1.2.0 where they differ" (owner 12-20) */  /* owner 12-19 rule rows: map switch rule 0..2, half size, smooth motion (no 2-unit grid), the field zoom in Pixel mode (FZ_*, owner 12-23: its own, not Display's), variants off */
     int menu_style;      /* owner 12-19: 0 Original 1.2.0, 1 i-mode thin, 2 i-mode thick (custom/styles, from Import custom assets; Pixel mode; next start) */
@@ -57,6 +60,9 @@ typedef struct {
     int any_job;         /* cheat: 1 = the heroes may take the other side's jobs too (runtime/anyjob.h) */
     int always_run;      /* owner 12-12: 1 = walk at run speed without holding the run button (rewards.h run_*) */
     int field_zoom;      /* FZ_*: field zoom-out off / 1.25x / 1.5x (owner 12-12, docs/FIELD-ZOOM.md) */
+    int mini_map_place;  /* owner 12-26: runtime/minimap.h MM_*: 0 Standard (the game's place), 1 top left, 2 top right, 3 bottom left, 4 bottom right */
+    int mini_map_size;   /* in percent: 75, 100 (default), 125, 150 */
+    int mini_map_area;   /* owner 12-26: MM_AREA_*: 0 4:3, 1 16:9 (default, as before), 2 the whole width */
     int turn_marker;     /* owner 12-13 (BACKLOG #10): 0 side (the original), 1 above the head, pointing down, 2 auto (default, owner 12-14): above in the controller look, side in the touch look */
     int ff_mode;         /* owner 12-13 (issue #4): 0 hold (default, the original behaviour), 1 toggle */
     int touch_controls;  /* v0.1.2 (owner): Android on-screen gamepad, 0 off / 1 auto (default: until a pad is used) / 2 on (docs/TOUCH-CONTROLS.md) */
@@ -94,12 +100,20 @@ static inline int settings_engine_language(int code) { return code == LANG_ES ? 
 /* Read path (missing file or keys = defaults). Remembers path for settings_save. */
 void settings_load(const char *path);
 const char *settings_art_set(const settings_t *s, int c);  /* the art set category c shows */
+/* the player's own set (PXSET_OWN): what category c shows where it has no picture: *src PXS_ORIG, or the art set returned */
+const char *settings_own_base(const settings_t *s, int c, int *src);
+/* after an import of the player's own pictures: the kinds (bits 1 << PXC_*) in fresh show the own set from now on, and what was chosen is kept for its
+ * gaps; those in moved (own pictures of an older version, put into the own set) only where they were what showed. 1 = a choice changed */
+int settings_own_import(settings_t *s, unsigned fresh, unsigned moved);
+int settings_own_gone(settings_t *s);  /* the own set was removed: the choices of before. 1 = a choice changed */
 void settings_pix_characters(settings_t *s);  /* the Characters row's choice for the field, battle and menu characters */
 void settings_pix_kinds(int (*has)(int c));       /* the menu's answer: does the player's art have pictures of kind c (PXC_*)? */
 int settings_pix_kind(int c);                     /* 1 = it has, or nobody can tell: the kind counts for the preset and the look */
 int settings_pix_preset_of(const settings_t *s);  /* 0 Full, 1 Characters only, 2 Custom: what the Art source rows make */
 /* Write the file (atomically: a temporary file renamed over it). Returns 0 on success. */
 int settings_save(void);
+void settings_mark(void);      /* the values are what the file should hold now (settings_save marks too) */
+int settings_changed(void);    /* 1 = something is not as it was at the last mark */
 void settings_set_path(const char *path);  /* where settings_save writes from now on (a data folder move) */
 extern int g_settings_migrated;  /* settings_load changed an old file (widescreen off -> fit, 12-10): window hosts call settings_save once */
 /* The system's preferred language mapped to the game's six (SDL_GetPreferredLocales), else 1 (English). */

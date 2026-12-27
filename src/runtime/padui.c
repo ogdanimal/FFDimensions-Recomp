@@ -27,6 +27,7 @@
 #include "../gfx/gl1.h"
 #include "cmdlay.h"
 #include "cui_eng.h"
+#include "portraits.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -111,7 +112,8 @@ void padui_release_all(void) {
 
 void ctrlui_off_pad(int on);
 static int g_eq_armed;  /* what A has marked in the battle's equipment change (equip_keys): 1 + the hand, 3 + the cell of the list, 0 = none */
-void padui_pointer(void) { g_show = 0; g_eq_armed = 0; ctrlui_off_pad(0); ctrlui_input_pointer(); }
+int g_padui_own_press;
+void padui_pointer(void) { g_padui_own_press = 0; g_show = 0; g_eq_armed = 0; ctrlui_off_pad(0); ctrlui_input_pointer(); }
 
 void (*padui_modal)(int b);
 void (*padui_controls_open)(void);
@@ -443,7 +445,7 @@ static int g_formation;
 static uint64_t g_form_list;
 static int g_name_auto;  /* step 6i: the name entry box was already auto-opened for this entry */
 int padui_name_auto(void) { if (g_name_auto) return 0; g_name_auto = 1; return 1; }
-static int formation_members(uint64_t panel, float x, float y) {
+__attribute__((unused)) static int formation_members(uint64_t panel, float x, float y) {
     uint64_t arr = cui_rd_ptr(panel + cui_off(CUI_PANEL_B0));
     if (!arr) return 0;
     int n = 0;
@@ -524,7 +526,9 @@ static void widget_targets(uint64_t w) {
         if (td == cui_img(CUI_IMG_TD_SLIDEPAD) || td == cui_img(CUI_IMG_TD_SCROLLBAR) || ww <= 0 || hh <= 0) continue;
         if (td == cui_img(CUI_IMG_TD_LIST)) { list_cells(it, x, y, ww, hh); continue; }
         if (td == cui_img(CUI_IMG_TD_PANEL) && panel_children(it, x, y, ww, hh)) continue;
+#ifndef FFD_V113  /* (1.1.3: the Row page goes through itemlist_children, with what it needs there) */
         if (g_formation && cui_rd32(it + cui_off(CUI_ITEM_8)) == 0 && formation_members(it, x, y)) continue;
+#endif
         if (g_battle && cui_rd32(it + cui_off(CUI_ITEM_8)) == 100 && (ctrlui_active() || battle_panel(it, x, y))) continue;  /* controller UI: the drawer is hidden (step 2c), no focus stops */  /* also a JobsMenuItemListControl */
         if (!g_battle && td == cui_img(CUI_IMG_TD_ITEMLIST) && itemlist_children(it, x, y, ww, hh)) continue;
         if (ww * hh >= 600.0f * 360.0f) continue;  /* full-screen catch area */
@@ -579,11 +583,13 @@ static int zone_by_id(uint64_t menu, int want, float r[4]) {
     return 0;
 }
 static void menu_zone_targets(uint64_t menu) {
+    const int row = ctrlui_active() && cui_rd32(menu + cui_off(CUI_MENU_10)) == 7;
     for (int k = 0; k < 32; k++) {
         int id, fl;
         float r[4];
         if (!zone_rect(menu, k, &id, r, &fl) || (fl & 8)) continue;  /* list zones: not yet */
         if (r[2] * r[3] >= 600.0f * 360.0f) continue;
+        if (row && id == 390) continue;  /* the Row page's "Back", which this look doesn't draw: right put the hand there, beside the prompts (M 12-27); B goes back */
         add_target((target_t){T_ZONE, 0, id, 1, 0, 0, r[0], r[1], r[2], r[3]});
     }
 }
@@ -591,11 +597,19 @@ static void menu_zone_targets(uint64_t menu) {
 /* Keypad screens whose cursor the Android build does not draw: the host frame shows it (no input changes). */
 static target_t g_shadow;
 static int g_shadow_on;
+/* the page "Really delete this data?" (save scene mode 2, ORCH 12-26): the game has no cursor there, A is always Yes. In the controller look it is
+ * a Yes / No question as the others are: this cursor (1 = No, where it starts each time), any direction moves it, A = the word it stands at, B = No.
+ * Yes opens the game's own second question (mode 3, its popup starts on No). The touch look keeps the game's page */
+static int g_del_cur = 1;
+static int save_mode(uint64_t g) { return g && cui_rd8(g + cui_off(CUI_GAME_4E0C8)) ? (int)cui_rd32(g + cui_off(CUI_GAME_4E0EC)) : -1; }
+static int save_del_page(uint64_t g) { return ctrlui_active() && save_mode(g) == 2 && !cui_rd8(g + cui_off(CUI_GAME_4DEF0)); }
+static int save_yn_cur(uint64_t g) { return save_mode(g) == 2 ? g_del_cur : cui_rd32(g + cui_off(CUI_GAME_4E0F8)) != 0; }
 static void keypad_shadow(uint64_t g) {
     g_shadow_on = 0;
     float r[4];
+    if (save_mode(g) != 2) g_del_cur = 1;
     /* save scene mode 10 (resume / load / save "Yes / No"): cursor GameClass+0x4e0f8, 0 = Yes, 1 = No (default No) */
-    if (cui_rd8(g + cui_off(CUI_GAME_4E0C8)) && !cui_rd8(g + cui_off(CUI_GAME_4DEF0)) && cui_rd32(g + cui_off(CUI_GAME_4E0EC)) == 10 && zone_by_id(g + cui_off(CUI_GAME_MENU), cui_rd32(g + cui_off(CUI_GAME_4E0F8)) ? 0x143 : 0x142, r)) {
+    if (((save_mode(g) == 10 && !cui_rd8(g + cui_off(CUI_GAME_4DEF0))) || save_del_page(g)) && zone_by_id(g + cui_off(CUI_GAME_MENU), save_yn_cur(g) ? 0x143 : 0x142, r)) {
         g_shadow = (target_t){T_ZONE, 0, 0, 1, 0, 0, r[0], r[1], r[2], r[3]};
         g_shadow_on = 1;
     }
@@ -683,7 +697,7 @@ static int classify_screen(void) {
     }
     name_row(g, menu && mode == 0xf && !dialog && !save);  /* owner 12-08 (W16): Reset to default next to Accept in controller mode */
     save_yn_row(g, save && save_yn_up());  /* owner 12-08 night: Yes | No on one row (+ issue #13: the complete dialogs' modes) */
-    dialog_yn_row(g, padui_dialog_fit());  /* owner finding 18: the popup's Yes / No centred on its window */
+    dialog_yn_row(g, padui_dialog_fit() == 1);  /* owner finding 18: the popup's Yes / No centred on its window */
     shop_tab_row(g, menu && mode == 13 && !dialog && !save);  /* gap step: Buy / Sell zones follow the compact labels */
     if (menu_fb && !dialog && !save) {  /* name entry, config, formation, world map: also the menu's touch zones */
         nfb++;
@@ -715,6 +729,13 @@ int padui_ntargets(void) { return g_nt; }  /* 1.1.3 FFD_LOG_PAD probe (cui_eng11
 int padui_scene(void) {
     uint64_t g = game_ptr();
     return g ? cui_rd32(g + cui_off(CUI_GAME_175F8)) : -1;
+}
+
+int padui_minimap(void) {  /* FieldClass::IsMiniMapVisible, read (Settings > Interface > Mini map: its Preview and its greyed rows) */
+    const uint64_t g = game_ptr();
+    if (!g || cui_rd32(g + cui_off(CUI_GAME_175F8)) != 3) return -1;
+    if (!cui_rd32(g + cui_off(CUI_GAME_1A15C))) return 0;
+    return cui_rd8(g + cui_off(CUI_GAME_FIELD) + cui_off(CUI_FIELD_DC33)) ? 2 : 1;
 }
 
 /* the title's menu (New Game, Resume ..), not its "press start" page: the touch look draws it on white (host/rifts_title.c) */
@@ -903,9 +924,32 @@ int padui_dialog_btn(uint64_t item) {  /* the popup dialog's Yes (1) / No (2), e
         if (cui_rd_ptr(node + cui_off(CUI_NODE_ITEM)) == item) return id;
     return 0;
 }
-int padui_dialog_fit(void) {  /* the Yes / No popup is up and laid out by us */
+/* 0.9.3 (owner 12-26): every message without Yes / No (a text, some with a title above it, and the arrow) gets a window as big as its text too */
+#define DLG_ONE_MV 18.f   /* its margins, frame inner edge to glyphs: one line, on all four sides */
+#define DLG_ARROW_W 27.f  /* the game's arrow (measured) */
+#define DLG_ARROW_H 14.f
+int padui_dialog_fit(void) {  /* a popup laid out by us is up: 1 = a Yes / No one, 2 = a message with the arrow */
     uint64_t g = game_ptr();
-    return g && ctrlui_active() && cui_rd8(g + cui_off(CUI_GAME_4DEF0)) && cui_rd32(g + cui_off(CUI_GAME_4DEF4)) == 1;
+    if (!g || !ctrlui_active() || !cui_rd8(g + cui_off(CUI_GAME_4DEF0))) return 0;
+    return cui_rd32(g + cui_off(CUI_GAME_4DEF4)) == 1 ? 1 : 2;
+}
+/* its widest line as drawn (the game's own measure is some 6 % wider): each line reports it, the next frame's window uses it */
+static float g_dlg_line;
+static int g_dlg_key[2];
+static int g_dlg_count;  /* the lines drawn now are the dialog's (the save page under it draws centred lines too) */
+void padui_dialog_count(int on) { g_dlg_count = on; }
+void padui_dialog_line(float w) { if (g_dlg_count && w > g_dlg_line && w < 640.f) g_dlg_line = w; }
+static float dlg_wide(int tw, int titw) {
+    const int same = tw == g_dlg_key[0] && titw == g_dlg_key[1];
+    const float w = same && g_dlg_line > 1.f ? g_dlg_line : (float)(tw > titw ? tw : titw) * 0.94f;
+    g_dlg_key[0] = tw; g_dlg_key[1] = titw; g_dlg_line = 0;
+    return w;
+}
+/* its arrow: in the window's lower right corner, inside the margin (the game's y goes up and down by 2) */
+void padui_dialog_arrow(const int win[4], float *x, float *y) {
+    const float bob = *y - 226.f;
+    *x = (float)(win[0] + win[2]) - DLG_EDGE - 2.f - DLG_ARROW_W;
+    *y = (float)(win[1] + win[3]) - 2.1f - DLG_EDGE - 1.f - DLG_ARROW_H + bob;
 }
 static void wrf(uint64_t a, float v) { uint32_t u; memcpy(&u, &v, 4); cui_wr32(a, (int32_t)u); }
 static float dlg_pair(float c[2]) {  /* the label centres; returns the group's width with Yes's hand slot */
@@ -941,6 +985,13 @@ static void dialog_yn_row(uint64_t g, int on) {
 void padui_dialog_layout(int h, int tw, int lines, int titw, int win[4], int *msg_y, int *tit_y) {
     float pitch = lines > 0 ? (float)(h + 2) / (float)lines : 18.f, tb = titw > 0 ? pitch : 0.f;
     float ht = (float)h + tb - 3.5f, grp = ht + SVM_GAP + DLG_LAB_H;  /* glyphs: block top + 2.2 .. top + h - 1.3 (8b); the labels' glyph band */
+    if (padui_dialog_fit() == 2) {
+        const float m = DLG_EDGE + DLG_ONE_MV, ww = fminf(632.f, dlg_wide(tw, titw) + 2.f * m);
+        win[0] = (int)lroundf(DLG_CX - ww * 0.5f); win[2] = (int)lroundf(ww);
+        win[1] = (int)lroundf(DLG_CY - (ht + 2.f * m) * 0.5f); win[3] = (int)lroundf(ht + 2.f * m + 2.1f);
+        *tit_y = (int)lroundf((float)win[1] + m - 2.2f); *msg_y = *tit_y + (int)lroundf(tb);
+        return;
+    }
     float c[2], pair = dlg_pair(c), m = DLG_EDGE + DLG_MV;  /* m: frame line to glyphs, both ends */
     float cw = fmaxf(fmaxf((float)tw, (float)titw), pair), ww = fminf(448.f, fmaxf(DLG_MIN_W, cw + 2.f * (DLG_MH + DLG_EDGE)));
     win[0] = (int)lroundf(DLG_CX - ww * 0.5f); win[2] = (int)lroundf(ww);
@@ -977,7 +1028,7 @@ int padui_title_y(void) {
     return y > -20 ? y : -20;
 }
 static int title_rec(int id) {
-    return id == 0x47 || id == 0x89 || id == 0x92 || id == 0xa6 || id == 0xd2 || id == 0x17a || id == 0x19c || id == 0x19d || id == 0x19e || id == 0x207;  /* 0x19c + page: Config 1-3 (0x19e: owner 12-15, page 3 had none) */
+    return id == 0x47 || id == 0x89 || id == 0x92 || id == 0x99 || id == 0xa6 || id == 0xd2 || id == 0x17a || id == 0x19c || id == 0x19d || id == 0x19e || id == 0x207;  /* 0x19c + page: Config 1-3 (0x19e: owner 12-15, page 3 had none) */
 }
 int padui_title_fill(int x, int y, int w, int h) {
     return g_hook_frame - g_tt_frame <= 1 && x >= g_tt_win[0] - 2 && x + w <= g_tt_win[0] + g_tt_win[2] + 2 && y >= g_tt_win[1] - 2 && y + h <= g_tt_win[1] + g_tt_win[3] + 2;
@@ -985,7 +1036,9 @@ int padui_title_fill(int x, int y, int w, int h) {
 int padui_title_pre(void *hook, int lay_id, int si, int xi, int yi, int ai) {
     cui_hook_t c = (cui_hook_t)hook;
     uint64_t g = game_ptr();
-    if (!g || !ctrlui_active() || !cui_rd8(g + cui_off(CUI_GAME_MENU)) || cui_rd8(g + cui_off(CUI_GAME_4DEF0)) || cui_rd8(g + cui_off(CUI_GAME_4E0C8))) return 0;
+    if (!g || !ctrlui_active() || !cui_rd8(g + cui_off(CUI_GAME_MENU)) || cui_rd8(g + cui_off(CUI_GAME_4E0C8))) return 0;
+    { int tb[4] = {0, 0, 0, 0};  /* under a dialog a page's title stands without its window; portraits: the Job page's keeps it (its plain place is the face's) */
+      if (cui_rd8(g + cui_off(CUI_GAME_4DEF0)) && !((lay_id == 0x47 || lay_id == 0x89 || lay_id == 0x99 || lay_id == 0xa6 || lay_id == 0xd2) && portraits_title_box(lay_id, &tb[0], &tb[1], &tb[2], &tb[3]))) return 0; }
     uint64_t anc = cui_hook_arg(c, ai);
     if (lay_id == 0x31) {  /* the member pick's title (x = its window's centre already): centred by drawn width */
         if (cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_10)) != 0 || cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_40)) != 1) return 0;
@@ -995,18 +1048,21 @@ int padui_title_pre(void *hook, int lay_id, int si, int xi, int yi, int ai) {
     }
     if (lay_id >= 0 && !title_rec(lay_id)) return 0;
     uint64_t str = cui_hook_arg(c, si);
+    { const uint64_t own = portraits_title_str(lay_id); if (own) { str = own; cui_hook_set_arg(c, si, own); } }  /* portraits: the status page's tab says "Status" */
     int w = str ? cui_str_width(c, str) : 0;
     if (w <= 0 || w > 600) return 0;
     uint64_t gfx = cui_rd_ptr(g + cui_off(CUI_GAME_172F8));
     if (!gfx) return 0;
     int x0 = cmdlay_title_x(), ww = w + 2 * TT_PAD;
-    g_tt_win[0] = x0; g_tt_win[1] = TT_Y; g_tt_win[2] = ww; g_tt_win[3] = TT_H; g_tt_frame = g_hook_frame;
-    uint64_t sp = cui_hook_sp(c), a[7] = {g, gfx, (uint64_t)(uint32_t)x0, (uint64_t)(uint32_t)TT_Y, (uint64_t)(uint32_t)ww, (uint64_t)TT_H, 0xff};
+    int ty = TT_Y, th = TT_H;
+    portraits_title_box(lay_id, &x0, &ty, &ww, &th);  /* portraits: the status page's tab at the top right; the Job page's name in a window of its own */
+    g_tt_win[0] = x0; g_tt_win[1] = ty; g_tt_win[2] = ww; g_tt_win[3] = th; g_tt_frame = g_hook_frame;
+    uint64_t sp = cui_hook_sp(c), a[7] = {g, gfx, (uint64_t)(uint32_t)x0, (uint64_t)(uint32_t)ty, (uint64_t)(uint32_t)ww, (uint64_t)(uint32_t)th, 0xff};
     cui_hook_set_sp(c, (sp - 0x80) & ~(uint64_t)15);  /* the call's stack arguments (1.1.3: y / anchor) stay intact */
     cui_call_nested(c, CUI_FN_DRAW_WINDOW, 7, a);
     cui_hook_set_sp(c, sp);
     cui_hook_set_arg(c, xi, (uint64_t)(uint32_t)(x0 + ww / 2));
-    cui_hook_set_arg(c, yi, (uint64_t)(uint32_t)(TT_Y + TT_H / 2));
+    cui_hook_set_arg(c, yi, (uint64_t)(uint32_t)(ty + th / 2));
     cui_hook_set_arg(c, ai, (anc & ~(uint64_t)0x17) | 0x11);  /* left (the renderer centres the glyphs on x), vertically centred */
     padui_centre_text(1);
     return g_tt_on = 1;
@@ -1205,7 +1261,7 @@ void padui_hand_draw(cui_hook_t c) {
     float hx = t == &g_shadow ? 52.0f : 16.0f;  /* the save-scene Yes / No pills carry an icon at their left end: the hand stands before the pill */
     float bx = t->x;
     if (t == &g_shadow) {  /* frameless (padui_save_yn): the hand 36 before the label (drawn ~7 right of the zone centre); before W2-style if not measured */
-        int cur = cui_rd32(game_ptr() + cui_off(CUI_GAME_4E0F8)) ? 1 : 0;
+        int cur = save_yn_cur(g);
         bx = g_syn_w[cur] > 0 ? t->x + t->w * 0.5f + 7.0f - g_syn_w[cur] * 0.5f - 20.0f : t->x + t->w * 0.5f - 30.0f;
         hx = 16.0f;
     }
@@ -1276,6 +1332,18 @@ static void menu_se(int id) {
     if (g) cui_call(CUI_FN_RESERVE_SE, 2, a);  /* SoundCtrlClass::ReserveSE: 1 cursor, 3 not possible */
 }
 static void cursor_se(void) { menu_se(1); }
+/* 0.9.3: the Job page after A on a job, second view (Left / Right): the job's 20 levels, five in sight. The game scrolls them with a finger only: Up / Down
+ * one level */
+static void job_levels_scroll(int *p) {
+    const uint64_t g = game_ptr(), m = g ? g + cui_off(CUI_GAME_MENU) : 0;
+    if (!m || !cui_rd8(m) || cui_rd32(m + cui_off(CUI_MENU_10)) != 1 || cui_rd32(m + cui_off(CUI_MENU_40)) != 2 || cui_rd32(m + 0x2c) != 1 || (!p[PB_UP] && !p[PB_DOWN])) return;
+    const int pitch = cui_rd32(m + cui_off(CUI_MENU_BF4)), most = pitch * cui_rd32(m + cui_off(CUI_MENU_BE8)) - cui_rd32(m + cui_off(CUI_MENU_BF8)), was = cui_rd32(m + cui_off(CUI_MENU_BE4));
+    int v = was + (p[PB_DOWN] ? pitch : -pitch);
+    if (v > most) v = most;
+    if (v < 0) v = 0;
+    p[PB_UP] = p[PB_DOWN] = 0;
+    if (v != was) { cui_wr32(m + cui_off(CUI_MENU_BE4), v); cursor_se(); }
+}
 static int g_sound_want, g_name_accept;
 void padui_sound(int se) { g_sound_want = se; }
 void padui_name_accept(void) { g_name_accept = 1; }
@@ -1942,6 +2010,13 @@ static int target_x(void) {
  * all on this side (the all pill), where the spell allows it; the other way while all is chosen = back to the one target it came from,
  * before the side switch (target_side: the next press). The X key stays as it is */
 static int g_all_from = -1;
+/* every tick: the one target the hand stood on last, whichever way all is chosen then (a direction, X, a touch); nothing outside target select, so
+ * the way back never goes to a target of an earlier spell */
+static void all_from_tick(void) {
+    if (!ctrlui_active() || padui_scene() != 4 || g_ctx_kind != CX_FALLBACK || strncmp(g_fb_names, "SelectTargetExec", 16)) { g_all_from = -1; return; }
+    const int fi = focus_index();
+    if (fi >= 0 && g_t[fi].kind == T_CELL && !all_row(&g_t[fi])) g_all_from = g_t[fi].cell;
+}
 static int target_all(int dir) {
     int k = target_pill();
     if (k == -2 || !cui_touch_ok() || g_tap_up_tick >= 0) return 0;
@@ -1975,8 +2050,17 @@ static int target_all(int dir) {
 enum { SIDE_DEFEND = 1, SIDE_ROW = 2 };
 static int g_side_cmds;  /* the hidden commands this member has (bits, set each tick by the hook); g_side_win (above): the window open, 0 none */
 void padui_battle_side_cmds(int bits) { g_side_cmds = bits; }
+static uint64_t g_side_whose;  /* the member the window was opened for */
+static uint64_t side_act(void) { const uint64_t g = game_ptr(); return g ? cui_rd_ptr(g + cui_off(CUI_GAME_BATTLE) + cui_off(CUI_BATTLE_6E20)) : 0; }
+/* Active time: that member dropped out and the next one's menu came at once: not that one's window (A would have made the wrong member defend) */
+static void side_mine(void) {
+    if (!g_side_win || side_act() == g_side_whose) return;
+    rt_log("padui: battle side window closed, another member's menu, frame %d\n", g_hook_frame);
+    g_side_win = 0;
+}
 /* for the window's drawing: which one (0 none) and the focused command's row among the list's shown rows */
 int padui_battle_side_win(int *row) {
+    side_mine();
     if (!g_side_win) return 0;
     int fi = focus_index(), r = 0;
     if (fi >= 0 && g_t[fi].kind == T_CELL)
@@ -2025,12 +2109,14 @@ static void side_run(int which) {
 static int side_keys(int *p) {
     const int menu = ctrlui_active() && padui_scene() == 4 && g_ctx_kind == CX_FALLBACK && !strcmp(g_fb_names, "BattleMenuMain");
     if (!menu) { g_side_win = 0; return 0; }
+    side_mine();
     if (!g_side_win) {
         int want = p[PB_LEFT] ? SIDE_ROW : p[PB_RIGHT] ? SIDE_DEFEND : 0;
         if (!want) return 0;
         p[PB_LEFT] = p[PB_RIGHT] = 0;  /* (no spatial move from the command list) */
         if (!(g_side_cmds & want)) return 1;
         g_side_win = want;
+        g_side_whose = side_act();
         cursor_se();
         rt_log("padui: battle side window %s open, frame %d\n", want == SIDE_ROW ? "Row" : "Defend", g_hook_frame);
         return 1;
@@ -2176,10 +2262,11 @@ static uint64_t battle_child(int k) {
 }
 static int battle_auto_on(void) { uint64_t c = battle_child(1); return c && cui_rd8(c + cui_off(CUI_ITEM_12)); }
 static int battle_esc_on(void) { uint64_t c = battle_child(3); return c && cui_rd8(c + cui_off(CUI_ITEM_12)); }
-static int battle_ctl_scene(void) {
+static int battle_scene_free(void) {  /* a battle, no menu and no dialog over it */
     uint64_t g = game_ptr();
-    return g && cui_rd32(g + cui_off(CUI_GAME_175F8)) == 4 && !cui_rd8(g + cui_off(CUI_GAME_MENU)) && !cui_rd8(g + cui_off(CUI_GAME_4DEF0)) && ctrlui_active();
+    return g && cui_rd32(g + cui_off(CUI_GAME_175F8)) == 4 && !cui_rd8(g + cui_off(CUI_GAME_MENU)) && !cui_rd8(g + cui_off(CUI_GAME_4DEF0));
 }
+static int battle_ctl_scene(void) { return battle_scene_free() && ctrlui_active(); }
 
 static void battle_rotate_queue(void) {  /* make the LAST ready character the head, so the pop (KB_PREV) picks it */
     uint64_t b = battle_base();
@@ -2193,6 +2280,17 @@ static void battle_rotate_queue(void) {  /* make the LAST ready character the he
     cui_wr32(b + cui_off(CUI_BATTLE_7FE8), nh);
     cui_wr32(b + cui_off(CUI_BATTLE_7FEC), last);
     rt_log("padui: battle R = ready queue rotated (%d waiting), frame %d\n", n, g_hook_frame);
+}
+
+/* The touch look: A on the drawer's AUTO turns it on, but while it runs no window is open, so the hand has no place and no button turned it off
+ * again; and it stays on in the next battle. Y (its button in the controller look) or B turns it off. The game reads B in battle only in its
+ * windows (target, skill, item, equipment): with one open B keeps its use. */
+static void touch_auto_off(int *p, int cx) {
+    if (!(p[PB_Y] || (p[PB_B] && cx == CX_BATTLE)) || ctrlui_active() || !battle_scene_free() || !battle_auto_on()) return;
+    if (cui_rd32(battle_base() + cui_off(CUI_BATTLE_6DE8)) != 2) return;  /* (paused, results) */
+    cui_wr8(battle_child(1) + cui_off(CUI_ITEM_12), 0);
+    rt_log("padui: battle %s = Auto off (touch look), frame %d\n", p[PB_Y] ? "Y" : "B", g_hook_frame);
+    p[PB_Y] = p[PB_B] = 0;
 }
 
 /* p[] = this tick's presses; consumed ones are cleared. Runs every tick (the L+R timers need it). */
@@ -2471,6 +2569,7 @@ void padui_frame(void) {
     if (g_help_host && !help_list()) g_help_host = 0;  /* any screen change drops the host focus */
     int p[PB_COUNT];
     for (int b = 0; b < PB_COUNT; b++) p[b] = pulse_of(b);
+    touch_auto_off(p, cx);
     battle_ctl(p);
     help_scroll_tick(p);
     int any = 0;
@@ -2496,6 +2595,7 @@ void padui_frame(void) {
             itemlist_show(g_t[fi].owner, &g_t[fi]);
     } else if (cx != CX_FALLBACK) g_reveal = 0;
     item_discard_step(p);  /* owner 12-14: X = Discard on the Item page */
+    all_from_tick();
     if (!any) {
         if (!held_all()) g_last_log[0] = 0;
         if (cx == CX_FALLBACK && focus_index() < 0) { int d = default_focus(); if (d >= 0) set_focus(d); }
@@ -2557,6 +2657,7 @@ void padui_frame(void) {
         break;
     case CX_KEYPAD:
         shop_keys(p);
+        job_levels_scroll(p);
         if (job_popup()) {  /* issue #5 (B56): the Job screen's Change jobs / Max JLV up popup is drawn as a column but the game reads only
                              * Left / Right (0x50050, a toggle): Up / Down send those */
             if (p[PB_UP]) { p[PB_UP] = 0; trig |= KB_LEFT; }
@@ -2566,6 +2667,12 @@ void padui_frame(void) {
                               * W 12-11 (M's report): every look, so Left = Yes / Right = No also where Yes sits above No (touch look) */
             if (p[PB_LEFT]) { p[PB_LEFT] = 0; trig |= KB_UP; }
             if (p[PB_RIGHT]) { p[PB_RIGHT] = 0; trig |= KB_DOWN; }
+        }
+        if (save_del_page(game_ptr())) {
+            int d = p[PB_UP] || p[PB_DOWN] || p[PB_LEFT] || p[PB_RIGHT];
+            p[PB_UP] = p[PB_DOWN] = p[PB_LEFT] = p[PB_RIGHT] = 0;
+            if (d) { g_del_cur ^= 1; cursor_se(); }
+            if (p[PB_A] && g_del_cur) { p[PB_A] = 0; p[PB_B] = 1; }  /* No */
         }
         if (help_list()) {
             if (g_help_host) {
@@ -2705,13 +2812,14 @@ static int job_popup(void) {  /* issue #5: the Job screen (MenuClass mode 1, Job
     uint64_t m = g + cui_off(CUI_GAME_MENU);
     return cui_rd32(m + cui_off(CUI_MENU_10)) == 1 && cui_rd32(m + cui_off(CUI_MENU_40)) == 0 && !cui_rd8(g + cui_off(CUI_GAME_4DEF0)) && !cui_rd8(g + cui_off(CUI_GAME_4E0C8));
 }
-static int save_yn_up(void) {  /* the save scene's Yes / No (mode 10) is up, any look */
+static int save_yn_up(void) {  /* the save scene's Yes / No is up: mode 10 in any look, the delete page's in the controller look */
     uint64_t g = game_ptr();
     if (!g || !cui_rd8(g + cui_off(CUI_GAME_4E0C8))) return 0;
     /* issue #13 (v0.5.2): after Yes, SaveSceneExec opens "Load complete." / "Save complete." (StartDialog) and asks for mode 0x1e (0x14
      * on an error dialog); UpdateSaveSceneMode rebuilds the widget table for those modes with Yes / No (0x142 / 0x143) again, drawn
      * until the scene fades out. Mode 10 only: the touch pills flashed back at their own place in the controller look. Same row there */
     int mode = (int)cui_rd32(g + cui_off(CUI_GAME_4E0EC));
+    if (mode == 2 || mode == 3) return ctrlui_active();  /* the delete page, and under its second question */
     return mode == 10 || mode == 0x14 || mode == 0x1e;
 }
 int padui_save_yn(int id) {
@@ -2975,7 +3083,8 @@ static const char *wm_word(int k) {
         {"\ud655\ub300", "\ucd95\uc18c", "\uc774\ub3d9", "\ud655\ub300/\ucd95\uc18c"},          /* 8 ko */
     };
     int l = font_language == 0 ? 0 : font_language == 2 ? 2 : font_language == 6 ? 3 : font_language == 7 ? 4 : font_language == 8 ? 5 : 1;
-    return w[l][k];
+    static const char *const es[4] = {"Ampliar", "Reducir", "Mover", "Zoom"};
+    return l == 1 && langpack_active() ? es[k] : w[l][k];
 }
 
 /* walk W7: the header's portrait tabs and edge arrows are hidden in controller mode; LB / RB (KeyRepeat 0x82 / 0x208, B42 Q-w6) switch members:
@@ -2985,11 +3094,27 @@ const char *padui_char_word(void) {
      * so host words, in the game's languages as wm_word (also the Help Controls page's LB RB row) */
     static const char *w[] = {"\u30ad\u30e3\u30e9\u30af\u30bf\u30fc", "Character", "Personnage", "\u89d2\u8272", "\u89d2\u8272", "\uce90\ub9ad\ud130"};
     int l = font_language == 0 ? 0 : font_language == 2 ? 2 : font_language == 6 ? 3 : font_language == 7 ? 4 : font_language == 8 ? 5 : 1;
-    return w[l];
+    return l == 1 && langpack_active() ? "Personaje" : w[l];
+}
+/* the battle target line's words (promptbar.c): 0 all, 1 one target, 2 to the enemies, 3 to the allies. The game's own words (454, 455, 468, 467);
+ * its two sides are singular ("Enemy", "Ally"), so where a plural looks different the word is ours */
+const char *padui_target_word(int k) {
+    static const char *const side[3][2] = {{"Enemies", "Allies"}, {"Ennemis", "Alli\u00e9s"}, {"Enemigos", "Aliados"}};
+    static const int id[4] = {454, 455, 468, 467};
+    const int l = font_language == 2 ? 1 : font_language != 1 ? -1 : langpack_active() ? 2 : 0;
+    if (k >= 2 && l >= 0) return side[l][k - 2];
+    const char *w = padui_sysmsg(id[k]);
+    return w ? w : k >= 2 ? side[0][k - 2] : k ? "Single" : "All";
 }
 static void member_lr(padui_prompt_t *out, int *n) {  /* one pair "LB RB Character" (no lone LB) */
     uint64_t g = game_ptr();
     if (!g || !ctrlui_active()) return;
+    /* not where the game does not answer them (12-26, tried in both versions): the job preview, the Ability and the Equipment list (21, 11: its sort order was just
+     * changed), a spell's target */
+    const uint64_t m = g + cui_off(CUI_GAME_MENU);
+    const int mode = (int)cui_rd32(m + cui_off(CUI_MENU_10)), st = (int)cui_rd32(m + cui_off(CUI_MENU_40));
+    float r[4];
+    if ((mode == 1 && zone_by_id(m, 0x189, r)) || (mode == 2 && (st == 1 || st == 21)) || (mode == 5 && (st == 2 || st == 11)) || (mode == 4 && st == 2)) return;
     out[(*n)++] = (padui_prompt_t){PB_L, 0, PP_PLUS_R, padui_char_word()};
 }
 
@@ -3102,7 +3227,7 @@ int padui_prompts(padui_prompt_t *out, int max) {
             ADD(PB_A, 441); ADD(PB_B, 440);
             if (cui_rd32(m + cui_off(CUI_MENU_40)) == 2 && cui_rd32(m + cui_off(CUI_MENU_2C4))) {
                 /* ORCH 12-14: as in battle, "X Single" while All is on (MenuClass+0x2b4 = 1 after the toggle), "X All" otherwise */
-                if (cui_rd8(m + cui_off(CUI_MENU_2B4))) out[n++] = (padui_prompt_t){PB_X, 0, 0, "Single"};
+                if (cui_rd8(m + cui_off(CUI_MENU_2B4))) ADD(PB_X, 455);  /* "Single", the other side of "All" */
                 else ADD(PB_X, 0x1c6);
             } else member_lr(out, &n);
             break;
@@ -3264,12 +3389,15 @@ static void qty_arrows(void) {
     }
 }
 
+#define OUTLINE_WAIT 6  /* ticks after the last picture with a hand in which the outline stays away (controller look) */
 void padui_draw(void) {
     qty_arrows();
     static int noframe = -1;  /* FFD_PADUI_NOFRAME=1: no focus frame (refdiff: the ref flavour has no rt_observe, so it never draws one) */
     if (noframe < 0) noframe = getenv("FFD_PADUI_NOFRAME") != NULL;
     int hand = g_hand_drawn;  /* controller UI step 3: the game's hand was drawn this frame (set by the hooks / cui_sync), no outline on top */
     g_hand_drawn = 0;
+    static int hand_tick = -OUTLINE_WAIT;
+    if (hand) hand_tick = g_tick;
     if (noframe || !g_show || padui_modal || hand) return;  /* the hand marks it (every look since #15) */  /* a host box is on top (its text would sit under the frame; gl1 itself can take many overlay images per frame) */
     target_t *t;
     if (g_ctx_kind == CX_KEYPAD && g_shadow_on) t = &g_shadow;
@@ -3285,6 +3413,12 @@ void padui_draw(void) {
             int mm = g && cui_rd8(g + cui_off(CUI_GAME_MENU)) ? (int)cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_10)) : -1;
             if (mm == 3 || mm == 4) return;
         }
+    }
+    if (ctrlui_active()) {  /* owner 12-25 (a white box for a moment around a battle choice): the targets are of the tick before, so a list that closes or
+                             * changes leaves pictures with a focus and no hand. Right after a hand the outline waits; on a page without one it is the cursor, at once */
+        const int wait = g_tick - hand_tick < OUTLINE_WAIT;
+        if (g_log) rt_log("padui: no hand, outline %s, %s, frame %d\n", wait ? "held back" : "drawn", g_ctx_kind == CX_FALLBACK ? g_fb_names : "keypad", g_hook_frame);
+        if (wait) return;
     }
     float x0, y0, x1, y1;
     to_window(t->x, t->y, &x0, &y0);

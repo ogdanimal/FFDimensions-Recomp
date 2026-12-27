@@ -96,7 +96,7 @@ static int map_load(int sc, int id) {
 }
 
 /* ---- the sheets: kept until lookpic_free, the next value needs most of them again ---- */
-typedef struct { char name[24], id[PXSET_ID]; int src, w, h, pixel; uint8_t *px; } sheet_t;
+typedef struct { char name[24], id[PXSET_ID]; int src, w, h, pixel, lay, iw, ih; uint8_t *px; } sheet_t;  /* lay, iw, ih: a battle background's layout (wsaxis.h PIXBG_*) */
 static sheet_t g_sheet[16];  /* (more than one picture needs) */
 static int g_nsheet;
 static void sheets_free(void) { for (int i = 0; i < g_nsheet; i++) free(g_sheet[i].px); g_nsheet = 0; }
@@ -151,6 +151,7 @@ static const sheet_t *sheet(const char *name, int src, const char *id, int *made
     if (src != PXS_ORIG && s->w) {
         s->px = pixpack_example(name, src, id, s->w, s->h, g_map.sc, g_map.id, g_map.set, g_map.pal);
         s->pixel = s->px != NULL;
+        if (s->px) s->lay = pixpack_bg_layout(&s->iw, &s->ih);
     }
     if (s->px) { free(own); return s; }
     s->px = own ? own : game_sheet(nm, &s->w, &s->h);
@@ -283,7 +284,10 @@ static void scene_row(uint8_t *o, const scene_t *s, const sheet_t *const *sh, in
         if (!t || !t->px) continue;
         float lx = l->x, ly = l->y, per = 1;  /* per: units per pixel of the sheet */
         int r4[4] = {l->sx, l->sy, l->sx + l->sw, l->sy + l->sh};
-        if (t->pixel && t->w == PIXBG_W && t->h == PIXBG_H) {  /* a battle background of the art (wsaxis.h) */
+        if (t->pixel && t->lay == PIXBG_OWN && t->iw > 0 && t->ih > 0) {  /* 0.9.3: the player's background in the shape of the game's: where pixbg_quads_own puts it */
+            lx = (float)((640 - t->iw) / 2 - ((640 - t->iw) / 2 & 1)); ly = (float)((384 - t->ih) / 2 - ((384 - t->ih) / 2 & 1));
+            r4[0] = r4[1] = 0; r4[2] = t->iw; r4[3] = t->ih;
+        } else if (t->pixel && t->w == PIXBG_W && t->h == PIXBG_H) {  /* a battle background of the art (wsaxis.h) */
             per = 2; lx = 12 - 2 * PIXBG_CX; ly = -72 - 2 * PIXBG_CY;
             r4[0] = r4[1] = 0; r4[2] = PIXBG_W; r4[3] = PIXBG_MAIN;
         }
