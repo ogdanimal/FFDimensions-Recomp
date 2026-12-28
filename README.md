@@ -79,6 +79,11 @@ Final Fantasy Dimensions began in 2010 as **Final Fantasy Legends: Warriors of L
 - Menu colour sliders
 - **Controller look:** Auto *(default)*, On or Off
 
+#### Maps
+- **A map for every town and dungeon:** press **X** while you walk, or tap **Map** on a touch screen
+- **It shows** you, the exits and the chests, and counts what you have found
+- **No spoilers:** a floor you haven't been to is just "???"
+
 #### Dimensional Rifts
 New ways to play, right from the title menu. Every run has its own saves, so your normal game is never touched.
 - **Dimensional Job Fiesta:** make your own rules for jobs. Pick them yourself or leave it to luck
@@ -120,7 +125,7 @@ New ways to play, right from the title menu. Every run has its own saves, so you
 
 #### Controls
 - A gamepad plays the whole game; several can be connected
-- Rebind every button and key
+- Rebind every button and key. Each action can have a second button, good for back buttons
 - **Android:** on-screen gamepad, with a layout editor. In battle and in menus, choose between only the buttons you need and all of them
 
 #### Saves
@@ -140,13 +145,19 @@ New ways to play, right from the title menu. Every run has its own saves, so you
 | Menu | V / Backspace | Y / Start |
 | Secondary | C | X |
 | Previous / next character | Q / E | LB / RB |
-| Sprint (hold) | Shift | Left trigger |
+| Long lists: one screen up / down | Q / E | LB / RB |
 | Fast-forward | Tab | Right trigger |
 | Settings | F1 | Back / View |
 | Fullscreen | F11 / Alt+Enter (macOS: Cmd+Ctrl+F) | |
 | Screenshot | F12 | |
 | Quit | Shift+Esc twice | |
-| **Battle:** Auto | V | Y |
+| **Walking:** Map | C / E | X / RB |
+| **Walking:** Sprint (hold) | Shift | B / Left trigger |
+| **Walking:** Mini map off / on | Q | LB |
+| **Walking:** Random battles off / on | R | Press the right stick |
+| **Battle:** Auto | C | X |
+| **Battle:** Next hero | V | Y |
+| **Battle:** One / all targets | Q / E | LB / RB |
 | **Battle:** Pause | Backspace | Start |
 | **Battle:** Escape (hold) | Q + E | LB + RB |
 
