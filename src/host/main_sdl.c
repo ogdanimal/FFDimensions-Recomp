@@ -634,6 +634,20 @@ static void own_switch(const custom_report_t *r) {
     if (settings_own_import(&g_settings, r->own_new, r->own_moved)) settings_save();
     custom_own_shown();
 }
+#ifndef __ANDROID__
+/* 0.9.3.1: the setup window's full screen and size are the game's too, from now on. After the pages wrote what they had to */
+static void setup_window_kept(void) {
+    int full, ww, wh;
+    if (!fr_window_state(&full, &ww, &wh)) return;  /* no pages were shown */
+    remap_set_key_names(rm_sc_name, rm_sc_from);
+    settings_load(datadir_settings_path());
+    const int mode = g_settings.window_mode, ow = g_settings.width, oh = g_settings.height;
+    if (full == 0) g_settings.window_mode = WM_WINDOWED;
+    else if (full == 1 && mode == WM_WINDOWED) g_settings.window_mode = WM_BORDERLESS;
+    if (ww >= 320 && wh >= 180) { g_settings.width = ww; g_settings.height = wh; }
+    if (mode != g_settings.window_mode || ow != g_settings.width || oh != g_settings.height) settings_save();
+}
+#endif
 static int g_first_look;  /* that page wrote the settings: the look the player chose, or their own mix */
 static int first_look(int added) {
 #ifndef __ANDROID__
@@ -773,7 +787,7 @@ static int app_main(int argc, char **argv) {
         bp_page_t pg;
         pa_page(&pg, rc ? PAP_FAILED : PAP_DONE, "Done", &r, 0);
         printf("pixel assets: rc %d, i-mode %s (rc %d), art %s (rc %d)\n%s\n", rc, r.imode ? "found" : "none", r.imode_rc, r.custom ? "found" : "none", r.custom_rc, pg.title);
-        for (int i = 0; i < pg.n; i++) printf("  %s%s\n", pg.line[i].left, pg.line[i].right ? pg.line[i].right : "");
+        for (int i = 0; i < pg.n; i++) printf("  %s%s\n", bp_words(pg.line[i].left), pg.line[i].right ? pg.line[i].right : "");
         return rc ? 1 : 0;
     }
     if (argc >= 3 && !strcmp(argv[1], "--pixel-import")) {
@@ -864,13 +878,29 @@ static int app_main(int argc, char **argv) {
             }
             custom_env();  /* the folders the import just made (FFD_CUSTOM_DIR / FFD_FONT_FILE) */
         }
+        if (ir == 0 || ir == 3) setup_window_kept();
+#ifdef __APPLE__
+        if (ir == 3) fr_full_end();  /* 1.1.3 asks for full screen at once (1.2.0 loads first) */
+        fr_close();
+#endif
 #endif
         if (ir == 3) {  /* 1.1.3 imported and chosen: its own host from a clean SDL state (launcher.c) */
             titlemusic_stop(600);  /* that engine has its own sound */
+#ifndef __ANDROID__
+            void *const fw = fr_take();  /* (one SDL for both engines, on every system) */
+            if (fw || fr_window()) {  /* the setup window goes on as that game's, or (Wayland) stays until its first picture */
+                SDL_QuitSubSystem(SDL_INIT_GAMEPAD | SDL_INIT_AUDIO);
+                launcher_opening(fw, fw ? NULL : fr_close);
+            } else
+#endif
             SDL_Quit();
             setenv("FFD_GAME_VERSION", "1.1.3", 1);
             int rc = launcher_app(argc, argv);
             if (rc >= 0) return rc;
+#ifndef __ANDROID__
+            fr_close();
+#endif
+            SDL_Quit();
             datadir_set_last(FFD_V120);  /* its engine cannot be loaded and the player chose 1.2.0: a new start plays it (SDL has ended here) */
             if (!reopen_possible()) return 1;
             reopen_request();
@@ -931,7 +961,12 @@ static int app_main(int argc, char **argv) {
 #else  /* windowed: created hidden, shown once it fits the usable area (no flash at the old place) */
     const int fit_first = g_settings.window_mode == WM_WINDOWED;
 #endif
-    SDL_Window *win = SDL_CreateWindow("Final Fantasy Dimensions (recomp)", w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
+#ifdef __ANDROID__
+    SDL_Window *const setup = NULL;
+#else
+    SDL_Window *const setup = fr_take();  /* the first run's window goes on as the game's (0.9.3.1) */
+#endif
+    SDL_Window *win = setup ? setup : SDL_CreateWindow("Final Fantasy Dimensions (recomp)", w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY
 #ifdef __APPLE__
                                        | SDL_WINDOW_METAL
 #endif
@@ -947,9 +982,10 @@ static int app_main(int argc, char **argv) {
     winopts_init(win);
     reopen_host(win, host_quit);
     SDL_StopTextInput(win);  /* only while the name entry box is open */
-    if (g_settings.window_mode != WM_WINDOWED) winopts_apply_window();
+    if (setup) winopts_taken(w, h);
+    else if (g_settings.window_mode != WM_WINDOWED) winopts_apply_window();
     else winopts_fit_window("start");  /* a saved size larger than the usable area (winfit.h) */
-    if (fit_first && !getenv("FFD_HIDDEN_WINDOW")) {
+    if (fit_first && !setup && !getenv("FFD_HIDDEN_WINDOW")) {
         SDL_ShowWindow(win);
         SDL_SyncWindow(win);
         winopts_fit_window("shown");  /* macOS reads no borders on a hidden window (M 12-13): fit again with the title bar counted */
@@ -1264,6 +1300,9 @@ static int app_main(int argc, char **argv) {
         if (slow_ms > 0 && (t2 - t0) / 1e6 > slow_ms)  /* FFD_SLOW=ms: per-frame hitch log (the 1.1.3 window host's FFD113_SLOW, same phases) */
             rt_log("slow: frame %d %.1f ms = render %.1f + gpu %.1f\n", f, (t2 - t0) / 1e6, (t1 - t0) / 1e6, (t2 - t1) / 1e6);
         if (f < 3 || f % 300 == 0) rt_log("frame %d (%d draws)\n", f, gl1_last_frame_draws());
+#ifndef __ANDROID__
+        if (f == 0) fr_close();  /* (Wayland: the first run's window, behind the game's until now) */
+#endif
         if (last >= 0 && frames < 0 && f > last + 2) break;  /* scripted run: stop after the last event */
         /* vsync paces us when it works; this keeps 60 Hz when it doesn't (e.g. some WSLg setups) */
         if (g_fixed_clock) continue;  /* deterministic run: no pacing, the clock is virtual */

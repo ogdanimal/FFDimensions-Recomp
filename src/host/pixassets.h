@@ -22,6 +22,6 @@ enum { PAP_CHOOSE, PAP_FAILED, PAP_DONE };
 #define PAP_TITLE "Adding pixel art"
 #define PAP_PHASE "Converting and copying the pixel art"
 #define PAP_NOTE "This takes about a minute."
-/* the pages: CHOOSE (btn = the pick button's words), FAILED (choose again / back), DONE (btn: "Back to the game" / "Start game";
- * ingame: not used since 12-22, one page for both) */
-void pa_page(bp_page_t *p, int which, const char *btn, const pa_report_t *r, int ingame);
+/* the pages: CHOOSE (btn = the pick button's words), FAILED (choose again / back), DONE (btn: "Back to the game" / "Start game" / "Next";
+ * next: "How should your game look?" follows, and the page says so) */
+void pa_page(bp_page_t *p, int which, const char *btn, const pa_report_t *r, int next);

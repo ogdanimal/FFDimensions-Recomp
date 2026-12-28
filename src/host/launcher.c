@@ -35,6 +35,7 @@ static void (*p_set_import)(void (*)(int)) = ffd113_set_import;
 static void (*p_set_saveio)(int (*)(char *, size_t), int (*)(char *, size_t)) = ffd113_set_saveio;
 void ffd113_set_runio(int (*io)(int, const char *, unsigned char *, size_t *, char *, size_t));
 static void (*p_set_runio)(int (*)(int, const char *, unsigned char *, size_t *, char *, size_t)) = ffd113_set_runio;
+static void (*p_set_opening)(void *, void (*)(void));  /* (the Mac: its game makes its own window) */
 static int engine_load(void) { return 0; }
 #elif defined(FFD_WITH_V113)
 /* Android: libffd113.so next to libmain.so in the APK (src/v113 target ffd113, built by the app's CMake), found by its name.
@@ -45,6 +46,7 @@ static int (*p_proto_main)(int, char **);
 static void (*p_set_import)(void (*)(int));
 static void (*p_set_saveio)(int (*)(char *, size_t), int (*)(char *, size_t));  /* optional: an older module lacks it (rows hidden) */
 static void (*p_set_runio)(int (*)(int, const char *, unsigned char *, size_t *, char *, size_t));  /* the same */
+static void (*p_set_opening)(void *, void (*)(void));  /* the same (0.9.3.1) */
 #ifdef __ANDROID__
 static int (*p_touch_info)(int), (*p_window_gone)(int);
 #endif
@@ -67,6 +69,7 @@ static int engine_load(void) {
     p_set_import = (void (*)(void (*)(int)))(void *)GetProcAddress(h, "ffd113_set_import");
     p_set_saveio = (void (*)(int (*)(char *, size_t), int (*)(char *, size_t)))(void *)GetProcAddress(h, "ffd113_set_saveio");
     p_set_runio = (void (*)(int (*)(int, const char *, unsigned char *, size_t *, char *, size_t)))(void *)GetProcAddress(h, "ffd113_set_runio");
+    p_set_opening = (void (*)(void *, void (*)(void)))(void *)GetProcAddress(h, "ffd113_set_opening");
     if (!p_main || !p_set_import) { rt_log("launcher: %s lacks its entries\n", path); p_main = NULL; return -1; }
     return 0;
 }
@@ -93,6 +96,7 @@ static int engine_load(void) {
     p_set_import = (void (*)(void (*)(int)))dlsym(h, "ffd113_set_import");
     p_set_saveio = (void (*)(int (*)(char *, size_t), int (*)(char *, size_t)))dlsym(h, "ffd113_set_saveio");
     p_set_runio = (void (*)(int (*)(int, const char *, unsigned char *, size_t *, char *, size_t)))dlsym(h, "ffd113_set_runio");
+    p_set_opening = (void (*)(void *, void (*)(void)))dlsym(h, "ffd113_set_opening");
 #ifdef __ANDROID__
     p_touch_info = (int (*)(int))dlsym(h, "ffd113_touch_info");  /* optional, like ffd113_set_saveio */
     p_window_gone = (int (*)(int))dlsym(h, "ffd113_window_gone");
@@ -168,11 +172,25 @@ ffd_ver_t launcher_choose(void) {
     return r113 ? FFD_V113 : FFD_V120;
 }
 
+static struct { void *win; void (*shown)(void); } g_opening;
+void launcher_opening(void *win, void (*shown)(void)) { g_opening.win = win; g_opening.shown = shown; }
 int launcher_app(int argc, char **argv) {
 #ifdef FFD_WITH_V113
     if (datadir_open() != 0) return -1;
     import_check_install();
-    if (launcher_choose() != FFD_V113) return -1;
+    const ffd_ver_t v = launcher_choose();
+    const char *want = getenv("FFD_GAME_VERSION");
+    /* a test (FFD_NO_DIALOGS) that names a version gets that one or an error, never the other: a folder with 1.2.0 only once passed as 1.1.3.
+     * FFD_IMPORT_DIR: 1.2.0 is about to be imported */
+    if (want && *want && rt_no_dialogs() && !datadir_ready(v)) {
+        const ffd_ver_t o = v == FFD_V113 ? FFD_V120 : FFD_V113;
+        const char *dir = getenv("FFD_IMPORT_DIR");
+        if (datadir_ready(o) && !(v == FFD_V120 && dir && *dir)) {
+            fprintf(stderr, "launcher: FFD_GAME_VERSION asks for %s, but only %s is imported in %s -> quit\n", datadir_version_name(v), datadir_version_name(o), datadir_root());
+            return 1;
+        }
+    }
+    if (v != FFD_V113) return -1;
     ffd_paths_t p;
     datadir_paths(FFD_V113, &p);
     if (!datadir_ready(FFD_V113)) {
@@ -220,6 +238,7 @@ int launcher_app(int argc, char **argv) {
 #endif
     if (p_set_saveio) p_set_saveio(import_save_file, export_save_file);
     if (p_set_runio) p_set_runio(run_file_io);
+    if (p_set_opening && (g_opening.win || g_opening.shown)) p_set_opening(g_opening.win, g_opening.shown);
     int rc = p_main(n, av);
 #ifdef __ANDROID__
     touch_set_info(NULL);

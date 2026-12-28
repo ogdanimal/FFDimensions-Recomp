@@ -11,11 +11,11 @@ enum { TITLE_Y = 251, CARD_X = 142, CARD_Y = 286, CARD_W = 532, CARD_H = 470, CA
        NAME_Y = 363, LINE_Y = 420, LINE_STEP = 32,  /* from the card's top */
        MORE_X = 780, MORE_Y = 772, MORE_W = 360, MORE_H = 54, HINT_Y = 868 };
 static const struct { const char *name, *line[2]; } k_card[3] = {
-    {"All pixel art", {"Everything in the art", "you added."}},
-    {"Pixel heroes, HD world", {"Pixel characters and monsters,", "towns and maps in HD."}},
-    {"All HD", {"Your pixel art waits", "until you want it."}},
+    {"All pixel art", {"Heroes, towns, monsters,", "menus: all in pixel art."}},
+    {"Pixel heroes, HD world", {"Pixel heroes and monsters,", "towns and maps in HD."}},
+    {"All HD", {"The game as it was.", "Your pixel art stays here."}},
 };
-static const char TITLE[] = "How should your game look?", MORE[] = "Customize...", HINT[] = "You can change this any time: Settings, then Pixel Mode.";
+static const char TITLE[] = "How should your game look?", MORE[] = "Customize...", HINT[] = "You can change this at any time: " BP_WAY;
 void lookpage_draw(void *page) {
     const lookpage_t *g = page;
     bp_text(960, TITLE_Y, TITLE, mk_fit(TITLE, MK_TITLE, 30, MK_WIN_W - 4 * MK_EDGE), MK_WHITE, 1);
@@ -35,7 +35,8 @@ void lookpage_draw(void *page) {
     if (g->focus == LOOK_CUSTOM || g->touch) mk_bar(MORE_X, MORE_Y, MORE_W, MORE_H);
     bp_text_box(MORE_X, MORE_Y, MORE_W, MORE_H, MORE, MK_BUTTON, MK_WHITE);
     if (g->focus == LOOK_CUSTOM && !g->touch) mk_hand(960 - bp_text_width(MORE, MK_BUTTON) / 2, MORE_Y + MORE_H / 2.f, 0);
-    if (g->hint) bp_text(960, HINT_Y, HINT, mk_fit(HINT, line < MK_HINT ? line : MK_HINT, 16, MK_WIN_W - 4 * MK_EDGE), mk_soft(), 1);
+    const char *hint = bp_words(HINT);
+    if (g->hint) bp_text(960, HINT_Y, hint, mk_fit(hint, line < MK_HINT ? line : MK_HINT, 16, MK_WIN_W - 4 * MK_EDGE), mk_soft(), 1);
 }
 /* the first run's three buttons, in "Customize..."'s row */
 static const struct { const char *t; float x, w; } k_first[3] = {{MORE, 400, 400}, {"Start game", 840, 400}, {"Back", 1280, 240}};
@@ -64,7 +65,8 @@ void lookpage_first_draw(const lookfirst_t *g) {
         if (g->focus == b) mk_hand(hx, MORE_Y + MORE_H / 2.f, 0);
         else if (own) mk_hand(hx, MORE_Y + MORE_H / 2.f, 1);
     }
-    bp_text(960, HINT_Y, HINT, mk_fit(HINT, line < MK_HINT ? line : MK_HINT, 16, MK_WIN_W - 4 * MK_EDGE), mk_soft(), 1);
+    const char *hint = bp_words(HINT);
+    bp_text(960, HINT_Y, hint, mk_fit(hint, line < MK_HINT ? line : MK_HINT, 16, MK_WIN_W - 4 * MK_EDGE), mk_soft(), 1);
 }
 int lookpage_first_at(float x, float y) {
     const int c = lookpage_at(x, y);

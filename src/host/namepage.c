@@ -7,6 +7,7 @@
 #include "../runtime/font.h"
 #include "../runtime/jobart.h"
 #include "../runtime/pixpack.h"
+#include "../runtime/portraits.h"  /* portraits_member_px */
 #include "../runtime/runtime.h"
 #include <SDL3/SDL.h>
 #include <math.h>
@@ -21,6 +22,10 @@ static const uint32_t WHITE = RGB(255, 255, 255), SOFT = RGB(196, 206, 240), GRE
 static const struct { float x, y, w, h; } HERO = {60, 40, 300, 330}, ASK = {380, 40, 700, 100}, NAME = {380, 160, 700, 210}, TELL = {1100, 40, 760, 330}, KEYS = {60, 390, 1800, 610};
 enum { TOP = 470, ROWS = 6, COLS = 20, PLACES = 6, FOOT = 350, BAR_H = 54 };
 static const float PLACE = 84;                          /* from one letter's place of the name to the next */
+#define FACE 160                                        /* the portrait: its own size */
+#define EDGE 8                                          /* .. the window's frame, */
+#define FACE_U (HERO.w - 2 * EDGE)                      /* .. and as wide as it is inside (189 px at 1280 x 720): the widest heroes, cut off at both sides, end at the frame */
+#define ROUND 10.0f                                     /* .. with its corners */
 #define ROWP 117.5f                                     /* from one row to the next (five rows in the window) */
 /* a block of keys: x of its first column, the columns' and rows' pitch, the letters' size, its rows (a space = an empty place), its columns,
  * the y of its first row (0 = TOP) */
@@ -63,6 +68,7 @@ static struct {
     char line[5][200];     /* the description's lines */
     int n;
     uint8_t hero[50 * 50 * 4];
+    uint8_t *face;         /* the hero's portrait (FACE x FACE, RGBA): it stands in the figure's place */
     int has_hero, page, row, col;  /* col COLS = the words on the right, row = which */
     struct { int ok, row, col, at_row, at_col, dx, dy; } back;  /* the hand left its row or column to reach a key: the opposite press from there goes back */
     unsigned gen;          /* +1 for every page opened */
@@ -242,7 +248,9 @@ static int open_page(void) {
     P.has_hero = px && w >= 50 && h >= 50;
     if (P.has_hero) for (int y = 0; y < 50; y++) memcpy(P.hero + (size_t)y * 50 * 4, px + (size_t)y * (size_t)w * 4, 50 * 4);
     free(hd); free(own);
-    rt_log("name page: member %d, default \"%s\", %d lines, figure %d\n", i.who, i.def, P.n, P.has_hero);
+    free(P.face);
+    P.face = portraits_member_px(i.who);
+    rt_log("name page: member %d, default \"%s\", %d lines, figure %d, portrait %d\n", i.who, i.def, P.n, P.has_hero, P.face != NULL);
     return 1;
 }
 /* ---- the picture */
@@ -259,6 +267,36 @@ static void figure(ov_canvas *c) {
         if (q[3] > 127 && left + x >= 0 && left + x < c->w && top + y >= 0 && top + y < c->h) memcpy(c->px + ((size_t)(top + y) * (size_t)c->w + (size_t)(left + x)) * 4, q, 3);
     }
     #undef PX
+}
+/* owner 12-27: the portrait, when there is one: what is drawn of it in the middle, the bust on the window's lower inside edge; one size for every
+ * hero, the widest (drawn from edge to edge) from frame to frame, never over it. Each pixel: the part of the picture below it, averaged */
+static void portrait(ov_canvas *c) {
+    int a = FACE, b = -1;
+    for (int y = 0; y < FACE; y++) for (int x = 0; x < FACE; x++) if (P.face[(y * FACE + x) * 4 + 3] >= 64) { if (x < a) a = x; if (x > b) b = x; }
+    if (b < 0) return;
+    const int n = (int)(FACE_U * P.k + .5f), x0 = (int)(P.ox + (HERO.x + HERO.w / 2) * P.k - (float)(a + b + 1) / 2 * (float)n / FACE + .5f), y0 = (int)(P.oy + (HERO.y + HERO.h - EDGE) * P.k + .5f) - n;
+    const float s = (float)FACE / (float)n, f = s > 1 ? s / 2 : .5f;
+    const float l = P.ox + (HERO.x + EDGE) * P.k, w = P.ox + (HERO.x + HERO.w - EDGE) * P.k, h = P.oy + (HERO.y + HERO.h - EDGE) * P.k, r = ROUND * P.k;
+    for (int j = 0; j < n; j++) for (int i = 0; i < n; i++) {
+        if (x0 + i < 0 || y0 + j < 0 || x0 + i >= c->w || y0 + j >= c->h) continue;
+        /* how much of the pixel lies inside the frame, with its round corners */
+        const float px = (float)(x0 + i) + .5f, py = (float)(y0 + j) + .5f, dx = fmaxf(fmaxf(l + r - px, px - (w - r)), 0), dy = fmaxf(py - (h - r), 0);
+        const float in = fminf(r + .5f - sqrtf(dx * dx + dy * dy), 1);
+        if (in <= 0) continue;
+        const float u = ((float)i + .5f) * s, v = ((float)j + .5f) * s;
+        float sum[4] = {0}, all = 0;
+        for (int q = (int)floorf(v - f); (float)q < v + f; q++) for (int p = (int)floorf(u - f); (float)p < u + f; p++) {
+            const float g = (fminf(u + f, (float)p + 1) - fmaxf(u - f, (float)p)) * (fminf(v + f, (float)q + 1) - fmaxf(v - f, (float)q));
+            all += g;
+            if (p < 0 || p >= FACE || q >= FACE) continue;  /* beside the picture: see-through */
+            const uint8_t *t = P.face + ((q < 0 ? 0 : q) * FACE + p) * 4;
+            const float m = in * g * (float)t[3] / 255;
+            for (int k = 0; k < 3; k++) sum[k] += m * (float)t[k];
+            sum[3] += m;
+        }
+        uint8_t *o = c->px + ((size_t)(y0 + j) * (size_t)c->w + (size_t)(x0 + i)) * 4;
+        for (int k = 0; k < 3 && all > 0; k++) o[k] = (uint8_t)(((float)o[k] * (all - sum[3]) + sum[k]) / all + .5f);
+    }
 }
 static void command(int i, uint32_t c) {
     const char *const s = i == C_SPACE ? P.w->space : i == C_DELETE ? P.w->del : i == C_RESET ? word(492, P.w->reset) : word(112, P.w->accept);
@@ -339,7 +377,8 @@ static void draw_page(ov_canvas *c, int w, int h, int style) {
     window(c, TELL.x, TELL.y, TELL.w, TELL.h);
     window(c, KEYS.x, KEYS.y, KEYS.w, KEYS.h);
     bp_view(c, P.k, P.ox, P.oy);
-    if (P.has_hero) figure(c);
+    if (P.face) portrait(c);
+    else if (P.has_hero) figure(c);
     const char *const ask = word(211, P.w->ask);
     bp_text_vc(ASK.x + 40, ASK.y, ASK.h, ask, fit(ask, 38, 16, ASK.w - 80), WHITE, 0);
     float z = 38;  /* the description: each line in the middle, all of them in the middle of the window, in the size the longest needs */

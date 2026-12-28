@@ -1,5 +1,6 @@
 /* One "Import pixel assets" (owner 12-19): see pixassets.h */
 #include "pixassets.h"
+#include "artsets.h"
 #include "pix2010.h"
 #include "packkeep.h"
 #include "datadir.h"
@@ -126,33 +127,46 @@ static int import_all(const char *pick, const void *zip, size_t len, pa_report_t
 }
 
 /* the last page (owner 12-22): what was added and what shows now, one or two sentences; below them only what went wrong */
-static void done_page(bp_page_t *p, const char *btn, const pa_report_t *r) {
+static void done_page(bp_page_t *p, const char *btn, const pa_report_t *r, int next) {
     const custom_report_t *c = &r->cu;
     const int art = r->custom && r->custom_rc == 0 && c->total > 0, font = r->custom && r->custom_rc == 0 && c->font[0], imode = r->imode && r->imode_rc == 0, sets = art && c->nsets > 1;
-    char l[600];
-    p->title = art || imode ? "Pixel art is ready" : "Your font is ready";
-    if (sets) {
+    char l[600], thanks[600] = "";
+    p->title = art || imode ? "Your pixel art is here" : "Your font is ready";
+    if (art && !c->own) {  /* the makers, further down as a thank-you (owner 12-27) */
+        size_t o = 0;
+        for (int i = 0; i < c->nsets && o < sizeof thanks; i++) if (c->set[i].name[0]) o += (size_t)snprintf(thanks + o, sizeof thanks - o, "%s%s", o ? ", " : "Thank you for the art: ", artset_say(c->set[i].name));
+        if (o && o + 1 < sizeof thanks) snprintf(thanks + o, sizeof thanks - o, ".");
+    }
+    if (thanks[0]) l[0] = 0;
+    else if (sets) {
         static const char *const N[] = {"Two", "Three", "Four"};
         size_t o = 0;
         l[0] = 0;
         if (c->nsets <= 4) o = (size_t)snprintf(l, sizeof l, "%s art packs were added: ", N[c->nsets - 2]); else o = (size_t)snprintf(l, sizeof l, "%d art packs were added: ", c->nsets);
-        for (int i = 0; i < c->nsets && o < sizeof l; i++) o += (size_t)snprintf(l + o, sizeof l - o, "%s%s", i ? ", " : "", c->set[i].name[0] ? c->set[i].name : "your pixel art");
+        for (int i = 0; i < c->nsets && o < sizeof l; i++) o += (size_t)snprintf(l + o, sizeof l - o, "%s%s", i ? ", " : "", c->set[i].name[0] ? artset_say(c->set[i].name) : "your pixel art");
         if (o + 1 < sizeof l) snprintf(l + o, sizeof l - o, ".");
-    } else if (art && c->nsets == 1 && c->set[0].name[0]) snprintf(l, sizeof l, "One art pack was added: %s.", c->set[0].name);
+    } else if (art && c->nsets == 1 && c->set[0].name[0]) snprintf(l, sizeof l, "One art pack was added: %s.", artset_say(c->set[0].name));
     else if (art) snprintf(l, sizeof l, font ? "Your pixel art and your font were added." : "Your pixel art was added.");
     else if (imode) snprintf(l, sizeof l, font ? "The original i-mode art and your font were added." : "The original i-mode art was added.");
-    else snprintf(l, sizeof l, "%s", c->font1 || g_settings.font_custom ? "Your font was added. The game uses it now." : "Your font was added. It is off: Settings, Pixel Mode.");
-    bp_line(p, BP_BODY, l, NULL);
+    else snprintf(l, sizeof l, "%s", c->font1 || g_settings.font_custom ? "Your font was added. The game uses it now." : "Your font was added. It is off: " BP_WAY);
+    if (l[0]) bp_line(p, BP_BODY, l, NULL);
     if (art && c->own) {
         bp_line(p, BP_BODY, "The game shows your pictures now. Where you have none, it shows what you chose before.", NULL);
-        if (c->style1) bp_line(p, BP_BODY, "The menus now have the i-mode look too.", NULL);
+        if (c->style1) bp_line(p, BP_BODY, "The menus are in pixel art too.", NULL);
     } else if (art || imode) {
         int own = 0;
         for (int i = 1; i < PXC_COUNT; i++) own |= g_settings.pix_src[i] != PXS_AUTO;
-        bp_line(p, BP_BODY, own ? "Pixel Mode is on. What you chose there stays." : !sets || !c->mixed ? "Pixel Mode is on." : "Pixel Mode is on and shows the Pixel Mix.", NULL);
-        if (c->style1) bp_line(p, BP_BODY, "The menus now have the i-mode look too.", NULL);
+        if (own || !(sets || imode)) {  /* (one pack alone may hold a few pictures only) */
+            bp_line(p, BP_BODY, own ? "Pixel Mode is on. What you chose there stays." : "Pixel Mode is on.", NULL);
+            if (c->style1) bp_line(p, BP_BODY, "The menus are in pixel art too.", NULL);
+        } else if (c->style1) {
+            bp_line(p, BP_BODY, "Pixel Mode is on: your game is in pixel art now,", NULL);
+            bp_line(p, BP_BODY, "and the menus too.", NULL);
+        } else bp_line(p, BP_BODY, "Pixel Mode is on: your game is in pixel art now.", NULL);
     }
-    bp_line(p, BP_NOTE, art && c->own ? "To change it back: Settings, Pixel Mode, Customize." : sets ? "Choose another: Settings, Pixel Mode." : "You can change this: Settings, Pixel Mode.", NULL);
+    if (next) bp_line(p, BP_BODY, "Next, choose how much of it you want to see.", NULL);
+    bp_line(p, BP_NOTE, art && c->own ? "To change it back: Settings, Pixel Mode, Customize." : art || imode ? "Want HD back? " BP_WAY : "You can change this: " BP_WAY, NULL);
+    if (thanks[0]) bp_line(p, BP_NEAR, thanks, NULL);
     if (r->imode && r->imode_rc != 0) { const char *t2; snprintf(l, sizeof l, "The i-mode art was not added: %s.", pix2010_failed(r->imode_rc, &t2)); bp_line(p, BP_MID, l, NULL); }
     if (r->custom && r->custom_rc != 0) { snprintf(l, sizeof l, "Your art was not added: %s", c->error); bp_line(p, BP_MID, l, NULL); }
     if (r->custom && r->custom_rc == 0) {
@@ -166,13 +180,13 @@ static void done_page(bp_page_t *p, const char *btn, const pa_report_t *r) {
     p->btn[0] = btn; p->nbtn = 1;
 }
 
-void pa_page(bp_page_t *p, int which, const char *btn, const pa_report_t *r, int ingame) {
+void pa_page(bp_page_t *p, int which, const char *btn, const pa_report_t *r, int next) {
     memset(p, 0, sizeof *p);
     if (which == PAP_CHOOSE) {
-        p->title = "Import pixel art";
-        bp_line(p, BP_BODY, "Choose the folder or .zip with your", NULL);
-        bp_line(p, BP_BODY, "Final Fantasy Legends (i-mode) downloads,", NULL);
-        bp_line(p, BP_BODY, "art (PNGs or an art folder) and fonts.", NULL);
+        p->title = "Use my own pixel art";
+        bp_line(p, BP_BODY, "Choose a folder or a .zip. It can hold", NULL);
+        bp_line(p, BP_BODY, "pictures (PNG), fonts, or the game files", NULL);
+        bp_line(p, BP_BODY, "of the first version for phones from 2010.", NULL);
         p->btn[0] = btn; p->btn[1] = p->esc = "Back"; p->nbtn = 2;
         return;
     }
@@ -187,6 +201,5 @@ void pa_page(bp_page_t *p, int which, const char *btn, const pa_report_t *r, int
         if (r->imode && r->imode_rc == 3) { p->btn[0] = p->esc; p->nbtn = 1; }  /* the game files first */
         return;
     }
-    (void)ingame;  /* (one page for both since 12-22) */
-    done_page(p, btn, r);
+    done_page(p, btn, r, next);
 }

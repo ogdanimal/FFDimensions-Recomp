@@ -36,7 +36,9 @@ Four features, both engines, every platform. Nothing here is built yet; code fol
 - **Glyphs:** the remap goes in the host layer (winopts button tables), before padui, so the game and padui still see PB_* buttons.
   `ov_glyph` maps the action to the bound physical button. The hint bar, the Controls page and the controller look's glyphs all go
   through it, so they show the bound button. The keyboard look shows the key's name.
-- **Fixed in this note:** the gamepad Back/Select button and F1 always open the menu as well, so a bad remap can't lock a player out.
+- **One always stays (0.9.3.1):** the gamepad's Back/Select button and F1 open the settings until the player gives them another job. If then no key (or no
+  button) opens the settings any more, F1 (or Back) does it again, so a bad remap can't lock a player out: `remap_keep_menu` in src/host/remap.c, after
+  every change on the Remap page and after settings.ini is read. Until 0.9.3 this was only meant to be so.
 
 ## 3. Hold to run (field only)
 - **Effect:** 2x walk speed while held, on the field and the world map on foot. Chocobo and airship are unchanged, and so is battle.

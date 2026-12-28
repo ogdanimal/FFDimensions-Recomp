@@ -12,6 +12,11 @@ enum {
     LP_MONSTERS, LP_BATTLE, LP_MAGIC, LP_NUMBERS,  /* a battle: the monsters, the background, a fire spell, damage and the turn arrow */
     LP_TITLES,    /* a chapter's title card, in the game's language */
     LP_ICONS,     /* the menu's small pictures: weapons, armour, elements */
+    /* the examples of Settings > Interface (settings_examples.inc), as the game shows its art now (src has no meaning) */
+    LP_TALK,      /* the first town with Diana on the path */
+    LP_WORLD,     /* a piece of the world map with Sol, flat from above */
+    LP_MINIMAP,   /* the land around that place, a pixel per map cell */
+    LP_HERO, LP_HERO_LAST = LP_HERO + 2,  /* Sol, Diana, Glaive: the small figure alone, see-through around it */
     LP_KINDS
 };
 typedef struct {

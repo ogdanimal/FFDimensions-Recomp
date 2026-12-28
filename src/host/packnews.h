@@ -6,7 +6,7 @@
 #define PACK_NEWS_TITLE "New pixel art"
 #define PACK_NEWS_TEXT "New battle backgrounds and portraits by PowerPanda."
 #define PACK_NEWS_TEXT2 "The flying dragons and the eagle are whole now."
-#define PACK_NEWS_NOTE "Your settings and saves stay."
+#define PACK_NEWS_NOTE "It is for Pixel Mode. Your settings and saves stay."
 /* the art sets in it, as their Set.txt says: id, name, version. The player's pack is an older one when a set is missing
  * or has a lower version: a set with changed pictures needs a higher one */
 #define PACK_NEWS_SETS {"complete", "FFLegends pack", "1.2.0"}, {"jorsall1", "Jorsall1", "1.1.0"}, {"powerpanda", "PowerPanda", "1.0.0"},

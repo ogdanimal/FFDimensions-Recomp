@@ -274,7 +274,8 @@ with 2010 monsters and party, Fit / Pixel-perfect / Sharp filter (`battle-scalin
   2010 chips are the same pixels in both, so they keep their colours. Map variants come first.
 - With HD Redrawn colours a sheet of group t uses its recoloured copy.
 - **Exceptions** (`k_sheet_fix`, by SHA-256, so a corrected sheet shows as drawn; written after the group in `groups.txt`): a few chips from the conversion (`sheet_chips`: the tall
-  cactus on mc50_1 / mc50_2, a wall and a pillar on mc23_1) or, in Mixed, from Jorsall1's sheet (olive rock on mc61_3), and "own" = no recoloured copy, because it lost the drawing (mc32_2, mc49_2, mc42_0).
+  cactus on mc50_1 / mc50_2, a wall and a pillar on mc23_1; since 12-27 also 65 chips on 22 sheets that were washed out, half missing or another thing than the game's own:
+  door tops, winch, cannon, wall pieces) or, in Mixed, from Jorsall1's sheet (olive rock on mc61_3), and "own" = no recoloured copy, because it lost the drawing (mc32_2, mc49_2, mc42_0).
 - A set's picture also beats a conversion with guessed colours (manifest source `derived`).
 - A picture that can't be read or has the wrong size gives way to the next one in the order.
 - Settings > Pixel Mode > **Art pack** (owner 12-24): Mixed, each other pack, Original i-mode; it sets every kind. Saved as `pixel_source_<kind>=set:<id>|imode|original|pixel`.

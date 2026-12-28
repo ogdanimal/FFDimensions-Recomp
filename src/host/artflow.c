@@ -6,6 +6,7 @@
 #include "packnews.h"
 #include "custom_assets.h"
 #include "datadir.h"
+#include "pix2010.h"
 #include "../runtime/runtime.h"
 #include "../runtime/sha256.h"
 #include "../runtime/testhooks.h"
@@ -20,19 +21,25 @@ enum { A_NONE, A_LEAVE, A_CLOSE, A_HOME, A_CHOOSE, A_ABOUT, A_BROWSER, A_OPEN, A
 static int g_where, g_at, g_from;   /* g_from: the page a pick, a check or an import was started on */
 static bp_page_t g_p, g_ready;
 static int g_act[4];
-static char g_mb[24], g_size[32], g_addr[300], g_about[200], g_zipline[200], g_phase[80], g_why[400];
+static int g_next;  /* af_next */
+static char g_mb[24], g_size[32], g_drive[60], g_addr[300], g_zipline[200], g_phase[80], g_why[400];
 static uint64_t g_shown;  /* when the page came up */
 static int g_get, g_got, g_downloaded;  /* a download runs; how the last one ended; the bytes in memory are one */
 
-#define IMPORT_WORDS "Import pixel art"  /* owner 12-22: the pages' words */
-#define FOOT "* From Google Drive, or in your browser from MediaFire"
+/* the pages' words (owner 12-27: a new player reads what Pixel Mode is, in easy words, and every page says the same thing the same way): Pixel Mode is
+ * the switch, pixel art is how it looks, HD is the game's own look; "i-mode" only as the name of the choice "Original i-mode" */
+#define GET_WORDS "Get the pixel art"
+#define OWN_WORDS "Use my own pixel art"
+#define MAKERS "Optional. Art from the 2010 game, and by ogdanimal, Jorsall1 and PowerPanda."
 static void btn2(const char *t, const char *soft, const char *brief, int act) {
     if (g_p.nbtn >= 4) return;
     g_act[g_p.nbtn] = act; g_p.soft[g_p.nbtn] = soft; g_p.brief[g_p.nbtn] = brief; g_p.btn[g_p.nbtn++] = t;
 }
 static void btn(const char *t, int act) { btn2(t, NULL, NULL, act); }
-static void btn_browser(void) { btn2("Open in your browser", "(via MediaFire)", NULL, A_BROWSER); }
-static void btn_offer(void) { btn2("Download the pixel art*", g_size, NULL, A_ABOUT); g_p.foot = FOOT; }
+static void btn_browser(void) { btn2("Open in my browser", "(from MediaFire)", NULL, A_BROWSER); }
+static void btn_get(void) { btn2(GET_WORDS, g_drive, NULL, A_DOWNLOAD); btn_browser(); }
+static void btn_own(void) { btn2(OWN_WORDS, "(a .zip or a folder)", NULL, pack_source() ? A_PICK : A_CHOOSE); }
+static int about(void) { return g_where == AF_ADD ? P_HOME : P_ABOUT; }  /* the page with "Get the pixel art" (opened from the settings: the first one) */
 static void esc_last(void) { g_p.esc = g_p.btn[g_p.nbtn - 1]; }
 static const char *pick_word(void) {
 #ifdef __APPLE__
@@ -137,6 +144,7 @@ static void drop_zip(void) { if (g_downloaded) free(g_j.zip); else SDL_free(g_j.
 static void show(int page);
 static void job_start(int job) {
     g_j.job = job;
+    g_next = 0;
     memset(&g_rep, 0, sizeof g_rep);
     SDL_SetAtomicInt(&g_done, 0);
     SDL_SetAtomicInt(&g_stage, job == J_IMPORT);
@@ -153,6 +161,25 @@ static void job_start(int job) {
 }
 
 /* ---- the pages ---- */
+static void mobile_data(void) {
+#ifdef __ANDROID__
+    bp_line(&g_p, BP_NEAR, "The download uses mobile data if you are not on Wi-Fi.", NULL);
+#endif
+}
+static void what_is(void) {  /* "What is Pixel Mode?" (owner 12-27, drawing B) without its buttons */
+    g_p.title = "What is Pixel Mode?";
+    bp_line(&g_p, BP_BODY, "It shows the game in classic pixel art,", NULL);
+    bp_line(&g_p, BP_BODY, "like the first version for phones in 2010.", NULL);
+    bp_line(&g_p, BP_NOTE, "Heroes, towns, monsters and menus change. The story stays the same.", NULL);
+    bp_line(&g_p, BP_NEAR, "You can go back to HD at any time.", NULL);
+    if (pack_source()) { mobile_data(); g_p.foot = MAKERS; }
+    g_p.column = 1;
+}
+static void done_page(void) {
+    pa_page(&g_p, PAP_DONE, g_next ? "Next" : g_where == AF_FIRST ? "Start game" : "Back to the game", &g_rep, g_next);
+    g_act[0] = A_LEAVE;
+}
+void af_next(void) { g_next = 1; if (g_at == P_DONE) done_page(); }
 static void show(int page) {
     const pack_source_t *src = pack_source();
     memset(&g_p, 0, sizeof g_p);
@@ -161,25 +188,27 @@ static void show(int page) {
     if (src) {
         snprintf(g_mb, sizeof g_mb, "%lld MB", (src->size + 500000) / 1000000);
         snprintf(g_size, sizeof g_size, "(%s)", g_mb);
+        snprintf(g_drive, sizeof g_drive, "(%s, from Google Drive)", g_mb);
     }
     switch (page) {
     case P_HOME:
         if (g_where == AF_FIRST) {
-            g_p = g_ready;
-            g_p.nbtn = 0; g_p.esc = NULL;
-            btn("Start game", A_LEAVE);
-            if (src) { bp_line(&g_p, BP_NOTE, "The pixel art is optional. You can add it at any time: Settings, Pixel Mode.", NULL); btn_offer(); btn(IMPORT_WORDS, A_PICK); }
-            else btn(IMPORT_WORDS, A_CHOOSE);
+            g_p.title = g_ready.title; g_p.foot = g_ready.foot;
+            bp_line(&g_p, BP_BODY, "You can start now, in HD.", NULL);
+            bp_line(&g_p, BP_BODY, "Or play it in classic pixel art, with Pixel Mode.", NULL);
+            for (int i = 0; i < g_ready.n; i++) bp_line(&g_p, g_ready.line[i].kind, g_ready.line[i].left, NULL);  /* (what was not imported) */
+            bp_line(&g_p, g_ready.n ? BP_NEAR : BP_NOTE, "You can add Pixel Mode later too: " BP_WAY, NULL);
+            btn("Start game", A_LEAVE); btn("What is Pixel Mode?", A_ABOUT); btn_own();
             g_p.column = 1;
             break;
         }
         if (g_where == AF_UPDATE) {
             g_p.title = "Pixel art update";
             if (src) {
-                bp_line(&g_p, BP_BODY, "This version has better pixel art.", NULL);
-                bp_line(&g_p, BP_BODY, "Download it, or import yours again.", NULL);
+                bp_line(&g_p, BP_BODY, "There is better pixel art for Pixel Mode.", NULL);
+                bp_line(&g_p, BP_BODY, "Get it, or add yours again.", NULL);
                 bp_line(&g_p, BP_NOTE, "Your saves stay as they are.", NULL);
-                btn_offer(); btn(IMPORT_WORDS, A_PICK);
+                btn2(GET_WORDS, g_size, NULL, A_ABOUT); btn_own();  /* two steps: this page comes by itself, a button pressed for the game must not go online */
                 g_p.column = 1;
             } else {
                 bp_line(&g_p, BP_BODY, "This version fixes the pixel art: fallen", NULL);
@@ -196,16 +225,17 @@ static void show(int page) {
             bp_line(&g_p, BP_BODY, PACK_NEWS_TEXT, NULL);
             bp_line(&g_p, BP_BODY, PACK_NEWS_TEXT2, NULL);
             bp_line(&g_p, BP_NOTE, PACK_NEWS_NOTE, NULL);
-            btn_offer(); btn(IMPORT_WORDS, A_PICK); btn("Later", A_LEAVE);
+            btn2(GET_WORDS, g_size, NULL, A_ABOUT); btn_own(); btn("Later", A_LEAVE);  /* (two steps, as above) */
             g_p.column = 1; esc_last();
             break;
         }
         if (src) {
-            g_p.title = IMPORT_WORDS;
-            bp_line(&g_p, BP_BODY, "Download the pixel art, or choose your own files:", NULL);
-            bp_line(&g_p, BP_BODY, "a .zip or folder with i-mode downloads,", NULL);
-            bp_line(&g_p, BP_BODY, "art (PNGs or an art folder) and fonts.", NULL);
-            btn_offer(); btn(IMPORT_WORDS, A_PICK); btn("Back", A_CLOSE);
+            if (pix2010_ready() || custom_any()) {
+                g_p.title = "Import pixel art";  /* the row's name (owner 12-24: one name for the row and its window) */
+                bp_line(&g_p, BP_BODY, "Get our pixel art again, or add your own.", NULL);
+                mobile_data();
+            } else what_is();
+            btn_get(); btn_own(); btn("Back", A_CLOSE);
             g_p.column = 1; esc_last();
             break;
         }  /* fall through: the choose page of v0.7.6 */
@@ -214,21 +244,23 @@ static void show(int page) {
         g_act[0] = A_PICK; g_act[1] = page == P_CHOOSE ? A_HOME : A_CLOSE;
         break;
     case P_ABOUT:
-        g_p.title = "Download the pixel art";
-        bp_line(&g_p, BP_BODY, "Fan art (FFLegends pack, Jorsall1, PowerPanda), a font,", NULL);
-        snprintf(g_about, sizeof g_about, "and the original i-mode game files. %s.", g_mb);
-        bp_line(&g_p, BP_BODY, g_about, NULL);
-        bp_line(&g_p, BP_BODY, "An optional extra, downloaded securely from Google Drive.", NULL);
-#ifdef __ANDROID__
-        bp_line(&g_p, BP_BODY, "Uses mobile data if you are not on Wi-Fi.", NULL);
-#endif
-        btn2("Download and import for me", "(via Google Drive)", "Download and import", A_DOWNLOAD); btn_browser(); btn("Back", A_HOME);
+        if (g_where == AF_FIRST) what_is();
+        else {  /* from "New pixel art" and "Pixel art update": this player knows Pixel Mode */
+            g_p.title = GET_WORDS;
+            bp_line(&g_p, BP_BODY, "The game can get it and set it up for you.", NULL);
+            bp_line(&g_p, BP_BODY, "Or get it yourself, in your browser.", NULL);
+            bp_line(&g_p, BP_NOTE, "Your saves stay as they are.", NULL);
+            mobile_data();
+            g_p.foot = MAKERS;
+        }
+        if (src) btn_get(); else btn_own();
+        btn("Back", A_HOME);
         g_p.column = 1; esc_last();
         break;
     case P_BROWSER: {
-        g_p.title = "Open in your browser";
+        g_p.title = "Open in my browser";
         bp_line(&g_p, BP_BODY, "The MediaFire page opens in your browser.", NULL);
-        bp_line(&g_p, BP_BODY, "Download the zip there yourself, then import it here.", NULL);
+        bp_line(&g_p, BP_BODY, "Download the .zip there, then choose it here.", NULL);
         bp_line(&g_p, BP_BODY, "Don't unpack it.", NULL);
         const char *a = src->page;
         if (!strncmp(a, "https://", 8)) a += 8;
@@ -237,7 +269,7 @@ static void show(int page) {
         bp_line(&g_p, BP_BODY, g_addr, NULL);
         snprintf(g_zipline, sizeof g_zipline, "%s. The page shows adverts that are not ours.", g_mb);
         bp_line(&g_p, BP_NOTE, g_zipline, NULL);
-        btn(IMPORT_WORDS, A_PICK); btn("Open the page again", A_OPEN); btn("Back", A_ABOUT);
+        btn("Choose the .zip", A_PICK); btn("Open the page again", A_OPEN); btn("Back", A_ABOUT);
         g_p.column = 1; esc_last();
         break; }
     case P_UNKNOWN:
@@ -256,7 +288,7 @@ static void show(int page) {
     case P_NOGET:
         g_p.title = "The download did not work";
         bp_line(&g_p, BP_MID, dl_text(g_got), NULL);
-        btn("Try again", A_DOWNLOAD); btn_browser(); btn(IMPORT_WORDS, A_PICK);
+        btn("Try again", A_DOWNLOAD); btn_browser(); btn_own();
         if (g_where == AF_FIRST) btn("Start game", A_LEAVE); else btn("Back", A_HOME);
         g_p.column = 1; esc_last();
         break;
@@ -269,9 +301,8 @@ static void show(int page) {
         esc_last();
         break;
     case P_DONE:
-        pa_page(&g_p, PAP_DONE, g_where == AF_FIRST ? "Start game" : "Back to the game", &g_rep, g_where != AF_FIRST);
+        done_page();
         if (g_j.known && !g_downloaded) rt_log("pixel art: this is the pack this version knows\n");
-        g_act[0] = A_LEAVE;
         break;
     }
     if (g_p.title) rt_log("pixel art: page \"%s\"\n", g_p.title);
@@ -305,10 +336,12 @@ int af_left(void) {
 #endif
     return w;
 }
+void (*af_other_window)(int on);
 static void open_page(void) {
     const pack_source_t *src = pack_source();
     left_mark(1);
     if (test_getenv("FFD_TEST_NO_BROWSER")) { rt_log("pixel art: (test) not opening %s\n", src->page); return; }
+    if (af_other_window) af_other_window(2);
     if (!SDL_OpenURL(src->page)) rt_log("pixel art: no browser opened (%s); the address is on the page\n", SDL_GetError());
 }
 
@@ -327,12 +360,12 @@ int af_do(int b) {
         rt_log("pixel art: download cancelled\n");
         dl_cancel();
         g_get = 0;
-        show(P_ABOUT);
+        show(about());
         return AF_STAY;
     }
     if (g_at == P_RUN || b < 0 || b >= g_p.nbtn) return AF_STAY;
     const int act = g_act[b];
-    if (g_at == P_ABOUT && (act == A_DOWNLOAD || act == A_BROWSER) && SDL_GetTicks() - g_shown < 300 && (!dl_scripted() || test_getenv("FFD_TEST_DOUBLE"))) {
+    if ((g_at == P_ABOUT || g_at == P_HOME) && (act == A_DOWNLOAD || act == A_BROWSER) && SDL_GetTicks() - g_shown < 300 && (!dl_scripted() || test_getenv("FFD_TEST_DOUBLE"))) {
         rt_log("pixel art: a press right after the page came up: ignored\n");  /* the second half of a double tap or click must not go online (Fable 12-22, S3) */
         return AF_STAY;
     }
@@ -344,7 +377,7 @@ int af_do(int b) {
     case A_CLOSE: return AF_CLOSE;
     case A_HOME: show(P_HOME); break;
     case A_CHOOSE: show(P_CHOOSE); break;
-    case A_ABOUT: show(P_ABOUT); break;
+    case A_ABOUT: show(about()); break;
     case A_BROWSER: show(P_BROWSER); open_page(); break;
     case A_OPEN: open_page(); break;
     case A_FROM: show(g_from); break;
@@ -371,7 +404,7 @@ int af_progress(const char **title, const char **phase, const char **note, const
         dl_poll(&got);
         const long long size = pack_source()->size;
         snprintf(g_phase, sizeof g_phase, "%lld of %s", (long long)(got + 500000) / 1000000, g_mb);
-        *title = "Download the pixel art"; *phase = g_phase; *note = "Then your pixel art is set up. That takes about a minute."; *cancel = "Cancel";
+        *title = "Getting the pixel art"; *phase = g_phase; *note = "Then your pixel art is set up. That takes about a minute."; *cancel = "Cancel";
         return (int)(got * 100 / size);
     }
     *title = PAP_TITLE; *note = PAP_NOTE; *cancel = NULL;

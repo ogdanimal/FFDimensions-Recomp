@@ -191,7 +191,12 @@ static const char *const NINTENDO_LETTER[4] = {"B", "A", "Y", "X"};  /* indexed 
 static const char *const XBOX_LETTER[4] = {"A", "B", "X", "Y"};
 /* Keyboard keys: the first key of the real mapping (main_sdl.c button_of_scancode): Enter, Esc, C, Q, E, arrows/WASD. Buttons
  * the game has no key for (Y, Start, Select, ZL, ZR) get placeholder keys for the prompt bar to confirm. */
-static const char *const KEY_NAME[OVG_COUNT] = {"Enter", "Esc", "C", "V", "Q", "E", "Shift", "Ctrl", "Bksp", "Space", "", "", "", "WASD", "IJKL", "", ""};
+#ifdef __APPLE__
+#define FULL_KEY "Alt+Enter"  /* F11 is the Mac's own: Show Desktop */
+#else
+#define FULL_KEY "F11"
+#endif
+static const char *const KEY_NAME[OVG_COUNT] = {"Enter", "Esc", "C", "V", "Q", "E", "Shift", "Ctrl", "Bksp", "Space", "", "", "", "WASD", "IJKL", "", "", FULL_KEY};
 
 typedef struct { int kind; const char *text; uint32_t fill, txt; int w; } gspec;  /* kind: 0 circle, 1 capsule/keycap, 2 other */
 enum { G_CIRCLE, G_CAP, G_KEY, G_DPAD, G_STICK, G_START, G_SELECT, G_PLUS, G_MINUS };
@@ -199,6 +204,7 @@ enum { G_CIRCLE, G_CAP, G_KEY, G_DPAD, G_STICK, G_START, G_SELECT, G_PLUS, G_MIN
 static float cap_text_size(int h) { return h * 0.5f; }
 
 static gspec glyph_spec(int h, int style, int b) {
+    if (b == OVG_FULL && style != CTRLUI_KEYBOARD) b = OVG_Y;
     gspec s = {G_CIRCLE, "", COL_DARK, COL_WHITE, h};
     int face = b <= OVG_Y, trig = b >= OVG_L && b <= OVG_ZR;
     if (style == CTRLUI_KEYBOARD && (b == OVG_DPAD_L || b == OVG_DPAD_R)) { s.kind = G_KEY; s.text = ""; s.fill = COL_KEY; s.txt = COL_KEYTXT; s.w = h; return s; }  /* an arrow key, the arrow drawn */

@@ -307,7 +307,11 @@ static void find_faces(build *b) {
 
 /* maps (and sides) the rules do not get right: they keep the game's own outside, our choice (owner 12-14). A map with the same
  * ground layer and sheets in another scenario is treated the same. Bits: 1 << side */
-static const struct { int sc, id, sides; } k_fallback[] = {{7, 301, 15}, {7, 381, 15}, {15, 400, 1 << EF_T}};
+static const struct { int sc, id, sides; } k_fallback[] = {
+    {7, 301, 15}, {7, 381, 15}, {15, 400, 1 << EF_T},
+    /* castles whose walls the fill took apart (owner 12-27, 0-600: a block of roof in the ground beside the canal's gate): 0-600 has plain ground there; its top stays
+     * filled (the lake goes on). 9-720 / 726 / 729: single strips of wall in the sky (their day copies 9-770 / 776 / 779 never had a fill). 6-1601: the same in the dark */
+    {0, 600, 1 << EF_L | 1 << EF_R}, {9, 720, 1 << EF_T | 1 << EF_B}, {9, 726, 1 << EF_T | 1 << EF_B}, {9, 729, 1 << EF_T | 1 << EF_B}, {6, 1601, 15}, {6, 1611, 15}};
 
 /* B88 G2: tiles that end a vertical structure at the bottom edge (tree trunks, cliff-face bottoms, the cliffs' shadow strips): one cap
  * each, then the map's ground; never repeated outward. G3: water -> the shore tile above it. Keys are set << 8 | index. */

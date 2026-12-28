@@ -16,3 +16,6 @@ ffd_ver_t launcher_choose(void);
  * settings.ini) and the given options passed through; returns its exit code. -1 = play 1.2.0 in this process. When the engine cannot be loaded the
  * player is asked: quit (1), or 1.2.0 (-1; in a run its normal game, datadir_run_aside). */
 int launcher_app(int argc, char **argv);
+/* 0.9.3.1, before launcher_app: the first run's window is still on the screen. win: 1.1.3 takes it as its own; NULL: it makes
+ * one and calls shown() when that one has its first picture */
+void launcher_opening(void *win, void (*shown)(void));

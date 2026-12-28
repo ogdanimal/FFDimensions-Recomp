@@ -18,8 +18,12 @@
 
 enum { CELL = 32, FIG = 50, FIG_X = -9, FIG_Y = -17 };  /* a map cell; a figure's picture, and where it stands from the cell's corner (as FieldClass::DrawChara does) */
 /* the places: scenario, map, the middle of the picture in cells, the figure's sheet, picture (column, row) and cell. 0-500 = the first town */
-typedef struct { int sc, map; float x, y; int fig, fc, fr, fx, fy; } place_t;
-static const place_t k_place = {0, 500, 31, 31, 13, 0, 0, 32, 30}, k_cave = {0, 900, 23.5f, 20, 13, 0, 0, 23, 21};
+typedef struct { int sc, map; float x, y; int fig, fc, fr, fx, fy, across; } place_t;  /* across: the art's pixels across the picture, about; 0 = 166, ten cells */
+static const place_t k_place = {0, 500, 31, 31, 13, 0, 0, 32, 30}, k_cave = {0, 900, 23.5f, 20, 13, 0, 0, 23, 21},
+    k_talk = {0, 500, 31, 32.5f, 19, 0, 0, 32, 30, 320},  /* (the message window lies over the lower part) */
+    k_world = {0, 1, 69.5f, 66, 13, 0, 0, 69, 65, 320};  /* the first world: a castle, a town, a forest and a river around the party */
+enum { HERO_FIG = 13 };  /* the party's figures: sheet 13 + the member's number, their first clothes */
+static const int k_hero[3] = {0, 6, 7};  /* Sol, Diana, Glaive */
 
 /* ---- the map ---- */
 typedef struct { int sc, id, w, h, n, set[2], pal[2]; uint16_t *cell[8]; } map_t;
@@ -198,7 +202,7 @@ static void cells_free(void) { free(g_cells); g_cells = NULL; }
 /* into the w pixels from x0 on of `o`, whose rows are `full` pixels: the scale is the whole picture's. From row *row on; *row = h: done */
 static int put_together(uint8_t *o, int full, int x0, const place_t *p, const sheet_t *t[2], const sheet_t *fig, int w, int h, int *row, Uint64 until) {
     /* the pixel art's pixels are 2 x 2 of the sheet's: each of them `d` x `d` whole pixels here, and about ten cells across */
-    const int d = full / 166 > 0 ? (full + 83) / 166 : 1;
+    const int across = p->across ? p->across : 166, d = full / across > 0 ? (full + across / 2) / across : 1;
     const float k = (float)d / 2;
     const int bw = (int)ceilf((float)w / k / CELL) + 2, bh = (int)ceilf((float)h / k / CELL) + 2;
     const float left = roundf(p->x * CELL / 2 - (float)w / d / 2) * 2, top = roundf(p->y * CELL / 2 - (float)h / d / 2) * 2;  /* on the art's own grid */
@@ -236,6 +240,31 @@ static int put_together(uint8_t *o, int full, int x0, const place_t *p, const sh
         }
     if (*row >= h) cells_free();
     return 1;
+}
+
+/* the map as small as the game's own small map: each cell one pixel, its mean colour; the middle is the place's */
+static void cells_row(uint8_t *o, const place_t *p, const sheet_t *t[2], int w, int h, int y) {
+    for (int x = 0; x < w; x++) {
+        const int mx = (int)p->x + x - w / 2, my = (int)p->y + y - h / 2;
+        unsigned sum[3] = {0}, n = 0;
+        for (int l = g_map.n - 1; l >= 0 && !n; l--) {
+            const uint32_t v = mx >= 0 && my >= 0 && mx < g_map.w && my < g_map.h ? g_map.cell[l][(size_t)my * (size_t)g_map.w + (size_t)mx] : 0;
+            if (!v || v >> 8 > 1 || !t[v >> 8] || !t[v >> 8]->px || t[v >> 8]->w != 512 || t[v >> 8]->h != 512) continue;
+            for (int r = 1; r < CELL; r += 2) for (int c = 1; c < CELL; c += 2) {
+                const uint8_t *q = t[v >> 8]->px + (((v >> 4 & 15) * CELL + (unsigned)r) * 512u + (v & 15) * CELL + (unsigned)c) * 4;
+                if (q[3] > 127) { for (int i = 0; i < 3; i++) sum[i] += q[i]; n++; }
+            }
+            if (n < 128) { n = 0; memset(sum, 0, sizeof sum); }  /* (mostly see-through: the layer below it counts) */
+        }
+        uint8_t *q = o + ((size_t)y * (size_t)w + (size_t)x) * 4;
+        for (int i = 0; i < 3; i++) q[i] = (uint8_t)(n ? sum[i] / n : 0);
+        q[3] = 255;
+    }
+}
+static void hero_row(uint8_t *o, const sheet_t *f, int w, int h, int y) {
+    static const int cell[4] = {0, 0, FIG, FIG};
+    const float k = (float)w / FIG;
+    for (int x = 0; x < w; x++) pick(f->px, f->w, cell, ((float)x + .5f) / k, ((float)y + .5f) * FIG / (float)h, k, f->pixel, o + ((size_t)y * (size_t)w + (size_t)x) * 4);
 }
 
 /* ---- a scene ---- */
@@ -334,6 +363,7 @@ lookpic_t lookpic_get(int kind, int src, const char *id, int w, int h) {
         from(&f, sc->cat, src, id);
     }
     else if (kind == LP_TOWN) { from(&f, PXC_TILES, src, id); from_now(&f, PXC_FIELDCHR); }
+    else if (kind >= LP_TALK) { if (kind < LP_HERO) from_now(&f, PXC_TILES); if (kind != LP_MINIMAP) from_now(&f, PXC_FIELDCHR); }
     else if (kind == LP_PEOPLE) { from_now(&f, PXC_TILES); from(&f, PXC_FIELDCHR, src, id); }
     else { from(&f, PXC_TILES, kind == LP_LOOK_PIXEL ? PXS_SET : PXS_ORIG, id); from(&f, PXC_FIELDCHR, kind == LP_LOOK_HD ? PXS_ORIG : PXS_SET, id); }
     const int lang = kind == LP_TITLES ? title_card() : 0;
@@ -365,10 +395,10 @@ int lookpic_step(void) {
     static int logs = -1;
     if (logs < 0) logs = test_getenv("FFD_LOOKPIC_LOG") != NULL;
     const Uint64 t0 = SDL_GetTicksNS(), until = t0 + ROWS_NS;
-    const place_t *pl = p->half ? &k_cave : &k_place;
+    const place_t *pl = p->half ? &k_cave : p->kind == LP_TALK ? &k_talk : p->kind == LP_WORLD || p->kind == LP_MINIMAP ? &k_world : &k_place;
     const scene_t *sc = &k_scene[p->kind];
     char what[24] = "map";
-    g_m = &g_maps[pl != &k_place];
+    g_m = &g_maps[pl->map != k_place.map];
     int made = !(g_map.n && g_map.sc == pl->sc && g_map.id == pl->map);
     if (!map_load(pl->sc, pl->map)) p->state = 3;
     else if (!made && sc->n) {  /* (the map says which rule the characters follow: pixpack_scene) */
@@ -389,9 +419,17 @@ int lookpic_step(void) {
         }
     } else if (!made) {
         const sheet_t *t[2] = {0}, *f = NULL;
-        for (int i = 0; i < 2 && !made; i++) if (g_map.set[i] >= 0) { snprintf(what, sizeof what, "mc%d_%d", g_map.set[i], g_map.pal[i]); t[i] = sheet(what, p->f.src[PXC_TILES], p->f.id[PXC_TILES], &made); }
-        if (!made) { snprintf(what, sizeof what, "fldchr%d_0", pl->fig); f = sheet(what, p->f.src[PXC_FIELDCHR], p->f.id[PXC_FIELDCHR], &made); }
-        if (!made) {
+        for (int i = 0; i < 2 && !made && p->kind < LP_HERO; i++) if (g_map.set[i] >= 0) { snprintf(what, sizeof what, "mc%d_%d", g_map.set[i], g_map.pal[i]); t[i] = sheet(what, p->f.src[PXC_TILES], p->f.id[PXC_TILES], &made); }
+        const int hero = p->kind >= LP_HERO && p->kind <= LP_HERO_LAST;
+        if (!made && p->kind != LP_MINIMAP) { snprintf(what, sizeof what, "fldchr%d_0", hero ? HERO_FIG + k_hero[p->kind - LP_HERO] : pl->fig); f = sheet(what, p->f.src[PXC_FIELDCHR], p->f.id[PXC_FIELDCHR], &made); }
+        if (!made && (hero || p->kind == LP_MINIMAP)) {
+            snprintf(what, sizeof what, "picture");
+            const int can = hero ? f->px != NULL : t[0] && t[0]->px;
+            if (can && !p->px) p->px = malloc((size_t)p->w * (size_t)p->h * 4);
+            for (; can && p->px && p->row < p->h && SDL_GetTicksNS() < until; p->row++) { if (hero) hero_row(p->px, f, p->w, p->h, p->row); else cells_row(p->px, pl, t, p->w, p->h, p->row); }
+            if (!can || !p->px) p->state = 3;
+            else if (p->row >= p->h) p->state = 2;
+        } else if (!made) {
             snprintf(what, sizeof what, "picture");
             const int two = p->kind == LP_TOWN, line = p->w / 300 + 1, x0 = p->half ? (p->w + line) / 2 : 0, w = two ? p->half ? p->w - x0 : (p->w - line) / 2 : p->w;
             if (!p->px) p->px = calloc((size_t)p->w * (size_t)p->h, 4);

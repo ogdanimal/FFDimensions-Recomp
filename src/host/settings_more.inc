@@ -173,8 +173,8 @@ static const char *const k_row_more[R_COUNT] = {
     [R_FPS] =
         "How many pictures do you see in a second?\n"
         "• Display rate: as many as your screen can show\n"
-        "• The numbers right after it fit your screen well\n"
-        "• Some others look a bit jumpy. The help line tells you\n"
+        "• Some numbers look a bit jumpy on your screen\n"
+        "• The help line then tells you better ones\n"
         "• 30: saves battery, but things move less smoothly\n"
         "• The game itself does not get faster\n"
         "Example: you have a 120 Hz screen. Try 120!",
@@ -231,10 +231,10 @@ static const char *const k_row_more[R_COUNT] = {
         "• On: everything moves smoothly\n"
         "• The game itself does not get faster",
     [R_PIXEL] =
-        "Do you want the old pixel art?\n"
-        "• Off: the game's own HD art\n"
-        "• On: the pixel art that you imported\n"
-        "• What your art doesn't have stays HD\n"
+        "Do you want classic pixel art?\n"
+        "• Off: HD, the game's own look\n"
+        "• On: the pixel art you added\n"
+        "• What it doesn't have stays HD\n"
         "Example: get your art first with \"Import pixel art\".",
     [R_PXPRESET] =
         "Which pixel art do you want to see?\n"

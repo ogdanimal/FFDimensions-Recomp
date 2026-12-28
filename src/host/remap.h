@@ -1,8 +1,8 @@
 /* Button / key remapping (owner 12-12, docs/FEATURES-0.1-M.md 2). Shared by both window hosts (main_sdl.c, v113/main_win.c),
  * the F1 menu (settings_ui.c, the "Remap buttons" page) and the glyphs (overlay.c).
  * Actions RM_UP..RM_Y are the game's PB_* buttons (same numbers); RM_MENU (the F1 menu), RM_FF (fast-forward hold) and RM_RUN (run hold)
- * are host actions. Each action has one gamepad button and up to two keyboard keys. Fixed on top of any mapping: F1 and the gamepad's
- * Back / Select button open the menu, the Android back key is B, keypad Enter is A, the left stick walks. */
+ * are host actions. Each action has one gamepad button and up to two keyboard keys. F1 and the gamepad's Back / Select
+ * button open the menu unless the player gives them another job; something always opens it (remap_keep_menu). Fixed: the Android back key opens it, keypad Enter is A, the left stick walks. */
 #pragma once
 
 enum { RM_UP, RM_DOWN, RM_LEFT, RM_RIGHT, RM_A, RM_B, RM_X, RM_L, RM_R, RM_START, RM_Y, RM_MENU, RM_FF, RM_RUN, RM_COUNT };
@@ -20,8 +20,12 @@ int remap_action_of_key(int scancode);  /* RM_* bound to the key (fixed aliases 
 int remap_default_action_of_pad(int button);  /* as remap_action_of_pad with the default table */
 int remap_action_of_pad(int button);    /* RM_* bound to the pad button / RM_PAD_LT / RM_PAD_RT, -1 none */
 /* binds: the action's pad button (a clash swaps: the other action gets this one's old button) / key slot (a clash swaps too) */
-void remap_bind_pad(int action, int button);
-void remap_bind_key(int action, int slot, int scancode);
+int remap_bind_pad(int action, int button);
+int remap_bind_key(int action, int slot, int scancode);
+/* after a bind (they do it themselves) and after the last remap_parse: if no key / no gamepad button opens the settings, F1 / Back does again.
+ * All three return what was put back: RM_KEPT_*, 0 = nothing */
+enum { RM_KEPT_KEY = 1, RM_KEPT_PAD = 2 };
+int remap_keep_menu(void);
 
 /* settings.ini: pad_<action>=<button name>, key_<action>=<key>[,<key>] (SDL key names); names are the action ids below */
 const char *remap_action_id(int action);    /* "up", "a", "menu", "ff", "run", ... */
@@ -35,6 +39,9 @@ void remap_set_key_names(const char *(*name)(int scancode), int (*from)(const ch
 /* glyphs (overlay.c): OVG_* of the physical pad button that plays a game-button glyph OVG_A..OVG_ZR / START / SELECT, and the keyboard
  * key name for it (NULL = keep the default label) */
 int remap_glyph_pad(int ovg);
+const char *remap_pad_label(int button, int style);  /* what the player calls it: "View", "Share", "-"; style CTRLUI_* */
+const char *remap_menu_key(void);                   /* what opens the settings now: "F1" (Mac: "fn + F1"), another key, "" */
+const char *remap_menu_pad(int style);              /* .. "View", another button, "" */
 int remap_pad_ovg(int button);  /* OVG_* drawing a physical pad button, -1 none (paddles, guide, ...) */
 const char *remap_glyph_key(int ovg);
 

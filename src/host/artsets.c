@@ -150,7 +150,7 @@ static void scan(void) {
         for (char *l = t; l && *l; l = strchr(l, '\n'), l = l ? l + 1 : NULL) if (sscanf(l, " default = %23[a-z0-9-]", def) == 1) break;
         g_mixed = has(def);
         /* the FFLegends pack beside its Mixed: only a source of it (owner 12-24). Whoever chose it before sees Mixed */
-        for (int i = 0; g_mixed && i < g_n; i++) if (!strcmp(g_sets[i].id, PXSET_FIRST) && !strcmp(g_sets[i].name, "FFLegends pack")) g_sets[i].hidden = 1;
+        for (int i = 0; g_mixed && i < g_n; i++) if (!strcmp(g_sets[i].id, PXSET_FIRST) && !strcmp(g_sets[i].name, ARTSET_FFL)) g_sets[i].hidden = 1;
         SDL_free(t);
     }
 }
@@ -187,11 +187,12 @@ int artset_spoken(const char *id) {
     for (int i = 0; g_nrow && i < g_row[0].n; i++) if (!strcmp(g_row[0].ids[i], id)) return 1;
     return 0;
 }
+const char *artset_say(const char *name) { return !strcmp(name, ARTSET_FFL) ? "ogdanimal" : name; }
 const char *artset_name(const char *id) {
     scan();
     if (!strcmp(id, PXSET_MIXED)) return "Pixel Mix";
     if (!strcmp(id, PXSET_IMODE)) return "i-mode";
-    for (int i = 0; i < g_n; i++) if (!strcmp(g_sets[i].id, id)) return g_sets[i].name;
+    for (int i = 0; i < g_n; i++) if (!strcmp(g_sets[i].id, id)) return artset_say(g_sets[i].name);
     return "";
 }
 static const char *def_set(void) {  /* "Pixel art" with no set chosen */

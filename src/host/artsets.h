@@ -18,7 +18,9 @@ int artset_mixed(void);                           /* Mixed can be used: its list
  * ids: those of the line, in its order; returns how many, -1 = nothing said about this row: it lists all sets */
 int artset_row(const char *row, const char *ids[ARTSETS_MAX]);
 int artset_spoken(const char *id);                /* 1 = that list speaks for this set (its "sets=" line): it is offered where a row's line names it */
-const char *artset_name(const char *id);          /* "FFLegends pack", "Pixel Mix", "i-mode" */
+#define ARTSET_FFL "FFLegends pack"               /* the first set's own name in its Set.txt: what is compared (artsets.c, packnews.h) */
+const char *artset_say(const char *name);         /* a set's name as the player reads it: ARTSET_FFL is "ogdanimal" (owner 12-27), in every pack, old or new */
+const char *artset_name(const char *id);          /* for the player: "ogdanimal", "Pixel Mix", "i-mode" */
 const char *artset_dir(const char *id, char *out, size_t n);  /* the set's folder (custom, custom.sets/<id>) */
 /* for both engines and settings.c (settings_art_set), at start and after every change: FFD_SETS_DIR (when there are further sets), FFD_SETS
  * (",id,id," with "mixed", hidden ones not) and FFD_SETS_DEFAULT (what "Pixel art" shows: Mixed when it can be used, else the first set) */

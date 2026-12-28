@@ -19,6 +19,7 @@
 #include "settings.h"
 #include "ratelist.h"
 #include "../runtime/pixpack.h"
+#include "../runtime/dlgfaces.h"
 #include "../runtime/portraits.h"  /* the faces' folder: the Dialogue portraits row, and read again after an import */
 #include "savedpics.h"
 #include "styleart.h"
@@ -230,6 +231,7 @@ static void moved_path(void) {
     const char *fs = SDL_getenv("FFD_SETTINGS"), *fl = SDL_getenv("FFD_SETTINGS_LAUNCHER");
     if (dd_state() == DM_DONE && (!(fs && *fs) || (fl && *fl == '1'))) settings_set_path(datadir_settings_path());
 }
+static void ex_free(void);
 void settings_ui_close(void) {
     if (!g_open) return;
     if (dd_state() == DM_RUNNING) return;  /* the data folder is being moved: the menu stays until it is done */
@@ -238,6 +240,7 @@ void settings_ui_close(void) {
     fp_type_end();
     g_open = 0;
     lookpic_free();
+    ex_free();
     ui_log_state();
     moved_path();
     settings_save();
@@ -544,10 +547,20 @@ static int src_list_all(int c, const char *v[ARTSETS_MAX + 3]) {  /* the choices
     if ((ns && fs_pix_ready() && (g_pls.conv[c] || (c == PXC_FIELDCHR && g_pls.conv[PXC_BATTLECHR]))) || !strcmp(now, PXSET_IMODE)) v[n++] = PXSET_IMODE;
     return n;
 }
+static int mix_digits(int c) {  /* owner 12-27: Pixel Mix's damage numbers are the i-mode ones, when they are there (pixpack.c tries_of) */
+    pinv();
+    return c == PXC_DIGITS && artset_mixed() && fs_pix_ready() && g_pls.conv[c];
+}
 static int src_list(int c, const char *v[ARTSETS_MAX + 3]) {  /* those on offer */
     const char *all[ARTSETS_MAX + 3];
-    const int n = src_list_all(c, all);
-    return src_offer(c == PXC_FIELDCHR ? "characters" : k_pxcat_tags[c], all, n, 1, src_now(c), v);
+    const int na = src_list_all(c, all);
+    int n = src_offer(c == PXC_FIELDCHR ? "characters" : k_pxcat_tags[c], all, na, 1, src_now(c), v);
+    if (mix_digits(c)) {  /* the i-mode choice and the mix's own sets are not offered beside it; what is chosen now stays */
+        int k = 1;
+        for (int i = 1; i < n; i++) if ((strcmp(v[i], PXSET_IMODE) && !artset_mix_uses(v[i])) || !strcmp(v[i], src_now(c))) v[k++] = v[i];
+        n = k;
+    }
+    return n;
 }
 static void src_step(int c, int d) {
     const char *v[ARTSETS_MAX + 3], *now = src_now(c);
@@ -611,6 +624,7 @@ static const char *src_help(int c) {  /* at most two short lines, also in the pi
     const char *id = src_now(c);
     if (!strcmp(id, SRC_ORIG)) return c == PXC_TILES ? "HD: the places you walk through in the redrawn HD art." : "HD: these pictures in the redrawn HD art.";
     if (!strcmp(id, PXSET_IMODE)) return "The 2010 phone game's pictures. Where it has none: HD.";
+    if (!strcmp(id, PXSET_MIXED) && mix_digits(c)) return "Pixel Mix: the damage numbers of the 2010 phone game.";
     if (!strcmp(id, PXSET_MIXED)) return "Pixel Mix: for each picture, the better one of your art packs.";
     if (!src_multi()) return "The pixel art you added. Where it has none: HD.";
     pinv();
@@ -681,7 +695,7 @@ enum { g_pg_pick = 0 };
 #endif
 static void pix_import_start(void);
 static void look_press(int pb), look_draw(int w, int h), look_pointer(float x, float y, int click), look_import(int begins, const pa_report_t *r), look_poll(void);  /* settings_look.inc */
-static int look_hit(float x, float y), look_first(void);
+static int look_hit(float x, float y), look_first(void), look_will(void), v2t_on(void);
 static void cust_press(int pb), cust_draw(int w, int h), cust_pointer(float x, float y, int click), cust_focus(int i);  /* settings_cust.inc */
 static int cust_hit(float x, float y);
 static int pg_busy(void) {
@@ -784,6 +798,7 @@ static void pg_poll(void) {
             settings_save();
             custom_own_shown();
             look_import(0, r);
+            if (look_will()) af_next();
         }
         if (was && !af_running()) { g_pg_focus = 0; g_pg_x = g_pg_y = -1; }
         return;
@@ -810,6 +825,8 @@ static void pg_draw(int w, int h) {
     const int fpc = g_pg == PG_FLOW && !fp ? af_progress(&ft, &fph, &fn, &fc) : 0;
 #endif
     const int X0 = 330, Y0 = g_pg == PG_FLOW ? 20 : 232, W = 1260, H = g_pg == PG_FLOW ? 1024 : 610;  /* the part of the 1920x1080 page the windows and their shadow are in (the custom summary is taller) */
+    const int style = g_pg_keys && !g_settings.button_glyphs ? CTRLUI_KEYBOARD : ctrlui_pad_style();
+    bp_way_style = v2t_on() ? BP_WAY_TOUCH : style;
     ov_begin(&box, (int)((float)W * k), (int)((float)H * k), 0);
     bp_view(&box, k, (float)-X0 * k, (float)-Y0 * k);
     if (!fp) bp_bar(fc ? bp_progress_cancel(ft, fph, fn, fc) : bp_progress(ft, fph, fn), fpc);
@@ -817,7 +834,6 @@ static void pg_draw(int w, int h) {
     else bp_draw(fp, 0, g_pg_focus);
     g_pg_x = ((float)w - 1920 * k) / 2 + (float)X0 * k; g_pg_y = ((float)h - 1080 * k) / 2 + (float)Y0 * k;
     ov_begin(&keys, w, (int)(54 * k + .5f), 0);
-    const int style = g_pg_keys && !g_settings.button_glyphs ? CTRLUI_KEYBOARD : ctrlui_pad_style();
     static const int bc = OVG_B;
     if (g_pg == PG_RUN || !fp) bp_keys(&keys, k, fc ? style : 0, &bc, &fc, fc ? 1 : 0); else bp_page_keys(&keys, k, style, fp);
     gl1_overlay_rgba(keys.px, keys.w, keys.h, 0, h - keys.h);
@@ -832,8 +848,7 @@ static void pg_draw(int w, int h) {
  * this process), over the title */
 static void first_open(int browser) {
     bp_page_t p = {.title = "Your game is ready"};
-    bp_line(&p, BP_BODY, !datadir_ready(FFD_V120) ? "Version 1.1.3 was imported." : datadir_ready(FFD_V113) ? "Versions 1.2.0 and 1.1.3 were imported." : "Version 1.2.0 was imported.", NULL);
-    bp_line(&p, BP_NOTE, "Press Back at any time for the settings.", NULL);
+    p.foot = !datadir_ready(FFD_V120) ? "Version 1.1.3 was imported." : datadir_ready(FFD_V113) ? "Versions 1.2.0 and 1.1.3 were imported." : "Version 1.2.0 was imported.";
     settings_ui_open();
     pg_open(AF_FIRST);
     af_open(AF_FIRST, &p);
@@ -1269,7 +1284,7 @@ static void change(int d) {
         if (g_host.apply_vsync) g_host.apply_vsync();
         break;
     case R_LOWLAT: g_settings.low_latency = !g_settings.low_latency; apply_settings(); break;
-    case R_FPS: {  /* "Display rate" (0), the rates that run even here, the usual ones, a saved one (ratelist.h) */
+    case R_FPS: {  /* from low to high, "Display rate" (0) at the end (ratelist.h) */
         int ok[RATE_LIST_MAX], n = fps_list(ok);
         int cur = 0;
         for (int i = 0; i < n; i++) if (ok[i] == g_settings.frame_rate) cur = i;
@@ -1466,44 +1481,16 @@ static void rm_pointer(float x, float y, int click) {  /* a tap on a cell binds 
     if (click) rm_press(PB_A);
 }
 /* a pad button as the pad in use names it */
-static const char *pad_label(int b) {
-    static const char *const face[3][4] = {{"A", "B", "X", "Y"}, {"Cross", "Circle", "Square", "Triangle"}, {"B", "A", "Y", "X"}};  /* south, east, west, north */
-    static const char *const more[3][6] = {{"LB", "RB", "LT", "RT", "Menu", "View"}, {"L1", "R1", "L2", "R2", "Options", "Share"}, {"L", "R", "ZL", "ZR", "+", "-"}};
-    const int st = ctrlui_pad_style() == CTRLUI_PLAYSTATION ? 1 : ctrlui_pad_style() == CTRLUI_NINTENDO ? 2 : 0;
-    switch (b) {
-    case SDL_GAMEPAD_BUTTON_SOUTH: return face[st][0];
-    case SDL_GAMEPAD_BUTTON_EAST: return face[st][1];
-    case SDL_GAMEPAD_BUTTON_WEST: return face[st][2];
-    case SDL_GAMEPAD_BUTTON_NORTH: return face[st][3];
-    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return more[st][0];
-    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return more[st][1];
-    case RM_PAD_LT: return more[st][2];
-    case RM_PAD_RT: return more[st][3];
-    case SDL_GAMEPAD_BUTTON_START: return more[st][4];
-    case SDL_GAMEPAD_BUTTON_BACK: return more[st][5];
-    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return "Left stick";
-    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return "Right stick";
-    case SDL_GAMEPAD_BUTTON_DPAD_UP: return "D-pad up";
-    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return "D-pad down";
-    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return "D-pad left";
-    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return "D-pad right";
-    case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1: return "Paddle 1";
-    case SDL_GAMEPAD_BUTTON_LEFT_PADDLE1: return "Paddle 2";
-    case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2: return "Paddle 3";
-    case SDL_GAMEPAD_BUTTON_LEFT_PADDLE2: return "Paddle 4";
-    case SDL_GAMEPAD_BUTTON_TOUCHPAD: return "Touchpad";
-    case SDL_GAMEPAD_BUTTON_MISC1: return "Extra button";
-    default: return remap_pad_name(b);
-    }
-}
+static const char *pad_label(int b) { return remap_pad_label(b, ctrlui_pad_style()); }
 int settings_ui_capture_pad(int b) {
     if (!g_open || !g_rm || !g_rm_wait) return 0;
     g_rm_wait = 0;
     if (b == SDL_GAMEPAD_BUTTON_BACK && !(g_rm_col == 0 && g_rm_sel == RM_MENU)) { snprintf(g_rm_msg, sizeof g_rm_msg, "Cancelled."); return 1; }
     if (g_rm_col != 0) { snprintf(g_rm_msg, sizeof g_rm_msg, "That column takes a key: press a key on the keyboard."); return 1; }
     if (!remap_pad_name(b)[0]) { snprintf(g_rm_msg, sizeof g_rm_msg, "That button cannot be used."); return 1; }  /* Fable N16: Guide, Misc2-6 have no settings.ini name (saved as none) */
-    remap_bind_pad(g_rm_sel, b);
-    snprintf(g_rm_msg, sizeof g_rm_msg, "%s: %s", remap_action_label(g_rm_sel), pad_label(b));
+    int kept = remap_bind_pad(g_rm_sel, b);
+    int n = snprintf(g_rm_msg, sizeof g_rm_msg, "%s: %s", remap_action_label(g_rm_sel), pad_label(b));
+    if (kept & RM_KEPT_PAD) snprintf(g_rm_msg + n, sizeof g_rm_msg - (size_t)n, ". %s opens the settings again.", pad_label(SDL_GAMEPAD_BUTTON_BACK));
     memset(g_held, 0, sizeof g_held);
     return 1;
 }
@@ -1512,8 +1499,9 @@ int settings_ui_capture_key(int sc) {
     g_rm_wait = 0;
     if (sc == SDL_SCANCODE_AC_BACK || (sc == SDL_SCANCODE_F1 && !(g_rm_col != 0 && g_rm_sel == RM_MENU))) { snprintf(g_rm_msg, sizeof g_rm_msg, "Cancelled."); return 1; }  /* B: Android Back cancels, never bound */
     if (g_rm_col == 0) { snprintf(g_rm_msg, sizeof g_rm_msg, "That column takes a gamepad button."); return 1; }
-    remap_bind_key(g_rm_sel, g_rm_col - 1, sc);
-    snprintf(g_rm_msg, sizeof g_rm_msg, "%s: %s", remap_action_label(g_rm_sel), remap_key_name(sc));
+    int kept = remap_bind_key(g_rm_sel, g_rm_col - 1, sc);
+    int n = snprintf(g_rm_msg, sizeof g_rm_msg, "%s: %s", remap_action_label(g_rm_sel), remap_key_name(sc));
+    if (kept & RM_KEPT_KEY) snprintf(g_rm_msg + n, sizeof g_rm_msg - (size_t)n, ". F1 opens the settings again.");
     memset(g_held, 0, sizeof g_held);
     return 1;
 }
@@ -2009,7 +1997,7 @@ static void row_value(int r, char *out, size_t n) {
     case R_TURNMARK: snprintf(out, n, "%s", g_settings.turn_marker == 1 ? "Above head" : g_settings.turn_marker == 0 ? "Side" : "Auto"); break;
     case R_WINR: case R_WING: case R_WINB: snprintf(out, n, "%d", g_settings.window_color >> (r == R_WINR ? 10 : r == R_WING ? 5 : 0) & 31); break;
     case R_FZOOM: snprintf(out, n, settings_pixel_zoom(&g_settings) ? "%s (pixel mode)" : "%s", k_fzoom_words[settings_field_zoom(&g_settings)]); break;
-    case R_PIXEL: snprintf(out, n, "%s", !pix_available() ? "Add the art first" : g_settings.pixel_mode ? "On" : "Off"); break;
+    case R_PIXEL: snprintf(out, n, "%s", !pix_available() ? "Not added yet" : g_settings.pixel_mode ? "On" : "Off"); break;
     case R_FONT: snprintf(out, n, "%s", g_settings.font_custom ? "Custom" : "Game"); break;  /* live (W 12-20) */
     case R_PXPRESET: { const char *w[ARTSETS_MAX + 3]; int k = art_list(w); snprintf(out, n, "%s", art_word(w, k, art_now(w, k))); break; }
     case R_MSTYLE: { static const char *const nm[3] = {V2_HD, "i-mode thin", "i-mode thick"};  /* live (W 12-20) */
@@ -2080,7 +2068,7 @@ static const char *row_help(int r) {
         if (top && fr && g_host.rate_every && !fps_even(fr)) {  /* the pictures stay for a changing number of refreshes: what is even instead */
             int l[RATE_LIST_MAX], n = fps_list(l), k;
             k = snprintf(h, sizeof h, held ? "Uneven: your screen stays at %d Hz right now. Even: " : "Uneven on your %d Hz screen. Even: ", top);
-            for (int i = 1; i < n; i++) if (l[i] != fr && l[i] <= top + 1 && fps_even(l[i])) k += snprintf(h + k, sizeof h - (size_t)k, "%s%d", h[k - 2] == ':' ? "" : ", ", l[i]);
+            for (int i = 0; i < n; i++) if (l[i] && l[i] != fr && l[i] <= top + 1 && fps_even(l[i])) k += snprintf(h + k, sizeof h - (size_t)k, "%s%d", h[k - 2] == ':' ? "" : ", ", l[i]);
             snprintf(h + k, sizeof h - (size_t)k, "%sDisplay rate.", h[k - 2] == ':' ? "" : " or ");
             return h;
         }
@@ -2122,9 +2110,8 @@ static const char *row_help(int r) {
     case R_TURNMARK: return "A small arrow shows whose turn it is in battle. Auto: above the head with a controller, at the side with touch. "
                              "Side: left of the member, as in the original. Above head: it points down, as in older Final Fantasy games.";
     case R_FZOOM: return "Shows more of towns, dungeons and the world map around you. Menus, battles and buttons keep their size.";
-    case R_PIXEL: return pix_available() ? "Draws the Final Fantasy Legends (i-mode) art you imported: map tiles, characters and monsters, 2x and sharp. Maps this art "
-                                           "does not cover keep the HD Redrawn art."
-                                         : "Import the pixel art first, with \"Import pixel art\" on this page.";
+    case R_PIXEL: return pix_available() ? "Shows the game in classic pixel art: the art you added. What it doesn't have stays HD."
+                                         : "Shows the game in classic pixel art. Get the art first, with \"Import pixel art\" on this page.";
 #ifdef __ANDROID__
     case R_FFMODE: return "Hold: fast-forward while the button is held. Toggle: each press turns fast-forward on or off (Tab, the right "
                            "trigger, the touch FF button). Opening this menu turns it off.";
@@ -2202,15 +2189,15 @@ static const char *row_help(int r) {
     case R_PIXIMP:  /* two help lines at most (M 12-19: the longer text was cut off with "..."; these fill ~90% / ~84%) */
 #ifndef __ANDROID__  /* owner 12-19: one import for the i-mode downloads and your own art and font */
 #ifdef __APPLE__
-        return "Choose a folder or a .zip: i-mode downloads, art (PNGs named like the game's textures, or a folder with Inventory.csv), fonts, "
+        return "Choose a folder or a .zip: old phone game files, art (PNGs named like the game's textures, or a folder with Inventory.csv), fonts, "
                "or all. Copied to the data folder.";
 #else
-        return "Choose a .zip, or a file in its folder: i-mode downloads, art (PNGs named like the game's textures, or a folder with Inventory.csv), "
+        return "Choose a .zip, or a file in its folder: old phone game files, art (PNGs named like the game's textures, or a folder with Inventory.csv), "
                "fonts, or all. Copied to the data folder.";
 #endif
 #endif
 #ifdef __ANDROID__
-        return "Choose a folder or a .zip: i-mode downloads, art (PNGs named like the game's textures, or a folder with Inventory.csv), fonts, "
+        return "Choose a folder or a .zip: old phone game files, art (PNGs named like the game's textures, or a folder with Inventory.csv), fonts, "
                "or all. Copied to the data folder.";
 #endif
         pix_poll(); return g_pix_line[0] ? g_pix_line : "Choose the folder with your Final Fantasy Legends (i-mode) downloads (the chapter folders with their .sp files). "
@@ -2309,8 +2296,7 @@ static const char *row_value_help(int r) {
     case R_PXVARIANTS: return S->pix_novariants ? "Off: maps with sheets of their own (custom/variants) use the shared sheet. From the next map."
                                                 : "On: map sheets made for one map only (custom/variants) are used on that map. From the next map.";
     case R_PXPRESET: return art_help();
-    case R_PIXEL: return !pix_available() ? NULL : S->pixel_mode ? "On: draws the Final Fantasy Legends (i-mode) art you imported: map tiles, characters and monsters, 2x and sharp. "
-                                                                   "Maps this art does not cover keep the HD Redrawn art." : "Off: the game's HD Redrawn art.";
+    case R_PIXEL: return !pix_available() ? NULL : S->pixel_mode ? "On: the game is in classic pixel art. What your art doesn't have stays HD." : "Off: HD, the game's own look.";
     case R_FONT: return S->font_custom ? "Custom: the game's text in the font you imported. Characters it lacks use the game's font." : "Game: the game's own font.";
     case R_MSTYLE: return S->menu_style == 1 ? "i-mode thin: the menu windows, hand and arrows from your imported art, eight blue bands and a 3 px frame. With Pixel mode on."
                         : S->menu_style == 2 ? "i-mode thick: the menu windows, hand and arrows from your imported art with a 6 px frame. With Pixel mode on."
@@ -2352,7 +2338,7 @@ static const char *row_value_help(int r) {
     case R_DPOS: return S->dialog_lower ? "Lower: a message at the bottom sits closer to the bottom edge. Messages at the top stay." : "Standard: messages where the game puts them.";
     case R_DSIZE: return S->dialog_large ? dlg_help("Large: the message window about as big as with Fit, with a margin (the game stays pixel-perfect). Only changes something with Pixel-perfect where Fit is larger. An open message changes at once.")
                                          : dlg_help("Standard: the message window at the game's own size. An open message changes at once.");
-    case R_MFACES: return S->menu_portraits ? "On: the heroes' portraits are in the main menu and on the Status and Job pages, with the controller look." : "Off: the same pages with the game's small figures.";
+    case R_MFACES: return S->menu_portraits ? "On: the heroes' portraits are in the menus, with the controller look." : "Off: the same menus with the game's small sprites.";
     case R_DFACES: return S->dialog_portraits ? "On: when someone talks, their face is in the message window." : "Off: the message window as before, without faces.";
     case R_MMPLACE: {
         static const char *const v[MM_PLACES] = {"Standard: the mini map is where the game puts it.", "Top left: the mini map is in the upper left corner.", "Top right: the mini map is in the upper right corner.",

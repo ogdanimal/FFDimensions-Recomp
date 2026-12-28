@@ -134,6 +134,17 @@ uint32_t portraits_tex_grey(int member) { return member_tex(member, 1); }
 
 /* ---- the layout's numbers (portraits.h) ---- */
 int ctrlui_active(void);
+extern int g_menu_faces;  /* host/settings.c: the setting menu_portraits (on by default; it only acts with the pack) */
+uint8_t *portraits_member_px(int member) { return g_menu_faces ? portraits_member_any(member) : NULL; }
+uint8_t *portraits_member_any(int member) {
+    char name[24];
+    int w = 0, h = 0, there;
+    if (member < 0 || member > 99 || !portraits_dir()) return NULL;
+    snprintf(name, sizeof name, "member-%02d.png", member);
+    uint8_t *px = read_px(name, &w, &h, &there);
+    if (px && (w != PT_MEMBER || h != PT_MEMBER)) { stbi_image_free(px); px = NULL; }
+    return px;
+}
 float portraits_units(int what) {
     static const struct { const char *test; float px; } k[PT_LAYOUT_N] = {
 #define X(n, v) {"FFD_PORTRAITS_" #n, v},
@@ -148,11 +159,12 @@ float portraits_units(int what) {
     }
     return what >= 0 && what < PT_LAYOUT_N ? val[what] : 0;
 }
-extern int g_menu_faces;  /* host/settings.c: the setting menu_portraits (on by default; it only acts with the pack) */
 int portraits_rows_on(void) { return ctrlui_active(); }
 static int faces_on(void) { return g_menu_faces && ctrlui_active() && portraits_dir() != NULL; }
 uint32_t portraits_menu_tex(int member, int grey) { return faces_on() ? member_tex(member, grey) : 0; }
+int portraits_faces_on(void) { return faces_on(); }
 int cmdlay_menu_mode(void);
+int portraits_item_pick(void) { return faces_on() && cmdlay_menu_mode() == 3; }
 int portraits_save_rows(void) { return portraits_rows_on() && cmdlay_menu_mode() < 0; }
 int portraits_rows_text_dx(void) { return portraits_rows_on() ? (int)(portraits_units(PT_ROW_TEXT) + 0.5f) : 0; }
 /* TEST FFD_PORTRAITS_REC="id:x:y,id:x:y,.." (hex id, game units): places for the rows' records while the layout around the portraits is worked out */
@@ -423,6 +435,7 @@ static int status_text(int id) {  /* the status page and the Job page's top wind
     if ((id == 0x5a || id == 0x5d || id == 0x5e) && job_page()) return 1;  /* the bottom window: "Equip OK" (ORCH 12-26: light blue everywhere), JLV, AP */
     if ((id == 0x19 || (id >= 0x6d && id <= 0x73) || id == 0x7c) && job_page()) return 1;
     if (id >= 0x48 && id <= 0x57 && job_page()) return id == 0x48 ? 2 : id == 0x49 ? 3 : id == 0x4f || id == 0x54;  /* (JP's label keeps the game's cyan) */
+    if ((id == 0x19 || id == 0x1b || id == 0x1f) && portraits_item_pick()) return 1;  /* the Item page's heroes: LV, HP, MP light blue as in the other rows with faces */
     if (id >= 0x17 && id <= 0x22 && hero_top()) return id == 0x17 ? 2 : id == 0x18 ? 3 : id == 0x19 || id == 0x1b || id == 0x1f;
     if (id < 0xd3 || id > 0x104 || !status_page()) return 0;
     if (id == 0xd3) return 2;

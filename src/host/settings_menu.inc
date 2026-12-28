@@ -26,7 +26,7 @@ static const v2_cat_t k_cats[] = {  /* SETTINGS-REDESIGN-DRAFT.md: every existin
     /* owner 12-25: "Pause in background" is a display matter: after Window mode and Window size; on Android the last row of Screen */
     {"Display", V2_DISPLAY_HELP, {{V2_SCREEN_GROUP, {V2_SCREEN_ROWS, -1}}, {"Picture", {R_WS, R_SCALING, R_FZOOM, -1}}}},
     {"Graphics", "Filters, supersampling, the art upscaler and motion smoothing.", {{"", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_MOTION, -1}}}},
-    {"Pixel Mode", "The pixel art, the menu style and the font.",
+    {"Pixel Mode", "Classic pixel art, the menu style and the font.",
      {{"", {R_PIXEL, R_PXPRESET, R_PXCUST, R_PIXIMP, R_PXRM, -1}},
       {"Rules", {R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS, -1}},
       {"Look", {R_MSTYLE, R_FONT, -1}}}},
@@ -71,7 +71,7 @@ static int v2_more_has(int r) { return r >= 0 && r < R_COUNT && k_row_more[r] !=
 /* the row's text. Import pixel art also offers our pack where this build can download it (B's review 12-24: the box only spoke of the player's own art) */
 static const char *v2_more_of(int r, int download) {
     static const char get[] = "Get pixel art into the game.\n"
-        "\xe2\x80\xa2 Download the pixel art: our pack, from Google Drive\n"
+        "\xe2\x80\xa2 Get our pixel art, from Google Drive\n"
         "\xe2\x80\xa2 Or bring your own: pick a folder or a .zip\n"
         "\xe2\x80\xa2 Old phone game files, pictures and fonts all work\n"
         "\xe2\x80\xa2 Your files are copied.";
@@ -127,14 +127,15 @@ static int v2_turn_pics(void) {  /* the two close views of the last battle (save
 static int v2_has_preview(int r) {
     if (!v2_preview_row(r)) return 0;
     if (r == R_TURNMARK) return v2_turn_pics();
-    if (r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA) return !row_off(r);  /* the live map, else a drawing (v2_mm_draw) */
+    if (r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA) return !row_off(r);  /* the live map, else an example (v2_mm_draw) */
+    if (r == R_MFACES || r == R_DFACES) return 1;  /* their examples (settings_examples.inc), without an art pack too */
     if (r == R_BWIDTH || r == R_BPOS || r == R_BSIZE || r == R_DWIDTH || r == R_DPOS || r == R_DSIZE) return 1;  /* (their own condition, below) */
     if (v2_battle_row(r)) return padui_scene() == 4 || savedpics_replay_possible() || v2_saved_battle();
     return v2_live_scene();
 }
 static int v2_preview_row(int r) {  /* the rows that can show a picture */
     return r == R_WS || r == R_SCALING || r == R_FZOOM || r == R_TURNMARK || r == R_PIXEL || r == R_FONT || r == R_MSTYLE || r == R_PXPRESET || (r >= R_PXSRC0 && r <= R_PXVARIANTS && r != R_PXGRID && r != R_PXVARIANTS) ||
-           r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA ||
+           r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA || r == R_MFACES || r == R_DFACES ||
            ((r == R_BWIDTH || r == R_BPOS || r == R_BSIZE) && (padui_scene() == 4 || v2_winprev_has(r))) ||
            ((r == R_DWIDTH || r == R_DPOS || r == R_DSIZE) && ((rt_msg_shown() && !gl1_pixel_pending()) || v2_winprev_has(r)));  /* live, else the saved pictures (settings_winprev.inc); a Picture size that waits for the open message: its box is of the old size, not live */
 }
@@ -933,10 +934,16 @@ static void v2_px_draw(ov_canvas *c, const uint8_t *px, int W, int H, float bx, 
         }
     }
 }
-/* Interface > Mini map away from the world map (owner 12-26: the picture changes with the choice, everywhere): a drawing from plain shapes, no game
- * art: a green field with brown peaks, the small map as a dark see-through square with a light land in it. Place and size come from the same
+/* settings_examples.inc: the examples of the Portraits and Mini map rows */
+static lookpic_t ex_pic(int kind, int w, int h);
+static unsigned ex_tick(int shown);
+static void ex_blit(ov_canvas *c, const uint8_t *px, int W, int H, float x, float y, float w, float h, float alpha);
+static void ex_scene(ov_canvas *c, int kind, float x, float y, float w, float h);
+static int ex_draw(ov_canvas *c, float bx, float by, float bw, float bh);
+/* Interface > Mini map away from the world map (owner 12-26: the picture changes with the choice, everywhere): a piece of the game's world map
+ * (owner 12-27: in-game art; until then plain shapes) with the small map of that place on it. Place and size come from the same
  * function the game's own map uses (runtime/minimap.h), for this window and the chosen Picture size and Widescreen */
-static int v2_mm_draw(float bx, float by, float bw, float bh) {
+static int v2_mm_draw(ov_canvas *c, float bx, float by, float bw, float bh) {
     const int W = g_pix_w, H = g_pix_h;
     if ((g_sel != R_MMPLACE && g_sel != R_MMSIZE && g_sel != R_MMAREA) || padui_minimap() == 2) return 0;
     if (W <= 0 || H <= 0) return 1;
@@ -945,14 +952,7 @@ static int v2_mm_draw(float bx, float by, float bw, float bh) {
     const float vx = px + (W - g.vw) / 2 * f, vy = py + (H - g.vh) / 2 * f, vw = g.vw * f, vh = g.vh * f;
     bp_rect(px - fr, py - fr, W * f + 2 * fr, H * f + 2 * fr, 0, V2_WHITE, V2_WHITE, 1);
     bp_rect(px, py, W * f, H * f, 0, V2C(0, 0, 0), V2C(0, 0, 0), 1);
-    bp_rect(vx, vy, vw, vh, 0, V2C(126, 178, 96), V2C(70, 138, 58), 1);
-    static const float hill[][4] = {{.62f, .30f, .07f, .13f}, {.70f, .34f, .09f, .17f}, {.13f, .74f, .09f, .17f}, {.33f, .78f, .09f, .16f}, {.23f, .84f, .13f, .24f}};  /* parts of the view: the middle, the foot, half the width, the height */
-    for (size_t i = 0; i < sizeof hill / sizeof *hill; i++)
-        for (int n = 24, j = 0; j < n; j++) {  /* a peak: thin strips, lighter to the top */
-            const float t = (j + 1) / (float)n, w = hill[i][2] * vw * t, h = hill[i][3] * vh / n;
-            const uint32_t col = V2C((int)(196 - 74 * t), (int)(152 - 66 * t), (int)(104 - 52 * t));
-            bp_rect(vx + hill[i][0] * vw - w, vy + hill[i][1] * vh - h * (n - j), 2 * w, h + .7f, 0, col, col, 1);
-        }
+    ex_scene(c, LP_WORLD, vx, vy, vw, vh);
     const float fy = g.vh / g.s;  /* the field's own margins: enhance.c ws_ui_dx / ws_dy */
     const int wide = ws_margin(g.vw / g.s, 640), dx = ws_ui_margin_canvas(wide, fy), dy = ws_margin(fy, 384);
     const mm_in_t in = {1, dx, dy, wide - (int)ceilf((float)g_ws_side_inset / g.s), mm_touch(), 0, 0, (float)g_ws_hint_inset / g.s};
@@ -960,15 +960,14 @@ static int v2_mm_draw(float bx, float by, float bw, float bh) {
     mm_free_layout(g_settings.mini_map_place, g_settings.mini_map_size, g_settings.mini_map_area, &in, (float)W, (float)H, g.s, &tx, &ty, &k);
     const float u = g.s * f, side = MM_SIDE * k * u, mx = px + W * f / 2 + (514 * k + tx - 320) * u, my = py + H * f / 2 + (52 * k + ty - 192) * u;
     bp_rect(mx, my, side, side, 0, V2C(0, 0, 0), V2C(0, 0, 0), .5f);
-    static const float land[][4] = {{.10f, .30f, .52f, .36f}, {.40f, .12f, .44f, .30f}, {.30f, .56f, .30f, .32f}};  /* parts of the square */
-    for (size_t i = 0; i < sizeof land / sizeof *land; i++)
-        bp_rect(mx + land[i][0] * side, my + land[i][1] * side, land[i][2] * side, land[i][3] * side, .09f * side, V2C(206, 212, 196), V2C(206, 212, 196), 1);
-    bp_rect(mx + .44f * side, my + .40f * side, .09f * side, .09f * side, 0, V2C(244, 226, 60), V2C(244, 226, 60), 1);  /* where the party is */
+    { const lookpic_t m = ex_pic(LP_MINIMAP, 64, 64); if (m.px) ex_blit(c, m.px, m.w, m.h, mx, my, side, side, .62f); }  /* see-through, as the game's */
+    bp_rect(mx + .47f * side, my + .47f * side, .06f * side, .06f * side, 0, V2C(244, 226, 60), V2C(244, 226, 60), 1);  /* where the party is */
     return 1;
 }
 /* the picture in a box (page units): the window's shape fitted in it, centred, in a white frame */
 static void v2_mini(ov_canvas *c, float bx, float by, float bw, float bh) {
-    if (v2_mm_draw(bx, by, bw, bh)) return;
+    if (v2_mm_draw(c, bx, by, bw, bh)) return;
+    if (ex_draw(c, bx, by, bw, bh)) return;
     if (v2_winprev_draw(c, bx, by, bw, bh)) return;
     if (v2_replay_draw(c, bx, by, bw, bh)) return;
     { const char *sv = v2_saved_name(); if (sv && v2_saved_draw(c, sv, bx, by, bw, bh)) return; }
@@ -1152,6 +1151,7 @@ static void v2_fit(int w, int h) {
 }
 #include "settings_touch.inc"  /* step 9: the touch layout */
 #include "settings_winprev.inc"  /* owner 12-20: the window rows' drawn Preview */
+#include "settings_examples.inc"
 /* ---- the glide (owner 12-23: "It's easy to lose your place when scrolling"): the rows' window is 486 high over a Preview, 773 over the help line, so going from a
  * row with a Preview to one without moved everything at once. Now the window's height, the rows' height and the selected row's place run to their new values in
  * V2_GLIDE_MS, the lower window fades over, and the selected row stays where it is on the screen: only where the list or the window ends does it move. A new
@@ -1669,11 +1669,11 @@ static void v2_draw_page(int w, int h) {
     const int live = v2_glides() != 0;
     int same;  /* only the glide goes on */
     {
-        struct { unsigned in, sig; int w, h, st, fg, ser, sg, wg, pop, cf, cfy, more, mouse, sel, cat, col, left, big, peek, pv, style, lift; float ox, oy; settings_t set; } key;
+        struct { unsigned in, sig, ex; int w, h, st, fg, ser, sg, wg, pop, cf, cfy, more, mouse, sel, cat, col, left, big, peek, pv, style, lift; float ox, oy; settings_t set; } key;
         memset(&key, 0, sizeof key);
         int cw, ch;
         key.in = g_ui_inputs; key.w = w; key.h = h; key.st = v2_style_now(); key.fg = font_gen * 2 + font_menu; gl1_capture(&cw, &ch, &key.ser);
-        key.sg = savedpics_gen(); key.wg = g_wp_gen; key.pop = g_v2_pop; key.cf = g_v2_cf; key.cfy = g_v2_cf_yes; key.sel = g_sel; key.cat = g_v2_cat;
+        key.sg = savedpics_gen(); key.wg = g_wp_gen; key.ex = ex_tick(pv); key.pop = g_v2_pop; key.cf = g_v2_cf; key.cfy = g_v2_cf_yes; key.sel = g_sel; key.cat = g_v2_cat;
         key.col = g_v2_col; key.left = g_v2_left; key.big = g_v2_big; key.peek = g_v2_peek; key.pv = pv; key.style = kstyle; key.lift = g_v2_lift;
         key.ox = g_v2_ox; key.oy = g_v2_oy; key.more = g_v2_more; key.mouse = g_v2_mouse;
         memcpy(&key.set, &g_settings, sizeof g_settings);

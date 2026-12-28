@@ -3,6 +3,7 @@
 #ifndef __ANDROID__
 #include "firstrun.h"
 #include "custpage.h"
+#include "datadir.h"
 #include "lookpage.h"
 #include "lookpic.h"
 #include "menukit.h"
@@ -26,8 +27,14 @@ static float K = 1, OX, OY;     /* page -> window pixels */
 static const uint32_t C_TOP = 0xff1a0c09u, C_BOTTOM = 0xff2c1611u;
 static int g_pad_look, g_pad_style, g_focus, g_hover_btn = -1;
 static int g_back_ok, g_last_pct = -1;
+static int g_left;              /* the pages are over: the window waits for the game's first picture */
+static int g_full, g_full_set;  /* full screen; the player changed it here */
+static int g_stepped;           /* fr_step_back: 1 full screen comes back with fr_step_back(0), 2 when the window is used again */
+static int g_st_w, g_st_h, g_st_full = -1;  /* fr_window_state after the window is gone or given away */
+static int g_st_pw, g_st_ph;    /* the size before the latest changes (size_note) */
+static uint64_t g_st_at;
 
-int fr_active(void) { return g_w != NULL; }
+int fr_active(void) { return g_w != NULL && !g_left; }
 void *fr_window(void) { return g_w; }
 
 static void frame_begin(void) {
@@ -53,11 +60,84 @@ static void present(void) {
 }
 
 static int key_style(void) { return g_pad_look ? g_pad_style : CTRLUI_KEYBOARD; }
+static void draw_keys(const int *btn, const char *const *label, int n) {  /* the key line of every page here: full screen first */
+    int b[4] = {OVG_FULL};
+    const char *l[4] = {g_full ? "Window" : "Full screen"};
+    for (int i = 0; i < n && i < 3; i++) { b[i + 1] = btn[i]; l[i + 1] = label[i]; }
+    bp_keys(&g_cv, K, key_style(), b, l, (n < 3 ? n : 3) + 1);
+}
 static void draw_box(const fr_page_t *p) {
+    static const int btn[2] = {OVG_A, OVG_B};
+    const char *const label[2] = {"Select", p->esc};
     frame_begin();
+    bp_way_style = key_style();
     bp_draw(p, 0, g_focus);
-    bp_page_keys(&g_cv, K, key_style(), p);
+    draw_keys(btn, label, p->esc ? 2 : 1);
     present();
+}
+
+/* ---- full screen (0.9.3.1, owner 12-27): F11, Alt+Enter or the pad's Y on every page; the game starts the same way ---- */
+static void full_apply(int on) {
+    SDL_SetWindowFullscreenMode(g_w, NULL);  /* the desktop's own mode: nothing on the display changes */
+    if (!SDL_SetWindowFullscreen(g_w, on != 0)) rt_log("first run: full screen %d: %s\n", on, SDL_GetError());
+    SDL_SyncWindow(g_w);
+    g_back_ok = 0;
+}
+/* the window's size as the player has it, for the way back from full screen. The system's own full screen (the Mac's Cmd+Ctrl+F and green button, a window
+ * manager) can send the large size before the window says that it is full screen: a size younger than a second is taken back then (size_back) */
+static void size_note(void) {
+    int w = 0, h = 0;
+    if (g_full || g_stepped || SDL_GetWindowFlags(g_w) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED) || !SDL_GetWindowSize(g_w, &w, &h) || (w == g_st_w && h == g_st_h)) return;
+    if (SDL_GetTicks() - g_st_at > 1000) { g_st_pw = g_st_w; g_st_ph = g_st_h; }
+    g_st_w = w; g_st_h = h; g_st_at = SDL_GetTicks();
+}
+static void size_back(void) { if (g_st_pw && SDL_GetTicks() - g_st_at <= 1000) { g_st_w = g_st_pw; g_st_h = g_st_ph; } }
+static int full_by_system(void) {  /* the window is full screen or a window again, and it was not our key */
+    const int now = (SDL_GetWindowFlags(g_w) & SDL_WINDOW_FULLSCREEN) != 0;
+    if (g_stepped || now == g_full) return 0;
+    if (now) size_back();
+    g_full = now; g_full_set = 1; g_back_ok = 0;
+    rt_log("first run: %s, by the system (window %dx%d)\n", now ? "full screen" : "window", g_st_w, g_st_h);
+    return 1;
+}
+static void full_toggle(void) {
+    if (!g_full && !(SDL_GetWindowFlags(g_w) & SDL_WINDOW_MAXIMIZED)) SDL_GetWindowSize(g_w, &g_st_w, &g_st_h);  /* the window to come back to, in the game too */
+    g_full = !g_full;
+    g_full_set = 1;
+    g_stepped = 0;
+    full_apply(g_full);
+    int w = 0, h = 0;
+    SDL_GetWindowSizeInPixels(g_w, &w, &h);
+    rt_log("first run: %s (%dx%d pixels)\n", g_full ? "full screen" : "window", w, h);
+}
+void fr_step_back(int on) {
+#ifdef __linux__
+    if (!g_w || !g_full) return;
+    if (on && !g_stepped) { full_apply(0); rt_log("first run: out of full screen for another window\n"); }
+    if (on) g_stepped = on;
+    else if (g_stepped) { g_stepped = 0; full_apply(1); rt_log("first run: full screen again\n"); }
+#else
+    (void)on;  /* Windows: file windows belong to this one and the browser comes in front of it; the Mac opens them in its own way */
+#endif
+}
+/* the window as settings.ini has it from an earlier start (a new import); the settings themselves are read after the setup */
+static void kept_window(int *w, int *h) {
+    FILE *f = fopen(datadir_settings_path(), "r");
+    char l[256], v[32];
+    while (f && fgets(l, sizeof l, f)) {
+        int n;
+        if (sscanf(l, " window_mode = %31[a-z]", v) == 1) g_full = strcmp(v, "windowed") != 0;
+        else if (sscanf(l, " window_width = %d", &n) == 1) *w = n;
+        else if (sscanf(l, " window_height = %d", &n) == 1) *h = n;
+    }
+    if (f) fclose(f);
+}
+int fr_window_state(int *full, int *w, int *h) {
+    if (g_w && !g_full && !(SDL_GetWindowFlags(g_w) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED))) SDL_GetWindowSize(g_w, &g_st_w, &g_st_h);
+    if (g_w) g_st_full = g_full;
+    *full = g_full_set ? g_st_full : -1;
+    *w = g_st_w; *h = g_st_h;
+    return g_st_full >= 0;
 }
 
 /* ---- window ---- */
@@ -66,10 +146,22 @@ int fr_open(void) {
     if (rt_no_dialogs() && !getenv("FFD_FR_SCRIPT")) return -1;  /* W 12-20: a scripted first run (hidden window, tests) also under FFD_NO_DIALOGS (tools/win/run.ps1) */
     SDL_Rect u = {0, 0, 1280, 720};
     SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &u);
-    float s = fminf(1, fminf(u.w * .9f / 1280, u.h * .85f / 720));
+    /* the largest of the game's own window sizes with some desktop around it (0.9.3.1; until then 1280 x 720 on every display); less only if that
+     * does not fit. An earlier start's window comes back as it was */
+    static const int big[][2] = {{1600, 900}, {1920, 1080}, {2560, 1440}, {3200, 1800}};
+    int w = 1280, h = 720;
+    for (size_t i = 0; i < sizeof big / sizeof big[0]; i++) if ((float)big[i][0] <= (float)u.w * .8f && (float)big[i][1] <= (float)u.h * .8f) { w = big[i][0]; h = big[i][1]; }
+    g_left = g_full = g_full_set = g_stepped = 0;
+    kept_window(&w, &h);
+    if (w < 640) w = 640;
+    if (h < 360) h = 360;
+    const float s = fminf(1, fminf((float)u.w * .9f / (float)w, (float)u.h * .85f / (float)h));
+    w = (int)((float)w * s); h = (int)((float)h * s);
     const char *sz = getenv("FFD_FR_SIZE");  /* tests: WxH */
-    int w = (int)(1280 * s), h = (int)(720 * s);
     if (sz) sscanf(sz, "%dx%d", &w, &h);
+#ifdef __linux__
+    SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");  /* plain pictures: an OpenGL window could not become the game's Vulkan window */
+#endif
     SDL_Window *win = SDL_CreateWindow("Final Fantasy Dimensions (recomp)", w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (getenv("FFD_HIDDEN_WINDOW") ? SDL_WINDOW_HIDDEN : 0));
     if (!win || !SDL_GetWindowSurface(win)) {
         rt_log("first run: no window (%s), the system's message boxes instead\n", SDL_GetError());
@@ -78,6 +170,10 @@ int fr_open(void) {
     }
     SDL_SetWindowMinimumSize(win, 640, 360);
     g_w = win;
+    rt_log("first run: window %dx%d%s\n", w, h, g_full ? ", full screen as before" : "");
+    g_st_w = g_st_h = 0; g_st_at = 0;
+    if (g_full) full_apply(1); else size_note();
+    g_st_pw = g_st_w; g_st_ph = g_st_h; g_st_at = 0;
     g_back_ok = 0;
     g_last_pct = -1;
     int n = 0;
@@ -86,20 +182,50 @@ int fr_open(void) {
     SDL_free(ids);
     return 0;
 }
-void fr_close(void) {
-    if (!g_w) return;
-    int n = 0;
+void fr_leave(void) {  /* the pages' own things go, the window stays */
+    if (!g_w || g_left) return;
+    int n = 0, full, w, h;
+    if (g_stepped) fr_step_back(0);
+    fr_window_state(&full, &w, &h);
+    g_left = 1;
     SDL_JoystickID *ids = SDL_GetGamepads(&n);  /* the game opens the pads again itself (main_sdl.c pads_open_all) */
     for (int i = 0; ids && i < n; i++) { SDL_Gamepad *gp = SDL_GetGamepadFromID(ids[i]); if (gp) SDL_CloseGamepad(gp); }
     SDL_free(ids);
     mouse_idle_end();
-    SDL_DestroyWindow(g_w);
-    g_w = NULL;
     free(g_cv.px); free(g_back.px);
     memset(&g_cv, 0, sizeof g_cv); memset(&g_back, 0, sizeof g_back);
     font_forget();  /* the fallback fonts' order follows the game language, which is not known yet */
     SDL_FlushEvents(SDL_EVENT_KEY_DOWN, SDL_EVENT_MOUSE_REMOVED);
     SDL_FlushEvents(SDL_EVENT_GAMEPAD_AXIS_MOTION, SDL_EVENT_GAMEPAD_BUTTON_UP);
+#ifdef __APPLE__
+    if (!g_full) fr_close();  /* the game's window is a Metal one there: it makes its own. (Full screen: main_sdl.c closes it, fr_full_end) */
+#endif
+}
+#ifdef __APPLE__
+void fr_full_end(void) {  /* macOS drops a wish for full screen while it still leaves another window's: wait until it has */
+    if (!g_w || !(SDL_GetWindowFlags(g_w) & SDL_WINDOW_FULLSCREEN)) return;
+    SDL_SetWindowFullscreen(g_w, false);
+    SDL_SyncWindow(g_w);
+}
+#endif
+void fr_close(void) {
+    fr_leave();
+    if (!g_w) return;
+    SDL_DestroyWindow(g_w);
+    g_w = NULL;
+}
+void *fr_take(void) {
+    SDL_Window *w = g_left ? g_w : NULL;
+    if (!w) return NULL;
+#ifdef __linux__
+    /* Wayland: SDL drew the pages through OpenGL and its surface stays on the window. The game makes a window of its own there, which is seen only
+     * with its first picture; this one is closed then */
+    if (strcmp(SDL_GetCurrentVideoDriver(), "x11")) return NULL;
+#endif
+    g_w = NULL;
+    SDL_DestroyWindowSurface(w);  /* (what it shows stays on the screen until the game draws) */
+    SDL_SetWindowMinimumSize(w, 0, 0);
+    return w;
 }
 
 /* ---- input ---- */
@@ -127,10 +253,20 @@ static int input(const SDL_Event *ev, int nb) {
     g_in_mouse = 0;
     switch (ev->type) {
     case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: return IN_CLOSE;
+    case SDL_EVENT_WINDOW_RESIZED: size_note(); return IN_NONE;
     case SDL_EVENT_WINDOW_EXPOSED: case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: case SDL_EVENT_WINDOW_RESTORED: g_back_ok = 0; return IN_PAINT;
+    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN: case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:  /* also by the system: the Mac's green button, Cmd+Ctrl+F, a window manager */
+        return full_by_system() ? IN_PAINT : IN_NONE;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        if (g_stepped == 2) { fr_step_back(0); return IN_PAINT; }  /* back from the browser */
+        return IN_NONE;
     case SDL_EVENT_KEY_DOWN:
         if (ev->key.repeat) return IN_NONE;
         g_pad_look = 0;
+        if (ev->key.scancode == SDL_SCANCODE_F11 || (ev->key.mod & SDL_KMOD_ALT && (ev->key.scancode == SDL_SCANCODE_RETURN || ev->key.scancode == SDL_SCANCODE_KP_ENTER))) {
+            full_toggle();
+            return IN_PAINT;
+        }
         switch (ev->key.scancode) {
         case SDL_SCANCODE_LEFT: case SDL_SCANCODE_UP: case SDL_SCANCODE_A: case SDL_SCANCODE_W:
             g_in_vert = ev->key.scancode == SDL_SCANCODE_UP || ev->key.scancode == SDL_SCANCODE_W;
@@ -138,7 +274,7 @@ static int input(const SDL_Event *ev, int nb) {
         case SDL_SCANCODE_RIGHT: case SDL_SCANCODE_DOWN: case SDL_SCANCODE_D: case SDL_SCANCODE_S: case SDL_SCANCODE_TAB:
             g_in_vert = ev->key.scancode == SDL_SCANCODE_DOWN || ev->key.scancode == SDL_SCANCODE_S;
             return IN_NEXT;
-        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: case SDL_SCANCODE_Z: return ev->key.mod & SDL_KMOD_ALT ? IN_NONE : IN_OK;
+        case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: case SDL_SCANCODE_Z: return IN_OK;
         case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_X: return IN_ESC;
         default: return IN_PAINT;
         }
@@ -153,6 +289,7 @@ static int input(const SDL_Event *ev, int nb) {
         case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: case SDL_GAMEPAD_BUTTON_DPAD_DOWN: g_in_vert = ev->gbutton.button == SDL_GAMEPAD_BUTTON_DPAD_DOWN; return IN_NEXT;
         case SDL_GAMEPAD_BUTTON_SOUTH: case SDL_GAMEPAD_BUTTON_START: return IN_OK;
         case SDL_GAMEPAD_BUTTON_EAST: return IN_ESC;
+        case SDL_GAMEPAD_BUTTON_NORTH: full_toggle(); return IN_PAINT;
         default: return IN_PAINT;
         }
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
@@ -279,7 +416,7 @@ static int draw_cust(void) {
     mk_canvas(&g_cv, K, OX, OY, MK_WIN_X, MK_WIN_Y, MK_WIN_W, MK_WIN_H);
     cust_inside();
     mk_canvas_back();
-    bp_keys(&g_cv, K, key_style(), btn, label, 2);
+    draw_keys(btn, label, 2);
     present();
     return mk_waits();
 }
@@ -326,9 +463,10 @@ static int draw_look(void) {
     static const char *const label[2] = {"Select", "Back"};
     g_lookp.focus = g_focus; g_lookp.chosen = look_now(&g_settings); g_lookp.pack = look_pack(&g_settings);
     frame_begin();
+    bp_way_style = key_style();
     mk_canvas(&g_cv, K, OX, OY, MK_WIN_X, MK_WIN_Y, MK_WIN_W, MK_WIN_H);
     look_inside();
-    bp_keys(&g_cv, K, key_style(), btn, label, 2);
+    draw_keys(btn, label, 2);
     present();
     return mk_waits();
 }
@@ -391,7 +529,7 @@ int fr_progress(const char *title, const char *phase, const char *note, int pct,
         static const int B = OVG_B;
         frame_begin();
         y = button ? bp_progress_cancel(title, phase, note, stop) : bp_progress(title, phase, note);
-        bp_keys(&g_cv, K, key_style(), &B, &stop, stop ? 1 : 0);
+        draw_keys(&B, &stop, stop ? 1 : 0);
         ov_begin(&g_back, g_cv.w, g_cv.h, 0);
         memcpy(g_back.px, g_cv.px, (size_t)g_cv.w * g_cv.h * 4);
         g_back_ok = 1;
@@ -425,7 +563,8 @@ void fr_idle(void) {
     SDL_Event ev;
     int paint = 0;
     SDL_PumpEvents();
-    while (SDL_PeepEvents(&ev, 1, SDL_GETEVENT, SDL_EVENT_WINDOW_FIRST, SDL_EVENT_WINDOW_LAST) > 0) paint |= ev.type == SDL_EVENT_WINDOW_EXPOSED;
+    while (SDL_PeepEvents(&ev, 1, SDL_GETEVENT, SDL_EVENT_WINDOW_FIRST, SDL_EVENT_WINDOW_LAST) > 0) { paint |= ev.type == SDL_EVENT_WINDOW_EXPOSED; if (ev.type == SDL_EVENT_WINDOW_RESIZED) size_note(); }
+    full_by_system();  /* (its events are gone with the others) */
     if (paint && g_cv.px) {
         int w = 0, h = 0;
         SDL_GetWindowSizeInPixels(g_w, &w, &h);

@@ -105,6 +105,7 @@ static int wp_large_works(int battle, int dw, int dh) {
     return pk > 0 && fabsf(wp_layout(&a, battle, dw, dh, 1).s - (float)pk) > .001f;
 }
 static const char *v2_pv_note(void) {  /* the line under the Preview's help */
+    if ((g_sel == R_MFACES || g_sel == R_DFACES) && !portraits_dir()) return "This is how it looks with faces.";
     if (row_off(g_sel)) return "";  /* greyed: the help says why */
     /* the battle art rows before a battle of this run (no replay): the saved battle as it was drawn then (settings_menu.inc v2_saved_name) */
     if (v2_battle_row(g_sel) && g_sel != R_PXSRC0 + PXC_BTLBG - 1 && padui_scene() != 4 && !savedpics_replay_possible()) {

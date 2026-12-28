@@ -4,6 +4,7 @@
  * BattleClass = GameClass+0x40518. Function addresses: docs/decomp/v113-hookmap.tsv (1.1.3 vaddr, Thumb bit set). TEST ONLY. */
 #include "g32.h"
 #include "proto_game.h"
+#include "testhooks.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,7 +27,12 @@ int g_force_back_from = -1;  /* --force-back FRAME (test only, hooks113.c): the 
 
 enum { EV_MAP, EV_BATTLE, EV_FLAG, EV_VAR, EV_MODE, EV_NAME, EV_BPOKE, EV_FPOKE };
 typedef struct { int kind, frame, v[5]; } ev_t;
-static ev_t g_ev[32];
+#if FFD_TEST_HOOKS
+#define MAX_EV 1024  /* long test runs: hundreds of map changes in one start */
+#else
+#define MAX_EV 32
+#endif
+static ev_t g_ev[MAX_EV];
 static int g_nev;
 
 static gaddr game_class(void) {  /* *(*g_myApplet), g_myApplet at 1.1.3 vaddr 0x28c808 */
@@ -67,7 +73,7 @@ int script113_option(const char *opt, const char *val) {
         if (sscanf(val, "%d:%i", &e.frame, &e.v[0]) != 2) { fprintf(stderr, "--mode N:mode\n"); exit(2); }
     } else
         return 0;
-    if (g_nev == 32) { fprintf(stderr, "too many script events\n"); exit(2); }
+    if (g_nev == MAX_EV) { fprintf(stderr, "too many script events\n"); exit(2); }
     g_ev[g_nev++] = e;
     return 1;
 }

@@ -112,7 +112,7 @@ int custom_font_file(char *out, size_t n) {  /* the player's own font, else the 
  * b (shown as they are) among the player's own pictures.
  * Remade when missing, made by other rules (GROUPS_RULE), or older than the art or the conversion (a later import of either). */
 static int old_conversion(const char *name, const char *hex), wrong_art(const char *name, const char *hex);  /* (below, with their lists) */
-static const char *sheet_fix(const char *name, const char *hex);
+static const char *sheet_fix(const char *name, const char *hex);  /* hex NULL: whether there is any for that name */
 static long long mtime_of(const char *p) { SDL_PathInfo i; return SDL_GetPathInfo(p, &i) ? (long long)i.modify_time : -1; }
 static uint8_t *png_rgba(const char *p, int *w, int *h, uint8_t **raw, size_t *rn) {
     size_t n = 0; uint8_t *d = SDL_LoadFile(p, &n), *px = NULL; int c;
@@ -299,12 +299,48 @@ static SDL_EnumerationResult SDLCALL grp_cb(void *ud, const char *dir, const cha
     if (grp == 'x') rt_log("custom: %s is an old i-mode conversion or shows something else: not used\n", name);
     return SDL_ENUM_CONTINUE;
 }
-#define GROUPS_RULE "groups-rule 6\n"  /* the file's first line; another one (the rules changed): made again. (pixpack.c reads it as a name it never asks for) */
+#define GROUPS_RULE "groups-rule 7\n"  /* the file's first line; another one (the rules changed): made again. (pixpack.c reads it as a name it never asks for) */
 static int groups_rule_ok(const char *gp) {
     char l[sizeof GROUPS_RULE] = "";
     SDL_IOStream *io = SDL_IOFromFile(gp, "rb");
     if (io) { SDL_ReadIO(io, l, sizeof l - 1); SDL_CloseIO(io); }
     return !strcmp(l, GROUPS_RULE);
+}
+/* A list by rule 6 (0.9.3) becomes one by rule 7: that rule only has more entries in k_sheet_fix, so only the sheets of those names are read, not every
+ * picture of every set (7 s without a window at the first start after the update, on a fast PC; W 12-28). The same file as made anew. 1 = done.
+ * A later rule that groups pictures in another way must not come through here */
+static int groups_from_6(const char *art, const char *gp, const char *tmp) {
+    static const char k6[] = "groups-rule 6\n";
+    char *t = SDL_LoadFile(gp, NULL), *l, *e;
+    if (!t || strncmp(t, k6, sizeof k6 - 1)) { SDL_free(t); return 0; }
+    as_begin();
+    SDL_IOStream *out = as_open(tmp);
+    if (!out) { SDL_free(t); return 0; }
+    as_write(out, GROUPS_RULE, sizeof GROUPS_RULE - 1);
+    int more = 0;
+    for (l = t + sizeof k6 - 1; *l && (e = strchr(l, '\n')); l = e + 1) {  /* "<name> <group>[ <what>]" */
+        const char *fix = NULL, *sp = memchr(l, ' ', (size_t)(e - l));
+        char name[64];
+        if (sp && sp + 2 == e && sp[1] != 'x' && (size_t)(sp - l) < sizeof name) {
+            snprintf(name, sizeof name, "%.*s", (int)(sp - l), l);
+            if (sheet_fix(name, NULL)) {
+                char pa[1400], hex[65];
+                size_t n = 0;
+                snprintf(pa, sizeof pa, "%s/%s.png", art, name);
+                uint8_t *d = SDL_LoadFile(pa, &n);
+                if (d) { sha256_t sh; sha256_init(&sh); sha256_update(&sh, d, n); sha256_hex(&sh, hex); fix = sheet_fix(name, hex); }
+                SDL_free(d);
+            }
+        }
+        as_write(out, l, (size_t)(e - l));
+        if (fix) { as_write(out, " ", 1); as_write(out, fix, strlen(fix)); more++; }
+        as_write(out, "\n", 1);
+    }
+    const int whole = !*l;
+    SDL_free(t);
+    if (as_close(out) || as_failed() || !whole || !SDL_RenamePath(tmp, gp)) { SDL_RemovePath(tmp); return 0; }
+    rt_log("custom: groups by rule 6 completed, %d map sheets more\n", more);
+    return 1;
 }
 static void groups_in(const char *set, int force) {  /* set: a set's folder */
     char art[1300], gp[1300], tmp[1310], pm[1300];
@@ -314,8 +350,10 @@ static void groups_in(const char *set, int force) {  /* set: a set's folder */
     const char *pix = pix2010_dir();
     snprintf(pm, sizeof pm, "%s/manifest.txt", pix ? pix : "");
     long long tg = mtime_of(gp), ta = mtime_of(art), tp = pix ? mtime_of(pm) : -1;
-    if (!force && tg >= 0 && tg >= ta && tg >= tp && groups_rule_ok(gp)) return;
+    const int fresh = !force && tg >= 0 && tg >= ta && tg >= tp;
+    if (fresh && groups_rule_ok(gp)) return;
     snprintf(tmp, sizeof tmp, "%s.new", gp);
+    if (fresh && groups_from_6(art, gp, tmp)) return;
     as_begin();
     char od[1300];
     const int own = !strcmp(set, own_dir(od, sizeof od)) || (!strcmp(set, custom_dir()) && first_is_own() && !first_was_pack());  /* (the latter: from before 0.9.3) */
@@ -806,9 +844,35 @@ static const struct { const char *name, *sha, *what; } k_sheet_fix[] = {
     {"mc49_2", "bdef7a4f3c0673acb7ce9a7917cb8b20738576e6d3daf8d3b105e2f2a4f9a8d2", "own"},
     {"mc50_1", "d4d7a8af3fd9510d8d59a85a9c35631730f18f01c8d3a0c3fed0e2a48dcf059f", "92,108/1"},
     {"mc50_2", "7c18a7e60b5ef44473db8dcf2fe4f5e02af0e95fc7acdbfa9bfb046c226f0792", "92,108/1"},
+    /* 12-27 (owner: "the imode version has a border that the pixel mix doesn't"): washed out, half missing or something else than the game has
+     * there: the tops of the crystal rooms' doors, the winch, the cannon and the metal plates of the ships, wall pieces of the thatched houses,
+     * torn or tinted edges. A script compared every chip the pack of 12-27 draws anew with the i-mode art and the game's own HD art, B judged
+     * the 338 it flagged on real maps. Only faults; another drawing stays */
+    {"mc0_1", "b53a568c4e150ad2ba1a5654e3b8d5d097aa56d779b1ebc5b3ffe807a9b85278", "89,90,91"},
+    {"mc3_0", "0bf860265ea6ae4a76d5d266318cc802ad85f881dee42d6bcb8c38789b80abda", "69"},
+    {"mc6_0", "b2451f104f983091a5b649aa35d2d321aeb7aa721c137b79035ea42ea749ead3", "231"},
+    {"mc9_1", "76d8cd462f09cf451391e3ddb5909913d5126a711af4a993f61f3c8347527ef9", "156,157"},
+    {"mc10_0", "9a085362201811cbe31f13cfb7ac91ad7bd7df03df84691190a07589bc1c0c1c", "63,195,210,228,229,243,244,245"},
+    {"mc18_0", "295b69d6b2069c05ce53d8b00456991b3324390db7cb4bf42d3e3bcade80b903", "128,129,130"},
+    {"mc19_1", "3ad090287a9ea22df39143ae29921155f5b5872a217c78fa345d47cd721d365a", "91"},
+    {"mc26_0", "838b43840df6c115013acf27b3ecf09eadeb30cd4b419a8bccfcd248e9aa9bd3", "138,147,151,164"},
+    {"mc26_1", "58065f4a02618ae0a8d64b037ebb6e024d3e27e1cbcc2542470c8cf2fe23b597", "138,151,164,166,167,182,183"},
+    {"mc31_0", "cfd83f00414e8d88548f9f88ad636f17918ffe14496e0bd09c352b88f68633ac", "54,94,110,191,200"},
+    {"mc32_0", "5d7114622904faeb728f1dbec3ec3cc12f0b47b99ab73bf456c6a768aaaf0de1", "48,64"},
+    {"mc32_1", "e63db7f4a569c403e5204a436eeed441e637e26963f8a81bcaa24e1eb80a2530", "120"},
+    {"mc33_3", "9694bcddc6f923103e6bf088108e7bed35615736e4c9e359239f304ff41d1bf2", "118,119"},
+    {"mc35_0", "157729501126f3b9e8ee389ef1c6015c54687a5d41781340a1ab293a0abbd8be", "63,225,228,229,241,243,244,245"},
+    {"mc38_3", "7e5d93c239ab25b58921ebb05dd571ed0e8b95e0cf8dfc36315fbd5963cd448a", "194"},
+    {"mc48_0", "7a83a67d3a7ffb17c4015685f83004f1fa2a9e00f14ef212cba02533df370c9f", "63,228,229,243,244,245"},
+    {"mc54_0", "9e33ced8a5c4daead7743084a1177645c8efd105d7beda03321ed4f2942bca7a", "222"},
+    {"mc58_0", "534dd24113d2948e689404d86c2108fd94c3563b735f56b152a4a64090999004", "125"},
+    {"mc59_0", "99d28e2d0c3e27b196713ac264760e13fb0bef72da5c36c006828386d5b42acf", "222"},
+    {"mc64_0", "e64e0e4e1d715d3fc1ce02170e72313348982b903bf874284faaee075f924266", "75,76,111,222,238"},
+    {"mc64_1", "b5e64577425e3ac3dbc58d1a816f7189180e213d873ec215bc4b34ca405e8613", "222"},
+    {"mc78_1", "d74ac207de0149e782e2fc43d4212a0648cc1bd1ef5635cf6f589ebaa0b7d5f4", "241"},
 };
 static const char *sheet_fix(const char *name, const char *hex) {
-    for (size_t i = 0; i < sizeof k_sheet_fix / sizeof k_sheet_fix[0]; i++) if (!strcmp(k_sheet_fix[i].name, name) && !strcmp(k_sheet_fix[i].sha, hex)) return k_sheet_fix[i].what;
+    for (size_t i = 0; i < sizeof k_sheet_fix / sizeof k_sheet_fix[0]; i++) if (!strcmp(k_sheet_fix[i].name, name) && (!hex || !strcmp(k_sheet_fix[i].sha, hex))) return k_sheet_fix[i].what;
     return NULL;
 }
 static int wrong_art(const char *name, const char *hex) {

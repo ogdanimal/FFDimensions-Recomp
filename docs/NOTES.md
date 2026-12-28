@@ -2358,13 +2358,13 @@ All of it is controller look only (`ctrlui_active()`; `g_cui_on` gates the gener
 
 One button fetches one known file. The rules are in `src/host/packdl.c`; a system's part (`net_win.c` WinHTTP, `net_curl.c` the system's libcurl, `net_mac.m`, `net_android.c`
 with `NetFetch.java`) makes one request per call and decides nothing.
-- **When:** only after "Download and import for me". The network library is loaded at the press. Never at a start, never in the background, never in a scripted run of a release. The button
+- **When:** only after "Get the pixel art (51 MB, from Google Drive)". The network library is loaded at the press. Never at a start, never in the background, never in a scripted run of a release. The button
   ignores presses in the first 0.3 s, so a double tap doesn't press it.
 - **What is sent:** a plain request with the name `FFDimensions`. No version, system, language, cookies or player id. Google sees the internet address, as with any download.
 - **Where from:** two host names, https only, at most five redirects, each checked by the same rule. Certificates are checked by the system; no build has an exception.
 - **What is taken:** exactly one size and one SHA-256, built into the program. The file stays in memory until it is whole and right; those same bytes are unpacked and kept.
 - **Broken connections:** three tries within one press, resumed with Range and If-Range (Google sends no ETag, the date does it).
-- **"Open in your browser"** opens a page; the zip chosen afterwards is compared with the same values. Any other file gets a page "Is this the right file?" first.
+- **"Open in my browser"** opens a page; the zip chosen afterwards is compared with the same values. Any other file gets a page "Is this the right file?" first.
 - One request at a time: a new download waits for a cancelled one to end. On Linux SIGPIPE is blocked on the download's thread.
 
 ### The address file

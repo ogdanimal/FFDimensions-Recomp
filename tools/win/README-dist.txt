@@ -96,7 +96,7 @@ Settings
   F1 (or a gamepad's Back / View button) opens the settings over the paused
   game: language, window or fullscreen (borderless or exclusive), window size,
   VSync, master volume, pausing in the background. F11 or Alt+Enter switches
-  between window and fullscreen at any time. The menu also has: Game version
+  between window and fullscreen at any time, on the first start's pages too. The menu also has: Game version
   (which version starts next time), Import game files (add the other version),
   Remove the other version's game files (never the save). The language
   defaults to your system's (Japanese, English, French, Spanish (translation by joseas), Chinese simplified or
@@ -162,7 +162,7 @@ Picture and play options (F1; saved in settings.ini)
                     Art pack: three kinds of pixel art.
                     - Pixel Mix (default): mostly Jorsall1's art, with battle
                       backgrounds, magic, chapter titles, numbers and icons
-                      from the FFLegends pack
+                      by ogdanimal
                     - Jorsall1: all of their art
                     - Original i-mode: only the art of the 2010 phone game
                     Customize: mix these three and HD yourself, for each kind
@@ -209,8 +209,9 @@ Picture and play options (F1; saved in settings.ini)
                     column (gamepad, key 1, key 2) and press A, then the new
                     button or key (5 s; F1 or the gamepad's Back cancels). A
                     button already in use swaps with it. "Reset to defaults"
-                    restores them. F1 and the gamepad's Back button always
-                    open the menu; two gamepads can both play.
+                    restores them. F1 and the gamepad's Back button open the
+                    settings. You can choose others; one always stays.
+                    Two gamepads can both play.
   Stick dead zone   F1 > Controls: 10 to 50 % (default 25 %).
   Fast-forward      hold Tab or the gamepad's right trigger; speed 2x, 3x
                     or 4x (sound muted meanwhile).

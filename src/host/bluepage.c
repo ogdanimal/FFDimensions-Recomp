@@ -438,7 +438,26 @@ static void ellipsis(char *out, size_t n, const char *s, float z, float maxw) { 
         snprintf(out, n, "%.*s...%s", (int)a, s, s + b);
     }
 }
-static const struct { float size, gap, first; } k_kind[] = {{36, 58, 80}, {26, 68, 80}, {32, 54, 70}, {26, 86, 70}, {32, 54, 70}, {32, 54, 70}, {36, 58, 80}, {32, 54, 80}};  /* baseline distances */
+int bp_way_style = CTRLUI_KEYBOARD;
+const char *bp_words(const char *s) {
+    static char out[700];
+    char key[60];
+    const char *at = strchr(s, 1), *pad = bp_way_style == CTRLUI_KEYBOARD || bp_way_style == BP_WAY_TOUCH ? "" : remap_menu_pad(bp_way_style);
+    if (!at) return s;
+    if (*pad) snprintf(key, sizeof key, "%s button", pad);
+#ifdef __ANDROID__
+    else snprintf(key, sizeof key, "Back button");  /* Android's own: it opens the settings whatever else is set */
+#else
+    else snprintf(key, sizeof key, "%s", remap_menu_key());
+#endif
+    if (key[0]) snprintf(out, sizeof out, "%.*s%s%s", (int)(at - s), s, key, at + 1);
+    else {  /* nothing opens them: without the brackets */
+        const int cut = at > s + 1 && at[-1] == '(' && at[-2] == ' ' && at[1] == ')';
+        snprintf(out, sizeof out, "%.*s%s", (int)(at - s) - 2 * cut, s, at + 1 + cut);
+    }
+    return out;
+}
+static const struct { float size, gap, first; } k_kind[] = {{36, 58, 80}, {26, 68, 80}, {32, 54, 70}, {26, 86, 70}, {32, 54, 70}, {32, 54, 70}, {36, 58, 80}, {32, 54, 80}, {26, 40, 80}};  /* baseline distances */
 
 static int lines_at(const char *s, float z, float mw) {  /* how many lines s takes, cut at spaces */
     char t[640];
@@ -481,8 +500,8 @@ static float layout(const bp_page_t *p, float w, row_t *r, int *nr, int max, flo
     *nr = 0;
     for (int i = 0; i < p->n; i++) {
         int k = p->line[i].kind, again = 0;
-        float z = k_kind[k].size, mw = k == BP_BODY || k == BP_NOTE || k == BP_PAIR ? w - 80 : k == BP_MID ? w - 140 : inner;
-        const char *s = p->line[i].left;
+        float z = k_kind[k].size, mw = k == BP_BODY || k == BP_NOTE || k == BP_NEAR || k == BP_PAIR ? w - 80 : k == BP_MID ? w - 140 : inner;
+        const char *s = bp_words(p->line[i].left);
         if (k == BP_MID || (k == BP_BODY && strchr(s, ' '))) {  /* the narrowest width with as many lines: no single word on the last one */
             const int n = lines_at(s, z, mw);
             for (float lo = 300; n > 1 && mw - lo > 10; ) { float m = (lo + mw) / 2; if (lines_at(s, z, m) == n) mw = m; else lo = m; }
@@ -544,7 +563,7 @@ float bp_draw(const bp_page_t *p, float minh, int focus) {  /* the window with t
             float a = (float)t_width(r[i].t, 36) / K, b = (float)t_width(r[i].right, 36) / K;
             text(960 - (a + b) / 2, y + r[i].y, r[i].t, 36, C_WHITE, 0);
             text(960 - (a + b) / 2 + a, y + r[i].y, r[i].right, 36, C_GOOD, 0);
-        } else if (k == BP_BODY || k == BP_NOTE || k == BP_MID || (mid && k == BP_PATH)) text(960, y + r[i].y, r[i].t, r[i].z, k == BP_BODY || k == BP_MID ? C_WHITE : C_SOFT, 1);
+        } else if (k == BP_BODY || k == BP_NOTE || k == BP_NEAR || k == BP_MID || (mid && k == BP_PATH)) text(960, y + r[i].y, r[i].t, r[i].z, k == BP_BODY || k == BP_MID ? C_WHITE : C_SOFT, 1);
         else {
             int row = k == BP_FOUND || k == BP_BAD;
             text(x + (row ? 140 : 100), y + r[i].y, r[i].t, r[i].z, k == BP_BAD ? C_BAD : k == BP_PATH ? C_SOFT : C_WHITE, 0);

@@ -44,6 +44,7 @@ static void look_draw(int w, int h) {
     static const int btn[2] = {OVG_A, OVG_B};
     static const char *const label[2] = {"Select", "Back"};
     lookpage_t g = {g_pg_focus, v2t_on(), g_look_from == LOOK_FROM_IMPORT, look_pack(&g_settings)};
+    bp_way_style = v2t_on() ? BP_WAY_TOUCH : g_pg_keys && !g_settings.button_glyphs ? CTRLUI_KEYBOARD : ctrlui_pad_style();
     const mk_page_t p = {.x = MK_WIN_X, .y = MK_WIN_Y, .w = MK_WIN_W, .h = g.hint ? MK_WIN_H : MK_WIN_H - 40, .draw = lookpage_draw, .user = &g, .back = g.touch, .nkey = g.touch ? 0 : 2, .btn = btn, .label = label, .style = g_pg_keys && !g_settings.button_glyphs ? CTRLUI_KEYBOARD : ctrlui_pad_style()};
     mk_page(&p, w, h);
 }
@@ -53,6 +54,11 @@ static void look_import(int begins, const pa_report_t *r) {
     if (begins) { g_look_had = pix2010_ready() || custom_any(); return; }
     if (!g_look_had && ((r->imode && r->imode_rc == 0) || (r->custom && r->custom_rc == 0 && r->cu.total))) g_look_due = 1;
     g_look_had = 1;
+}
+static int look_will(void) {  /* it comes after the import's last page (look_first) */
+    char mk[1300];
+    snprintf(mk, sizeof mk, "%s/.look-asked", datadir_root());
+    return g_look_due && pinv_any_kind() && !SDL_GetPathInfo(mk, NULL);
 }
 static int look_first(void) {  /* 1 = it is open now */
     char mk[1300];

@@ -108,7 +108,13 @@ PY
   # Fable 5.1: no build-machine path or personal name anywhere in the zip or the dmg (raw bytes, as the Windows / Linux packages)
   python3 tools/pathcheck.py "$DIST/$NAME.zip" || { echo "pathcheck failed on the zip" >&2; exit 1; }
   MNT=$(mktemp -d "${TMPDIR:-/tmp}/ffddmg.XXXXXX")
-  hdiutil attach -quiet -readonly -nobrowse -mountpoint "$MNT" "$DIST/$NAME.dmg" || { echo "cannot mount the dmg to check it" >&2; exit 1; }
+  # up to three tries: a GitHub Mac is sometimes still busy with the new image (0.9.3's first run failed here without a reason; -quiet hides it)
+  for i in 1 2 3; do
+    if OUT=$(hdiutil attach -readonly -nobrowse -mountpoint "$MNT" "$DIST/$NAME.dmg" 2>&1); then break; fi
+    echo "cannot mount the dmg to check it (try $i of 3): $OUT" >&2
+    [ $i = 3 ] && exit 1
+    sleep $((i * 5))
+  done
   PC=0; python3 tools/pathcheck.py "$MNT" || PC=$?
   hdiutil detach -quiet "$MNT"; rmdir "$MNT" 2>/dev/null
   [ $PC = 0 ] || { echo "pathcheck failed on the dmg" >&2; exit 1; }

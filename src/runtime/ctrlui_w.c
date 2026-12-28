@@ -120,11 +120,12 @@ static int rows_g(uint64_t menu) {
 
 /* ---- P2 second pass, shop buy / sell lists. Their rows are inline (B33): DrawShopItemBuy / DrawShopItemSeal draw 6 rows 44 units
  * apart (sell: 6 rows x 2 columns), ResetWidget lays the touch widgets 20000+i with the same literals and SetScroll(record 0x153 /
- * 0x157, pitch 44, columns 1 / 2). In the controller look (as built): after ResetWidget the list gets pitch SHOP_ROW, the view whole
- * rows (N = h / SHOP_ROW) and N x columns touch widgets; the draw loop runs N rows (a virtual row counter) and each row's draws
+ * 0x157, pitch 44, columns 1 / 2). In the controller look (as built): after ResetWidget the list gets pitch SHOP_ROW_LIST, the view whole
+ * rows (N = h / pitch) and N x columns touch widgets; the draw loop runs N rows (a virtual row counter) and each row's draws
  * move to the new pitch. A look flip relayouts as the pages do. */
-enum { SHOP_ROW = 22, SHOP_ROW0 = 44, SHOP_ROW_MIN = 20 };
-static int g_shop_p = SHOP_ROW; /* dense: the list's pitch (22; Help: a little less when that fits every topic) */
+enum { SHOP_ROW = 22, SHOP_ROW0 = 44, SHOP_ROW_MIN = 20, SHOP_ROW_LIST = 21 };  /* LIST: buy and sell. Ten rows of 22 are the whole view (220), and the last one lay on the
+                                                                                    * window's frame (0.9.3.1); of 21 they leave the room below that the first one has above, as the Item page */
+static int g_shop_p = SHOP_ROW; /* dense: the list's pitch (buy, sell 21; Help 22, or a little less when that fits every topic) */
 static uint64_t g_rw_menu;      /* the MenuClass of the ResetWidget running */
 static int g_shop_built = -1;   /* the look the shop list was laid in (1 dense, 0 the game's, -1 none) */
 static int g_shop_n;            /* dense: rows in view */
@@ -137,7 +138,7 @@ static void shop_relayout(uint64_t m) {
     if (!cols || cui_rd32(m + O(CUI_MENU_BF4)) != SHOP_ROW0) { g_shop_built = -1; g_shop_menu = 0; return; }  /* another list: not the shop's */
     g_shop_built = ctrlui_active() ? -1 : 0; g_shop_menu = 0;  /* -1 until it is laid out: the draw hooks read g_shop_menu when it is 1 (Fable E5) */
     if (!g_shop_built) return;
-    int top = (int)cui_rd32(m + O(CUI_MENU_BF0)), h = (int)cui_rd32(m + O(CUI_MENU_BF8)), p = SHOP_ROW, cx[2] = {0, 0}, cw = 0, have = 0;
+    int top = (int)cui_rd32(m + O(CUI_MENU_BF0)), h = (int)cui_rd32(m + O(CUI_MENU_BF8)), p = rec == 0x179 ? SHOP_ROW : SHOP_ROW_LIST, cx[2] = {0, 0}, cw = 0, have = 0;
     /* Help (ORCH 12-14): 14 of 15 topics with a one-row scroll looked like an accident; when every topic fits at >= 20 units (the Item
      * list's density), the pitch is view / topics and nothing scrolls */
     int count = (int)cui_rd32(m + O(CUI_MENU_BE8));

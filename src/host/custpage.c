@@ -47,7 +47,7 @@ static float text_fit(const char *s, float *wide) {
     *wide = w;
     return z;
 }
-static const char *shorter(const char *v, char *out, size_t n) {  /* "FFLegends pack": "FFLegends" */
+static const char *shorter(const char *v, char *out, size_t n) {  /* "Somebody's pack": "Somebody's" */
     const size_t len = strlen(v);
     if (len <= 5 || strcmp(v + len - 5, " pack")) return v;
     snprintf(out, n, "%.*s", (int)(len - 5), v);

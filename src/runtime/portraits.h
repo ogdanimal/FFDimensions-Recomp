@@ -261,6 +261,12 @@ void portraits_job_zone(int i, int own[4], int r[4]);  /* the touch cell of job 
 #define PT_MG_FACE_LEFT_PX 502.0f  /* the drawn left edge */
 #define PT_MG_FIG_SCALE 0.7f     /* .. without a face: the game's figure, smaller (it is higher than a row), its middle in the face's place: its record moves by */
 #define PT_MG_FIG_DY -6
+/* .. the heroes an item can be used on (menu page 3): the game's rows, 50 high, five of them in the window; the face in the figure's place */
+#define PT_IT_FACE_X 41.7f       /* the drawn left edge, 262 px */
+#define PT_IT_FACE_MID 25.0f
+#define PT_IT_FACE_PX 84.0f
+#define PT_IT_AIL_X 290.0f       /* an ailment sign, one at a time: on the job's line, under the level */
+#define PT_IT_AIL_Y 28.0f
 #define PT_MG_AIL_X 405.0f
 #define PT_MG_AIL_Y 11.0f
 /* the hero's face on such a page, or 0: there is no picture, or the player wants none. u0, v0: where a host picture's window pixel 0, 0 lies there (game units,
@@ -277,6 +283,10 @@ int portraits_low_join(void);      /* it is 1: the line another one follows on, 
 int portraits_low_line(int y);     /* its y (y: the game's); the next line's turn */
 void portraits_low_line_end(void);
 int portraits_low_rec(int id);     /* a layout record that is such a text: 1, big: 2, only a third line goes on after the second: 3; 0 none */
+uint8_t *portraits_member_px(int member);  /* member-NN.png as 160 x 160 RGBA for a page the host draws (host/namepage.c), or NULL: none, or the player wants no menu portraits; the caller frees it */
+uint8_t *portraits_member_any(int member);  /* the same, whatever the setting says (its example in the settings menu) */
+int portraits_item_pick(void);  /* the Item page is open and shows faces */
+int portraits_faces_on(void);  /* the controller look's pages show faces now: the switch is on and the pack is there */
 int portraits_cast_rows(int set);  /* 1 / 0: the heroes' rows of the Magic page are drawn from here on / no more; -1 = only ask */
 /* THE EQUIPMENT PAGE (ORCH's drawing, 12-26; equippage.c). A window's x = px / 1.875 - 21.3, its top y = py / 1.875 - 15.6; texts: measured on the page */
 #define PT_EQ_TOP_BOX {0, -5, 640, 133}     /* record 0xa4: 40 .. 1238 px, 20 .. 270 px: the face, the name, the five slots */

@@ -7,7 +7,7 @@ W, 12-18 design note; updated 12-19 to what shipped in v0.7.0 and 12-22 to v0.8.
 
 - Settings > Pixel Mode > "Import pixel art..." (in a build without a download address the row still reads "Import Final Fantasy Legends Pixel Assets
   (i-mode)..."). The same pages come up at the first start and as "Pixel art update".
-- With an address: "Download the pixel art" (see NOTES.md, "The pixel art download"), or "Import pixel art".
+- With an address: "Get the pixel art" (see NOTES.md, "The pixel art download"), or "Use my own pixel art".
 - It takes, from one pick, any or all of:
   - the Final Fantasy Legends (i-mode) downloads (`.sp` / `.jar` / `.jam`, the `Chapter_*` folders);
   - art: an art folder with `Inventory.csv`, or PNGs named like the game's textures;

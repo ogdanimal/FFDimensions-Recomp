@@ -74,6 +74,7 @@ static const char *mix_credit(int c) {
     char who[6][48];
     int n, k = 0, by[ARTSETS_MAX] = {0}, total = 0;
     pinv();  /* (pls_read: g_pls.mixby) */
+    if (mix_digits(c)) return "";  /* the 2010 game's */
     if (gen[c] == custom_art_gen() + 1) return t[c];
     gen[c] = custom_art_gen() + 1;
     t[c][0] = 0;

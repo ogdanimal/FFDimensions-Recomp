@@ -4,9 +4,10 @@
 #pragma once
 #include "overlay.h"
 
-enum { BP_BODY, BP_NOTE, BP_TEXT, BP_PATH, BP_FOUND, BP_BAD, BP_PAIR, BP_MID };  /* big centred / small centred / left / small left, shortened in the middle /
+enum { BP_BODY, BP_NOTE, BP_TEXT, BP_PATH, BP_FOUND, BP_BAD, BP_PAIR, BP_MID, BP_NEAR };  /* big centred / small centred / left / small left, shortened in the middle /
                                                                  * a file row: name left, state right (green), the same in orange / centred, right part green /
-                                                                 * BP_TEXT centred, over lines of about one length (a BP_PATH on the same page is centred too) */
+                                                                 * BP_TEXT centred, over lines of about one length (a BP_PATH on the same page is centred too) /
+                                                                 * BP_NEAR: a BP_NOTE close below the line before it */
 #define BP_LINES 10
 typedef struct {
     const char *title;
@@ -21,6 +22,12 @@ typedef struct {
     const char *esc;             /* Esc / the pad's B = the last button, with this word in the key line; NULL = they do nothing */
 } bp_page_t;
 
+/* how the settings are opened, for the pages' texts: BP_WAY's \1 becomes the key, the pad's button or Android's Back when it is drawn, as the player has
+ * set them up (remap_menu_key / _pad). The host sets bp_way_style (CTRLUI_*: what the player used last, or BP_WAY_TOUCH) before it draws */
+#define BP_WAY_TOUCH -1
+#define BP_WAY "Settings (\1), then Pixel Mode."
+extern int bp_way_style;
+const char *bp_words(const char *s);  /* s with that filled in (one buffer: valid until the next call) */
 void bp_line(bp_page_t *p, int kind, const char *left, const char *right);
 void bp_view(ov_canvas *c, float k, float ox, float oy);          /* page point (x, y) = canvas pixel (ox + x * k, oy + y * k), for all calls below */
 void bp_view_keep(int back);  /* 0: remember the view (one), 1: take it back: for a picture drawn between two pages */

@@ -1,0 +1,161 @@
+/* Settings > Interface: the examples of the Portraits and Mini map rows (owner 12-27). Pictures of the game (lookpic.c: the player's own files, as the game
+ * shows its art now) with the game's windows drawn over them; the faces are the player's art pack's (runtime/portraits.c), a plain head without one.
+ * The line in the message window is made up. The battle and dialog window rows have the game's own saved pictures (settings_winprev.inc). */
+static int ex_row(int r) { return r == R_MFACES || r == R_DFACES || r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA; }
+static const struct { const char *name; int id, lv, hp, mp; } k_ex_hero[3] = {{"Sol", 0, 3, 71, 21}, {"Diana", 6, 1, 38, 25}, {"Glaive", 7, 3, 81, 16}};
+
+/* the pictures the last drawing asked for: they are made between two frames, and the page is drawn again when one is ready */
+static struct { int kind, w, h; } g_ex_ask[8];
+static int g_ex_n, g_ex_sel = -1;  /* for the row g_ex_sel: another row asks anew */
+static lookpic_t ex_pic(int kind, int w, int h) {
+    int i = 0;
+    if (g_ex_sel != g_sel || g_ex_n == 8) { g_ex_n = 0; g_ex_sel = g_sel; }
+    while (i < g_ex_n && (g_ex_ask[i].kind != kind || g_ex_ask[i].w != w || g_ex_ask[i].h != h)) i++;
+    if (i == g_ex_n) { g_ex_ask[i].kind = kind; g_ex_ask[i].w = w; g_ex_ask[i].h = h; g_ex_n++; }
+    return lookpic_get(kind, 0, "", w, h);
+}
+static unsigned ex_tick(int shown) {  /* every frame of the menu; another number = draw the page again */
+    unsigned sum = 1;
+    if (!shown || !ex_row(g_sel) || g_ex_sel != g_sel) return 0;
+    int wait = 0;
+    for (int i = 0; i < g_ex_n; i++) wait |= lookpic_get(g_ex_ask[i].kind, 0, "", g_ex_ask[i].w, g_ex_ask[i].h).wait;
+    if (wait) lookpic_step();
+    for (int i = 0; i < g_ex_n; i++) sum = sum * 31 + lookpic_get(g_ex_ask[i].kind, 0, "", g_ex_ask[i].w, g_ex_ask[i].h).gen;
+    return sum;
+}
+
+static uint8_t *g_ex_face[3];
+static int g_ex_face_gen = -1;  /* custom_art_gen of the faces read */
+static void ex_free(void) {
+    for (int i = 0; i < 3; i++) { if (g_ex_face[i]) stbi_image_free(g_ex_face[i]); g_ex_face[i] = NULL; }
+    g_ex_face_gen = -1; g_ex_n = 0; g_ex_sel = -1;
+}
+static const uint8_t *ex_face(int i) {
+    if (g_ex_face_gen != custom_art_gen()) { ex_free(); g_ex_face_gen = custom_art_gen(); for (int k = 0; k < 3; k++) g_ex_face[k] = portraits_member_any(k_ex_hero[k].id); }
+    return g_ex_face[i];
+}
+/* RGBA over what is there, stretched to a page rect: each pixel the part of the picture below it, averaged */
+static void ex_blit(ov_canvas *c, const uint8_t *px, int W, int H, float x, float y, float w, float h, float alpha) {
+    const float k = g_v2_k;
+    const int X0 = (int)(g_v2_ox + x * k + .5f), Y0 = (int)(g_v2_oy + y * k + .5f), pw = (int)(w * k + .5f), ph = (int)(h * k + .5f);
+    if (!px || pw < 1 || ph < 1) return;
+    for (int yy = 0; yy < ph; yy++) for (int xx = 0; xx < pw; xx++) {
+        const int cx = X0 + xx, cy = Y0 + yy;
+        if (cx < 0 || cy < 0 || cx >= c->w || cy >= c->h || ov_clipped(cx, cy)) continue;
+        int u0 = xx * W / pw, u1 = (xx + 1) * W / pw, v0 = yy * H / ph, v1 = (yy + 1) * H / ph;
+        if (u1 <= u0) u1 = u0 + 1;
+        if (v1 <= v0) v1 = v0 + 1;
+        unsigned sum[3] = {0}, a = 0, n = 0;
+        for (int v = v0; v < v1; v++) for (int u = u0; u < u1; u++) {
+            const uint8_t *q = px + ((size_t)v * (size_t)W + (size_t)u) * 4;
+            for (int i = 0; i < 3; i++) sum[i] += q[i] * (unsigned)q[3];
+            a += q[3]; n++;
+        }
+        if (!a) continue;
+        uint8_t *d = c->px + ((size_t)cy * (size_t)c->w + (size_t)cx) * 4;
+        const float t = (float)a / (float)n / 255 * alpha;
+        for (int i = 0; i < 3; i++) d[i] = (uint8_t)((float)sum[i] / (float)a * t + (float)d[i] * (1 - t) + .5f);
+        d[3] = 255;
+    }
+}
+static void ex_head(float x, float y, float s) {  /* no art pack: a plain head and shoulders in a square of s */
+    const uint32_t col = V2C(126, 146, 214);
+    bp_rect(x + .30f * s, y + .12f * s, .40f * s, .44f * s, .20f * s, col, col, 1);
+    bp_rect(x + .14f * s, y + .62f * s, .72f * s, .38f * s, .17f * s, col, col, 1);
+    bp_rect(x + .14f * s, y + .82f * s, .72f * s, .18f * s, 0, col, col, 1);
+}
+static void ex_frame(float x, float y, float w, float h) { bp_rect(x - 3, y - 3, w + 6, h + 6, 0, V2_WHITE, V2_WHITE, 1); }
+static void ex_window(ov_canvas *c, float x, float y, float w, float h, float scale) {  /* the player's window style and colour, its frame as thin as the picture is small */
+    if (!v2_style_now()) {  /* the game's own HD window: a thin light line around the colour's two shades */
+        const float e = fmaxf(2 * scale, 1.5f);
+        const uint32_t top = V2C(v2_scale(58, 0), v2_scale(82, 1), v2_scale(204, 2)), low = V2C(v2_scale(14, 0), v2_scale(20, 1), v2_scale(58, 2)), edge = V2C(214, 226, 244);
+        bp_rect(x, y, w, h, 0, edge, edge, 1);
+        bp_rect(x + e, y + e, w - 2 * e, h - 2 * e, 0, top, low, 1);
+        return;
+    }
+    const float m = g_v2_art_m;
+    g_v2_art_m = scale;
+    v2_window(c, x, y, w, h);
+    g_v2_art_m = m;
+}
+/* the game's picture behind an example, filling x, y, w, h (page units) */
+static void ex_scene(ov_canvas *c, int kind, float x, float y, float w, float h) {
+    const lookpic_t p = ex_pic(kind, (int)(w * g_v2_k + .5f), (int)(h * g_v2_k + .5f));
+    bp_rect(x, y, w, h, 0, V2C(22, 32, 96), V2C(22, 32, 96), 1);
+    if (p.px) ex_blit(c, p.px, p.w, p.h, x, y, w, h, 1);
+}
+
+static void ex_talk(ov_canvas *c, float px, float py, float f) {  /* a message in the first town; f: page units per window pixel */
+    const int W = g_pix_w, H = g_pix_h, cui = ctrlui_active(), on = g_settings.dialog_portraits || !portraits_dir();
+    const wp_lay L = wp_layout(&g_settings, 0, W, H, cui);
+    ex_scene(c, LP_TALK, px, py, W * f, H * f);
+    for (int i = 0; i < L.n; i++) {
+        if (L.kind[i] != WPK_MSG) continue;
+        const float u = L.s * f, x = px + (L.ox + L.r[i][0] * L.s) * f, y = py + (L.oy + L.r[i][1] * L.s) * f, w = L.r[i][2] * u, h = L.r[i][3] * u, z = 16 * u;
+        ex_window(c, x, y - 28 * u, 150 * u, 29 * u, .5f * u);
+        bp_text_box(x, y - 28 * u, 150 * u, 30 * u, "Diana", z, V2_WHITE);
+        ex_window(c, x, y, w, h, .5f * u);
+        float tx = x + (cui ? 16 : 42) * u;
+        if (on) {
+            const uint8_t *face = ex_face(1);
+            if (face) ex_blit(c, face, 160, 160, x + DLGFACE_IN * u, y + DLGFACE_IN * u, DLGFACE_SIZE * u, (DLGFACE_SIZE - 2) * u, 1);
+            else ex_head(x + DLGFACE_IN * u, y + DLGFACE_IN * u, (DLGFACE_SIZE - 2) * u);
+            tx = x + DLGFACE_TEXT * u;
+        }
+        bp_text_line(tx, y + 12 * u, 24 * u, "Let us rest at the inn first.", z, V2_WHITE);
+        bp_text_line(tx, y + 36 * u, 24 * u, "We can go on in the morning!", z, V2_WHITE);
+        for (int j = 0; j < 6; j++) bp_rect(x + w - (22 - j) * u, y + h - (14 - j) * u, (12 - 2 * j) * u, u + .5f, 0, V2_WHITE, V2_WHITE, 1);  /* the arrow: it goes on */
+    }
+}
+/* three rows of the game's main menu, with its own numbers (runtime/portraits.h: pixels at 1280 x 720) */
+static void ex_menu(ov_canvas *c, float x, float y, float w, float h) {
+    static const float ROW = 124, SHIFT = 30;
+    const int on = g_settings.menu_portraits || !portraits_dir();
+    const float u = w / 715, top = y + (h - 3 * ROW * u) / 2;
+    /* a pixel font has whole sizes only: where three lines are too tall for a row, the name and the HP are enough */
+    const int lines = bp_text_width("Glaive", 30 * u) > 100 * u ? 2 : 3;
+    ex_window(c, x, y, w, h, 1);
+    for (int i = 0; i < 3; i++) {
+        const float ry = top + (float)i * ROW * u, name = 30 * u, lab = 26 * u;
+        const float line[3] = {ry + (lines == 3 ? 12 : 22) * u, ry + (lines == 3 ? 46 : 68) * u, ry + 80 * u}, X = x + (SHIFT - 20) * u, lv = (lines == 3 ? 500 : 480) * u;
+        char t[16];
+        if (on) {
+            const uint8_t *face = ex_face(i);
+            const float s = 118 * u, fx = x + (45 + SHIFT) * u, fy = ry + (ROW - 118) / 2 * u;
+            if (face) ex_blit(c, face, 160, 160, fx, fy, s, s, 1); else ex_head(fx, fy, s);
+        } else {
+            const float s = 93.75f * u;  /* the figure's cell: 50 units */
+            const int d = (int)(s * g_v2_k + .5f);
+            const lookpic_t p = ex_pic(LP_HERO + i, d, d);
+            if (p.px) ex_blit(c, p.px, p.w, p.h, x + (104 + SHIFT) * u - s / 2, ry + (ROW * u - s) / 2, s, s, 1);
+            if (i) bp_rect(x + 42 * u, ry - u, w - 84 * u, 2 * u, 0, V2C(110, 132, 215), V2C(110, 132, 215), 1);  /* the real menu's line, there only without faces */
+        }
+        bp_text_line(X + 318 * u, line[0], 34 * u, k_ex_hero[i].name, name, V2_WHITE);
+        bp_text_line(X + lv, line[0], 34 * u, "LV", lab, V2_GROUP);
+        snprintf(t, sizeof t, "%d", k_ex_hero[i].lv);
+        bp_text_vc(X + 572 * u, line[0], 34 * u, t, name, V2_WHITE, 2);
+        for (int k = 0; k < lines - 1; k++) {
+            snprintf(t, sizeof t, "%d", k ? k_ex_hero[i].mp : k_ex_hero[i].hp);
+            bp_text_line(X + 318 * u, line[1 + k], 34 * u, k ? "MP" : "HP", lab, V2_GROUP);
+            bp_text_vc(X + 440 * u, line[1 + k], 34 * u, t, name, V2_WHITE, 2);
+            bp_text_vc(X + 456 * u, line[1 + k], 34 * u, "/", name, V2_WHITE, 1);
+            bp_text_vc(X + 572 * u, line[1 + k], 34 * u, t, name, V2_WHITE, 2);
+        }
+    }
+}
+static int ex_draw(ov_canvas *c, float bx, float by, float bw, float bh) {
+    const int W = g_pix_w, H = g_pix_h;
+    if (g_sel != R_MFACES && g_sel != R_DFACES) return 0;
+    if (W <= 0 || H <= 0) return 1;
+    const float fr = 3;
+    if (g_sel == R_MFACES) {
+        const float w = fminf(bw - 2 * fr, (bh - 2 * fr) * 16 / 9), h = w * 9 / 16, x = bx + (bw - w) / 2, y = by + (bh - h) / 2;
+        bp_rect(x, y, w, h, 0, V2C(6, 8, 24), V2C(6, 8, 24), 1);
+        ex_menu(c, x, y, w, h);
+        return 1;
+    }
+    const float f = fminf((bw - 2 * fr) / W, (bh - 2 * fr) / H), x = bx + (bw - W * f) / 2, y = by + (bh - H * f) / 2;
+    ex_frame(x, y, W * f, H * f);
+    ex_talk(c, x, y, f);
+    return 1;
+}

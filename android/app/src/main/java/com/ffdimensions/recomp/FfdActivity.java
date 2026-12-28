@@ -691,8 +691,8 @@ public class FfdActivity extends SDLActivity {
     /** Folder or zip: a dialog a controller can drive (A = the focused button, B = Cancel), then the matching system picker. */
     private void cuChoose() {
         /* the one pixel assets import (owner 12-19): the words of the desktop page (pixassets.c) */
-        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Import pixel art")
-            .setMessage("Choose the folder or .zip with your Final Fantasy Legends (i-mode) downloads, art (PNGs or an art folder) and fonts.").setCancelable(false);
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Use my own pixel art")
+            .setMessage("Choose a folder or a .zip. It can hold pictures (PNG), fonts, or the game files of the first version for phones from 2010.").setCancelable(false);
         b.setPositiveButton("Folder", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { cuPick(CU_REQ_DIR); } });
         b.setNeutralButton("Zip file", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { cuPick(CU_REQ_ZIP); } });
         b.setNegativeButton("Cancel", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { cuState = 3; } });

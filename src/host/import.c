@@ -1179,6 +1179,7 @@ static int pick_folder(dlg_t *d) {
         fprintf(stderr, "first run: folder picker -> %s\n", d->path[0] ? d->path : "cancelled");
         return d->path[0] != 0;
     }
+    fr_step_back(1);
     SDL_ShowOpenFolderDialog(dlg_cb, d, fr_window(), home, false);
 #else
     SDL_ShowOpenFolderDialog(dlg_cb, d, NULL, home, false);
@@ -1190,6 +1191,9 @@ static int pick_folder(dlg_t *d) {
         dlg_drain();
         SDL_Delay(30);
     }
+#ifndef __ANDROID__
+    fr_step_back(0);
+#endif
     dialog_back();
     return d->path[0] != 0;
 }
@@ -1201,11 +1205,13 @@ static int pick_apks(dlg_t *d) {  /* one .apks file; 1 with d->path set, 0 when 
     if (rt_no_dialogs() && !getenv("FFD_FR_SCRIPT")) { fprintf(stderr, "dialog (FFD_NO_DIALOGS): file picker -> cancelled\n"); return 0; }
     if (getenv("FFD_FR_SCRIPT")) return pick_folder(d);
     static const SDL_DialogFileFilter f[] = {{"App backup (.apks, .xapk, .apkm, .zip)", "apks;xapk;apkm;zip"}, {"All files", "*"}};
+    fr_step_back(1);
     SDL_ShowOpenFileDialog(dlg_cb, d, fr_window(), f, 2, getenv("HOME"), false);
     while (!d->done) {
         if (fr_active()) fr_idle(); else dlg_drain();
         SDL_Delay(30);
     }
+    fr_step_back(0);
     dialog_back();
     return d->path[0] != 0;
 }
@@ -1238,11 +1244,13 @@ static int pick_any(dlg_t *d) {
     { int ffd_mac_pick_any(char *o, size_t len), r = ffd_mac_pick_any(d->path, sizeof d->path); if (r >= 0) return r; }  /* mac_pick.m */
 #endif
     static const SDL_DialogFileFilter f[] = {{"A .zip, or any file in the folder", "zip;png;csv;ttf;otf;sp;jar;jam"}, {"All files", "*"}};
+    fr_step_back(1);
     SDL_ShowOpenFileDialog(dlg_cb, d, fr_window(), f, 2, getenv("HOME"), false);
     while (!d->done) {
         if (fr_active()) fr_idle(); else dlg_drain();
         SDL_Delay(30);
     }
+    fr_step_back(0);
     dialog_back();
     return d->path[0] != 0;
 }
@@ -1301,15 +1309,19 @@ static unsigned g_own_new, g_own_moved;
 unsigned import_own_kinds(unsigned *moved) { *moved = g_own_moved; return g_own_new; }
 static int (*g_look_page)(int added);
 void import_look_page(int (*page)(int added)) { g_look_page = page; }
+static int look_follows(void) {  /* the page below comes after the pixel art's last one */
+    char mk[1300];
+    snprintf(mk, sizeof mk, "%s/.look-asked", datadir_root());
+    return g_art_added && g_look_page && !file_exists(mk);
+}
 /* "How should your game look?" after the pixel art import, before the game starts: once in a data folder (.look-asked, as settings_look.inc).
  * The page is the host's (main_sdl.c: it has the settings); here: when it comes, and what its pictures need. They are made from the game's files
  * and the new art without the running game (lookpic.c): the obb and the art's folders. 0 = go on (chosen, or no page), 1 = the window was closed, 2 = Back */
 static int first_run_look(void) {
     char mk[1300];
     ffd_paths_t vp;
-    if (!g_art_added || !g_look_page) return 0;
+    if (!look_follows()) return 0;
     snprintf(mk, sizeof mk, "%s/.look-asked", datadir_root());
-    if (file_exists(mk)) return 0;
     int v = FFD_V120;
 #ifdef FFD_WITH_V113
     if (!datadir_imported(FFD_V120)) v = FFD_V113;
@@ -1347,6 +1359,7 @@ static int first_run_ready(const fr_page_t *ready) {  /* "Your game is ready" an
                 if ((r->imode && r->imode_rc == 0) || (r->custom && r->custom_rc == 0 && r->cu.total)) g_art_added = 1;  /* pictures, not only a font (as settings_look.inc look_import) */
                 g_own_new |= r->cu.own_new; g_own_moved |= r->cu.own_moved;
                 g_pixel_added = 1 | (r->custom && r->custom_rc == 0 ? 2 : 0) | (r->custom_rc == 0 && r->cu.font1 ? 4 : 0) | (r->imode && r->imode_rc == 0 ? 8 : 0) | (r->custom_rc == 0 ? r->cu.style1 << 4 : 0);
+                if (look_follows()) af_next();
             }
             SDL_Delay(30);
         }
@@ -1387,14 +1400,13 @@ static int first_run(void) {  /* 0 imported, 1 the player quit */
     const int both = (1 << FFD_V120) | (1 << FFD_V113);
     memset(&p, 0, sizeof p);
     p.title = "Your game is ready";
-    bp_line(&p, BP_BODY, (g_imported & both) == both ? "Versions 1.2.0 and 1.1.3 were imported." : g_imported & 1 << FFD_V113 ? "Version 1.1.3 was imported." : "Version 1.2.0 was imported.", NULL);
+    p.foot = (g_imported & both) == both ? "Versions 1.2.0 and 1.1.3 were imported." : g_imported & 1 << FFD_V113 ? "Version 1.1.3 was imported." : "Version 1.2.0 was imported.";
     char part[280];
     if (g_part120[0]) {
         snprintf(part, sizeof part, "Missing: %s", g_part120);
         bp_line(&p, BP_NOTE, "Version 1.2.0 was not imported: not all of its files are there.", NULL);
-        bp_line(&p, BP_NOTE, part, NULL);
+        bp_line(&p, BP_NEAR, part, NULL);
     }
-    bp_line(&p, BP_NOTE, "Press F1 at any time for the settings.", NULL);
     return first_run_ready(&p);  /* with either version (issue 27, 0.9.2: the art is built in the shapes of the game's files, 1.1.3's too); the loop
                                   * above ends only after a good import, so one of them is there */
 }
@@ -2006,7 +2018,7 @@ int import_prepare(char *lib, char *obb, char *raw, size_t n) {
     if (test_getenv("FFD_TEST_FR_LOOK") && (datadir_imported(FFD_V120) || datadir_imported(FFD_V113)) && fr_open() == 0) {  /* TEST: the first run's look page alone, in a data folder that has the game and the art */
         g_art_added = 1; g_pixel_added = 1 | 2 | 8;  /* (as after an import of art and i-mode pictures) */
         const int l = first_run_look();
-        fr_close();
+        if (l) fr_close(); else fr_leave();
         if (l) return 1;  /* closed, or Back; else the start goes on as always */
         if (!datadir_ready(FFD_V120)) return 3;  /* only 1.1.3: it plays, as after a first run that imported only it */
     }
@@ -2061,8 +2073,10 @@ int import_prepare(char *lib, char *obb, char *raw, size_t n) {
 #endif
 #ifndef __ANDROID__
     if ((!auto_dir || !*auto_dir) && fr_open() == 0) {
+        af_other_window = fr_step_back;
         int q = first_run();
-        fr_close();
+        af_other_window = NULL;
+        if (q) fr_close(); else fr_leave();  /* on into the game: its first picture comes into this window */
         if (q) { titlemusic_stop(0); return 1; }
         goto imported;
     }

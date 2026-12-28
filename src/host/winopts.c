@@ -47,6 +47,16 @@ void winopts_init(SDL_Window *win) {
     reopen_window(win);  /* opened again by itself: where it was, before it is shown and before fullscreen takes its display */
 }
 
+/* the first run's window, now the game's (0.9.3.1): it is in the player's mode and size already; only what differs is done (an exclusive mode, --size) */
+void winopts_taken(int w, int h) {
+    int cw = 0, ch = 0;
+    const int full = (SDL_GetWindowFlags(g_win) & SDL_WINDOW_FULLSCREEN) != 0;
+    SDL_GetWindowSize(g_win, &cw, &ch);
+    if (g_settings.window_mode == WM_EXCLUSIVE || full != (g_settings.window_mode != WM_WINDOWED)) winopts_apply_window();
+    else if (!full && (cw != w || ch != h) && !(SDL_GetWindowFlags(g_win) & SDL_WINDOW_MAXIMIZED)) { SDL_SetWindowSize(g_win, w, h); SDL_SyncWindow(g_win); winopts_fit_window("size"); }
+    rt_log("first run: its window goes on as the game's (%dx%d%s)\n", cw, ch, full ? ", full screen" : "");
+}
+
 void winopts_apply_window(void) {
     const settings_t *st = &g_settings;
     if (st->window_mode == WM_WINDOWED) {

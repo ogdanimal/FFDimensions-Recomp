@@ -793,7 +793,13 @@ static void tries_of(const char *name, int cat, tries_t *o) {
     cand_t cand[CANDS];
     const int nc = style ? 0 : set_cands(cat, name, cand);
     int conv = !(own_pick(cat) && g_base[cat].orig);  /* 0: HD was chosen for what the own set lacks, so no i-mode picture either */
+    /* owner 12-27: Mixed shows the i-mode damage numbers (the whole sheet, with its battle signs), whatever its list says; the list's where they are not there */
+    const int digits = conv && g_dir[0] && cat == PXC_DIGITS && !strcmp(pick_id(cat), PXSET_MIXED) ? own_pick(cat) : -1;  /* the place in the order: after the own set */
     for (int i = 0; i < nc; i++) {
+        if (i == digits) {
+            if (g_c120) TRY(NULL, 1, "%s/c120/%s.png", g_dir, name);
+            TRY(NULL, 0, "%s/%s.png", g_dir, name);
+        }
         const char *art = set_art(cand[i].id);
         if (!art) continue;
         char apath[1200];
@@ -837,6 +843,12 @@ int pixpack_paths(const char *file, int scenario, int map, int slot, char (*path
     pixpack_chip_hint(sc, m, sl);
     memcpy(paths, t.p, (size_t)t.n * sizeof t.p[0]);
     return t.n;
+}
+/* The damage digits: 10 x 4 cells of 16 x 16. The games draw 15 x 15 of each; the last column and row are 1.2.0's empty gap between them. The i-mode
+ * digits (8 x 8 at 2x) fill it, and a thin line of the "0" showed beside the "1" */
+static void digit_gaps(uint8_t *px, int w, int h) {
+    if (w != 256 || h != 256) return;
+    for (int y = 0; y < 64; y++) for (int x = 0; x < 160; x++) if (x % 16 == 15 || y % 16 == 15) memset(px + ((size_t)y * w + x) * 4, 0, 4);
 }
 uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
     g_bg_layout = g_bg_iw = g_bg_ih = 0;
@@ -897,6 +909,7 @@ uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
     else if (out) memcpy(out, px, (size_t)w * h * 4);
     artkeep_give_back(held);
     if (out && t == fixat) sheet_chips(out, w, h, tr.fix, name);
+    if (out && !custom && cat == PXC_DIGITS && !padded) digit_gaps(out, w, h);
     if (out && tile) tilefill_sheet(name, out, w, h, 4, NULL);
     if (out && cat == PXC_BTLBG && w == PIXBG_W && h == PIXBG_H && !padded) { btlbg_gutter(out); if (bg_whole(tr.p[t])) g_bg_layout = PIXBG_WHOLE; }
     if (out && cat == PXC_BTLBG && padded) { bg_own_edges(out, w, h, iw, ih); g_bg_layout = PIXBG_OWN; g_bg_iw = iw; g_bg_ih = ih; }

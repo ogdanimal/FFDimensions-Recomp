@@ -64,9 +64,17 @@ static void reset(ahead_t *a) {
     a->next = 0;
     a->dec = -1;
 }
+/* the slot for a new reader (0 = free). Its two buffers stay and serve the next song: clearing the whole slot lost them, about 180 KB for each song started (12-27) */
+static void take(ahead_t *a, uint64_t reader) {
+    reset(a);
+    a->reader = reader;
+    a->chunk = a->rest = 0;
+    a->at_end = 0;
+    a->wrap_to = -1;
+}
 static void drop(uint64_t reader) {
     ahead_t *a = find(reader);
-    if (a) { reset(a); a->reader = 0; a->chunk = 0; a->at_end = 0; a->wrap_to = -1; }
+    if (a) take(a, 0);
 }
 
 /* the Read preconditions at position pos; *n = the frames it would read (0 = it reads nothing) */
@@ -179,10 +187,7 @@ static int on_read(ctx_t *c) {
     if (!a) {
         for (int i = 0; i < NREADERS && !a; i++) if (!g_r[i].reader) a = &g_r[i];
         if (!a) return 1;  /* table full: the Read itself is done either way */
-        memset(a, 0, sizeof *a);
-        a->reader = r;
-        a->wrap_to = -1;
-        a->dec = -1;
+        take(a, r);
     }
     /* what the next Read will be (plan() uses it at the next tick) */
     if (a->at_end && pos0 < rd32(r + 0x8)) a->wrap_to = pos0;

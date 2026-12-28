@@ -346,6 +346,10 @@ void settings_load(const char *path) {
     settings_pix_characters(&g_settings);
     if (g_settings.pix_zoom < 0) g_settings.pix_zoom = g_settings.field_zoom;  /* "allowed" */
     g_settings.pix_preset = settings_pix_preset_of(&g_settings);  /* ORCH 12-20: the Preset follows the rows (an older or hand-edited file) */
+    {   /* 0.9.3.1: an older or hand-edited file may leave nothing that opens the settings (not written back by itself) */
+        int kept = remap_keep_menu();
+        if (kept) rt_log("settings: %s: nothing opened the settings:%s%s again\n", path, kept & RM_KEPT_KEY ? " F1" : "", kept & RM_KEPT_PAD ? " Back" : "");
+    }
     if (ver < 3 && g_settings.turn_marker == 0) {  /* owner 12-14: the old default side becomes auto (above the head in the controller look); a Side chosen later is kept */
         g_settings.turn_marker = 2;
         g_settings_migrated = 1;

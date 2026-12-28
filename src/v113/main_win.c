@@ -130,6 +130,9 @@ static int (*g_save_import)(char *, size_t), (*g_save_export)(char *, size_t);
 void ffd113_set_saveio(int (*imp)(char *, size_t), int (*exp)(char *, size_t)) { g_save_import = imp; g_save_export = exp; }
 static int (*g_run_file)(int, const char *, unsigned char *, size_t *, char *, size_t);
 void ffd113_set_runio(int (*io)(int, const char *, unsigned char *, size_t *, char *, size_t)) { g_run_file = io; }
+/* 0.9.3.1: the first run's window is still on the screen (launcher.h launcher_opening): taken over as this one's, or closed by shown() at the first picture */
+static struct { SDL_Window *win; void (*shown)(void); } g_opening;
+void ffd113_set_opening(void *win, void (*shown)(void)) { g_opening.win = win; g_opening.shown = shown; }
 /* v0.1.2: the Android on-screen gamepad (src/host/touch_android.c in libmain) asks the engine that is running: this one's settings
  * (Settings > Controls > Touch controls / size) and whether its F1 menu (or the naming page) is open. what: 0 mode (0 off, 1 auto, 2 on), 1 size %, 2 menu. */
 int padui_touch_battle(void);
@@ -319,17 +322,20 @@ int main(int argc, char **argv) {
 #else  /* windowed: created hidden, shown once it fits the usable area (as the 1.2.0 host) */
     const int fit_first = g_settings.window_mode == WM_WINDOWED;
 #endif
+    const int taken = g_opening.win != NULL;
     if (getenv("FFD_HIDDEN_WINDOW") || fit_first) fl |= SDL_WINDOW_HIDDEN;
-    SDL_Window *win = SDL_CreateWindow(getenv("FFD_LAUNCHER") ? "Final Fantasy Dimensions 1.1.3 (recomp)" : "Final Fantasy Dimensions 1.1.3 (dynarmic prototype)", w, h, fl);
+    SDL_Window *win = taken ? g_opening.win : SDL_CreateWindow(getenv("FFD_LAUNCHER") ? "Final Fantasy Dimensions 1.1.3 (recomp)" : "Final Fantasy Dimensions 1.1.3 (dynarmic prototype)", w, h, fl);
+    if (taken) SDL_SetWindowTitle(win, "Final Fantasy Dimensions 1.1.3 (recomp)");
     if (!win) return host_start_failed(HOST_NO_DISPLAY, SDL_GetError());
     host_errors_window(win);
     g_icon_win = win;
     gameicon_apply(win, FFD_V113);  /* the game's own icon from the player's files, if imported (src/host/gameicon.h, owner 12-15) */
     winopts_init(win);
     reopen_host(win, host_quit);
-    if (g_settings.window_mode != WM_WINDOWED) winopts_apply_window();
+    if (taken) winopts_taken(w, h);
+    else if (g_settings.window_mode != WM_WINDOWED) winopts_apply_window();
     else winopts_fit_window("start");  /* a saved size larger than the usable area (src/host/winfit.h) */
-    if (fit_first && !getenv("FFD_HIDDEN_WINDOW")) {
+    if (fit_first && !taken && !getenv("FFD_HIDDEN_WINDOW")) {
         SDL_ShowWindow(win);
         SDL_SyncWindow(win);
         winopts_fit_window("shown");  /* macOS reads no borders on a hidden window (M 12-13): fit again with the title bar counted */
@@ -700,6 +706,11 @@ int main(int argc, char **argv) {
         nstat++;
         for (int k = 0; k < nshot; k++) if (frame == shot_f[k]) gl1_gpu_screenshot(shot[k]);
         gl1_gpu_end_frame();
+        if (g_opening.shown) {  /* (Wayland) the first picture is in this window: the first run's goes */
+            g_opening.shown();
+            g_opening.shown = NULL;
+            g32_log("first run: its window is closed, frame %d\n", frame);
+        }
         savedpics_after_frame(proto_scene(), proto_field_quiet, proto_battle_state, rt_msg_shown(), proto_redraw);  /* the settings Preview's saved pictures */
         if (slow_ms > 0 && proto_now_ms() - fs > slow_ms) {  /* FFD113_SLOW=ms: per-frame hitch log (the 1.1.3 headless host's, split by phase) */
             slow_snap_t s1;

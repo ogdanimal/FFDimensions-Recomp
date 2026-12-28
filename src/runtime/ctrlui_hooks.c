@@ -1922,7 +1922,7 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
             const int ko = hp == 0 || (cui_rd8(mem + 0x120) & 0x80), low = !ko && hp <= hpmax / 8;
             const uint32_t t = portraits_menu_tex(id, ko);
             const float bx = portraits_units(portraits_save_rows() ? PT_SAVE_BACK : PT_ROW_BACK);
-            pt_row_line(c, id, back);
+            if (!portraits_faces_on()) pt_row_line(c, id, back);  /* owner 12-27: no lines between the rows with the faces */
             if (!t) {  /* no picture of this member: the game's figure, in the middle of the face's place (front and back row) */
                 const float mid = portraits_units(PT_ROW_LEFT) + portraits_units(PT_ROW_FACE) / 2 + (back ? bx : 0);
                 const int own = (int32_t)cui_hook_arg(c, 3) - (back ? 16 : 0) - (g_mi_draw ? MI_PORTRAIT : 0);  /* the row's own x */

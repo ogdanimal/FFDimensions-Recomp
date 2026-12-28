@@ -541,13 +541,13 @@ static void v2t_draw(int w, int h) {
      * page shows changed: an input to the menu, a setting, the window, the menu style or font, a held button, the texts (help, note, row
      * labels and values: an import's progress, a timer's message), a preview picture (a game frame copied, a replay or a window picture
      * read). Else last frame's texture, not sent again */
-    typedef struct { unsigned in, sig, held; int w, h, st, fg, ser, sg, wg, pop, cf, cfy, more, sel, cat, col, left, page, big, peek, slide; settings_t set; } v2t_key;
+    typedef struct { unsigned in, sig, held, ex; int w, h, st, fg, ser, sg, wg, pop, cf, cfy, more, sel, cat, col, left, page, big, peek, slide; settings_t set; } v2t_key;
     v2t_key key;
     memset(&key, 0, sizeof key);
     {
         int cw, ch;
         key.in = g_ui_inputs; key.w = w; key.h = h; key.st = v2_style_now(); key.fg = font_gen * 2 + font_menu; gl1_capture(&cw, &ch, &key.ser);
-        key.sg = savedpics_gen(); key.wg = g_wp_gen; key.pop = g_v2_pop; key.cf = g_v2_cf; key.cfy = g_v2_cf_yes; key.sel = g_sel; key.cat = g_v2_cat;
+        key.sg = savedpics_gen(); key.wg = g_wp_gen; key.ex = ex_tick(pv); key.pop = g_v2_pop; key.cf = g_v2_cf; key.cfy = g_v2_cf_yes; key.sel = g_sel; key.cat = g_v2_cat;
         key.col = g_v2_col; key.left = g_v2_left; key.page = g_v2t_page; key.big = g_v2_big; key.peek = g_v2_peek; key.slide = g_v2t_sliding; key.more = g_v2_more;
         memcpy(&key.set, &g_settings, sizeof g_settings);
         unsigned hsh = 2166136261u;

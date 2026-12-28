@@ -45,7 +45,7 @@ int remap_action_of_key(int sc) {
         if (remap_key[a][0] == sc || remap_key[a][1] == sc) return a;
     if (sc == SDL_SCANCODE_AC_BACK) return RM_MENU;  /* fixed: the Android Back button opens / closes the settings (v0.1.2, issue #4) */
     if (sc == SDL_SCANCODE_KP_ENTER) return RM_A;
-    if (sc == SDL_SCANCODE_F1) return RM_MENU;    /* fixed: F1 always opens the menu */
+    if (sc == SDL_SCANCODE_F1) return RM_MENU;    /* F1 opens the menu unless the player gave it to another action (remap_keep_menu) */
     return -1;
 }
 
@@ -61,23 +61,47 @@ int remap_action_of_pad(int b) {
     if (b < 0) return -1;
     for (int a = 0; a < RM_COUNT; a++)
         if (remap_pad[a] == b) return a;
-    if (b == SDL_GAMEPAD_BUTTON_BACK) return RM_MENU;  /* fixed: Back / Select always opens the menu */
+    if (b == SDL_GAMEPAD_BUTTON_BACK) return RM_MENU;  /* as F1 */
     return -1;
 }
 
-void remap_bind_pad(int a, int b) {
-    if (a < 0 || a >= RM_COUNT) return;
+/* 0.9.3.1: the settings can always be opened, by the keyboard and by the gamepad, each on its own. If nothing in the player's table leads to them any
+ * more, F1 / Back does it again and is taken from the action that had it; as long as something does, the player's choice stays untouched.
+ * Asked of what a press does, not of the table: a key that Menu shares with an earlier action never reaches Menu, and F11 / F12 (full screen,
+ * screenshot) are taken by the hosts before the table. The Android Back key is not counted: it is no key of a keyboard. */
+int remap_keep_menu(void) {
+    int did = 0, *m = remap_key[RM_MENU], ok = remap_action_of_key(SDL_SCANCODE_F1) == RM_MENU;
+    for (int s = 0; s < 2; s++)
+        ok |= m[s] != SDL_SCANCODE_F11 && m[s] != SDL_SCANCODE_F12 && m[s] != SDL_SCANCODE_AC_BACK && remap_action_of_key(m[s]) == RM_MENU;
+    if (!ok) {
+        for (int a = 0; a < RM_COUNT; a++)
+            for (int s = 0; s < 2; s++) if (remap_key[a][s] == SDL_SCANCODE_F1) remap_key[a][s] = 0;
+        m[0] = SDL_SCANCODE_F1; m[1] = 0;
+        did |= RM_KEPT_KEY;
+    }
+    if (remap_action_of_pad(SDL_GAMEPAD_BUTTON_BACK) != RM_MENU && remap_action_of_pad(remap_pad[RM_MENU]) != RM_MENU) {
+        for (int a = 0; a < RM_COUNT; a++) if (remap_pad[a] == SDL_GAMEPAD_BUTTON_BACK) remap_pad[a] = -1;
+        remap_pad[RM_MENU] = SDL_GAMEPAD_BUTTON_BACK;
+        did |= RM_KEPT_PAD;
+    }
+    return did;
+}
+
+int remap_bind_pad(int a, int b) {
+    if (a < 0 || a >= RM_COUNT) return 0;
     for (int o = 0; o < RM_COUNT; o++)
         if (o != a && remap_pad[o] == b) remap_pad[o] = remap_pad[a];  /* swap: no action is left without a button */
     remap_pad[a] = b;
+    return remap_keep_menu();
 }
 
-void remap_bind_key(int a, int slot, int sc) {
-    if (a < 0 || a >= RM_COUNT || slot < 0 || slot > 1) return;
+int remap_bind_key(int a, int slot, int sc) {
+    if (a < 0 || a >= RM_COUNT || slot < 0 || slot > 1) return 0;
     for (int o = 0; o < RM_COUNT; o++)
         for (int s = 0; s < 2; s++)
             if ((o != a || s != slot) && remap_key[o][s] == sc && sc) remap_key[o][s] = remap_key[a][slot];
     remap_key[a][slot] = sc;
+    return remap_keep_menu();
 }
 
 const char *remap_action_id(int a) { return a >= 0 && a < RM_COUNT ? k_id[a] : ""; }
@@ -141,7 +165,7 @@ void remap_write(void *file) {
     if (!g_sc_name) return;  /* ffd-headless: no key names, nothing written (the file keeps no controls lines) */
     fprintf(f, "# controls (F1 > Controls > Remap buttons): pad_<action>=<button> (south east west north lb rb lt rt start back lstick rstick\n"
                "# dpup dpdown dpleft dpright paddle1..4 misc1 touchpad, or none), key_<action>=<key>[,<key>] (SDL key names, e.g. Return, Left Shift).\n"
-               "# F1 and the gamepad's Back button always open the menu as well; the left stick always walks.\n");
+               "# F1 and the gamepad's Back button open the settings (menu). You can choose others; one always stays. The left stick always walks.\n");
     for (int a = 0; a < RM_COUNT; a++) {
         const char *p = remap_pad_name(remap_pad[a]);
         fprintf(f, "pad_%s=%s\n", k_id[a], *p ? p : "none");
@@ -202,4 +226,53 @@ const char *remap_glyph_key(int ovg) {
         {SDL_SCANCODE_RALT, "Alt"}, {SDL_SCANCODE_SPACE, "Space"}, {SDL_SCANCODE_TAB, "Tab"}};
     for (size_t i = 0; i < sizeof shortn / sizeof shortn[0]; i++) if (shortn[i].sc == remap_key[a][0]) return shortn[i].n;
     return remap_key_name(remap_key[a][0]);
+}
+
+/* ---- names for the player ---- */
+const char *remap_pad_label(int b, int style) {
+    static const char *const face[3][4] = {{"A", "B", "X", "Y"}, {"Cross", "Circle", "Square", "Triangle"}, {"B", "A", "Y", "X"}};  /* south, east, west, north */
+    static const char *const more[3][6] = {{"LB", "RB", "LT", "RT", "Menu", "View"}, {"L1", "R1", "L2", "R2", "Options", "Share"}, {"L", "R", "ZL", "ZR", "+", "-"}};
+    const int st = style == CTRLUI_PLAYSTATION ? 1 : style == CTRLUI_NINTENDO ? 2 : 0;
+    switch (b) {
+    case SDL_GAMEPAD_BUTTON_SOUTH: return face[st][0];
+    case SDL_GAMEPAD_BUTTON_EAST: return face[st][1];
+    case SDL_GAMEPAD_BUTTON_WEST: return face[st][2];
+    case SDL_GAMEPAD_BUTTON_NORTH: return face[st][3];
+    case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: return more[st][0];
+    case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: return more[st][1];
+    case RM_PAD_LT: return more[st][2];
+    case RM_PAD_RT: return more[st][3];
+    case SDL_GAMEPAD_BUTTON_START: return more[st][4];
+    case SDL_GAMEPAD_BUTTON_BACK: return more[st][5];
+    case SDL_GAMEPAD_BUTTON_LEFT_STICK: return "Left stick";
+    case SDL_GAMEPAD_BUTTON_RIGHT_STICK: return "Right stick";
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: return "D-pad up";
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return "D-pad down";
+    case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return "D-pad left";
+    case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return "D-pad right";
+    case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1: return "Paddle 1";
+    case SDL_GAMEPAD_BUTTON_LEFT_PADDLE1: return "Paddle 2";
+    case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2: return "Paddle 3";
+    case SDL_GAMEPAD_BUTTON_LEFT_PADDLE2: return "Paddle 4";
+    case SDL_GAMEPAD_BUTTON_TOUCHPAD: return "Touchpad";
+    case SDL_GAMEPAD_BUTTON_MISC1: return "Extra button";
+    default: return remap_pad_name(b);
+    }
+}
+/* the key or button that opens the settings as the player has set them up: F1 and Back / Select do, unless a change in the Remap page gave them another job
+ * (Menu put on Y: Y's job goes to Back, both change places) */
+const char *remap_menu_key(void) {
+    if (remap_action_of_key(SDL_SCANCODE_F1) == RM_MENU) {
+#ifdef __APPLE__
+        return "fn + F1";  /* (a Mac's own keyboard: F1 alone is the brightness) */
+#else
+        return "F1";
+#endif
+    }
+    for (int i = 0; i < 2; i++) if (remap_key[RM_MENU][i]) return remap_key_name(remap_key[RM_MENU][i]);
+    return "";
+}
+const char *remap_menu_pad(int style) {
+    const int b = remap_action_of_pad(SDL_GAMEPAD_BUTTON_BACK) == RM_MENU ? SDL_GAMEPAD_BUTTON_BACK : remap_pad[RM_MENU];
+    return b < 0 ? "" : remap_pad_label(b, style);
 }
