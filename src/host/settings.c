@@ -29,7 +29,7 @@
 
 /* designated: a field added to settings_t in the middle can no longer shift the later defaults (12-11: the scaling field did) */
 settings_t g_settings = {.custom_assets = 1, .language = -1, .window_mode = WM_WINDOWED, .width = 1280, .height = 720, .vsync = 1, .volume = 100,
-                         .pause_unfocused = 1, .music_resume = 1, .dialog_portraits = 1, .menu_sounds = 1, .run_code = 1, .menu_portraits = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
+                         .pause_unfocused = 1, .music_resume = 1, .message_text = 0, .dialog_portraits = 1, .menu_sounds = 1, .run_code = 1, .menu_portraits = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
                          .ff_speed = 2, .controller_ui = 0, .button_glyphs = BG_AUTO, .window_color = WINDOW_COLOR_DEFAULT, .upscale = UP_OFF,
                          .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .mini_map_place = MM_STANDARD, .mini_map_size = 100, .mini_map_area = MM_AREA_16_9, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT, .frame_rate = 60};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
 
@@ -94,8 +94,10 @@ static int ci_cmp(const char *a, const char *b) {
     }
 }
 
+static const char *const k_mtext_tags[] = {"instant", "fast"};
 static const char *const k_mstyle_tags[] = {"original", "imode-thin", "imode-thick"};
 static const char *const k_bwidth_tags[] = {"compact", "full"}, *const k_bpos_tags[] = {"standard", "lower"}, *const k_bsize_tags[] = {"standard", "large"};
+int g_msg_typed;  /* settings.ini message_text: fast (enhance113.c) */
 int g_dlg_faces = 1;  /* settings.ini dialog_portraits (runtime/dlgfaces.h) */
 int g_dlg_full, g_dlg_lower, g_dlg_large;  /* owner 12-18: the dialog (field message) window settings, the same three (enhance.c / enhance113.c) */
 int g_bui_full, g_bui_lower, g_bui_large;  /* the battle window settings for the engines (enhance.c / enhance113.c, wsaxis.h) */
@@ -235,6 +237,7 @@ void settings_load(const char *path) {
     /* owner 12-11: motion_smoothing defaults to on the same way (fresh install or a file without the key; a saved off stays). The struct
      * default stays off for the headless test tools; the tools that pass a settings file pin FFD_MOTION_SMOOTH=0 (or write the key). */
     g_settings.motion_smoothing = 1;
+    g_settings.message_text = 1;  /* the same way: Fast for a player, Instant for the headless test tools */
     remap_defaults();
     remap_deadzone_pct = 25;
     FILE *f = fopen(path, "r");
@@ -301,6 +304,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "dialog_windows")) s->dialog_full = tag_index(v, k_bwidth_tags, 2, 0);
         else if (!strcmp(k, "dialog_position")) s->dialog_lower = tag_index(v, k_bpos_tags, 2, 0);
         else if (!strcmp(k, "dialog_size")) s->dialog_large = tag_index(v, k_bsize_tags, 2, 0);
+        else if (!strcmp(k, "message_text")) s->message_text = tag_index(v, k_mtext_tags, 2, 1);
         else if (!strcmp(k, "dialog_portraits")) s->dialog_portraits = tag_index(v, k_onoff_tags, 2, 1);
         else if (!strcmp(k, "custom_assets")) {}  /* owner 12-20: no Custom assets switch: the player's art and the i-mode art are one Pixel art set (an old "off" is ignored) */
         else if (!strcmp(k, "font")) s->font_custom = !ci_cmp(v, "custom");
@@ -474,6 +478,8 @@ int settings_save(void) {
                "dialog_windows=%s\n# dialog_position: standard (default), lower (closer to the bottom edge)\ndialog_position=%s\n"
                "# dialog_size: standard (default), large (with Pixel-perfect: the message window about as big as with Fit)\ndialog_size=%s\n",
             k_bwidth_tags[s->dialog_full != 0], k_bpos_tags[s->dialog_lower != 0], k_bsize_tags[s->dialog_large != 0]);
+    fprintf(f, "# message_text: fast (default: field messages come letter by letter), instant (whole pages, as the game)\n"
+               "message_text=%s\n", k_mtext_tags[s->message_text != 0]);
     fprintf(f, "# dialog_portraits: on (default: the speaker's face in the message window, when the art pack has a picture of them), off\n"
                "dialog_portraits=%s\n", k_onoff_tags[s->dialog_portraits != 0]);
     fprintf(f, "# music_resume: on (default: after a battle the area's music goes on from where it was), off (it starts over, as the original)\n"
@@ -600,6 +606,7 @@ void settings_apply_enhancements(void) {
     pixpack_setting(s->pixel_mode);  /* W41 Pixel mode: before the aspect too (its upload hook) */
     interp_core_set(s->motion_smoothing);  /* before the aspect: the effects' draw hook (enhance.c) */
     g_mm_place = s->mini_map_place; g_mm_size = s->mini_map_size; g_mm_area = s->mini_map_area;  /* before the aspect: its call works out whether the hooks run (enhance.c) */
+    g_msg_typed = s->message_text != 0;
     g_dlg_faces = s->dialog_portraits != 0;  /* before the aspect: its call works out whether the message hooks run (enhance.c) */
     rt_widescreen_set(aspect[s->widescreen]);
     rt_ff_set_speed(s->ff_speed);

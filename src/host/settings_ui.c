@@ -61,7 +61,7 @@
 
 enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_VOLUME, R_PAUSE, R_MUSRES, R_SOUNDS, R_RUNCODE, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE, R_PIXEL, R_MSTYLE,
        R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE,  /* battle reward rates, encounter rate (owner 12-11) */
-       R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_ANYJOB, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_FFMODE, R_TURNMARK, R_MFACES, R_DFACES, R_MMPLACE, R_MMSIZE, R_MMAREA, R_WINR, R_WING, R_WINB, R_FONT, R_PXPRESET, R_PXSRC0, R_PXSRC_LAST = R_PXSRC0 + 9, R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS,  /* issue #17 (W 12-20): Pixel mode art source rows */  /* owner 12-18: custom font / art (value rows) */  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
+       R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_ANYJOB, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_FFMODE, R_TURNMARK, R_MFACES, R_DFACES, R_MTEXT, R_MMPLACE, R_MMSIZE, R_MMAREA, R_WINR, R_WING, R_WINB, R_FONT, R_PXPRESET, R_PXSRC0, R_PXSRC_LAST = R_PXSRC0 + 9, R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS,  /* issue #17 (W 12-20): Pixel mode art source rows */  /* owner 12-18: custom font / art (value rows) */  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
        R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_PXCUST, R_PXRM, R_SHORTCUT, R_LOGDIR, R_TITLE, R_FOLLY, R_REFILL, R_ADDGIL, R_REMAP, R_WINRESET, R_WINPOP, R_CHEATS, R_BACK, R_TITLE_B, R_QUIT, R_COUNT };  /* R_TITLE_B: Return to title again, between Back and Quit (the owner, 12-23) */  /* R_WINPOP / R_CHEATS: the new menu's pop-ups (settings_menu.inc) */  /* R_IMPORT on: action rows */
 
 static settings_host_t g_host;
@@ -108,7 +108,7 @@ static const struct { const char *name; int rows[22]; } k_groups[] = {  /* rows 
 #else
 #define PAUSE_MIN " A minimized game always pauses."  /* (main_sdl.c, v113/main_win.c: want_pause = minimized || ...) */
 #endif
-    {"Display", {R_MODE, R_SIZE, R_PAUSE, R_VSYNC, R_LOWLAT, R_FPS, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_MFACES, R_DFACES, R_MMPLACE, R_MMSIZE, R_MMAREA, R_FZOOM, -1}},  /* owner 12-18: the dialog rows, a dup of the battle rows */
+    {"Display", {R_MODE, R_SIZE, R_PAUSE, R_VSYNC, R_LOWLAT, R_FPS, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_MTEXT, R_MFACES, R_DFACES, R_MMPLACE, R_MMSIZE, R_MMAREA, R_FZOOM, -1}},  /* owner 12-18: the dialog rows, a dup of the battle rows */
     {"Picture", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_PIXEL, R_MSTYLE, R_MOTION, -1}},
     {"Controls", {R_CUI, R_GLYPH, R_FF, R_FFMODE, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_REMAP, -1}},
     {"Sound", {R_VOLUME, R_SOUNDS, R_MUSRES, -1}},  /* (owner 12-25: "Pause in background" is under Display) */
@@ -1162,6 +1162,7 @@ static const char *row_off(int r) {
         return t == TITLE_CAN ? NULL : t == TITLE_BATTLE ? "Not during a battle." : "Not during a scene, a text box or a shop.";
     }
     case R_MMPLACE: case R_MMSIZE: case R_MMAREA: return padui_minimap() ? NULL : "The mini map is off. Turn it on in the game's own menu: Config > Display minimap.";
+    case R_MTEXT: return g_host.running_version == FFD_V113 ? NULL : "Only with game version 1.1.3 for now. Version 1.2.0 shows whole pages at once.";
     case R_MFACES: case R_DFACES: return portraits_dir() ? NULL : "You have no art pack with face pictures yet. This does nothing until you import one.";  /* ORCH 12-26: shown, and it says why */
     case R_WINPOP: case R_WINR: case R_WING: case R_WINB: case R_WINRESET:  /* owner 12-20 (a): the game draws an i-mode style's windows in its own bands */
         return v2_style_now() ? "The i-mode menu style has its own colours." : NULL;
@@ -1311,6 +1312,7 @@ static void change(int d) {
     case R_DPOS: g_settings.dialog_lower = !g_settings.dialog_lower; apply_settings(); break;
     case R_DSIZE: g_settings.dialog_large = !g_settings.dialog_large; apply_settings(); break;
     case R_MFACES: g_settings.menu_portraits = !g_settings.menu_portraits; apply_settings(); break;  /* live: the game's pages change at their next frame (M, portraits.c) */
+    case R_MTEXT: g_settings.message_text = !g_settings.message_text; apply_settings(); break;
     case R_DFACES: g_settings.dialog_portraits = !g_settings.dialog_portraits; apply_settings(); break;  /* live: an open message is wrapped again at its next draw (B, dlgfaces.c) */
     case R_MMPLACE: {  /* with touch controls: Standard and the two upper corners; a saved lower corner stays until another place is chosen */
         const int n = mm_touch() ? MM_BOTTOM_LEFT : MM_PLACES;
@@ -1810,6 +1812,7 @@ static const char *row_label(int r) {
     case R_DPOS: return "Dialog window position";
     case R_DSIZE: return "Dialog window size";
     case R_MFACES: return "Menu portraits";
+    case R_MTEXT: return "Message text";
     case R_DFACES: return "Dialogue portraits";
     case R_FZOOM: return "Field zoom";
     case R_MMPLACE: return "Mini map place";
@@ -1990,6 +1993,7 @@ static void row_value(int r, char *out, size_t n) {
     case R_DPOS: snprintf(out, n, "%s", g_settings.dialog_lower ? "Lower" : "Standard"); break;
     case R_DSIZE: snprintf(out, n, "%s", g_settings.dialog_large ? "Large" : "Standard"); break;
     case R_MFACES: snprintf(out, n, "%s", g_settings.menu_portraits ? "On" : "Off"); break;
+    case R_MTEXT: snprintf(out, n, "%s", g_settings.message_text ? "Fast" : "Instant"); break;
     case R_DFACES: snprintf(out, n, "%s", g_settings.dialog_portraits ? "On" : "Off"); break;
     case R_MMPLACE: { static const char *const v[MM_PLACES] = {"Standard", "Top left", "Top right", "Bottom left", "Bottom right"}; snprintf(out, n, "%s", v[mm_drawn(g_settings.mini_map_place, mm_touch())]); break; }
     case R_MMSIZE: snprintf(out, n, "%d%%", g_settings.mini_map_size); break;
@@ -2097,6 +2101,7 @@ static const char *row_help(int r) {
     case R_DPOS: return "Lower: a message at the bottom sits closer to the bottom edge. Messages at the top stay.";
     case R_DSIZE: return dlg_help("Large: the message window about as big as with Fit, with a margin (the game stays pixel-perfect). Only changes something with Pixel-perfect where Fit is larger. An open message changes at once.");
     case R_MFACES: return "On: the heroes' portraits are in the menu, with the controller look. Off: the menu as before.";
+    case R_MTEXT: return "Fast: messages come letter by letter. Confirm shows the rest at once. Instant: whole pages, as the game does it.";
     case R_DFACES: return "On: when someone talks, their face is in the message window. Off: the window as before.";
     case R_SCALING: return gl1_pixel_pending() ? "The open message keeps its size: the change shows when it closes."
                                                : "Pixel-perfect: whole-number scale, more of the game around the edges. Needs 1280x768 or larger.";
@@ -2339,6 +2344,7 @@ static const char *row_value_help(int r) {
     case R_DSIZE: return S->dialog_large ? dlg_help("Large: the message window about as big as with Fit, with a margin (the game stays pixel-perfect). Only changes something with Pixel-perfect where Fit is larger. An open message changes at once.")
                                          : dlg_help("Standard: the message window at the game's own size. An open message changes at once.");
     case R_MFACES: return S->menu_portraits ? "On: the heroes' portraits are in the menus, with the controller look." : "Off: the same menus with the game's small sprites.";
+    case R_MTEXT: return S->message_text ? "Fast: messages come letter by letter. Confirm shows the rest at once." : "Instant: whole pages at once, as the game does it.";
     case R_DFACES: return S->dialog_portraits ? "On: when someone talks, their face is in the message window." : "Off: the message window as before, without faces.";
     case R_MMPLACE: {
         static const char *const v[MM_PLACES] = {"Standard: the mini map is where the game puts it.", "Top left: the mini map is in the upper left corner.", "Top right: the mini map is in the upper right corner.",

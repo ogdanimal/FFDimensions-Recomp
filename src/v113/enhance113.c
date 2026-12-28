@@ -2084,9 +2084,82 @@ static void fm_yn_follow(gaddr f) {
     g_yn_dx = g_fm_dx;
     g_yn_low = low;
 }
+/* ---- Message text: Fast (settings.ini message_text). Every script message asks for the instant speed, and the game's own typing state (1) reads
+ * one entry past the line list at the end (docs/TEXTWRAP.md), so the message stays in state 3 with its page laid out and only the letters
+ * drawn are counted: one more a tick. Confirm, the d-pad or a tap shows the rest of the page and goes no further; the arrow waits for the
+ * last letter. The idea and its rules are Jorsall1's (ff-dimensions port, field_scene.cpp "Message Text: Typed", MIT licence).
+ * Messages that close or turn by themselves (+0x32c, flag 1, no flag 4) show at once, and so do questions (flag 8): their Yes / No list takes
+ * Confirm from the first tick, so a press to finish the text would answer it. */
+extern int g_msg_typed;  /* host settings.c */
+static int g_ty_serial, g_ty_seen = -1, g_ty_page, g_ty_n, g_ty_total;  /* the message; the one and the page being typed, letters out, letters in all */
+static gaddr g_ty_buf;
+static int ty_letters(const char *s) { int n = 0; for (; s && *s; s++) n += ((unsigned char)*s & 0xc0) != 0x80; return n; }
+static int ty_first(gaddr f) { return (int32_t)gld32(f + 0x31c) * g_fm_per; }
+static int ty_page_letters(gaddr f, int upto) {  /* the letters of the page's lines before line `upto` */
+    int first = ty_first(f), end = first + (int32_t)gld32(f + 0x320), cnt = (int32_t)gld32(f + 0x334), n = 0;
+    gaddr arr = gld32(f + 0x338);
+    if (end > cnt) end = cnt;
+    if (end > upto) end = upto;
+    for (int i = first < 0 ? 0 : first; arr && i < end; i++) n += ty_letters(gstr(gld32(arr + 4u * (uint32_t)i)));
+    return n;
+}
+static int ty_on(gaddr f) {
+    const int st = (int32_t)gld32(f + 0x308), fl = (int32_t)gld32(f + 0x314);
+    return g_msg_typed && (st == 3 || st == 2) && gld32(f + 0x32c) == 0 && !(fl & 9) && (fl & 4);
+}
+static int ty_budget(gaddr f) {  /* the letters to draw now, -1 = all; a page not started yet (its first tick, the scroll to it) = none */
+    if (!ty_on(f)) return -1;
+    if (g_ty_seen != g_ty_serial || g_ty_page != (int32_t)gld32(f + 0x31c)) return 0;
+    return g_ty_n >= g_ty_total ? -1 : g_ty_n;
+}
+static int hk_ty_move(g32 *c, gaddr pc, void *u) {  /* FieldClass::MoveMessage, once a tick: held while the page is being typed */
+    (void)pc; (void)u;
+    const gaddr f = c->r[0];
+    if (!ty_on(f) || gld32(f + 0x308) != 3 || gld32(f + 0x30c) != 3) return G32_HOOK_CONTINUE;
+    const int page = (int32_t)gld32(f + 0x31c);
+    if (g_ty_seen != g_ty_serial || g_ty_page != page) {
+        g_ty_seen = g_ty_serial; g_ty_page = page; g_ty_n = 0;
+        if (g_log) g32_log("typed: page %d, %d letters, flags %#x\n", page, ty_page_letters(f, 1 << 30), gld32(f + 0x314));
+    }
+    g_ty_total = ty_page_letters(f, 1 << 30);
+    if (g_ty_n >= g_ty_total) return G32_HOOK_CONTINUE;
+    gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
+    int key = gc && (gld32(gc + 0x16648) & 0x1f03fe) != 0;  /* GameClass::KeyTrigger, the game's own mask */
+    if (!key) {
+        uint32_t keep[16];
+        memcpy(keep, c->r, sizeof keep);
+        gaddr t = (gaddr)g32_call(c, IMG32(0x7c340) | 1u, 0, NULL);  /* GetTouchInfo */
+        memcpy(c->r, keep, sizeof keep);
+        key = t && gld8(t + 4) && gld8(t + 0x14);
+    }
+    if (key) g_ty_n = g_ty_total; else g_ty_n++;
+    gst32(f + 0x328, gld32(f + 0x328) + 1);  /* the state's tick counter goes on: no second wait after the last letter */
+    return G32_HOOK_RETURN;
+}
+static void ty_line(g32 *c) {  /* DrawMessageText's DrawString of one whole line: r2 text, r6 the line, r5 = &field->lines */
+    const gaddr f = c->r[5] - 0x338;
+    int left = ty_budget(f);
+    if (left < 0 || !c->r[2]) return;
+    const int line = (int32_t)c->r[6], row = line - ty_first(f);
+    if (row < 0 || row >= 8) return;
+    left -= ty_page_letters(f, line);
+    const char *s = gstr(c->r[2]);
+    size_t n = 0;
+    for (; s[n]; n++) if (((unsigned char)s[n] & 0xc0) != 0x80 && left-- <= 0) break;
+    if (!s[n]) return;
+    if (!g_ty_buf) g_ty_buf = g_data_alloc(8 * 1024, 4);
+    char *o = (char *)G2H(g_ty_buf + 1024u * (uint32_t)row);
+    if (n > 1023) n = 1023;
+    memcpy(o, s, n);
+    o[n] = 0;
+    c->r[2] = g_ty_buf + 1024u * (uint32_t)row;
+}
 static int hk_fmsg(g32 *c, gaddr pc, void *u) {
     (void)u;
     uint32_t off = (uint32_t)(pc - IMG32(0));
+    if (off == 0xadf70) g_ty_serial++;  /* a new message (or more lines for the open one) */
+    if (off == 0xaec32) ty_line(c);
+    if (off == 0xaed74 && ty_budget(c->r[0]) >= 0) return G32_HOOK_RETURN;  /* DrawMessageIcon: no arrow before the last letter */
     if (off == 0xae2b0) {  /* StartMessageSelect: the list y (r0 = float bits: 292 - h under a bottom message, 92 at the top, 0): F1 Dialog
         * windows Lower moves it with the message (its taps follow; 1.2.0 enhance.c 0x3c4af8) */
         uint32_t b = c->r[0];
@@ -2350,6 +2423,7 @@ void enhance113_install(void) {
         static const uint32_t a[] = {0xade92, 0xadf12, 0xadf3e, 0xadf70, 0xae950, 0xaea54, 0xaee30, 0xaed74, 0xaea94, 0xaee60, 0xaeae8,
                                      0xaebf2, 0xaec92, 0xaec32, 0xaecd6, 0xaecf6, 0xaed12, 0xae27c, 0xae9f8, 0xae2b0};
         for (unsigned i = 0; i < sizeof a / sizeof a[0]; i++) g32_hook_call(IMG32(a[i]), hk_fmsg, NULL, "FieldClass message (wide box)");
+        g32_hook_call(IMG32(0xae404), hk_ty_move, NULL, "FieldClass::MoveMessage (Message text: Fast)");
         static const uint32_t e[] = {0xae9fc, 0xaea98, 0xaee64};  /* after the name tag / box DrawWindow calls: the edge bleed back on */
         for (unsigned i = 0; i < sizeof e / sizeof e[0]; i++) g32_hook_observe(IMG32(e[i]), hk_fm_nobleed_end, NULL, "FieldClass message (frame only)");
         for (int i = 0; i < 6; i++) g32_hook_call(IMG32(k_scr_place[i]), hk_scr_place, NULL, "MoveScript EFFECT (original view)");

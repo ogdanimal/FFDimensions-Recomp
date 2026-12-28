@@ -368,6 +368,10 @@ static const char *const k_row_more[R_COUNT] = {
         "• Off: the menu as before\n"
         "It needs an art pack with face pictures\n"
         "and the controller look.",
+    [R_MTEXT] =
+        "How should the words of a message come up?\n"
+        "• Fast: letter by letter. Confirm shows the rest of the page at once, and the next press goes on\n"
+        "• Instant: whole pages at once, as the game does it",
     [R_DFACES] =
         "Do you want to see who is talking?\n"
         "• On: their face is in the message window\n"

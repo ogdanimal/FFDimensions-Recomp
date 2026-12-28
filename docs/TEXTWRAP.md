@@ -102,6 +102,10 @@ split runs in the Latin mode (1: at spaces and after `-`) and the font's own val
   the old one: lines broke a word early or late, nothing was cut. Test: `tools/smoke/message-rewrap.sh`.
 - The game's slow typing style (message state 1) is never used: all 7,577 message lines of both versions show the page at once (script byte 3 = 0).
   Forced, the game itself reads one entry past its line list at the end of the text; left alone.
+- Message text: Fast (`message_text`, 1.1.3 only so far) does not use that style. The message stays in state 3 with its page laid out and wrapped, and
+  only the letters drawn are counted, one more a tick (`hk_ty_move`, `ty_line`). MoveMessage is held until the last letter; a key or a tap shows the
+  rest of the page and goes no further. At once as before: messages that close or turn by themselves, and questions (flag 8), because their Yes / No
+  list takes Confirm from the first tick.
 - Kinsoku covers line starts with closing marks / small kana / `ー` and line ends with opening brackets, one move per line.
 - W's Spanish strings (English column) go through the same reflow: check with W's pack.
 

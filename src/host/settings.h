@@ -44,6 +44,7 @@ typedef struct {
     int difficulty;      /* owner 12-12: 0 easy, 1 normal (default, the original), 2 hard (rewards.h) */
     int level_cap;       /* owner v0.1.1: 99 (default, the original), 150, 255 (rewards.h levelcap_*) */
     int battle_full, battle_lower, battle_large;  /* owner 12-18, F1 Display: the battle windows Full width (Pixel-perfect), Lower, Large (Pixel-perfect); 0 = Compact / Standard / Standard */
+    int message_text;    /* 1 (settings_load default) = Fast: field messages come letter by letter; 0 = Instant, as the game. 1.1.3 only so far (enhance113.c hk_ty_move) */
     int dialog_portraits;  /* 0.9.3: 1 (default) = the speaker's face in the message window when the art pack has one (runtime/dlgfaces.h); 0 = the window as before */
     int dialog_full, dialog_lower, dialog_large;  /* owner 12-18, F1 Display: the field message window Full width / Lower / Large, as the battle rows; 0 = Compact / Standard / Standard */
     int pixel_mode;      /* W41: 1 = draw the player's imported 2010 FF Legends art (pixpack.c; needs <data dir>/pixel2010) */

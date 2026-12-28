@@ -173,7 +173,7 @@ static const struct { int r; const char *v[5]; } k_tseg[] = {
     {R_PIXEL, {"On", "Off"}}, {R_LOWLAT, {"On", "Off"}}, {R_PXVARIANTS, {"On", "Off"}}, {R_PXCOLOURS, {"i-mode", V2_HD " colours"}},
     {R_MUSRES, {"Continue", "Restart"}}, {R_SS, {"Off", "2x"}}, {R_SCALING, {"Fit", "Pixel-perfect"}},
     {R_BWIDTH, {"Compact", "Full"}}, {R_BPOS, {"Standard", "Lower"}}, {R_BSIZE, {"Standard", "Large"}},
-    {R_DWIDTH, {"Compact", "Full"}}, {R_DPOS, {"Standard", "Lower"}}, {R_DSIZE, {"Standard", "Large"}}, {R_MFACES, {"On", "Off"}}, {R_DFACES, {"On", "Off"}},
+    {R_DWIDTH, {"Compact", "Full"}}, {R_DPOS, {"Standard", "Lower"}}, {R_DSIZE, {"Standard", "Large"}}, {R_MFACES, {"On", "Off"}}, {R_DFACES, {"On", "Off"}}, {R_MTEXT, {"Fast", "Instant"}},
     {R_MMSIZE, {"75%", "100%", "125%", "150%"}}, {R_MMAREA, {"4:3", "16:9", "Full width"}},
     {R_FONT, {"Game", "Custom"}}, {R_FFMODE, {"Hold", "Toggle"}}, {R_TMOVE, {"Stick", "D-pad"}}, {R_TBATTLE, {"Auto", "All"}}, {R_TMENUS, {"Auto", "All"}},
     {R_PXMISSING, {V2_HD " as is", "Half size"}}, {R_PXGRID, {"Sharp", "Smooth"}}, {R_PXZOOM, {"Off", "1.25x", "1.5x"}}, {R_PXPERFECT, {"Off", "On"}},

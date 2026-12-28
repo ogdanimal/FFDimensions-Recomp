@@ -31,7 +31,7 @@ static const v2_cat_t k_cats[] = {  /* SETTINGS-REDESIGN-DRAFT.md: every existin
       {"Rules", {R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS, -1}},
       {"Look", {R_MSTYLE, R_FONT, -1}}}},
     {"Interface", "The controller look, the menu colour, the turn marker, the battle and dialog windows, the portraits and the mini map.",
-     {{"Look", {R_CUI, R_GLYPH, R_WINPOP, -1}}, {"Battle", {R_TURNMARK, -1}}, {"Battle windows", {R_BWIDTH, R_BPOS, R_BSIZE, -1}}, {"Dialog windows", {R_DWIDTH, R_DPOS, R_DSIZE, -1}},
+     {{"Look", {R_CUI, R_GLYPH, R_WINPOP, -1}}, {"Battle", {R_TURNMARK, -1}}, {"Battle windows", {R_BWIDTH, R_BPOS, R_BSIZE, -1}}, {"Dialog windows", {R_MTEXT, R_DWIDTH, R_DPOS, R_DSIZE, -1}},
       {"Portraits", {R_MFACES, R_DFACES, -1}}, {"Mini map", {R_MMPLACE, R_MMSIZE, R_MMAREA, -1}}}},  /* ORCH 12-26: the two face switches together (M's menu_portraits, B's dialog_portraits) */
     {"Controls", "Buttons and keys, fast-forward and the touch controls.",
      {{"Buttons", {R_REMAP, R_DEADZONE, -1}}, {"Fast-forward", {R_FF, R_FFMODE, -1}}, {"Touch", {R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, -1}}}},
@@ -602,6 +602,7 @@ static const char *v2_label(int r) {
     case R_MMSIZE: return "Size";
     case R_MMAREA: return "Screen area";
     case R_MFACES: return "Menus";  /* under the heading "Portraits" */
+    case R_MTEXT: return "Text";  /* under the heading "Dialog windows" */
     case R_DFACES: return "Dialogue";
     case R_WINR: return "Red";
     case R_WING: return "Green";
@@ -1028,6 +1029,7 @@ static const char *v2_more_title(int r) {
     if (r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA) return row_label(r);
     if (r == R_MFACES) return "Menu portraits";  /* (their labels in the group are "Menus" and "Dialogue") */
     if (r == R_DFACES) return "Dialogue portraits";
+    if (r == R_MTEXT) return "Message text";
     const char *const w = r == R_BWIDTH || r == R_BPOS || r == R_BSIZE ? "Battle windows: " : r == R_DWIDTH || r == R_DPOS || r == R_DSIZE ? "Dialog windows: " :
                           r == R_FF || r == R_FFMODE ? "Fast-forward: " : r == R_TSIZE || r == R_TMOVE || r == R_TBATTLE || r == R_TMENUS ? "Touch controls: " : "";  /* (these labels need their group's name) */
     snprintf(t, sizeof t, "%s%s", w, v2_label(r));

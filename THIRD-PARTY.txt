@@ -60,6 +60,8 @@ Jorsall1's colours for the jobs of the other side (src/runtime/jobart.c, a port)
   Licence: MIT. "Copyright (c) 2026 Jorsall1 and contributors" (full text below). It covers their own work; the game's art belongs to
            Square Enix.
   Use:     how a job picture gets another hero's colours in Pixel Mode, and the touch-ups for Alba's and Sarah's pictures.
+           Also the method of the 1.1.3 setting Message text: Fast (src/v113/enhance113.c hk_ty_move, after their
+           src/game/field_scene.cpp "Message Text: Typed").
 
    Copyright (c) 2026 Jorsall1 and contributors
 
