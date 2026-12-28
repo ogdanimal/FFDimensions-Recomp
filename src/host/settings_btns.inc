@@ -12,7 +12,7 @@ static int sign_of(int glyph, int style) {  /* the sprint may be only on the but
 }
 static void btns_page(int log) {  /* the signs of what the player uses now, their own buttons, no row for what is on none */
     static const struct { const char *where; int glyph; const char *after, *what; } k[] = {
-        {"Walking", OVG_P_MAP, NULL, "Map"}, {"Walking", OVG_P_SPRINT, "(hold)", "Sprint"}, {"Battle", OVG_P_AUTO, NULL, "Auto on / off"}, {"Battle", OVG_P_NEXT, NULL, "Next hero"}};
+        {"Walking", OVG_P_MAP, NULL, "Map (towns and dungeons)"}, {"Walking", OVG_P_SPRINT, "(hold)", "Sprint"}, {"Battle", OVG_P_AUTO, NULL, "Auto on / off"}, {"Battle", OVG_P_NEXT, NULL, "Next hero"}};
     const char *was = "";
     memset(&g_pgp, 0, sizeof g_pgp);
     g_pgp.title = "New default buttons";

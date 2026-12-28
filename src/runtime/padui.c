@@ -1180,19 +1180,27 @@ static int padui_freed_more(uint64_t p, size_t n) {
 }
 static int g_hand_drawn;  /* a game hand was drawn (or is drawn by the game) this frame: the thin outline stays away */
 
-static int title_menu_up(uint64_t *widget) {
+/* the title's menu: up = open, it takes a choice (state 3); shown = it is in the picture, too while the title fades out after a choice (10) and in
+ * again on the way back (11), as TitleSceneDraw has it. What only belongs to its look asks for shown: with up the lines under the rows, the words'
+ * other place and a second hand were there during the fades (owner, 12-28) */
+static int title_menu(uint64_t *widget, int shown) {
     uint64_t g = game_ptr();
-    if (!g || cui_rd32(g + cui_off(CUI_GAME_175F8)) != 1 || cui_rd32(g + cui_off(CUI_GAME_17634)) != 3) return 0;
+    if (!g || cui_rd32(g + cui_off(CUI_GAME_175F8)) != 1) return 0;
+    const int st = (int)cui_rd32(g + cui_off(CUI_GAME_17634));
+    if (st != 3 && !(shown && (st == 10 || st == 11))) return 0;
     uint64_t w = cui_rd_ptr(g + cui_off(CUI_GAME_169E8));
     if (widget) *widget = w;
     return w != 0;
 }
-static int title_item(const target_t *t) {
+static int title_menu_up(uint64_t *widget) { return title_menu(widget, 0); }
+static int title_menu_shown(uint64_t *widget) { return title_menu(widget, 1); }
+static int title_item_of(const target_t *t, int shown) {
     uint64_t w;
-    if (t->kind != T_ITEM || t->id == 5 || !title_menu_up(&w)) return 0;
+    if (t->kind != T_ITEM || t->id == 5 || !title_menu(&w, shown)) return 0;
     for (uint64_t node = cui_rd_ptr(w + cui_off(CUI_WIDGET_20)); node; node = cui_rd_ptr(node)) if (cui_rd_ptr(node + cui_off(CUI_NODE_ITEM)) == t->item) return 1;
     return 0;
 }
+static int title_item(const target_t *t) { return title_item_of(t, 0); }
 /* owner 12-14 (v0.1.5, BACKLOG #15: "touch UI with a controller, you can't move up or down"): in the touch look the pad's focus on
  * touch-only pages moved only a thin outline while the game's own hand stayed put (member pick, Config). The hand follows the pad focus
  * in every look once the pad is in use (ctrlui_off_pad: set by a pad / key press, cleared by a touch / click). */
@@ -1224,7 +1232,7 @@ static void cui_sync(void) {
         else for (int k = 0; k < g_nt; k++)
             if (g_t[k].kind == T_ITEM && g_t[k].id == cur && title_item(&g_t[k])) { set_focus(k); break; }
         g_hand_drawn = 1;  /* TitleSceneDraw draws the hand at the row in 0x16a0c (states 3, 10, 11) */
-    }
+    } else if (title_item_of(t, 1)) g_hand_drawn = 1;
 }
 
 /* JobsMenuListControl::Draw (ctrlui_hooks.c, 0x3f4f8c): the list holding the focus draws the game's hand at the focused cell */
@@ -1264,7 +1272,7 @@ void padui_hand_draw(cui_hook_t c) {
         int fi = focus_index();
         if (fi < 0) return;
         t = &g_t[fi];
-        if (t->kind == T_CELL || t->mode == 3 || title_item(t)) return;
+        if (t->kind == T_CELL || t->mode == 3 || title_item_of(t, 1)) return;
     } else return;
     uint64_t g = game_ptr();
     if (!g || !t->vis) return;
@@ -3021,7 +3029,7 @@ void padui_button_draw(uint64_t item) {  /* (the controller look draws its frame
     uint64_t w;
     if (item == g_btn_item && !type) return;
     g_btn_item = item; g_btn_type = type;
-    g_btn_title = type == 4 && title_menu_up(&w) && widget_has(w, item);
+    g_btn_title = type == 4 && title_menu_shown(&w) && widget_has(w, item);
 }
 void padui_label_log(const char *text, int game_x) {  /* TEST FFD_LABEL_LOG: every centred JobsMenuButton label: where the game puts its left end */
     if (!g_btn_item) return;
@@ -3046,7 +3054,7 @@ int padui_frameless_button(uint64_t item) {
     if (!g || !ctrlui_active()) return 0;
     int type = cui_rd32(item + cui_off(CUI_ITEM_A4));
     if (type == 3 && cui_rd8(g + cui_off(CUI_GAME_4DEF0)) && widget_has(cui_rd_ptr(g + cui_off(CUI_GAME_4DEE8)), item)) return 1;
-    if (type == 4 && title_menu_up(&w) && widget_has(w, item)) return 1;
+    if (type == 4 && title_menu_shown(&w) && widget_has(w, item)) return 1;
     if (type == 5 && cui_rd8(g + cui_off(CUI_GAME_MENU)) && g_draw_widget && g_draw_widget == cui_rd_ptr(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_C10))) return 1;
     /* walk W9: the field target pick (Magic / Item use, widget MenuClass+0xc18): the "All" pane (type 7, id 1) frameless; the member rows'
      * unlit frames go in ctrlui_hooks.c 0x3ae8b4 (the lit ones mark the target / All) */
@@ -3503,7 +3511,7 @@ void padui_draw(void) {
         int fi = focus_index();
         if (fi < 0 || !g_t[fi].vis) return;
         t = &g_t[fi];
-        if (ctrlui_active() && title_item(t)) return;  /* walk W15: the title rows show the game's hand; no outline box around the row */
+        if (ctrlui_active() && title_item_of(t, 1)) return;  /* walk W15: the title rows show the game's hand; no outline box around the row */
         if (ctrlui_active() && t->kind == T_ITEM && t->mode == 3 && t->owner) {  /* owner finding 17: the field Item / Magic target pick's member rows
                                                                                 * (mode 3 / 4) show the game's hand; no outline (it also cut through the row above) */
             uint64_t g = game_ptr();

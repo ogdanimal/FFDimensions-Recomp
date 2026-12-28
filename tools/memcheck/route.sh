@@ -1,13 +1,14 @@
 #!/bin/bash
 # One sanitizer run: route.sh OUTDIR EXE VERSION MODE SEED FRAMES [CUI] [EXTRA_ENV...]
-#   env: MC_DATA = a data folder with the imported game(s) (read-only for us: v120 / v113 / custom are linked, saves and settings copied),
+#   env: MC_DATA = a data folder with the imported game(s) (only read: the game's files are linked, the art is copied),
 #        MC_SAVE = a save.bin fixture, MC_JOBS_NICE (default 5)
 # Prints one line: rc, ASan / UBSan report counts, FATAL lines. Reports (both sanitizers) are in OUTDIR/san.<pid>; summary: sum.py
 O=$1 EXE=$2 VER=$3 MODE=$4 SEED=$5 FR=$6 CUI=${7:-on}; shift 7 2>/dev/null
 HERE=$(cd "$(dirname "$0")" && pwd)
 : "${MC_DATA:?}" "${MC_SAVE:?}"
 rm -rf "${O:?}"; mkdir -p "$O/data/saves/files"
-for d in v120 v113 custom pixel2010 previews; do [ -e "$MC_DATA/$d" ] && ln -s "$MC_DATA/$d" "$O/data/$d"; done
+for d in v120 v113; do [ -d "$MC_DATA/$d/game" ] && mkdir -p "$O/data/$d" && ln -s "$(readlink -f "$MC_DATA/$d/game")" "$O/data/$d/game"; done
+for d in custom pixel2010 previews; do [ -e "$MC_DATA/$d" ] && cp -rL "$MC_DATA/$d" "$O/data/$d"; done  # (copies: the program writes there, custom/groups.txt for one)
 printf 'import=ffd-1.2.0\nimport_gen=ffd-1.2.0:2\nimport=ffd-1.1.3\nlast_version=%s\n' "$VER" > "$O/data/config.txt"
 cp "$MC_SAVE" "$O/s.bin"; cp "$MC_SAVE" "$O/data/saves/files/save.bin"
 printf 'settings_version=3\nwidescreen=16:9\ncontroller_ui=%s\nmotion_smoothing=on\nvolume=0\npixel_mode=on\nencounter_rate=4x\n' "$CUI" > "$O/t.ini"
