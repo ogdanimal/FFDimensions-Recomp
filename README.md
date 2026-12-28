@@ -60,11 +60,11 @@ Final Fantasy Dimensions began in 2010 as **Final Fantasy Legends: Warriors of L
 - **Menus and font to match:** classic windows, icons and damage numbers, and a pixel font. They switch on by themselves the first time you import the art
 - **Choose your look:** all pixel art, pixel heroes in an HD world, or all HD
 - **Three kinds of pixel art:**
-  - **Pixel Mix** *(default)*: mostly [Jorsall1](https://github.com/Jorsall1/Final-Fantasy-Dimensions-Pixel-Remaster)'s art, with battle backgrounds, magic, chapter titles, numbers and icons from the FFLegends pack by ogdanimal
+  - **Pixel Mix** *(default)*: mostly [Jorsall1](https://github.com/Jorsall1/Final-Fantasy-Dimensions-Pixel-Remaster)'s art, with battle backgrounds, magic, chapter titles, numbers and icons by ogdanimal
   - **Jorsall1:** all of their art
   - **Original i-mode:** only the art of the 2010 phone game
 - **Customize:** mix these three and HD yourself, for each kind of picture. An example shows you every choice
-- **Filling the gaps:** only part of the phone game was preserved (Chapters 1, 3, 4 and 5 and the Gladiators' Hall). Both packs fill in the rest in the same style. The new art in the FFLegends pack was made with Astra 6.3
+- **Filling the gaps:** only part of the phone game was preserved (Chapters 1, 3, 4 and 5 and the Gladiators' Hall). Both packs fill in the rest in the same style. ogdanimal's new art was made with Astra 6.3
 - **Get the pixel art:** Settings > Pixel Mode > **Import pixel art.** The game can securely download it from Google Drive and set it up for you (optional), or you import your own files
 - **Pixel-perfect display:** every pixel has the same size, for a sharp and even picture *(default Off)*
 - **Switch any time** between pixel art and HD. Your art stays
