@@ -1,24 +1,26 @@
 # The menus: original, pixel and portraits
 
-Final Fantasy Dimensions was made for phones, with big buttons for your fingers. We added our own menus: classic windows, a simple list and a hand. You can show portraits of the heroes, too.
+Final Fantasy Dimensions was made for phones, so its menus have big buttons to tap. We made new menus that look like the classic games. You can add hero portraits, too.
 
-**In the pictures**
-- **Original:** the touch menus, as on a phone
+**What the pictures show**
+- **Original:** the phone menus
 - **Pixel:** our menus in Pixel Mode
-- **Portraits:** the same menus with the heroes' faces
+- **Portraits:** our menus with the heroes' faces
 
-All pictures of a page show the same save at the same moment. Pages that look the same with portraits have only two. Click a picture to see it large.
+Some pages look the same with portraits, so they only have two pictures. Click a picture to make it bigger.
 
-**How to choose**
-- You can play with a controller or a keyboard in all three
-- **Our menus or the original ones:** Settings > Interface > **Controller look**
-  - **Auto:** our menus come up when you press a button, the original ones when you tap the screen
+**How to pick your menus**
+
+You can use a controller or a keyboard with all of them.
+
+- **Our menus or the phone menus:** go to Settings > Interface > **Controller look**
+  - **Auto:** press a button to see our menus, or tap the screen to see the phone menus
   - **On:** always our menus
-  - **Off:** always the original menus, however you play
-- **Pixel art:** Settings > **Pixel Mode**. It needs the pixel art pack, and you can download it there
-- **Portraits:** Settings > Interface > Portraits > **Menus**. They come with the pack
+  - **Off:** always the phone menus
+- **Pixel art:** go to Settings > **Pixel Mode**. You can download the art there
+- **Portraits:** go to Settings > Interface > Portraits > **Menus**. They come with the pixel art
 
-*Portraits by PowerPanda, from the pixel art pack. The pictures show game version 1.2.0 in English.*
+*Portraits by PowerPanda. The pictures are from game version 1.2.0 in English.*
 
 **Jump to a page**
 - **Main menu:** [Main menu](#main-menu) · [Item](#item) · [Magic/Skills](#magicskills) · [Equipment](#equipment) · [Status](#status) · [Job](#job) · [Ability](#ability) · [Row](#row) · [Config](#config) · [Quick Save](#quick-save) · [Save and Load](#save-and-load)
