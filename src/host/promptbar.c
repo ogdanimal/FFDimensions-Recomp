@@ -15,9 +15,10 @@
 #include "../runtime/font.h"
 #include "../runtime/wsaxis.h"
 #include "../runtime/minimap.h"
+#include "../runtime/placebtn.h"
 
 static ov_canvas g_cv;
-static const char *const k_pbname[PB_COUNT + 1] = {"up", "down", "left", "right", "A", "B", "X", "L", "R", "Start", "Y", "stick2"};
+static const char *const k_pbname[PB_ALL + 1] = {"up", "down", "left", "right", "A", "B", "X", "L", "R", "Start", "Y", "stick2", "Auto", "Next", "All"};
 
 static int ovg_of_pb(int b) {
     switch (b) {
@@ -27,6 +28,9 @@ static int ovg_of_pb(int b) {
     case PB_L: return OVG_L;
     case PB_R: return OVG_R;
     case PB_Y: return OVG_Y;
+    case PB_AUTO: return OVG_P_AUTO;
+    case PB_NEXT: return OVG_P_NEXT;
+    case PB_ALL: return OVG_P_ALL;
     case PB_UP: return OVG_DPAD_UD;  /* a game help page: scroll */
     case PB_STICK2: return OVG_STICK_R;
     case PB_LEFT: return OVG_DPAD_LR;  /* "left / right" */
@@ -170,6 +174,24 @@ static void anyjob_note_draw(int win_w, int win_h) {
     gl1_overlay_rgba(cv.px, w, h, (win_w - w) / 2, win_h / 20);
 }
 
+/* one line at the top for two seconds: what a button changed (placebtn.c) */
+static void button_note_draw(int win_w, int win_h) {
+    static int left;
+    static ov_canvas cv;
+    static char now[sizeof placebtn_note];
+    if (placebtn_note[0]) { snprintf(now, sizeof now, "%s", placebtn_note); placebtn_note[0] = 0; left = 120; }
+    if (left <= 0) return;
+    if (padui_scene() != 3 || !rt_field_shown()) { left = 0; return; }
+    left--;
+    float ts = (float)win_h * 0.034f;
+    if (ts < 13) ts = 13;
+    const int pad = (int)(ts * 0.7f), w = ov_text_width(ts, now) + 2 * pad, h = ov_font_height(ts) + pad;
+    ov_begin(&cv, w, h, 0xe0100c08u);
+    ov_outline(&cv, 0, 0, w, h, 1, 0xff806050u);
+    ov_text(&cv, pad, pad / 2, ts, now, 0xffffff);
+    gl1_overlay_rgba(cv.px, w, h, (win_w - w) / 2, win_h / 20);
+}
+
 /* one line at the top for ten seconds: the player's font was switched off at this start (font.c, the start guard) */
 static void font_note_draw(int win_w, int win_h) {
     static int left;
@@ -189,12 +211,58 @@ static void font_note_draw(int win_w, int win_h) {
     gl1_overlay_rgba(cv.px, w, h, (win_w - w) / 2, win_h / 20);
 }
 
+/* What is on in a battle (Auto; Escape while its buttons are held), at the top right where the game's own AUTO stands in the touch look: a small window as the settings
+ * menu's, so it follows Menu colour, the menu style and the menu's font, as the battle windows beside it do. It is there only while one of them is on */
+int (*promptbar_window)(ov_canvas *, float, int, int, int, int);
+static void badge_draw(const padui_prompt_t *p, int n, const char *const *lab, int win_h, int right, int style) {
+    static ov_canvas cv, back;  /* back: the empty window, kept: it is most of the work */
+    static int had[4];
+    const float k = (float)win_h / 1080.0f < 0.45f ? 0.45f : (float)win_h / 1080.0f;
+    const int look = promptbar_window ? promptbar_window(NULL, k, 0, 0, 0, 0) : 0, thick = (look >> 16 & 15) == 2;  /* the i-mode thick frame: more room in it */
+    const int h = (int)((thick ? 82 : 62) * k), edge = (int)(8 * k) + 1, gh = (int)(34 * k), gap = (int)(12 * k), pad = (int)((thick ? 36 : 24) * k);
+    font_menu = font_custom_on;  /* the player's own font, as in the settings and the battle windows; the signs keep ours */
+    const float ts = (font_menu_custom() ? 36 : 30) * k;
+    int w = 2 * pad, tw[8] = {0}, x0, x1, y0 = 0, y1 = 0;
+    if (n > 8) n = 8;
+    for (int i = 0; i < n; i++) if (lab[i]) tw[i] = ov_text_width(ts, lab[i]);
+    if (n > 0 && lab[0]) ov_text_ink(ts, lab[0], &x0, &y0, &x1, &y1);
+    font_menu = 0;
+    for (int i = 0; i < n; i++) w += (i ? 2 * pad : 0) + ov_glyph_width(gh, style, ovg_of_pb(p[i].button)) + ((p[i].flags & PP_PLUS_R) ? gap / 2 + ov_glyph_width(gh, style, OVG_R) : 0) + (lab[i] ? gap + tw[i] : 0);
+    const int now[4] = {w, h, win_h, look};
+    ov_over = 1;
+    if (memcmp(had, now, sizeof had)) {
+        memcpy(had, now, sizeof had);
+        ov_begin(&back, w + 2 * edge, h + 2 * edge, 0);
+        if (promptbar_window) promptbar_window(&back, k, edge, edge, w, h);
+        else ov_fill(&back, edge, edge, w, h, 0xff802818u);  /* (ffd-headless has no settings menu) */
+    }
+    ov_begin(&cv, back.w, back.h, 0);
+    if (cv.px && back.px) memcpy(cv.px, back.px, (size_t)cv.w * (size_t)cv.h * 4);
+    int x = edge + pad;
+    const int gy = edge + (h - gh) / 2, ty = edge + (h - y0 - y1) / 2, sh = (int)(2 * k + .5f);
+    for (int i = 0; i < n; i++) {
+        x += ov_glyph(&cv, x, gy, gh, style, ovg_of_pb(p[i].button));
+        if (p[i].flags & PP_PLUS_R) { x += gap / 2; x += ov_glyph(&cv, x, gy, gh, style, OVG_R); }
+        if (lab[i]) {
+            x += gap;
+            font_menu = font_custom_on;
+            ov_text(&cv, x + sh, ty + sh, ts, lab[i], 0x000000); ov_text(&cv, x, ty, ts, lab[i], 0xffffff);
+            font_menu = 0;
+            x += tw[i];
+        }
+        x += 2 * pad;
+    }
+    ov_over = 0;
+    gl1_overlay_rgba(cv.px, cv.w, cv.h, right - cv.w - (int)(6 * k), (int)(6 * k));
+}
+
 static int g_hint_x = 1 << 20, g_hint_y;
 int promptbar_corner(int *top) { *top = g_hint_y; return g_hint_x; }
 void promptbar_draw(int win_w, int win_h) {
     g_hint_x = 1 << 20;
     font_note_draw(win_w, win_h);
     anyjob_note_draw(win_w, win_h);
+    button_note_draw(win_w, win_h);
     side_draw(win_w, win_h);
     padui_glyph_width = ov_glyph_width;  /* the title prompt's layout (ctrlui_hooks.c title_prompt) measures the glyph with it */
     g_mm_prompt = 0;
@@ -266,21 +334,21 @@ void promptbar_draw(int win_w, int win_h) {
         float ts0 = bh0 * 0.55f;
         const char *xt = padui_target_word(xl == 1 ? 0 : 1), *stx = padui_target_word(sl == 1 ? 2 : 3);
         int sg = padui_target_side_dir() < 0 ? OVG_DPAD_L : OVG_DPAD_R;  /* owner 12-14: the arm to press now lit (the other side's direction) */
-        int wx = xl ? ov_glyph_width(gh0, st, ovg_of_pb(PB_X)) + gp + ov_text_width(ts0, xt) : 0;
+        int wx = xl ? ov_glyph_width(gh0, st, ovg_of_pb(PB_ALL)) + gp + ov_text_width(ts0, xt) : 0;
         int ws = sl ? ov_glyph_width(gh0, st, sg) + gp + ov_text_width(ts0, stx) : 0;
         int cw0 = bh0 / 2 + wx + (xl && sl ? bh0 : 0) + ws + bh0 / 2, x0 = bh0 / 2;
         ov_begin(&g_cv, cw0, bh0, 0xb8100c08u);
         ov_outline(&g_cv, 0, 0, cw0, bh0, 1, 0xff504838u);
-        if (xl) { x0 += ov_glyph(&g_cv, x0, (bh0 - gh0) / 2, gh0, st, ovg_of_pb(PB_X)) + gp; x0 += ov_text(&g_cv, x0, (bh0 - ov_font_height(ts0)) / 2, ts0, xt, 0xffffff); if (sl) x0 += bh0; }
+        if (xl) { x0 += ov_glyph(&g_cv, x0, (bh0 - gh0) / 2, gh0, st, ovg_of_pb(PB_ALL)) + gp; x0 += ov_text(&g_cv, x0, (bh0 - ov_font_height(ts0)) / 2, ts0, xt, 0xffffff); if (sl) x0 += bh0; }
         if (sl) { x0 += ov_glyph(&g_cv, x0, (bh0 - gh0) / 2, gh0, st, sg) + gp; ov_text(&g_cv, x0, (bh0 - ov_font_height(ts0)) / 2, ts0, stx, 0xffffff); }
         gl1_overlay_rgba(g_cv.px, g_cv.w, g_cv.h, (int)hx, (int)hy - bh0 - bh0 / 6);
     }
     if (0 && battle && padui_target_badge(tr)) {  /* replaced by the hint line (FF6PR layout) */  /* owner 12-08 night: an X glyph plate just right of the game's "all" pill (X = single <-> all) */
-        int bh0 = win_h * 5 / 100 < 24 ? 24 : win_h * 5 / 100, gh0 = bh0 * 3 / 4, st = ctrlui_glyph_style(), gw = ov_glyph_width(gh0, st, ovg_of_pb(PB_X));
+        int bh0 = win_h * 5 / 100 < 24 ? 24 : win_h * 5 / 100, gh0 = bh0 * 3 / 4, st = ctrlui_glyph_style(), gw = ov_glyph_width(gh0, st, ovg_of_pb(PB_ALL));
         int cw0 = gw + bh0 / 2;
         ov_begin(&g_cv, cw0, bh0, 0xb8100c08u);
         ov_outline(&g_cv, 0, 0, cw0, bh0, 1, 0xff504838u);
-        ov_glyph(&g_cv, (cw0 - gw) / 2, (bh0 - gh0) / 2, gh0, st, ovg_of_pb(PB_X));
+        ov_glyph(&g_cv, (cw0 - gw) / 2, (bh0 - gh0) / 2, gh0, st, ovg_of_pb(PB_ALL));
         gl1_overlay_rgba(g_cv.px, g_cv.w, g_cv.h, (int)(tr[0] + tr[2]) + bh0 / 6, (int)(tr[1] + (tr[3] - bh0) * 0.5f));
     }
     if (0 && battle && padui_side_badge(tr)) {  /* owner 12-09: Left / Right = the side switch (enemies <-> allies); the plate sits left of the all pill, on the side pill's spot */
@@ -320,6 +388,7 @@ void promptbar_draw(int win_w, int win_h) {
     /* the title itself (scene 1, its lone unlabelled A: press start / the title menu; not its help screens): no bar and no A plate (owner 12-10:
      * the game's own line reads PRESS (A) TO START instead) */
     if (padui_scene() == 1 && n == 1 && p[0].button == PB_A && !p[0].sysmsg && !p[0].text) return;
+    if (battle) { badge_draw(p, n, lab, win_h, br, style); return; }  /* Auto, Escape: a small window at the top right */
     /* battle: the Auto / Escape badge on a plate (top right); elsewhere (owner 12-14) no band: the hints on a clear canvas, outlined text */
     int plate = battle, cw = total + 2 * pad;
     if (cw > win_w) cw = win_w;

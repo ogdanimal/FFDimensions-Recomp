@@ -16,6 +16,12 @@ ALLOWED_USERS = {"runner", "runneradmin"}
 # /home/<login>/FFDimensions-Recomp/ are still reported. The bare login anywhere else is still a personal word.
 PUBLIC_REPO = re.compile(r'(?:github\.com/|(?<="))ogdanimal/FFDimensions-Recomp(?![A-Za-z0-9_-])(?:/(?:issues|releases)(?:/[A-Za-z0-9._-]+)*)?', re.I)
 
+# The art credit is public by design (owner 12-27, in every release since 0.9.3.1). Allowed is exactly that and nothing around it: in a program the name as a whole
+# string by itself (artsets.c artset_say) or in the one sentence of artflow.c MAKERS, from its first to its last byte; in README.txt its own line of the credits.
+# In a path, in a mail address or in any other text the name is still a personal word (tools/ci/pathcheck-test.py)
+CREDIT = re.compile(r'(?<=\0)(?:Optional\. Art from the 2010 game, and by ogdanimal, Jorsall1 and PowerPanda\.|ogdanimal)(?=\0)')
+CREDIT_README = re.compile(r'(?<=\n) {22}by ogdanimal(?=\r?\n {20}- Jorsall1)')
+
 
 def words():
     w = set()
@@ -74,6 +80,7 @@ def scan(name, data, rx, hits):
     texts += [(m.start(), m.group().decode("utf-16-le")) for m in UTF16.finditer(data)]
     for base, t in texts:
         t = PUBLIC_REPO.sub(lambda m: " " * len(m.group()), t)  # same length: offsets stay right
+        t = (CREDIT_README if re.search(r"[:/]README\.txt$", name) else CREDIT).sub(lambda m: " " * len(m.group()), t)
         for m in rx.finditer(t):
             user = next((g for g in m.groups() if g), None)
             if user and user.strip().lower() in ALLOWED_USERS:

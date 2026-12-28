@@ -106,7 +106,7 @@ static void fade_out(void) {
 }
 
 /* ---- the menu's music */
-static int g_menu, g_title;
+static int g_menu, g_own;  /* what is open (prelude_menu_frame); g_own: the game's music plays on under it */
 static uint64_t g_t0;            /* ms: the game's fade out (menu open) / in (menu closed) started */
 static float g_game = 1;         /* the game's own gain, times the volume */
 static int g_game_ramp;          /* -1 fading out, 1 fading in */
@@ -130,17 +130,17 @@ void prelude_volume(void) {
 int prelude_menu_frame(int menu, int want_pause) {
     if (g_off) return menu;
     uint64_t now = SDL_GetTicks();
-    if (menu && !g_menu) {  /* opened */
-        g_title = H.bgm && H.bgm() == 1;  /* at the title the game's own Prelude plays on (owner 12-19: no restart) */
-        if (!g_title && H.volume() > 0) { play(); g_t0 = now; g_game_ramp = -1; }
-        else g_game_ramp = 0;
-        rt_log("prelude: menu opened %s\n", g_title ? "at the title: the game's Prelude plays on" : "");
+    if (menu != g_menu) {
+        const int title = menu == 1 && H.bgm && H.bgm() == 1;  /* at the title the game's own Prelude plays on (owner 12-19: no restart) */
+        const int own = title || menu == PRELUDE_MAP, was = g_menu && !g_own, is = menu && !own;  /* the Prelude's time */
+        if (is && !was) {
+            if (H.volume() > 0) { play(); g_t0 = now; g_game_ramp = -1; }
+            else g_game_ramp = 0;
+        }
+        if (was && !is) { fade_out(); g_t0 = now; g_game_ramp = 1; }
+        if (menu) rt_log("prelude: %s opened%s\n", menu == PRELUDE_MAP ? "map" : "menu", title ? " at the title: the game's Prelude plays on" : own ? ": the place's music plays on" : "");
+        g_menu = menu; g_own = own;
     }
-    if (!menu && g_menu) {  /* closed */
-        fade_out();
-        if (!g_title) { g_t0 = now; g_game_ramp = 1; }
-    }
-    g_menu = menu;
     if (g_s && SDL_GetAtomicInt(&g_silent)) close_stream();
     if (g_s && menu && want_pause != g_paused_prelude) {  /* focus lost / minimised with the menu open */
         if (want_pause) SDL_PauseAudioStreamDevice(g_s);
@@ -154,7 +154,7 @@ int prelude_menu_frame(int menu, int want_pause) {
         else game_gain(g_game_ramp < 0 ? 1 - t : t);
     }
     if (!menu) return 0;
-    if (g_title) {
+    if (g_own) {
         if (!want_pause && H.sound_update) H.sound_update();  /* refills the game's stream chunks (no logic ticks run) */
         return want_pause;
     }

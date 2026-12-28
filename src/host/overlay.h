@@ -34,7 +34,9 @@ int ov_utf8_len(unsigned char c);
 enum { OVG_A, OVG_B, OVG_X, OVG_Y, OVG_L, OVG_R, OVG_ZL, OVG_ZR, OVG_START, OVG_SELECT, OVG_DPAD, OVG_DPAD_UD, OVG_DPAD_LR, OVG_STICK_L, OVG_STICK_R,
        OVG_DPAD_L, OVG_DPAD_R,  /* one arm lit: the way to press now (target select's side switch); keyboard: an arrow keycap */
        OVG_FULL,                /* the first start's full screen: F11 (the Mac: Alt+Enter), on a pad the button Y (Triangle) */
-       OVG_COUNT };
+       OVG_COUNT,
+       OVG_P_MAP, OVG_P_SPRINT, OVG_P_MINIMAP, OVG_P_RANDOM, OVG_P_AUTO, OVG_P_NEXT, OVG_P_ALL,  /* the button or key of an action of one place (remap.h): ov_glyph, ov_glyph_width only */
+       OVG_PAD0 = 100 };  /* + an SDL gamepad button without a sign (the back buttons): its short name in a pill */
 int ov_glyph(ov_canvas *c, int x, int y, int h, int style, int button);
 int ov_glyph_raw(ov_canvas *c, int x, int y, int h, int style, int button);  /* the physical button itself (no remap; the remap page) */
 int ov_glyph_width(int h, int style, int button);

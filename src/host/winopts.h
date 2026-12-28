@@ -39,6 +39,8 @@ void winopts_set_scripted(int on);
 int winopts_scripted(void);  /* 1 = such a run; it also has a clipboard of its own (settings_folly.inc fp_clip_*) */
 int winopts_pad_allowed(SDL_JoystickID id);  /* 0 = leave this pad closed (a real pad in a scripted run; logged once per pad) */  /* a removed pad: its slot freed; returns the triggers (1 left, 2 right) it released */
 int winopts_quit_chord(uint64_t ms, int repeat);  /* Shift+Esc: 1 = the second press within 2 s (quit) */
+void winopts_pad_used(SDL_JoystickID id);  /* a button or stick of it was used */
 int winopts_button_of_pad(int sdl_gamepad_button);  /* PB_* of an SDL_GAMEPAD_BUTTON_*, -1 none (d-pad, A/B/X/Y, shoulders, Start) */
 /* a stick as four d-pad buttons with hysteresis (0.6 on / 0.35 off); on[4] = the caller's held state (up down left right) */
 void winopts_stick_as_dpad(float x, float y, int on[4], void (*button)(int pb, int down, void *user), void *user);
+void winopts_stick_held(float x, float y, int on[4]);  /* a page opened while the stick is pushed (the party walks): that push counts as made, only the next one moves something */

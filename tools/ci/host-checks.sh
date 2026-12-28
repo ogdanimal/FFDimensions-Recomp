@@ -7,7 +7,7 @@
 #   2-4. --rl-import (RecompLauncher's prepare step): no folder / an empty folder / three dummy files named like the Google Play files:
 #      exit 1 and the one-line "wrong-input game ..." the launcher shows
 #   5. the package's recomplauncher.json is the repository's (the launcher-json job checks that one against the schema)
-#   6. unit tests (Linux only: pure C, the same on every platform): tools/win/obbfile-test.c, artkeep-test.c, winfit-test.c, ratelist-test.c, remap-test.c, padstate-test.c, fourjob-test.c, savelimit-test.c, rando-test.c, overlay-test.c, runfile-test.c, runcount-test.c, textsafe-test.c, savecheck-test.c, titleword-test.c, tilehole-test.c, mapsave-test.c, sheetahead-test.c,
+#   6. unit tests (Linux only: pure C, the same on every platform): tools/win/obbfile-test.c, artkeep-test.c, winfit-test.c, ratelist-test.c, remap-test.c, tools/win/remap-places-test.c, padstate-test.c, fourjob-test.c, savelimit-test.c, rando-test.c, overlay-test.c, runfile-test.c, runcount-test.c, textsafe-test.c, savecheck-test.c, titleword-test.c, tilehole-test.c, mapsave-test.c, sheetahead-test.c,
 #      tools/ci/hidewin-check.sh (no window past the guard of hidden runs),
 #      tools/ci/dl-rules.c (the download's rules), curl's numbers, tools/pack/test-pack-source.sh (wrong address files stop the build)
 #   7. ARCHIVE given: refuse-game + pathcheck on it (as release.yml does on the draft)
@@ -65,7 +65,7 @@ else no "recomplauncher.json" "missing or not the repository's"; fi
 
 if [ "$EXE" = "$PKG/ffd" ]; then
     CC=${CC:-cc}
-    for t in obbfile-test artkeep-test winfit-test padstate-test fourjob-test savelimit-test rando-test overlay-test runfile-test runcount-test textsafe-test savecheck-test titleword-test tilehole-test ratelist-test mapsave-test sheetahead-test; do
+    for t in obbfile-test artkeep-test winfit-test padstate-test fourjob-test savelimit-test rando-test overlay-test runfile-test runcount-test textsafe-test savecheck-test titleword-test tilehole-test ratelist-test mapsave-test sheetahead-test mapdata-test mapplace-test mapseen-test mapview-test twofinger-test; do
         if "$CC" -O1 -Wall -Werror -o "$T/$t" "$R/tools/win/$t.c" -lm && "$T/$t" > "$T/$t.txt"; then ok "unit $t ($(grep -c '^PASS ' "$T/$t.txt") cases)"
         else no "unit $t" "$(grep FAIL "$T/$t.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
     done
@@ -73,6 +73,12 @@ if [ "$EXE" = "$PKG/ffd" ]; then
     if "$CC" -O1 -Wall -Werror -Wno-enum-compare -I"$R/build/deps/sdl-src/include" -I"$R/build/gen" -I"$R/src/runtime" -o "$T/remap-test" "$R/tools/win/remap-test.c" && "$T/remap-test" > "$T/remap-test.txt"
     then ok "unit remap-test ($(grep -c '^PASS ' "$T/remap-test.txt") cases)"
     else no "unit remap-test" "$(grep FAIL "$T/remap-test.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
+    if python3 "$R/tools/ci/pathcheck-test.py" > "$T/pathcheck-test.txt" 2>&1
+    then ok "pathcheck-test ($(grep -c '^PASS ' "$T/pathcheck-test.txt") cases)"
+    else no "pathcheck-test" "$(grep -v '^PASS' "$T/pathcheck-test.txt" | head -3 | tr '\n' ' ')"; fi
+    if "$CC" -D_GNU_SOURCE -O1 -Wall -Werror -Wno-enum-compare -I"$R/build/deps/sdl-src/include" -I"$R/build/gen" -I"$R/src/runtime" -o "$T/remap-places" "$R/tools/win/remap-places-test.c" "$R/src/host/remap.c" && "$T/remap-places" > "$T/remap-places.txt"
+    then ok "unit remap-places ($(grep -c '^PASS ' "$T/remap-places.txt") cases)"
+    else no "unit remap-places" "$(grep FAIL "$T/remap-places.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
     # a release must not go out with limited saving locked (fourjob.c): then every such code would "need a newer version". GitHub's build of a tag, or FFD_RELEASE=1
     if [ "${GITHUB_REF_TYPE:-}" = tag ] || [ -n "${FFD_RELEASE:-}" ]; then
         if grep -q '^#define FJ_LIMITS_BUILT 1' "$R/src/runtime/fourjob.c"; then ok "limited saving is unlocked"; else no "limited saving is still locked" "FJ_LIMITS_BUILT in src/runtime/fourjob.c"; fi

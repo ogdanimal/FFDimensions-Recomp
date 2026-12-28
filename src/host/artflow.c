@@ -166,13 +166,19 @@ static void mobile_data(void) {
     bp_line(&g_p, BP_NEAR, "The download uses mobile data if you are not on Wi-Fi.", NULL);
 #endif
 }
-static void what_is(void) {  /* "What is Pixel Mode?" (owner 12-27, drawing B) without its buttons */
+static void what_is(void) {  /* "What is Pixel Mode?" (the owner's words, 12-28) without its buttons */
     g_p.title = "What is Pixel Mode?";
-    bp_line(&g_p, BP_BODY, "It shows the game in classic pixel art,", NULL);
-    bp_line(&g_p, BP_BODY, "like the first version for phones in 2010.", NULL);
-    bp_line(&g_p, BP_NOTE, "Heroes, towns, monsters and menus change. The story stays the same.", NULL);
-    bp_line(&g_p, BP_NEAR, "You can go back to HD at any time.", NULL);
-    if (pack_source()) { mobile_data(); g_p.foot = MAKERS; }
+    bp_line(&g_p, BP_BODY, "In 2010, this game came out in Japan", NULL);
+    bp_line(&g_p, BP_BODY, "as Final Fantasy Legends, in pixel art.", NULL);
+    bp_line(&g_p, BP_BODY, "Pixel Mode brings that look back.", NULL);
+    bp_line(&g_p, BP_FACT, "What changes", "Heroes, monsters, towns, battles, menus");
+    bp_line(&g_p, BP_FACT, "What stays", "The story, the music and your saves");
+    bp_line(&g_p, BP_FACT, "Back to HD", "Any time, in Settings (\1)");
+    if (pack_source()) {  /* (the button is on this page then: btn_get) */
+        mobile_data();
+        bp_line(&g_p, BP_TIP, "Choose \"" GET_WORDS "\" and the game sets everything up for you.", NULL);
+        g_p.foot = MAKERS;
+    }
     g_p.column = 1;
 }
 static void done_page(void) {

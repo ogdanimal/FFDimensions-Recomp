@@ -3,6 +3,7 @@
 #include "runtime.h"
 #include "saves.h"
 #include "savelimit.h"
+#include "mapseen.h"
 #include "rewards.h"
 #include "jobtext.h"
 #include "textsafe.h"
@@ -99,6 +100,8 @@ int rt_host_replace(ctx_t *c, uint64_t off) {
     if (off == 0x37bb6c) { c->x[0] = utf8_char((const uint8_t *)(uintptr_t)c->x[0]); return 1; }
     if (off == 0x3dd804) return langpack_hook(c);
     if (off == 0x41a888) return menu_se_off((int)(uint32_t)c->x[1], c->x[30] >= IMG(0x3d292c) && c->x[30] < IMG(0x3d5944));  /* ReserveSE (rewards_core.c) */
+    if (off == 0x3f149c) { if (c->x[1]) mapseen_loaded((const uint8_t *)(uintptr_t)c->x[1]); return 0; }  /* GetGameData(bytes): a save is loaded */
+    if (off == 0x3dfc50) { mapseen_new(); return 0; }  /* InitGameData */
     if (rewards_is_hook(off)) return rewards_hook(c, off);
     { int done = limit_hook(c, off); if (done >= 0) return done; }
     if (off == 0x3ad700) {  /* saveData(name, offset, bytes, length) from SaveSuspendData (0x3f1d70) or SaveGameData (0x3ede74) */
@@ -107,6 +110,7 @@ int rt_host_replace(ctx_t *c, uint64_t off) {
         const long at = (long)(int32_t)c->x[2];
         const void *bytes = (const void *)(uintptr_t)c->x[3];
         const size_t n = (size_t)(uint32_t)c->x[4];
+        mapseen_saved(bytes, n, own);  /* the visited maps of this save, in a file of their own (mapseen.h): written later, whatever becomes of the save */
         if (own) {  /* the map's own save: on a thread (saves.c). Its answer is not looked at */
             g_map_own = 0;
             if (!saves_map_save(at, bytes, n)) return 0;

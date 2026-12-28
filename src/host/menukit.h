@@ -14,6 +14,7 @@ enum { MK_TITLE = 50, MK_NAME = 34, MK_BUTTON = 32, MK_LINE = 25, MK_HINT = 24 }
 
 typedef struct {
     float x, y, w, h;              /* the window; w 0 = MK_WIN_* */
+    int bare;                      /* 1: no window of its own: only the room its draw may use (it draws its windows itself, mk_window) */
     int back;                      /* 1: "Back" at the foot, on the right (the touch look, which has no key line): mk_back_at */
     void (*draw)(void *user);      /* what is in it. Called twice for a new picture and once for every other frame (bluepage.h bp_sig): it only draws */
     void *user;

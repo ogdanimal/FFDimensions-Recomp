@@ -53,7 +53,7 @@ static const char *const k_row_more[R_COUNT] = {
         "• 1x: the same as always\n"
         "• More: more fights\n"
         "• Less: fewer fights, but also less EXP\n"
-        "• Off: no monsters attack you on the way\n"
+        "• Off: no monsters on the way. A click on the right stick does it too\n"
         "Example: with 0.5x, you only get about half the fights.",
     [R_BSPEED] =
         "How fast are the battles?\n"
@@ -68,7 +68,7 @@ static const char *const k_row_more[R_COUNT] = {
     [R_RUN] =
         "Do your heroes sprint all the time?\n"
         "• Sprint: walk twice as fast\n"
-        "• Off: only while you hold the button\n"
+        "• Off: only while you hold B or the left trigger\n"
         "• On: always\n"
         "• Not when you ride, for example a chocobo\n"
         "Example: with On, big towns are quicker to cross.",
@@ -377,6 +377,7 @@ static const char *const k_row_more[R_COUNT] = {
         "Do you want other buttons?\n"
         "• Pick what you want to do, then press the new button\n"
         "• It works for the controller and for the keyboard\n"
+        "• Walking or Battle in front: it counts only there\n"
 #ifdef __ANDROID__
         "• The gamepad's Back button always opens this menu\n"
 #else

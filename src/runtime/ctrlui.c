@@ -10,6 +10,7 @@ int g_cui_on;
  * (padui: any press sets it, a touch / click clears it), so the game's hand follows the pad on touch-only pages; touch-only play in
  * off stays the original path (g_cui_on 0). ctrlui_active() stays 0 in off: the hooks take their touch-look paths. */
 static int g_off_pad, g_off_shift, g_pad_hidden, g_host_pad;
+static int g_own_map;
 int g_ws_side_inset;  /* wsaxis.h ws_win_dx: the window's larger side inset (a notch), drawing pixels (host/winopts.c winopts_safe_insets sets both) */
 int g_ws_hint_inset;                      /* wsaxis.h: the window's bottom inset under the hint line */                             /* mode != off: the generator's controller-UI hooks (ctrlui_hooks.c) run */
 static int g_mode = CTRLUI_OFF;
@@ -65,7 +66,7 @@ static void changed(void) {
     if (!quiet) rt_log("ctrlui: active %d, glyphs %s (mode %d, frame %d)\n", a, st[s], g_mode, g_hook_frame);
 }
 
-static void hooks_on(void) { g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift || g_pad_hidden || g_host_pad || g_battle_all || g_forced; }
+static void hooks_on(void) { g_cui_on = g_mode != CTRLUI_OFF || g_off_pad || g_off_shift || g_pad_hidden || g_host_pad || g_battle_all || g_forced || g_own_map; }
 
 void ctrlui_configure(int mode, int glyph_setting) {
     int was = g_mode;
@@ -127,6 +128,14 @@ void ctrlui_host_pad(int on) {
     hooks_on();
 }
 int ctrlui_host_pad_on(void) { return g_host_pad; }
+/* owner 12-28: the Map button of the touch look can be moved (Android's layout editor). On the world map the host's stands for the game's then */
+void ctrlui_own_map(int on) {
+    on = on != 0;
+    if (on == g_own_map) return;
+    g_own_map = on;
+    hooks_on();
+}
+int ctrlui_own_map_on(void) { return g_own_map; }
 /* 0.9.2 "Buttons in menus" (owner 12-25): the setting (0 Auto, 1 All), and where Android's row of on-screen buttons begins under a menu page */
 static int g_menus_all;
 static float g_host_row;

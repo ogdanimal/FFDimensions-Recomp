@@ -31,7 +31,7 @@
 settings_t g_settings = {.custom_assets = 1, .language = -1, .window_mode = WM_WINDOWED, .width = 1280, .height = 720, .vsync = 1, .volume = 100,
                          .pause_unfocused = 1, .music_resume = 1, .dialog_portraits = 1, .menu_sounds = 1, .run_code = 1, .menu_portraits = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
                          .ff_speed = 2, .controller_ui = 0, .button_glyphs = BG_AUTO, .window_color = WINDOW_COLOR_DEFAULT, .upscale = UP_OFF,
-                         .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .mini_map_place = MM_STANDARD, .mini_map_size = 100, .mini_map_area = MM_AREA_16_9, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT, .frame_rate = 60};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
+                         .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .encounter_back = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .mini_map_place = MM_STANDARD, .mini_map_size = 100, .mini_map_area = MM_AREA_16_9, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT, .frame_rate = 60};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
 
 int g_mm_place = MM_STANDARD, g_mm_size = 100, g_mm_area = MM_AREA_16_9, g_mm_pad, g_mm_prompt, g_mm_ncover;  /* runtime/minimap.h */
 float g_mm_cover[MM_COVERS][4];
@@ -322,7 +322,8 @@ void settings_load(const char *path) {
                 }
         }
         else if (!strncmp(k, "pixel_source_", 13)) { for (int c = 1; c < PXC_COUNT; c++) if (!strcmp(k + 13, k_pxcat_tags[c])) pix_src_read(s, c, v); }
-        else if (!strcmp(k, "encounter_rate")) s->encounter_rate = !ci_cmp(v, "off") ? 0 : parse_rate_any(v);
+        else if (!strcmp(k, "encounter_rate")) { s->encounter_rate = !ci_cmp(v, "off") ? 0 : parse_rate_any(v); if (s->encounter_rate) s->encounter_back = s->encounter_rate; }
+        else if (!strcmp(k, "encounter_back")) { const int b = parse_rate_any(v); if (b > 0 && !s->encounter_rate) s->encounter_back = b; }
         else if (!strcmp(k, "difficulty")) s->difficulty = tag_index(v, k_difficulty_tags, 3, 1);
         else if (!strcmp(k, "level_cap")) { int p = atoi(v); s->level_cap = p == 150 || p == 255 ? p : 99; }
         else if (!strcmp(k, "enemies_follow")) s->enemies_follow = tag_index(v, k_onoff_tags, 2, 0);
@@ -347,6 +348,7 @@ void settings_load(const char *path) {
     if (g_settings.pix_zoom < 0) g_settings.pix_zoom = g_settings.field_zoom;  /* "allowed" */
     g_settings.pix_preset = settings_pix_preset_of(&g_settings);  /* ORCH 12-20: the Preset follows the rows (an older or hand-edited file) */
     {   /* 0.9.3.1: an older or hand-edited file may leave nothing that opens the settings (not written back by itself) */
+        remap_loaded();
         int kept = remap_keep_menu();
         if (kept) rt_log("settings: %s: nothing opened the settings:%s%s again\n", path, kept & RM_KEPT_KEY ? " F1" : "", kept & RM_KEPT_PAD ? " Back" : "");
     }
@@ -378,14 +380,14 @@ void settings_load(const char *path) {
 void settings_set_path(const char *path) { snprintf(g_path, sizeof g_path, "%s", path); }  /* the data folder moved (12-11) */
 
 /* what is in the file, as far as the menu knows: the values at the last mark (the menu opened, or the file was written). A plain copy to compare with */
-static struct { settings_t s; int pad[RM_COUNT], key[RM_COUNT][2], dz; } g_mark;
+static struct { settings_t s; int pad[RM_COUNT], pad2[RM_COUNT], key[RM_COUNT][2], dz; } g_mark;
 void settings_mark(void) {
     memcpy(&g_mark.s, &g_settings, sizeof g_mark.s);
-    memcpy(g_mark.pad, remap_pad, sizeof g_mark.pad); memcpy(g_mark.key, remap_key, sizeof g_mark.key);
+    memcpy(g_mark.pad, remap_pad, sizeof g_mark.pad); memcpy(g_mark.pad2, remap_pad2, sizeof g_mark.pad2); memcpy(g_mark.key, remap_key, sizeof g_mark.key);
     g_mark.dz = remap_deadzone_pct;
 }
 int settings_changed(void) {
-    return memcmp(&g_mark.s, &g_settings, sizeof g_mark.s) || memcmp(g_mark.pad, remap_pad, sizeof g_mark.pad) || memcmp(g_mark.key, remap_key, sizeof g_mark.key)
+    return memcmp(&g_mark.s, &g_settings, sizeof g_mark.s) || memcmp(g_mark.pad, remap_pad, sizeof g_mark.pad) || memcmp(g_mark.pad2, remap_pad2, sizeof g_mark.pad2) || memcmp(g_mark.key, remap_key, sizeof g_mark.key)
         || g_mark.dz != remap_deadzone_pct;
 }
 
@@ -411,8 +413,9 @@ int settings_save(void) {
     int li = settings_lang_index(s->language);
     char rt_exp[8], rt_gil[8], rt_jp[8];
     settings_rate_text(s->exp_rate, rt_exp, 8); settings_rate_text(s->gil_rate, rt_gil, 8); settings_rate_text(s->jp_rate, rt_jp, 8);
-    char rt_enc[8];
+    char rt_enc[8], rt_encb[8];
     settings_rate_text(s->encounter_rate, rt_enc, 8);
+    settings_rate_text(s->encounter_back > 0 ? s->encounter_back : 100, rt_encb, 8);
     char rt_bs[8];
     settings_rate_text(s->battle_speed, rt_bs, 8);
     fprintf(f, "# Final Fantasy Dimensions (recomp) settings. F1 or the gamepad's Back button opens them in the game.\n"
@@ -455,6 +458,8 @@ int settings_save(void) {
                "ap_rate=%s\n"
                "# encounter_rate (random battles: the chance per step; scripted battles and bosses stay): off, 0.5x .. 4x in steps of 0.5x; 1x (default) = the original\n"
                "encounter_rate=%s\n"
+               "# encounter_back: the rate the Random battles button (right stick) goes back to from off\n"
+               "encounter_back=%s\n"
                "# battle_speed (battles only): 1x (default), 1.5x, 2x, 2.5x, 3x, 3.5x, 4x\n"
                "battle_speed=%s\n"
                "# invincible: off (default), on (party members take no HP damage; not in battles that are meant to be lost)\n"
@@ -463,7 +468,7 @@ int settings_save(void) {
             s->pause_unfocused, k_filter_tags[s->filter], s->supersample, k_post_tags[s->post], k_ws_tags[s->widescreen],
             k_scaling_tags[s->scaling], s->ff_speed, k_onoff_tags[s->motion_smoothing], k_cui_tags[s->controller_ui], k_glyph_tags[s->button_glyphs],
             s->window_color >> 10 & 31, s->window_color >> 5 & 31, s->window_color & 31, k_upscale_tags[s->upscale],
-            rt_exp, rt_gil, rt_jp, rt_enc, rt_bs, k_onoff_tags[s->invincible]);
+            rt_exp, rt_gil, rt_jp, rt_enc, rt_encb, rt_bs, k_onoff_tags[s->invincible]);
     fprintf(f, "# enemies_follow: off (default), on (enemies get stronger or weaker with your party's level: HP and damage, from 75%% to 150%%)\nenemies_follow=%s\n", k_onoff_tags[s->enemies_follow]);
     fprintf(f, "# any_job: off (default), on (cheat: the heroes may take the other side's jobs too; off again = they become Jobless)\nany_job=%s\n", k_onoff_tags[s->any_job]);
     fprintf(f, "# battle_windows: compact (default: the battle windows keep Fit's layout with Pixel-perfect), full (spread to the screen edges)\n"
@@ -493,7 +498,7 @@ int settings_save(void) {
                "# level_cap: 99 (default, the original), 150, 255 (levels past 99 keep growing; max HP / MP up to 32767 / 9999; past about\n"
                "# 200 the 255 stat cap limits the gain)\n"
                "level_cap=%d\n"
-               "# always_run: off (default: hold the left trigger or Shift to sprint on the field and the world map), on (always sprint)\n"
+               "# always_run: off (default: hold B, the left trigger or Shift to sprint on the field and the world map), on (always sprint)\n"
                "always_run=%s\n"
                "# field_zoom: off (default), 1.25, 1.5 (towns, dungeons and the world map show more around the player; menus, battles and the\n"
                "# on-screen buttons keep their size)\n"

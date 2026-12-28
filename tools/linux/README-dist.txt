@@ -194,16 +194,23 @@ Picture and play options (F1; saved in settings.ini)
   Add 10,000 Gil    the party (KO'd members are not revived) / +10,000 Gil
                     up to 9,999,999. Only on the field, not in a battle,
                     event or menu.
-  Sprint            hold Shift or the gamepad's left trigger to walk twice as
-                    fast on the field and the world map (not on the chocobo
+  Sprint            hold Shift, or B or the left trigger on a gamepad, to walk
+                    twice as fast on the field and the world map (not on the chocobo
                     or the airship); "Always sprint" (Game) does it without
                     holding anything.
   Remap buttons     F1 > Controls > Remap buttons...: pick an action, the
-                    column (gamepad, key 1, key 2) and press A, then the new
-                    button or key (5 s; F1 or the gamepad's Back cancels). A
-                    button already in use swaps with it. "Reset to defaults"
-                    restores them. F1 and the gamepad's Back button open the
-                    settings. You can choose others; one always stays.
+                    column (gamepad 1, gamepad 2, key 1, key 2) and press A,
+                    then the new button or key (5 s; F1 or the gamepad's Back
+                    cancels). A button already in use swaps with it.
+                    "Reset to defaults" restores them. F1 and the gamepad's
+                    Back button open the settings. You can choose others; one
+                    always stays.
+                    Rows named "Walking" or "Battle" count only there: X is
+                    the map while you walk and Auto in a battle.
+                    Buttons you changed yourself stay as they are.
+                    "Gamepad 2" is one more button for the same action. Use it
+                    for the back buttons of your controller, for example.
+                    LB / RB (Q / E) show the other page.
                     Two gamepads can both play.
   Stick dead zone   F1 > Controls: 10 to 50 % (default 25 %).
   Fast-forward      hold Tab or the gamepad's right trigger; speed 2x, 3x
@@ -214,20 +221,31 @@ Controls
   Keyboard      arrows / WASD     move, menu cursor
                 Enter / Z         confirm (A)
                 Esc / X           cancel, back; on the field: open the menu (B)
-                C                 secondary action (X)
-                Q / E             previous / next character (L / R)
+                C                 the map (walking), Auto (battle), secondary
+                                  action in menus (X)
+                V                 next hero (battle)
+                R                 random battles off / on (walking)
+                Q / E             previous / next character (L / R); walking:
+                                  mini map off / on, the map; battle: one /
+                                  all targets
                 F1                settings
                 F11, Alt+Enter    fullscreen
                 F12               screenshot into the data folder (screenshots/)
                 Shift+Esc         quit (press twice within 2 seconds)
   Gamepad       d-pad / left stick move, A confirm, B cancel, Y menu (Y or B
-                closes it again; battle: Y = Auto), X
-                secondary, L1 / R1 previous / next character (shops: Buy /
-                Sell; Item menu: Use / Discard), Start = menu / cancel
+                closes it again), X secondary, L1 / R1 previous / next character
+                (shops: Buy / Sell; Item and Save lists: one screen up /
+                down), Start = menu / cancel
                 (shops: Equipment; Item menu: Organize), Back = settings.
-  Battle        Y (keyboard V) = Auto on / off, Start (Backspace) = pause,
+  Walking       X or RB = the map (X gets off the airship), hold B = sprint,
+                LB = mini map off / on, press the right stick = random
+                battles off / on.
+  Battle        X (keyboard C) = Auto on / off, Y (V) = next hero,
+                LB or RB (Q or E) = one / all targets; in the item and
+                magic lists one screen up / down,
+                Start (Backspace) = pause,
                 hold L + R (keyboard Q + E) = escape (not from bosses or
-                story battles). Sprint: hold Shift / the left trigger.
+                story battles). Sprint: hold Shift / B.
                 Fast-forward: Tab / the right trigger (hold, or toggle in
                 the settings).
   On screens the game made for touch only (battle commands, title, dialogs,

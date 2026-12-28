@@ -49,7 +49,13 @@ public enum TouchControl {
      * Without it, a device with no gamepad could reach Settings only with the
      * two-finger hold.
      */
-    MENU(Kind.MENU, "", Dir.NONE, Sdl.BUTTON_BACK, Sdl.NONE);
+    MENU(Kind.MENU, "", Dir.NONE, Sdl.BUTTON_BACK, Sdl.NONE),
+
+    /**
+     * "Map" (src/host/mapbtn.c), on the pad only while the game has a map to show; it sends no button, the game gets a call. Without the pad the
+     * game draws a button of its own, in its blue look, at the place the player gave this one.
+     */
+    MAP(Kind.SHOULDER, "Map", Dir.NONE, Sdl.NONE, Sdl.NONE);
 
     /**
      * SDL input ids, mirrored from {@code SDL_gamecontroller.h}.
@@ -96,7 +102,7 @@ public enum TouchControl {
     public enum Kind {
         /** Round button, one circular hit target. */
         BUTTON,
-        /** Rounded rectangle along a screen edge — L, R, Run and FF. */
+        /** Rounded rectangle along a screen edge — L, R, Run, FF and Map. */
         SHOULDER,
         /** Analog stick: a base ring with a knob that follows the finger. */
         STICK,

@@ -1381,8 +1381,9 @@ static int first_run(void) {  /* 0 imported, 1 the player quit */
     fr_page_t p = {.title = "Final Fantasy Dimensions", .title_size = 56, .btn = {"Choose folder", "Choose .apks file", "Quit"}, .nbtn = 3, .esc = "Quit"};
     bp_line(&p, BP_BODY, "This app needs your own copy of the game.", NULL);
     bp_line(&p, BP_BODY, "Choose the folder with your game files, or an .apks file.", NULL);
+    bp_line(&p, BP_NOTE, "Version 1.2.0: base.apk, split_asset_pack.apk, split_config.arm64_v8a.apk", NULL);  /* (owner 12-28: the names here; IMPORT_SPLITS) */
+    bp_line(&p, BP_NEAR, "Version 1.1.3: see the README.", NULL);
     bp_line(&p, BP_NOTE, "Other backups work too: .xapk, .apkm, .zip.", NULL);
-    bp_line(&p, BP_NOTE, "Which files? See the README.", NULL);
     for (;;) {
         int b = fr_box(&p);
         if (b != 0 && b != 1) return 1;

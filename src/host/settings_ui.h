@@ -57,6 +57,7 @@ enum {
 
 void settings_ui_init(const settings_host_t *host, int boot_language);
 void settings_ui_open(void);
+int settings_ui_map_new(void);  /* 1, once: R opened the map page (the host then notes how the stick is held: winopts_stick_held) */
 void settings_ui_rifts(void);  /* right after settings_ui_open: the pages of Dimensional Rifts; closing the first one closes the menu (rifts_title.h) */
 void settings_ui_resume(int have, int quick_left);  /* the same way: "Where you were", "Quick Save (2 loads left)", "Back" (saves.h saves_resume_hook) */
 const char *settings_ui_run_mode(const fj_settings_t *s);  /* "Dimensional Job Fiesta", ... */
@@ -67,12 +68,15 @@ void settings_ui_look(int from);
 void settings_ui_customize(void);  /* "Customize Pixel Mode"; its Back: settings_ui_look(LOOK_FROM_LIST) */
 int settings_ui_save_file(const char *name, unsigned char *b, size_t *n, char *msg, size_t mn);  /* TEST: the picker of "Save as...", -1 without one */
 void settings_ui_close(void);  /* saves the file */
+int settings_ui_map_close(void);  /* 1 = the map page was up and is closed (settings_map.inc) */
 void settings_ui_flush(void);  /* the app goes to the background: a choice that is not in the file yet is written */
 int settings_ui_active(void);
+int settings_ui_map(void);     /* what is open is the map page */
 int settings_ui_opened(void);  /* the menu was opened in this run (savedpics: the Preview pictures are taken then) */
 int settings_ui_new_menu(void);  /* the new settings menu is on (its Preview uses the saved pictures) */
 int settings_ui_peek(void);
 int settings_ui_take_redraw(void);  /* the new menu: a value that changes the game picture changed (once; the host draws the game anew) */   /* the new menu: Y held = "hold to see the game" (no dim, no menu) */
+void settings_ui_finger(int action, uint64_t id, float x, float y, int known);  /* each finger: 0 down, 1 move, 2 up (two of them on the map page); known: touchscreen.h */
 void settings_ui_poll(void);   /* once per frame, also while it is closed */
 void settings_ui_button(int pb, int down, uint64_t ms);  /* PB_* from a pad; directions auto-repeat */
 void settings_ui_key(int pb, int down, uint64_t ms);     /* the same from the keyboard: the pages then show its keys */

@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
+#include <stdint.h>
 
 /* strcasecmp without <strings.h> (absent on Windows) or SDL (ffd-headless links no SDL) */
 static int rm_casecmp(const char *a, const char *b) {
@@ -17,31 +18,44 @@ static int rm_casecmp(const char *a, const char *b) {
 
 #define DEF_PAD {SDL_GAMEPAD_BUTTON_DPAD_UP, SDL_GAMEPAD_BUTTON_DPAD_DOWN, SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT, \
     SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, \
-    SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_NORTH, SDL_GAMEPAD_BUTTON_BACK, RM_PAD_RT, RM_PAD_LT}
+    SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, SDL_GAMEPAD_BUTTON_START, SDL_GAMEPAD_BUTTON_NORTH, SDL_GAMEPAD_BUTTON_BACK, RM_PAD_RT, RM_PAD_LT, \
+    SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, SDL_GAMEPAD_BUTTON_RIGHT_STICK, /* walking: X, B, L, R3 */ \
+    SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER}  /* battle: X, Y, L (and R) */
+#define DEF_PAD2 {[0 ... RM_COUNT - 1] = -1, [RM_ALL] = SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER}
 #define DEF_KEY {  /* today's pairs (winopts.c before 12-12) */ \
     {SDL_SCANCODE_UP, SDL_SCANCODE_W}, {SDL_SCANCODE_DOWN, SDL_SCANCODE_S}, {SDL_SCANCODE_LEFT, SDL_SCANCODE_A}, \
     {SDL_SCANCODE_RIGHT, SDL_SCANCODE_D}, {SDL_SCANCODE_RETURN, SDL_SCANCODE_Z}, {SDL_SCANCODE_ESCAPE, SDL_SCANCODE_X}, \
     {SDL_SCANCODE_C, 0}, {SDL_SCANCODE_Q, 0}, {SDL_SCANCODE_E, 0}, {SDL_SCANCODE_BACKSPACE, 0}, {SDL_SCANCODE_V, 0}, \
-    {SDL_SCANCODE_F1, 0}, {SDL_SCANCODE_TAB, 0}, {SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT}}
+    {SDL_SCANCODE_F1, 0}, {SDL_SCANCODE_TAB, 0}, {SDL_SCANCODE_LSHIFT, SDL_SCANCODE_RSHIFT}, \
+    {SDL_SCANCODE_C, 0}, {0, 0}, {SDL_SCANCODE_Q, 0}, {SDL_SCANCODE_R, 0}, /* (no sprint on Esc / X: they open the game's menu) */ \
+    {SDL_SCANCODE_C, 0}, {SDL_SCANCODE_V, 0}, {SDL_SCANCODE_Q, SDL_SCANCODE_E}}
 /* the live tables start at the defaults: headless runs without a settings file never call remap_defaults */
 int remap_pad[RM_COUNT] = DEF_PAD;
+int remap_pad2[RM_COUNT] = DEF_PAD2;
 int remap_key[RM_COUNT][2] = DEF_KEY;
 int remap_deadzone_pct = 25;
-static const int k_def_pad[RM_COUNT] = DEF_PAD;
+static const int k_def_pad[RM_COUNT] = DEF_PAD, k_def_pad2[RM_COUNT] = DEF_PAD2;
 static const int k_def_key[RM_COUNT][2] = DEF_KEY;
 _Static_assert(RM_UP == PB_UP && RM_A == PB_A && RM_Y == PB_Y && RM_START == PB_START && RM_MENU == PB_COUNT, "RM_* follow PB_*");
-static const char *const k_id[RM_COUNT] = {"up", "down", "left", "right", "a", "b", "x", "l", "r", "start", "y", "menu", "ff", "run"};
+static const char *const k_id[RM_COUNT] = {"up", "down", "left", "right", "a", "b", "x", "l", "r", "start", "y", "menu", "ff", "run",
+                                           "map", "sprint", "mini_map", "random_battles", "auto", "next", "all"};
 static const char *const k_label[RM_COUNT] = {"Up", "Down", "Left", "Right", "A (OK)", "B (Back)", "X", "L", "R (Map)", "Start (Pause)",
-                                              "Y", "Menu (F1)", "Fast-forward (hold)", "Sprint (hold)"};
+                                              "Y", "Menu (F1)", "Fast-forward (hold)", "Sprint (hold)",
+                                              "Walking: map", "Walking: sprint (hold)", "Walking: mini map", "Walking: random battles",
+                                              "Battle: Auto", "Battle: next hero", "Battle: one / all"};
+
+static uint8_t g_seen_pad[RM_COUNT], g_seen_key[RM_COUNT];  /* the file had a line for it */
 
 void remap_defaults(void) {  /* buttons and keys; the dead zone is its own row (remap_deadzone_pct is reset by settings_load only) */
     memcpy(remap_pad, k_def_pad, sizeof remap_pad);
     memcpy(remap_key, k_def_key, sizeof remap_key);
+    memcpy(remap_pad2, k_def_pad2, sizeof remap_pad2);
+    memset(g_seen_pad, 0, sizeof g_seen_pad); memset(g_seen_key, 0, sizeof g_seen_key);
 }
 
 int remap_action_of_key(int sc) {
     if (sc <= 0) return -1;
-    for (int a = 0; a < RM_COUNT; a++)
+    for (int a = 0; a < RM_BASE; a++)
         if (remap_key[a][0] == sc || remap_key[a][1] == sc) return a;
     if (sc == SDL_SCANCODE_AC_BACK) return RM_MENU;  /* fixed: the Android Back button opens / closes the settings (v0.1.2, issue #4) */
     if (sc == SDL_SCANCODE_KP_ENTER) return RM_A;
@@ -51,7 +65,7 @@ int remap_action_of_key(int sc) {
 
 int remap_default_action_of_pad(int b) {
     if (b < 0) return -1;
-    for (int a = 0; a < RM_COUNT; a++)
+    for (int a = 0; a < RM_BASE; a++)
         if (k_def_pad[a] == b) return a;
     if (b == SDL_GAMEPAD_BUTTON_BACK) return RM_MENU;
     return -1;
@@ -59,10 +73,59 @@ int remap_default_action_of_pad(int b) {
 
 int remap_action_of_pad(int b) {
     if (b < 0) return -1;
-    for (int a = 0; a < RM_COUNT; a++)
-        if (remap_pad[a] == b) return a;
+    for (int a = 0; a < RM_BASE; a++)
+        if (remap_pad[a] == b || remap_pad2[a] == b) return a;
     if (b == SDL_GAMEPAD_BUTTON_BACK) return RM_MENU;  /* as F1 */
     return -1;
+}
+
+/* ---- the actions of one place (remap.h): layer 0 = the game's buttons, 1 = walking, 2 = battle */
+static int layer(int a) { return a < RM_BASE ? 0 : a < RM_FIGHT ? 1 : 2; }
+int remap_place_of_pad(int b, int fight, int defaults) {
+    for (int a = RM_BASE; b >= 0 && a < RM_COUNT; a++) if (layer(a) == 1 + (fight != 0) && (defaults ? k_def_pad[a] == b || k_def_pad2[a] == b : remap_pad[a] == b || remap_pad2[a] == b)) return a;
+    return -1;
+}
+int remap_place_of_key(int sc, int fight) {
+    for (int a = RM_BASE; sc > 0 && a < RM_COUNT; a++) if (layer(a) == 1 + (fight != 0) && (remap_key[a][0] == sc || remap_key[a][1] == sc)) return a;
+    return -1;
+}
+static int needed(int a, int g) { return (g >= RM_UP && g <= RM_A) || g == RM_MENU || (layer(a) == 2 && g == RM_B); }
+/* A file without a line for one of them (from before 12-28). Owner: "if someone has their own mapped buttons we do not clear them".
+ * Battle: untouched X and Y = the new defaults (X Auto, Y the next hero, L and R one / all). Whoever changed one of the two keeps it as it was: Auto on their Y, one / all on
+ * their X, the next hero on their L and R.
+ * Walking: on the game button it shares by default (X, B, L: whoever moved X finds the map on that button), and only where nothing else is. Random battles only
+ * where the right stick's button is free, a key only where it still has its old job. Else it has none, and the Remap page shows that */
+static int free_for(int key, int v, int g, int a) {  /* v does g's job (-1: none) and no other action of a's place is on it */
+    const int f = layer(a) == 2;
+    return (key ? v > 0 : v >= 0) && (key ? remap_action_of_key(v) : remap_action_of_pad(v)) == g && (key ? remap_place_of_key(v, f) : remap_place_of_pad(v, f, 0)) < 0;
+}
+void remap_loaded(void) {
+    static const struct { int g[2], own[2]; } from[RM_COUNT - RM_BASE] = {  /* the game buttons it shares: by default; for whoever changed X or Y (battle) */
+        {{RM_X, RM_COUNT}}, {{RM_B, RM_COUNT}}, {{RM_L, RM_COUNT}}, {{-1, RM_COUNT}},
+        {{RM_X, RM_COUNT}, {RM_Y, RM_COUNT}}, {{RM_Y, RM_COUNT}, {RM_L, RM_R}}, {{RM_L, RM_R}, {RM_X, RM_COUNT}}};
+    const int own_pad = remap_pad[RM_X] != k_def_pad[RM_X] || remap_pad[RM_Y] != k_def_pad[RM_Y];
+    const int own_key = memcmp(remap_key[RM_X], k_def_key[RM_X], sizeof k_def_key[0]) || memcmp(remap_key[RM_Y], k_def_key[RM_Y], sizeof k_def_key[0]);
+    for (int a = RM_BASE; a < RM_COUNT; a++) {
+        if (!g_seen_pad[a]) remap_pad[a] = remap_pad2[a] = -1;
+        if (!g_seen_key[a]) remap_key[a][0] = remap_key[a][1] = 0;
+    }
+    for (int a = RM_BASE; a < RM_COUNT; a++) {
+        const int f = layer(a) == 2;
+        int np = 0, nk = 0;
+        for (int i = 0; i < 2; i++) {
+            int g = f && own_pad ? from[a - RM_BASE].own[i] : from[a - RM_BASE].g[i];
+            if (!g_seen_pad[a] && g != RM_COUNT) {
+                const int b = g < 0 ? k_def_pad[a] : remap_pad[g];
+                if (np < 2 && free_for(0, b, g, a)) *(np++ ? &remap_pad2[a] : &remap_pad[a]) = b;
+            }
+            g = f && own_key ? from[a - RM_BASE].own[i] : from[a - RM_BASE].g[i];
+            for (int s = 0; s < 2 && !g_seen_key[a] && g != RM_COUNT; s++) {
+                /* own: that button's keys; else only the default ones, where they still do their old job (never Esc and X for the sprint: they open the game's menu) */
+                const int k = f && own_key ? remap_key[g][s] : k_def_key[a][s];
+                if (nk < 2 && free_for(1, k, g, a)) remap_key[a][nk++] = k;
+            }
+        }
+    }
 }
 
 /* 0.9.3.1: the settings can always be opened, by the keyboard and by the gamepad, each on its own. If nothing in the player's table leads to them any
@@ -79,30 +142,35 @@ int remap_keep_menu(void) {
         m[0] = SDL_SCANCODE_F1; m[1] = 0;
         did |= RM_KEPT_KEY;
     }
-    if (remap_action_of_pad(SDL_GAMEPAD_BUTTON_BACK) != RM_MENU && remap_action_of_pad(remap_pad[RM_MENU]) != RM_MENU) {
-        for (int a = 0; a < RM_COUNT; a++) if (remap_pad[a] == SDL_GAMEPAD_BUTTON_BACK) remap_pad[a] = -1;
+    if (remap_action_of_pad(SDL_GAMEPAD_BUTTON_BACK) != RM_MENU && remap_action_of_pad(remap_pad[RM_MENU]) != RM_MENU && remap_action_of_pad(remap_pad2[RM_MENU]) != RM_MENU) {
+        for (int a = 0; a < RM_COUNT; a++) { if (remap_pad[a] == SDL_GAMEPAD_BUTTON_BACK) remap_pad[a] = -1; if (remap_pad2[a] == SDL_GAMEPAD_BUTTON_BACK) remap_pad2[a] = -1; }
         remap_pad[RM_MENU] = SDL_GAMEPAD_BUTTON_BACK;
         did |= RM_KEPT_PAD;
     }
     return did;
 }
 
-int remap_bind_pad(int a, int b) {
-    if (a < 0 || a >= RM_COUNT) return 0;
-    for (int o = 0; o < RM_COUNT; o++)
-        if (o != a && remap_pad[o] == b) remap_pad[o] = remap_pad[a];  /* swap: no action is left without a button */
-    remap_pad[a] = b;
-    return remap_keep_menu();
-}
-
-int remap_bind_key(int a, int slot, int sc) {
+/* The two buttons change places: no action is left without one. A game button takes the actions of a place along that share it; an action of a place moves alone:
+ * what its button does elsewhere stays */
+static int moves(int o, int a) { return a < RM_BASE || layer(o) == layer(a); }
+static int *cell(int key, int a, int s) { return key ? &remap_key[a][s] : s ? &remap_pad2[a] : &remap_pad[a]; }
+static int bind(int key, int a, int slot, int v) {
     if (a < 0 || a >= RM_COUNT || slot < 0 || slot > 1) return 0;
+    const int none = key ? 0 : -1, old = *cell(key, a, slot);
+    if (a >= RM_BASE && needed(a, key ? remap_action_of_key(v) : remap_action_of_pad(v))) return RM_REFUSED;
+    if (old == v) { if (!key && slot) *cell(key, a, slot) = none; return remap_keep_menu(); }
     for (int o = 0; o < RM_COUNT; o++)
-        for (int s = 0; s < 2; s++)
-            if ((o != a || s != slot) && remap_key[o][s] == sc && sc) remap_key[o][s] = remap_key[a][slot];
-    remap_key[a][slot] = sc;
+        for (int s = 0; s < 2 && moves(o, a); s++) {
+            int *c = cell(key, o, s);
+            if (o == a && s == slot) continue;
+            if (*c == v && v != none) *c = old;
+            else if (o >= RM_BASE && a < RM_BASE && old != none && *c == old) *c = v;
+        }
+    *cell(key, a, slot) = v;
     return remap_keep_menu();
 }
+int remap_bind_pad(int a, int slot, int b) { return bind(0, a, slot, b); }
+int remap_bind_key(int a, int slot, int sc) { return bind(1, a, slot, sc); }
 
 const char *remap_action_id(int a) { return a >= 0 && a < RM_COUNT ? k_id[a] : ""; }
 const char *remap_action_label(int a) { return a >= 0 && a < RM_COUNT ? k_label[a] : ""; }
@@ -114,7 +182,9 @@ static const struct { int b; const char *n; } k_pad_names[] = {
     {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, "rb"}, {SDL_GAMEPAD_BUTTON_DPAD_UP, "dpup"}, {SDL_GAMEPAD_BUTTON_DPAD_DOWN, "dpdown"},
     {SDL_GAMEPAD_BUTTON_DPAD_LEFT, "dpleft"}, {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, "dpright"}, {SDL_GAMEPAD_BUTTON_MISC1, "misc1"},
     {SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, "paddle1"}, {SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, "paddle2"}, {SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, "paddle3"},
-    {SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, "paddle4"}, {SDL_GAMEPAD_BUTTON_TOUCHPAD, "touchpad"}, {RM_PAD_LT, "lt"}, {RM_PAD_RT, "rt"}};
+    {SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, "paddle4"}, {SDL_GAMEPAD_BUTTON_TOUCHPAD, "touchpad"},
+    {SDL_GAMEPAD_BUTTON_MISC2, "misc2"}, {SDL_GAMEPAD_BUTTON_MISC3, "misc3"}, {SDL_GAMEPAD_BUTTON_MISC4, "misc4"}, {SDL_GAMEPAD_BUTTON_MISC5, "misc5"},
+    {SDL_GAMEPAD_BUTTON_MISC6, "misc6"}, {RM_PAD_LT, "lt"}, {RM_PAD_RT, "rt"}};
 #define NPAD (int)(sizeof k_pad_names / sizeof k_pad_names[0])
 
 const char *remap_pad_name(int b) {
@@ -140,10 +210,20 @@ int remap_parse(const char *k, const char *v) {
     int a = -1;
     for (int i = 0; i < RM_COUNT; i++) if (!strcmp(k + 4, k_id[i])) a = i;
     if (a < 0) return 0;
+    (pad ? g_seen_pad : g_seen_key)[a] = 1;
     if (pad) {
-        if (!*v || !rm_casecmp(v, "none")) { remap_pad[a] = -1; return 1; }
-        for (int i = 0; i < NPAD; i++) if (!rm_casecmp(v, k_pad_names[i].n)) { remap_pad[a] = k_pad_names[i].b; return 1; }
-        return 1;  /* unknown name: the default stays */
+        char buf[64];
+        snprintf(buf, sizeof buf, "%s", v);
+        char *two = strchr(buf, ',');
+        if (two) *two++ = 0;
+        for (int slot = 0; slot < 2; slot++) {
+            const char *t = slot ? two : buf;
+            while (t && *t == ' ') t++;
+            if (slot && !t) { *cell(0, a, 1) = -1; break; }  /* (one button in the line: the second one is taken away) */
+            if (!*t || !rm_casecmp(t, "none")) { *cell(0, a, slot) = -1; continue; }
+            for (int i = 0; i < NPAD; i++) if (!rm_casecmp(t, k_pad_names[i].n)) *cell(0, a, slot) = k_pad_names[i].b;  /* (unknown name: the default stays) */
+        }
+        return 1;
     }
     if (!g_sc_from) return 1;  /* no key names here (ffd-headless): the defaults stay */
     char buf[96];
@@ -163,12 +243,14 @@ int remap_parse(const char *k, const char *v) {
 void remap_write(void *file) {
     FILE *f = file;
     if (!g_sc_name) return;  /* ffd-headless: no key names, nothing written (the file keeps no controls lines) */
-    fprintf(f, "# controls (F1 > Controls > Remap buttons): pad_<action>=<button> (south east west north lb rb lt rt start back lstick rstick\n"
-               "# dpup dpdown dpleft dpright paddle1..4 misc1 touchpad, or none), key_<action>=<key>[,<key>] (SDL key names, e.g. Return, Left Shift).\n"
-               "# F1 and the gamepad's Back button open the settings (menu). You can choose others; one always stays. The left stick always walks.\n");
+    fprintf(f, "# controls (F1 > Controls > Remap buttons): pad_<action>=<button>[,<button>] (south east west north lb rb lt rt start back lstick rstick\n"
+               "# dpup dpdown dpleft dpright paddle1..4 (back buttons) misc1..6 touchpad, or none), key_<action>=<key>[,<key>] (SDL key names, e.g. Return, Left Shift).\n"
+               "# F1 and the gamepad's Back button open the settings (menu). You can choose others; one always stays. The left stick always walks.\n"
+               "# map, sprint, mini_map, random_battles count only while walking, auto, next (hero) and all (one / all targets) only in a battle: their button can have another job elsewhere.\n");
     for (int a = 0; a < RM_COUNT; a++) {
         const char *p = remap_pad_name(remap_pad[a]);
-        fprintf(f, "pad_%s=%s\n", k_id[a], *p ? p : "none");
+        const char *p2 = remap_pad_name(remap_pad2[a]);
+        fprintf(f, "pad_%s=%s%s%s\n", k_id[a], *p ? p : "none", *p2 ? "," : "", p2);
         const char *k0 = remap_key_name(remap_key[a][0]), *k1 = remap_key_name(remap_key[a][1]);
         fprintf(f, "key_%s=%s%s%s\n", k_id[a], *k0 ? k0 : "none", *k1 ? "," : "", k1);
     }
@@ -188,13 +270,21 @@ static int ovg_action(int ovg) {
     case OVG_ZR: return RM_FF;
     case OVG_START: return RM_START;
     case OVG_SELECT: return RM_MENU;
+    case OVG_P_MAP: return RM_MAP;
+    case OVG_P_SPRINT: return RM_SPRINT;
+    case OVG_P_MINIMAP: return RM_MINIMAP;
+    case OVG_P_RANDOM: return RM_RANDOM;
+    case OVG_P_AUTO: return RM_AUTO;
+    case OVG_P_NEXT: return RM_NEXT;
+    case OVG_P_ALL: return RM_ALL;
     default: return -1;
     }
 }
 
 int remap_glyph_pad(int ovg) {
-    int a = ovg_action(ovg), g = a < 0 ? -1 : remap_pad_ovg(remap_pad[a]);
-    return g < 0 ? ovg : g;  /* paddles and others: the default glyph */
+    const int a = ovg_action(ovg), b = a < 0 ? -1 : remap_pad[a] >= 0 ? remap_pad[a] : remap_pad2[a], g = remap_pad_ovg(b);
+    if (b < 0) return a >= RM_BASE ? -1 : ovg;  /* (on no button: an action of a place has no sign) */
+    return g < 0 ? OVG_PAD0 + b : g;  /* paddles and others: the default glyph */
 }
 
 int remap_pad_ovg(int b) {
@@ -229,6 +319,25 @@ const char *remap_glyph_key(int ovg) {
 }
 
 /* ---- names for the player ---- */
+/* the back buttons, SDL's paddle1..4 (right upper, left upper, right lower, left lower; SDL_gamepad.h, SDL_hidapi_steamdeck.c), as each controller calls them: the long
+ * name, the short one for the prompt lines */
+_Static_assert(SDL_GAMEPAD_BUTTON_LEFT_PADDLE2 == SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1 + 3, "paddle1..4 follow each other");
+static const char *const k_back[4][2][4] = {
+    {{"Back button 1", "Back button 2", "Back button 3", "Back button 4"}, {"Back 1", "Back 2", "Back 3", "Back 4"}},
+    {{"R4", "L4", "R5", "L5"}, {"R4", "L4", "R5", "L5"}},                                              /* Steam Deck */
+    {{"Right back", "Left back", "Right Fn", "Left Fn"}, {"Back R", "Back L", "Fn R", "Fn L"}},        /* DualSense Edge */
+    {{"P1", "P3", "P2", "P4"}, {"P1", "P3", "P2", "P4"}},                                              /* Xbox Elite */
+};
+static int g_back;
+void remap_pad_used(int v, int p) {
+    g_back = v == 0x28de && p == 0x1205 ? 1 : v == 0x054c && p == 0x0df2 ? 2 : v == 0x045e && (p == 0x02e3 || p == 0x0b00 || p == 0x0b05 || p == 0x0b22) ? 3 : 0;
+}
+const char *remap_pad_short(int b) {
+    static const char *const more[5] = {"Extra 2", "Extra 3", "Extra 4", "Extra 5", "Extra 6"};
+    if (b >= SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1 && b <= SDL_GAMEPAD_BUTTON_LEFT_PADDLE2) return k_back[g_back][1][b - SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1];
+    if (b >= SDL_GAMEPAD_BUTTON_MISC2 && b <= SDL_GAMEPAD_BUTTON_MISC6) return more[b - SDL_GAMEPAD_BUTTON_MISC2];
+    return b == SDL_GAMEPAD_BUTTON_MISC1 ? "Extra" : b == SDL_GAMEPAD_BUTTON_TOUCHPAD ? "Touchpad" : "";
+}
 const char *remap_pad_label(int b, int style) {
     static const char *const face[3][4] = {{"A", "B", "X", "Y"}, {"Cross", "Circle", "Square", "Triangle"}, {"B", "A", "Y", "X"}};  /* south, east, west, north */
     static const char *const more[3][6] = {{"LB", "RB", "LT", "RT", "Menu", "View"}, {"L1", "R1", "L2", "R2", "Options", "Share"}, {"L", "R", "ZL", "ZR", "+", "-"}};
@@ -250,10 +359,13 @@ const char *remap_pad_label(int b, int style) {
     case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return "D-pad down";
     case SDL_GAMEPAD_BUTTON_DPAD_LEFT: return "D-pad left";
     case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: return "D-pad right";
-    case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1: return "Paddle 1";
-    case SDL_GAMEPAD_BUTTON_LEFT_PADDLE1: return "Paddle 2";
-    case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2: return "Paddle 3";
-    case SDL_GAMEPAD_BUTTON_LEFT_PADDLE2: return "Paddle 4";
+    case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1: case SDL_GAMEPAD_BUTTON_LEFT_PADDLE1: case SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2: case SDL_GAMEPAD_BUTTON_LEFT_PADDLE2:
+        return k_back[g_back][0][b - SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1];
+    case SDL_GAMEPAD_BUTTON_MISC2: return "Extra button 2";
+    case SDL_GAMEPAD_BUTTON_MISC3: return "Extra button 3";
+    case SDL_GAMEPAD_BUTTON_MISC4: return "Extra button 4";
+    case SDL_GAMEPAD_BUTTON_MISC5: return "Extra button 5";
+    case SDL_GAMEPAD_BUTTON_MISC6: return "Extra button 6";
     case SDL_GAMEPAD_BUTTON_TOUCHPAD: return "Touchpad";
     case SDL_GAMEPAD_BUTTON_MISC1: return "Extra button";
     default: return remap_pad_name(b);
@@ -273,6 +385,6 @@ const char *remap_menu_key(void) {
     return "";
 }
 const char *remap_menu_pad(int style) {
-    const int b = remap_action_of_pad(SDL_GAMEPAD_BUTTON_BACK) == RM_MENU ? SDL_GAMEPAD_BUTTON_BACK : remap_pad[RM_MENU];
+    const int b = remap_action_of_pad(SDL_GAMEPAD_BUTTON_BACK) == RM_MENU ? SDL_GAMEPAD_BUTTON_BACK : remap_pad[RM_MENU] >= 0 ? remap_pad[RM_MENU] : remap_pad2[RM_MENU];
     return b < 0 ? "" : remap_pad_label(b, style);
 }

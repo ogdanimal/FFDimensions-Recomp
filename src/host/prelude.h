@@ -9,11 +9,12 @@ typedef struct {
     float (*volume)(void);           /* the master volume now, 0..1 */
     int (*bgm)(void);                /* the game's current BGM id (1 = the Prelude, at the title) */
     int (*chiptune)(void);           /* the game's chiptune setting: sndc0_1.dat */
-    void (*sound_update)(void);      /* SoundCtrlClass::Update, each menu frame at the title */
+    void (*sound_update)(void);      /* SoundCtrlClass::Update, each menu frame at the title and on the map */
 } prelude_host_t;
 void prelude_init(const prelude_host_t *h, int mute);
-/* every loop pass, before the pause decision: returns 1 when the menu wants the game paused now (0 while the game's music fades out,
- * and at the title) */
+enum { PRELUDE_MAP = 2 };
+/* every loop pass, before the pause decision. menu: 0 = closed, 1 = the settings, PRELUDE_MAP = the map page, under which the place's own music plays on.
+ * Returns 1 when the menu wants the game paused now (0 while the game's music fades out, at the title, and on the map) */
 int prelude_menu_frame(int menu, int want_pause);
 void prelude_volume(void);  /* the master volume changed */
 int prelude_playing(void);

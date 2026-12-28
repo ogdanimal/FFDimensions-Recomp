@@ -78,7 +78,7 @@ enum { TITLE_NO_GAME = -1, TITLE_CAN, TITLE_BATTLE, TITLE_BUSY };
 /* Hold to run (owner 12-12, docs/FEATURES-0.1-M.md 3): while run is held (left trigger / Shift / script key "run") or "Always run" is on,
  * the player's walk takes half the frames per tile: FieldClass::CalcCharaAnimeSpeed (the step's frame count) is halved while
  * FieldClass::MoveCharaControl (the player's own control; skipped under the event field lock) runs. Scripted moves are untouched. */
-enum { RUN_KEY = 1, RUN_TRIGGER = 2, RUN_SCRIPT = 4 };
+enum { RUN_KEY = 1, RUN_TRIGGER = 2, RUN_SCRIPT = 4, RUN_WALK = 8 /* placebtn.c: the sprint button of walking */ };
 void run_hold(int src, int on);
 void run_always_set(int on);
 int run_always(void);

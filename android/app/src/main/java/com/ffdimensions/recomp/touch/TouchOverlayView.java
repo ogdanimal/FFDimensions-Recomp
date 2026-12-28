@@ -207,6 +207,8 @@ public class TouchOverlayView extends View {
         this.editing = editing;
         pad.setBattle(editing ? 0 : battle);
         pad.setMenuRow(editing ? 0 : menuRow);
+        pad.setEditing(editing);
+        syncMapButton();
         // Leaving any held button behind would be sent to the game for as long as the
         // editor is open.
         pad.clear();
@@ -286,6 +288,30 @@ public class TouchOverlayView extends View {
         }
     }
 
+    private float[] mapSent;
+
+    /**
+     * The Map button ({@link TouchControl#MAP}): with the pad up it is one of the pad's, there while the game has a map to show. Without the pad the
+     * game draws its own, where the player put it and as large. Polled, with the pad on the screen or not.
+     */
+    public void syncMapButton() {
+        final float w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) {
+            return;
+        }
+        boolean own = layout.mapMoved;
+        TouchLayout.Geometry g = own ? layout.geometry(TouchControl.MAP, w, h, insetLeft, insetTop, insetRight, insetBottom) : null;
+        float[] state = {own ? 1f : 0f, own ? g.cx / w : 0f, own ? g.cy / h : 0f, layout.placement(TouchControl.MAP).scale, editing ? 1f : 0f,
+                isPadShown() && layout.isVisible(TouchControl.MAP) ? 1f : 0f};
+        if (!java.util.Arrays.equals(state, mapSent)) {
+            mapSent = state;
+            NativeTouch.setMapButton(state);
+        }
+        if (pad.setMapHere(NativeTouch.mapHere())) {
+            invalidate();
+        }
+    }
+
     private int battle;
 
     /** What a touch-look battle leaves out ({@link TouchPad#setBattle}); never while the layout editor is open: it edits every control. */
@@ -337,6 +363,7 @@ public class TouchOverlayView extends View {
 
     private void syncActive() {
         NativeTouch.setActive(isPadShown());
+        syncMapButton();
     }
 
     private void pushState() {
@@ -588,6 +615,9 @@ public class TouchOverlayView extends View {
             buzz();
         }
         pushState();
+        if (pad.consumeMap()) {
+            NativeTouch.tapMap();
+        }
         invalidate();
         return true;
     }
@@ -701,6 +731,11 @@ public class TouchOverlayView extends View {
         }
     }
 
+    /** A control is being dragged now. */
+    public boolean isDragging() {
+        return dragging != null;
+    }
+
     /** The control the resize buttons act on, or null if nothing has been touched yet. */
     public TouchControl selected() {
         return selected;
@@ -746,7 +781,11 @@ public class TouchOverlayView extends View {
         float nx = (px - insetLeft) / availW;
         float ny = (py - insetTop) / availH;
 
-        layout.freeze(getWidth(), getHeight(), insetLeft, insetTop, insetRight, insetBottom);  /* v0.1.4: the first move keeps the others in place */
+        if (control == TouchControl.MAP) {
+            layout.mapMoved = true;
+        } else {
+            layout.freeze(getWidth(), getHeight(), insetLeft, insetTop, insetRight, insetBottom);  /* v0.1.4: the first move keeps the others in place */
+        }
         TouchLayout.Placement p = layout.placement(control);
         p.x = TouchLayout.clamp01(nx);
         p.y = TouchLayout.clamp01(ny);
@@ -1004,16 +1043,17 @@ public class TouchOverlayView extends View {
         stroke.setStrokeJoin(join);
     }
 
+    private final android.graphics.Rect capital = new android.graphics.Rect();
+
     private void drawLabel(Canvas canvas, String label, float cx, float cy, float size) {
         if (label == null || label.isEmpty()) {
             return;
         }
         text.setTextSize(size);
-        // Centre on the glyphs' own vertical middle, not the baseline, so a label
-        // sits optically centred in its button.
-        Paint.FontMetrics fm = text.getFontMetrics();
-        float baseline = cy - (fm.ascent + fm.descent) / 2f;
-        canvas.drawText(label, cx, baseline, text);
+        // The middle of a capital letter is the middle of the button, whatever hangs below
+        // the line ("Map", "Sprint": owner 12-28); so the words of a row stand on one line.
+        text.getTextBounds("M", 0, 1, capital);
+        canvas.drawText(label, cx, cy + capital.height() / 2f, text);
     }
 
     /** The little direction arrow on a C button, drawn rather than typeset. */

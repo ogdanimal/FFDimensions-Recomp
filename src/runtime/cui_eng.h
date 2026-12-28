@@ -146,6 +146,7 @@
     X(CUI_GAME_4DEF4, 0x4def4, 0x4893c)  /* 1 (finding 18b: the dialog type, 1 = Yes / No) */ \
     X(CUI_GAME_4E0C8, 0x4e0c8, 0x48a58)  /* 14 */ \
     X(CUI_GAME_4E0EC, 0x4e0ec, 0x48a7c)  /* 4 */ \
+    X(CUI_GAME_4E0F0, 0x4e0f0, 0x48a80)  /* the save list's row */ \
     X(CUI_GAME_4E0F8, 0x4e0f8, 0x48a88)  /* 2 */ \
     X(CUI_GAME_7BFD8, 0x7bfd8, 0x74f18)  /* 2 */ \
     /* ITEM */ \
@@ -194,6 +195,7 @@
     X(CUI_MENU_2B4, 0x2b4, 0x2b4)  /* 1 */ \
     X(CUI_MENU_2BC, 0x2bc, 0x2bc)  /* 1 */ \
     X(CUI_MENU_2C4, 0x2c4, 0x2c4)  /* 1 */ \
+    X(CUI_MENU_2C8, 0x2c8, 0x2c8)  /* the Item page: how many places the list has (ItemFunc) */ \
     X(CUI_MENU_NAME_DEF, 0x5d8, 0x5d8)  /* the naming scene (Set_NameInputData 0x409c30): the default name */ \
     X(CUI_MENU_NAME_WHO, 0x5e0, 0x5dc)  /* whose */ \
     X(CUI_MENU_NAME_TEXT, 0x5e8, 0x5e4)  /* the description */ \

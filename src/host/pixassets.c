@@ -64,6 +64,7 @@ static void log_details(const pa_report_t *r) {
 }
 
 int pa_import(const char *pick, pa_report_t *r) { return pa_import_mem(pick, NULL, 0, r); }
+static int faces_there(void) { char p[1400]; snprintf(p, sizeof p, "%s/custom.sets/powerpanda/portraits", datadir_root()); return is_dir(p); }  /* (portraits.c's folder) */
 static int import_all(const char *pick, const void *zip, size_t len, pa_report_t *r);
 int pa_import_mem(const char *pick, const void *zip, size_t len, pa_report_t *r) {
     void *own = NULL;
@@ -116,16 +117,29 @@ static int import_all(const char *pick, const void *zip, size_t len, pa_report_t
     if (sc.sp && r->imode_rc == 0) r->kept = (zip ? pk_keep_zip(zip, len) : pk_keep_folder()) == 0;  /* (the folder may be the unpacked large zip) */
     SDL_SetAtomicInt(&g_phase, 1);
     char hf[1400];
-    const int had = custom_styles(), had_font = custom_font_file(hf, sizeof hf);
+    const int had = custom_styles(), had_font = custom_font_file(hf, sizeof hf), had_faces = faces_there();
     if (sc.art) r->custom_rc = custom_import_part(src, &r->cu);
     if (r->custom_rc == 0 && !had) { const int st = custom_styles(); r->cu.style1 = st & 1 ? 1 : st ? 2 : 0; }
     if (r->custom_rc == 0) r->cu.font1 = r->cu.font[0] && !had_font;
+    r->faces1 = r->custom_rc == 0 && !had_faces && faces_there();
     if (unz[0]) custom_rm_tree(unz);
     rt_log("pixel assets: i-mode rc %d, custom rc %d\n", r->imode_rc, r->custom_rc);
     log_details(r);
     return r->imode_rc == 0 || r->custom_rc == 0 ? 0 : -1;
 }
 
+/* the last page after our pack (the owner's words, 12-28): only what is true for this import */
+static void set_up_page(bp_page_t *p, const pa_report_t *r, int next, const char *thanks) {
+    static char foot[600];
+    const int font = r->cu.font1, faces = r->faces1 && g_settings.menu_portraits;
+    bp_line(p, BP_BODY, "Everything is set up, and Pixel Mode is on.", NULL);
+    bp_line(p, BP_FACT, "In pixel art", r->cu.style1 ? "Heroes, monsters, towns, battles, menus" : "Heroes, monsters, towns, battles");
+    if (font || faces) bp_line(p, BP_FACT, "Also new", font && faces ? "A pixel font, and portraits in the menus" : font ? "A pixel font" : "Portraits in the menus");
+    bp_line(p, BP_FACT, "Change it", "Any time, in Settings (\1)");
+    if (next) bp_line(p, BP_BODY, "Next, choose how much of it you want to see.", NULL);
+    snprintf(foot, sizeof foot, "%s", thanks);
+    p->foot = foot; p->column = 1;
+}
 /* the last page (owner 12-22): what was added and what shows now, one or two sentences; below them only what went wrong */
 static void done_page(bp_page_t *p, const char *btn, const pa_report_t *r, int next) {
     const custom_report_t *c = &r->cu;
@@ -137,7 +151,13 @@ static void done_page(bp_page_t *p, const char *btn, const pa_report_t *r, int n
         for (int i = 0; i < c->nsets && o < sizeof thanks; i++) if (c->set[i].name[0]) o += (size_t)snprintf(thanks + o, sizeof thanks - o, "%s%s", o ? ", " : "Thank you for the art: ", artset_say(c->set[i].name));
         if (o && o + 1 < sizeof thanks) snprintf(thanks + o, sizeof thanks - o, ".");
     }
-    if (thanks[0]) l[0] = 0;
+    int own = 0;
+    for (int i = 1; i < PXC_COUNT; i++) own |= g_settings.pix_src[i] != PXS_AUTO;
+    const int wrong = (r->imode && !imode) || c->nsetbad || (c->nfonts && !c->font[0]);  /* a part was not added, a line below says so: not "Everything is set up" */
+    const int ours = thanks[0] && !own && (sets || imode) && !wrong;
+    if (ours) { set_up_page(p, r, next, thanks); thanks[0] = 0; }
+    l[0] = 0;
+    if (ours || thanks[0]) {}
     else if (sets) {
         static const char *const N[] = {"Two", "Three", "Four"};
         size_t o = 0;
@@ -150,12 +170,11 @@ static void done_page(bp_page_t *p, const char *btn, const pa_report_t *r, int n
     else if (imode) snprintf(l, sizeof l, font ? "The original i-mode art and your font were added." : "The original i-mode art was added.");
     else snprintf(l, sizeof l, "%s", c->font1 || g_settings.font_custom ? "Your font was added. The game uses it now." : "Your font was added. It is off: " BP_WAY);
     if (l[0]) bp_line(p, BP_BODY, l, NULL);
-    if (art && c->own) {
+    if (ours) {}
+    else if (art && c->own) {
         bp_line(p, BP_BODY, "The game shows your pictures now. Where you have none, it shows what you chose before.", NULL);
         if (c->style1) bp_line(p, BP_BODY, "The menus are in pixel art too.", NULL);
     } else if (art || imode) {
-        int own = 0;
-        for (int i = 1; i < PXC_COUNT; i++) own |= g_settings.pix_src[i] != PXS_AUTO;
         if (own || !(sets || imode)) {  /* (one pack alone may hold a few pictures only) */
             bp_line(p, BP_BODY, own ? "Pixel Mode is on. What you chose there stays." : "Pixel Mode is on.", NULL);
             if (c->style1) bp_line(p, BP_BODY, "The menus are in pixel art too.", NULL);
@@ -164,8 +183,8 @@ static void done_page(bp_page_t *p, const char *btn, const pa_report_t *r, int n
             bp_line(p, BP_BODY, "and the menus too.", NULL);
         } else bp_line(p, BP_BODY, "Pixel Mode is on: your game is in pixel art now.", NULL);
     }
-    if (next) bp_line(p, BP_BODY, "Next, choose how much of it you want to see.", NULL);
-    bp_line(p, BP_NOTE, art && c->own ? "To change it back: Settings, Pixel Mode, Customize." : art || imode ? "Want HD back? " BP_WAY : "You can change this: " BP_WAY, NULL);
+    if (next && !ours) bp_line(p, BP_BODY, "Next, choose how much of it you want to see.", NULL);
+    if (!ours) bp_line(p, BP_NOTE, art && c->own ? "To change it back: Settings, Pixel Mode, Customize." : art || imode ? "Want HD back? " BP_WAY : "You can change this: " BP_WAY, NULL);
     if (thanks[0]) bp_line(p, BP_NEAR, thanks, NULL);
     if (r->imode && r->imode_rc != 0) { const char *t2; snprintf(l, sizeof l, "The i-mode art was not added: %s.", pix2010_failed(r->imode_rc, &t2)); bp_line(p, BP_MID, l, NULL); }
     if (r->custom && r->custom_rc != 0) { snprintf(l, sizeof l, "Your art was not added: %s", c->error); bp_line(p, BP_MID, l, NULL); }

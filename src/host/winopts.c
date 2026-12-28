@@ -251,6 +251,20 @@ int winopts_button_of_pad(int b) {  /* the remap (remap.c; defaults: d-pad, sout
     return a >= 0 && a < PB_COUNT ? a : -1;
 }
 
+/* The controller UI picks button glyphs by the pad that was last used (ctrlui.c), and what its back buttons are called (remap.c); both window hosts. Unknown and Android's built-in pad = Xbox. */
+void winopts_pad_used(SDL_JoystickID id) {
+    SDL_Gamepad *gp = SDL_GetGamepadFromID(id);
+    int style = CTRLUI_XBOX;
+    switch (gp ? SDL_GetGamepadType(gp) : SDL_GAMEPAD_TYPE_UNKNOWN) {
+    case SDL_GAMEPAD_TYPE_PS3: case SDL_GAMEPAD_TYPE_PS4: case SDL_GAMEPAD_TYPE_PS5: style = CTRLUI_PLAYSTATION; break;
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO: case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT: case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: style = CTRLUI_NINTENDO; break;
+    default: break;
+    }
+    ctrlui_set_pad_type(style);
+    if (gp) remap_pad_used(SDL_GetGamepadVendor(gp), SDL_GetGamepadProduct(gp));
+}
+
 static int g_scripted;
 void winopts_set_scripted(int on) { g_scripted = on; }
 int winopts_scripted(void) { return g_scripted; }
@@ -322,6 +336,9 @@ void winopts_stick_as_dpad(float x, float y, int on[4], void (*button)(int pb, i
     if (cur >= 0) button(PB_UP + cur, on[cur] = 0, user);
     if (now >= 0) button(PB_UP + now, on[now] = 1, user);
 }
+
+static void no_button(int pb, int down, void *user) { (void)pb; (void)down; (void)user; }
+void winopts_stick_held(float x, float y, int on[4]) { memset(on, 0, 4 * sizeof *on); winopts_stick_as_dpad(x, y, on, no_button, NULL); }
 
 int winopts_button_of_name(const char *name) {  /* script key names (up down left right a/confirm b x l r start y), as game.c's --key */
     static const char *names[PB_COUNT] = {"up", "down", "left", "right", "a", "b", "x", "l", "r", "start", "y"};

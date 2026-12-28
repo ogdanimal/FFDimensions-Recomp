@@ -1247,7 +1247,7 @@ int datadir_backup_list(datadir_backup_t *out, int max) {
         memset(e, 0, sizeof *e);
         snprintf(e->name, sizeof e->name, "%s", names[i]);
         const char *d = names[i] + 5;  /* YYYYMMDD-HHMMSS */
-        if (strlen(d) >= 15) snprintf(e->when, sizeof e->when, "%.4s-%.2s-%.2s %.2s:%.2s", d, d + 4, d + 6, d + 9, d + 11);
+        if (strlen(d) >= 15) snprintf(e->when, sizeof e->when, "%.4s-%.2s-%.2s, %.2s:%.2s", d, d + 4, d + 6, d + 9, d + 11);
         else snprintf(e->when, sizeof e->when, "%s", d);
         char p[1500];
         snprintf(p, sizeof p, "%s/backups/%s", saves_root(), names[i]);

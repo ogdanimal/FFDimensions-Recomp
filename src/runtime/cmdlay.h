@@ -8,6 +8,8 @@ void cmdlay_sync(int dx, int cmd);   /* every frame before render: dx = widescre
 void cmdlay_scope(int on, int dx);   /* around DrawMainMenu / InitMenuItemCtrl (dx = the current ws_dx()) */
 void cmdlay_member_scope(int on);    /* around DrawMemberInfo */
 int cmdlay_member_rows(void);  /* v0.1.5: DrawMemberInfo draws the HP / MP and JLV / AP blocks together (ctrlui_w.c) */
+void cmdlay_row_step(int d);   /* main menu, controller look: the hand one row up (-1) or down (1), as the rows are shown */
+uint64_t menu_label_str(int id, uint64_t str);  /* textfit.c / textfit113.c: what the main menu shows for that record: str, or "Save (3 left)" with limited saving */
 int cmdlay_menu_state(void);   /* the page's state (MenuClass + 0x40; the Job page: 0 popup, 1 picking, 2 the change preview, 10 a dialog) */
 void cmdlay_rec_dump(int from, int to);  /* TEST: records from .. to of the table into the log (type, parameter, x, y, w, h, flags) */
 void cmdlay_page_recs_sync(void);  /* portraits: the pages' windows in the layout table, as the page wants them now */

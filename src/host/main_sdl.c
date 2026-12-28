@@ -30,6 +30,7 @@
 #include "../runtime/win32.h"  /* Windows: setenv and the other POSIX pieces (nothing elsewhere); before runtime.h */
 #include "../runtime/runtime.h"
 #include "../runtime/saves.h"  /* saves_idle */
+#include "../runtime/placebtn.h"
 #include "../runtime/rewards.h"  /* rewards_helper (F1 cheat rows) */
 #include "remap.h"  /* buttons / keys (owner 12-12) */
 #include "../gfx/gl1.h"
@@ -39,6 +40,7 @@
 #include "rifts_title.h"
 #include "runresult.h"
 #include "runmark.h"
+#include "mapbtn.h"
 #include "savedpics.h"
 #include "prelude.h"
 #include "menusound.h"
@@ -63,6 +65,7 @@ int rt_msg_shown(void);  /* enhance.c */
 #include "mouseidle.h"
 #include "gpu_surface.h"
 #include "longpress.h"
+#include "touchscreen.h"
 #include "touchq.h"
 #include "settings.h"
 #include "settings_ui.h"
@@ -115,19 +118,6 @@ static float g_stick_x, g_stick_y;
 static void menu_stick_button(int pb, int down, void *user) { (void)user; settings_ui_button(pb, down, SDL_GetTicks()); }
 static int g_stick_dir[4];  /* settings menu: the stick as d-pad buttons (PB_UP..PB_RIGHT held) */
 static int g_stick_moved;
-
-/* The controller UI picks button glyphs by the pad that was last used (ctrlui.c). Unknown and Android's built-in pad = Xbox. */
-static void note_pad_type(SDL_JoystickID id) {
-    SDL_Gamepad *gp = SDL_GetGamepadFromID(id);
-    int style = CTRLUI_XBOX;
-    switch (gp ? SDL_GetGamepadType(gp) : SDL_GAMEPAD_TYPE_UNKNOWN) {
-    case SDL_GAMEPAD_TYPE_PS3: case SDL_GAMEPAD_TYPE_PS4: case SDL_GAMEPAD_TYPE_PS5: style = CTRLUI_PLAYSTATION; break;
-    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO: case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
-    case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT: case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: style = CTRLUI_NINTENDO; break;
-    default: break;
-    }
-    ctrlui_set_pad_type(style);
-}
 
 /* FFD_VIRTUAL_PAD=1: an SDL virtual gamepad (no pad needs to be plugged in), driven by script keys */
 static SDL_Joystick *g_vpad;
@@ -405,6 +395,17 @@ static int host_key(const char *name, int down) {
         SDL_PushEvent(&e);
         return 1;
     }
+    if (sscanf(name, "finger-%d-%d-%d", &dx1, &cx, &cy) == 3) {  /* finger-ID-X-Y (TEST): a finger on a device SDL does not know as a screen (a trackpad), down as long as the key */
+        if (down < 0) return 1;
+        SDL_Event e;
+        SDL_zero(e);
+        e.type = down ? SDL_EVENT_FINGER_DOWN : SDL_EVENT_FINGER_UP; e.tfinger.windowID = SDL_GetWindowID(g_win); e.tfinger.touchID = 7777; e.tfinger.fingerID = (SDL_FingerID)dx1;
+        int w = 1, h = 1;
+        SDL_GetWindowSizeInPixels(g_win, &w, &h);
+        e.tfinger.x = (float)cx / (float)w; e.tfinger.y = (float)cy / (float)h;
+        SDL_PushEvent(&e);
+        return 1;
+    }
     if (sscanf(name, "wheel-%d-%d-%d", &cx, &cy, &dx1) == 3) {  /* wheel-X-Y-N: the mouse wheel over that point, N hundredths of a notch, up; N < 0 down */
         if (down <= 0) return 1;
         const float d = SDL_GetWindowPixelDensity(g_win);
@@ -462,6 +463,8 @@ static void pad_input(int b, int pressed) {
     int a = g_touch_src ? remap_default_action_of_pad(b) : remap_action_of_pad(b);
     if (a == RM_MENU && pressed && g_touch_src) padui_pointer();  /* M's recheck 2: the handle is a touch (as a tap on the game), so F1 opens in the touch layout (item 5 b) */
     if (a == RM_MENU) { if (pressed) { if (g_touch_src && settings_ui_active()) settings_ui_back(SDL_GetTicks()); else { if (!g_touch_src && !settings_ui_active()) settings_ui_from_pad(); settings_toggle(); } } return; }  /* the overlay's handle: one level (owner 12-20) */
+    if (pressed && settings_ui_active() && remap_place_of_pad(b, 0, g_touch_src) == RM_MAP && settings_ui_map_close()) return;  /* the button that opened the map page closes it */
+    if ((!pressed || !settings_ui_active()) && placebtn_pad(b, pressed, g_touch_src)) return;  /* walking, battle: a job of its own there (runtime/placebtn.h) */
     if (a == RM_FF) { if (!settings_ui_active() || !pressed) ff_input(FF_TRIGGER, pressed); return; }
     if (a == RM_RUN) { run_hold(RUN_TRIGGER, pressed); return; }
     if (a < 0) return;
@@ -486,7 +489,7 @@ static void pause_game(void) {
     if (g_audio) SDL_PauseAudioStreamDevice(g_audio);
     titlemusic_pause(1);
 }
-static void lifecycle_background(void) { settings_ui_flush(); pause_game(); saves_idle(3000); }  /* Android: the app goes to the background; the system may end it there */
+static void lifecycle_background(void) { settings_ui_flush(); pause_game(); saves_last(3000); }  /* Android: the app goes to the background; the system may end it there */
 static void resume_game(void) {
     if (!g_paused) return;
     g_paused = 0;
@@ -787,7 +790,11 @@ static int app_main(int argc, char **argv) {
         bp_page_t pg;
         pa_page(&pg, rc ? PAP_FAILED : PAP_DONE, "Done", &r, 0);
         printf("pixel assets: rc %d, i-mode %s (rc %d), art %s (rc %d)\n%s\n", rc, r.imode ? "found" : "none", r.imode_rc, r.custom ? "found" : "none", r.custom_rc, pg.title);
-        for (int i = 0; i < pg.n; i++) printf("  %s%s\n", bp_words(pg.line[i].left), pg.line[i].right ? pg.line[i].right : "");
+        for (int i = 0; i < pg.n; i++) {  /* (bp_words has one buffer) */
+            printf("  %s%s", bp_words(pg.line[i].left), pg.line[i].kind == BP_FACT ? ": " : "");
+            printf("%s\n", pg.line[i].right ? bp_words(pg.line[i].right) : "");
+        }
+        if (pg.foot) printf("  %s\n", pg.foot);
         return rc ? 1 : 0;
     }
     if (argc >= 3 && !strcmp(argv[1], "--pixel-import")) {
@@ -1061,6 +1068,8 @@ static int app_main(int argc, char **argv) {
                     if (ev.key.scancode == SDL_SCANCODE_AC_BACK && settings_ui_active()) settings_ui_back(SDL_GetTicks());
                     else settings_toggle();
                 }
+                else if (!ev.key.repeat && settings_ui_active() && remap_place_of_key((int)ev.key.scancode, 0) == RM_MAP && settings_ui_map_close()) {}  /* as pad_input */
+                else if (!ev.key.repeat && !settings_ui_active() && !textbox_active() && placebtn_key((int)ev.key.scancode, 1)) {}
                 else if (remap_action_of_key((int)ev.key.scancode) == RM_FF && !ev.key.repeat && !settings_ui_active() && !textbox_active())
                     ff_input(FF_KEY, 1);
                 else if (remap_action_of_key((int)ev.key.scancode) == RM_RUN && !settings_ui_active() && !textbox_active())
@@ -1085,6 +1094,7 @@ static int app_main(int argc, char **argv) {
                     padui_button(KEYS_KEYBOARD, button_of_scancode(ev.key.scancode), 1);
                 break;
             case SDL_EVENT_KEY_UP:
+                placebtn_key((int)ev.key.scancode, 0);
                 if (remap_action_of_key((int)ev.key.scancode) == RM_FF) ff_input(FF_KEY, 0);
                 if (remap_action_of_key((int)ev.key.scancode) == RM_RUN) run_hold(RUN_KEY, 0);
                 if (stick2_of_scancode(ev.key.scancode) >= 0) padui_stick2_key(stick2_of_scancode(ev.key.scancode), 0);
@@ -1114,7 +1124,7 @@ static int app_main(int argc, char **argv) {
             case SDL_EVENT_GAMEPAD_BUTTON_UP: {
                 int pressed = ev.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN, b = ev.gbutton.button;
                 if (getenv("FFD_LOG_PAD")) rt_log("gamepad: button %d %s\n", b, pressed ? "down" : "up");
-                if (pressed) note_pad_type(ev.gbutton.which);
+                if (pressed) winopts_pad_used(ev.gbutton.which);
                 g_touch_src = ev.gbutton.which == (SDL_JoystickID)REMAP_TOUCH_PAD_ID;
                 pad_input(b, pressed);
                 g_touch_src = 0;
@@ -1126,7 +1136,7 @@ static int app_main(int argc, char **argv) {
                     int t = ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, on = winopts_pad_trigger((unsigned)ev.gaxis.which, t, ev.gaxis.value);  /* per pad (Fable N18) */
                     if (on >= 0) {
                         if (getenv("FFD_LOG_PAD")) rt_log("gamepad: %s trigger %s\n", t ? "right" : "left", on ? "down" : "up");
-                        if (on) note_pad_type(ev.gaxis.which);
+                        if (on) winopts_pad_used(ev.gaxis.which);
                         g_touch_src = ev.gaxis.which == (SDL_JoystickID)REMAP_TOUCH_PAD_ID;
                         pad_input(t ? RM_PAD_RT : RM_PAD_LT, on);
                         g_touch_src = 0;
@@ -1144,7 +1154,7 @@ static int app_main(int argc, char **argv) {
                 else break;
                 if (getenv("FFD_LOG_PAD")) rt_log("gamepad: stick (%.2f, %.2f)\n", g_stick_x, g_stick_y);
                 if (settings_ui_active()) { g_stick_moved = 1; break; }  /* the stick as a d-pad, with hysteresis (after the events) */
-                note_pad_type(ev.gaxis.which);
+                winopts_pad_used(ev.gaxis.which);
                 padui_stick(g_stick_x < -1 ? -1 : g_stick_x, g_stick_y < -1 ? -1 : g_stick_y);
                 break;
 #ifdef __APPLE__
@@ -1176,10 +1186,13 @@ static int app_main(int argc, char **argv) {
             case SDL_EVENT_FINGER_DOWN:  /* two-finger hold into the menu (longpress.c); the game's touch is SDL's mouse event */
             case SDL_EVENT_FINGER_UP:
             case SDL_EVENT_FINGER_CANCELED:
-            case SDL_EVENT_FINGER_MOTION:
-                longpress_finger(ev.type == SDL_EVENT_FINGER_DOWN ? 0 : ev.type == SDL_EVENT_FINGER_MOTION ? 1 : 2, (uint64_t)ev.tfinger.fingerID,
-                                 ev.tfinger.x * pw, ev.tfinger.y * ph, settings_ui_active() || textbox_active(), SDL_GetTicks());
+            case SDL_EVENT_FINGER_MOTION: {
+                const int known = touch_known(&ev.tfinger), what = ev.type == SDL_EVENT_FINGER_DOWN ? 0 : ev.type == SDL_EVENT_FINGER_MOTION ? 1 : 2;
+                if (!known) break;  /* a trackpad */
+                longpress_finger(what, (uint64_t)ev.tfinger.fingerID, ev.tfinger.x * pw, ev.tfinger.y * ph, settings_ui_active() || textbox_active(), SDL_GetTicks());
+                settings_ui_finger(what, (uint64_t)ev.tfinger.fingerID, ev.tfinger.x * pw, ev.tfinger.y * ph, known);
                 break;
+            }
             case SDL_EVENT_MOUSE_WHEEL:  /* the settings menu's rows (settings_ui.c); the game knows no wheel */
                 if (settings_ui_active()) { const float d = SDL_GetWindowPixelDensity(win); settings_ui_wheel(ev.wheel.mouse_x * d, ev.wheel.mouse_y * d, ev.wheel.y, SDL_GetTicks()); }
                 break;
@@ -1210,6 +1223,7 @@ static int app_main(int argc, char **argv) {
                     if (!textbox_active()) SDL_StopTextInput(win);
                     if (down) { down = 0; queue_touch(2, x, y); }  /* never leave the game a finger down */
                 }
+                else if (!down && (ev.type == SDL_EVENT_MOUSE_MOTION || ev.button.button == SDL_BUTTON_LEFT) && mapbtn_pointer(ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? 0 : ev.type == SDL_EVENT_MOUSE_BUTTON_UP ? 2 : 1, x, y)) {}  /* our Map button: not the game's */
                 else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT) { down = 1; padui_pointer(); queue_touch(0, x, y); }
                 else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP && ev.button.button == SDL_BUTTON_LEFT && down) { down = 0; queue_touch(2, x, y); }
                 else if (ev.type == SDL_EVENT_MOUSE_MOTION && down) queue_touch(1, x, y);
@@ -1236,8 +1250,9 @@ static int app_main(int argc, char **argv) {
         }
         int want_pause = minimized || g_background || (!focused && !run_unfocused && g_settings.pause_unfocused);
         settings_ui_poll();
+        if (settings_ui_map_new()) winopts_stick_held(g_stick_x, g_stick_y, g_stick_dir);
         int menu = settings_ui_active();
-        int pre = prelude_menu_frame(menu, want_pause);  /* always called (B review 12-20: after want_pause it never heard of a minimised window, the Prelude played on) */
+        int pre = prelude_menu_frame(settings_ui_map() ? PRELUDE_MAP : menu, want_pause);  /* always called (B review 12-20: after want_pause it never heard of a minimised window, the Prelude played on) */
         if (want_pause || pre) pause_game();  /* the menu: once the game's music has faded (not at the title) */
         else if (g_paused) { resume_game(); down = 0; winopts_frame_reset(); }
         if (g_paused && !menu) {  /* Android stops rendering while paused; the game has no catch-up, so this pauses it */
@@ -1287,6 +1302,7 @@ static int app_main(int argc, char **argv) {
         run_result_frame();
         rifts_title_draw(pw, ph);
         runmark_draw(pw, ph);
+        mapbtn_draw(pw, ph);
         if (rifts_title_chosen()) { settings_toggle(); settings_ui_rifts(); }  /* the title menu's row */
         { int have, left; if (rifts_title_resume(&have, &left)) { settings_toggle(); settings_ui_resume(have, left); } }  /* limited saving: which save */
         game_script_after();
@@ -1308,7 +1324,7 @@ static int app_main(int argc, char **argv) {
         if (g_fixed_clock) continue;  /* deterministic run: no pacing, the clock is virtual */
         winopts_frame_wait();  /* v0.5.0 frame rate: the chosen rate (default 60), nothing when the Fifo present paces at it (winopts.c) */
     }
-    saves_idle(0);  /* the last map's own save is on the drive before the program ends or opens again */
+    saves_last(0);  /* the last map's own save is on the drive before the program ends or opens again */
     if (settings_ui_active()) settings_ui_close();
     {   /* keep a window size the user dragged to */
         int ow = g_settings.width, oh = g_settings.height;

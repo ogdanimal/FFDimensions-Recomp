@@ -12,6 +12,7 @@
 #include "../runtime/tilehole.h"
 #include "../runtime/runtime.h"
 #include "../runtime/ff.h"
+#include "../runtime/placebtn.h"
 #include "../runtime/rewards.h"  /* run_hold (script key "run") */
 #include "../runtime/saves.h"  /* saves_resume_go */
 #include "../runtime/battle_speed.h"
@@ -441,7 +442,7 @@ void game_key(const char *name, int down) {
     if (stick2_dir(name) >= 0) { padui_stick2_key(stick2_dir(name), down); return; }
     if (!strncmp(name, "gp-", 3) && key_button_of(name + 3) >= 0) { padui_button(KEYS_GAMEPAD, key_button_of(name + 3), down); return; }
     int b = key_button_of(name);
-    if (b >= 0) padui_button(KEYS_SCRIPT, b, down);
+    if (b >= 0) { placebtn_script(b, down); padui_button(KEYS_SCRIPT, b, down); }
     else if (!strcmp(name, "ff")) rt_ff_hold(down);  /* fast-forward held (Tab / right trigger in the window host) */
     else if (!strcmp(name, "run")) run_hold(RUN_SCRIPT, down > 0);  /* hold to run (Shift / left trigger in the window host) */
     else if (!strcmp(name, "back") && down) game_back();

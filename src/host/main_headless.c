@@ -110,7 +110,7 @@ int main(int argc, char **argv) {
         }
         if (f < 3 || f % 30 == 0) rt_log("frame %d done (%d draws)\n", f, gl1_last_frame_draws());
     }
-    saves_idle(0);
+    saves_last(0);
     rt_log("ran %d frames\n", frames);
     game_audio_close();
     rt_cov_dump();

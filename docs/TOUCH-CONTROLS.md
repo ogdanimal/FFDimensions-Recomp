@@ -81,6 +81,21 @@ apply; this file covers what is different in FFD.
     + 1 (a row), bits 16..19 = A, B, X, Y, `PADUI_ROW_HIDE` = left out; TOUCH_INFO_MENUROW / `NativeTouch.menuRow()`, polled with the menu
     flag. Log: "padui: buttons in menus: ...". TEST `FFD_TEST_TOUCH_ROW=0.63` moves the prompt line in a desktop build.
 
+- **The Map button (0.9.4, owner 12-28).** One "Map" in the touch look, in towns, dungeons and on the world map (`src/host/mapbtn.c`): it opens the map page, or on
+  the world map the game's own map. The game's own button in the middle of the world map is never drawn in the touch look (`ctrlui_own_map`); ours taps it
+  (`padui_tap_game_map`). The controller look has no Map button.
+  - With the pad up it is one of the pad's buttons (`TouchControl.MAP`), with their look, size, opacity, vibration and pressed state. It is there while the game has a map
+    to show, sends no pad button, and calls the game instead.
+  - Its usual place is right under R, as large as R (`TouchLayout.mapPlace`). The diamond makes room for it where it can (`fitted`); at a large size it gets smaller, down to
+    60 %. Where something else stands under R (screens wider than 16:9: FF), it takes the nearest free place, never the middle of the screen.
+  - Without the pad the game draws it: blue, the size and look of the game's Menu button, right under that one. The mini map keeps clear of it (`mapbtn_cover`).
+  - The layout editor moves and sizes it. It is kept as `MAP=x,y,size,1,moved`; an older version skips that entry. Moved, it stays there with the pad up or not, and
+    Reset brings it back. Moving a button of the pad does not pin it, nor the other way round.
+  - Overlay -> game: SDL global properties `ffd.map_set_0..5` and `ffd.map_tap`; game -> overlay: `ffd.map_here`. TEST on a desktop:
+    `FFD_TEST_MAP_BUTTON="moved x y size editor pad"`.
+- **The editor's bar** is at the bottom (0.9.4): at the top it lay on Sprint, the menu handle, START and FF. Its arrow takes it to the other side, and it is gone while
+  something is dragged.
+
 - **D-pad (v0.3.0, issue #7, asbel12).** F1 > Controls > Touch movement = D-pad draws a d-pad in the stick's place (same position,
   edit layout and size): a cross in the buttons' style (dark body, light outline, an arrow per arm, the held arms lit). It sends
   real SDL d-pad buttons (`SDL_GAMEPAD_BUTTON_DPAD_*` = 11..14, `TouchControl.Sdl.BUTTON_DPAD_*`, static-asserted in

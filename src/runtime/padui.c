@@ -20,6 +20,7 @@
  * calls Java getKeyEvent (once per tick, MainScene::Run), see padui_tick().
  */
 #include "anyjob.h"
+#include "placebtn.h"
 #include "runtime.h"
 #include "testhooks.h"
 #include "wsaxis.h"
@@ -107,6 +108,7 @@ void padui_release_all(void) {
     memset(g_held, 0, sizeof g_held);
     memset(g_presses, 0, sizeof g_presses);
     g_stick_dir = -1;
+    placebtn_drop();
     keys_release_all();
 }
 
@@ -736,6 +738,15 @@ int padui_minimap(void) {  /* FieldClass::IsMiniMapVisible, read (Settings > Int
     if (!g || cui_rd32(g + cui_off(CUI_GAME_175F8)) != 3) return -1;
     if (!cui_rd32(g + cui_off(CUI_GAME_1A15C))) return 0;
     return cui_rd8(g + cui_off(CUI_GAME_FIELD) + cui_off(CUI_FIELD_DC33)) ? 2 : 1;
+}
+
+int padui_minimap_flip(void) {
+    const uint64_t g = game_ptr();
+    if (!g || cui_rd32(g + cui_off(CUI_GAME_175F8)) != 3) return -2;
+    if (!cui_rd8(g + cui_off(CUI_GAME_FIELD) + cui_off(CUI_FIELD_DC33))) return -1;
+    const int on = !cui_rd32(g + cui_off(CUI_GAME_1A15C));
+    cui_wr32(g + cui_off(CUI_GAME_1A15C), on);
+    return on;
 }
 
 /* the title's menu (New Game, Resume ..), not its "press start" page: the touch look draws it on white (host/rifts_title.c) */
@@ -2166,6 +2177,22 @@ static int field_pill(uint32_t id, float r[4]) {
 }
 /* owner 12-11: script button 1 (0x10001, x 332, sysmsg 489 "Map", event 280: the world-map viewer) the same way on R (free on the field;
  * fast-forward is the right TRIGGER / Tab, not the shoulder) */
+static int g_map_wanted;
+int padui_take_map(void) { const int r = g_map_wanted; g_map_wanted = 0; return r; }
+void padui_ask_map(void) { g_map_wanted = 1; }  /* the touch look's button (host/mapbtn.c) */
+int padui_game_map(void) { float r[4]; return field_pill(0x10001, r); }
+int padui_game_menu_at(float box[4]) {  /* where the game has its Menu button: left, top, right, bottom in the window; 0 = it is not there now */
+    float r[4];
+    if (!ctrlui_field_menu_box(r)) return 0;
+    to_surface(r[0], r[1], &box[0], &box[1]); to_surface(r[0] + r[2], r[1] + r[3], &box[2], &box[3]);
+    return box[2] > box[0] && box[3] > box[1];
+}
+int padui_game_map_at(float x, float y) {  /* that point of the window is on it (it takes taps there although it is not drawn) */
+    float r[4], x0, y0, x1, y1;
+    if (!field_pill(0x10001, r)) return 0;
+    to_surface(r[0], r[1], &x0, &y0); to_surface(r[0] + r[2], r[1] + r[3], &x1, &y1);
+    return x >= x0 && y >= y0 && x < x1 && y < y1;
+}
 static int field_tap(uint32_t id, const char *what) {
     float r[4];
     if (!field_pill(id, r) || !cui_touch_ok() || g_tap_up_tick >= 0) return 0;
@@ -2175,6 +2202,7 @@ static int field_tap(uint32_t id, const char *what) {
     g_tap_up_tick = g_tick + 2;
     return 1;
 }
+int padui_tap_game_map(void) { return field_tap(0x10001, "tap on our Map button = its Map"); }
 /* FF6PR layout (owner 12-13 night): the target select's pills are hidden in the controller look (ctrlui_hooks.c); one hint line sits above the
  * target window instead: *xl 1 = "X All" (the all pill is up), 2 = "X Single" (all is on); *sl 1 = Left / Right to the enemies, 2 = to the allies.
  * (*hx, *hy) = the window's top-left in window pixels. Returns 0 when there is nothing to show. */
@@ -2249,11 +2277,10 @@ static int x_idle(void) { return ctrlui_active() && main_menu_page(); }
  *  Start = PAUSE: one tick of key bit 0 (BattleScene state 2: KeyTrigger(1) -> SE, Stop(2), state 5). Start or A while paused = a tap
  *    (state 5 leaves on any touch release and clears child[2]+0x12 itself).
  *  L + R held BATTLE_ESC_TICKS: child[3]+0x12 = 1 (CheckEscape counts +0x7e84 up to +0x7e88), 0 when either is released.
- *  L = next waiting character (KB_PREV), R = previous one (the ready queue is rotated once, then KB_PREV pops it): both act on their own
- *    press only once it is clear the other will not join (released, or BATTLE_COMBO_TICKS passed without the other one down). */
-#define BATTLE_COMBO_TICKS 3   /* 100 ms: L or R alone acts at once after this */
+ *  The next waiting character = KB_PREV (it pops the ready queue's head): p[PB_L] here, whatever button it is on (placebtn.c; Y by default, owner 12-28: "I don't
+ *    think we need two buttons to swap between characters"). */
 #define BATTLE_ESC_TICKS 9     /* 300 ms with both down before child[3]+0x12 = 1 */
-static int g_bl_pend[2] = {-1, -1}, g_bl_both, g_bl_esc;
+static int g_bl_both, g_bl_esc;
 
 static uint64_t battle_base(void) { uint64_t g = game_ptr(); return g ? g + cui_off(CUI_GAME_BATTLE) : 0; }
 static uint64_t battle_child(int k) {
@@ -2268,20 +2295,6 @@ static int battle_scene_free(void) {  /* a battle, no menu and no dialog over it
 }
 static int battle_ctl_scene(void) { return battle_scene_free() && ctrlui_active(); }
 
-static void battle_rotate_queue(void) {  /* make the LAST ready character the head, so the pop (KB_PREV) picks it */
-    uint64_t b = battle_base();
-    int head = cui_rd32(b + cui_off(CUI_BATTLE_7FE8)), tail = cui_rd32(b + cui_off(CUI_BATTLE_7FEC));
-    int n = (tail - head + 13) % 13;
-    if (n < 2 || !cui_rd8(b + cui_off(CUI_BATTLE_6E34)) || cui_rd32(b + cui_off(CUI_BATTLE_6E18)) <= 0) return;
-    int last = (tail + 12) % 13, nh = (head + 12) % 13;
-    uint64_t x = cui_rd_ptr(b + cui_off(CUI_BATTLE_7FF0) + cui_ptr_size * (uint64_t)last);
-    cui_wr_ptr(b + cui_off(CUI_BATTLE_7FF0) + cui_ptr_size * (uint64_t)last, 0);
-    cui_wr_ptr(b + cui_off(CUI_BATTLE_7FF0) + cui_ptr_size * (uint64_t)nh, x);
-    cui_wr32(b + cui_off(CUI_BATTLE_7FE8), nh);
-    cui_wr32(b + cui_off(CUI_BATTLE_7FEC), last);
-    rt_log("padui: battle R = ready queue rotated (%d waiting), frame %d\n", n, g_hook_frame);
-}
-
 /* The touch look: A on the drawer's AUTO turns it on, but while it runs no window is open, so the hand has no place and no button turned it off
  * again; and it stays on in the next battle. Y (its button in the controller look) or B turns it off. The game reads B in battle only in its
  * windows (target, skill, item, equipment): with one open B keeps its use. */
@@ -2293,11 +2306,18 @@ static void touch_auto_off(int *p, int cx) {
     p[PB_Y] = p[PB_B] = 0;
 }
 
+/* the menu's magic page asks who gets a spell that can go to all */
+static int magic_target_all(void) {
+    const uint64_t g = game_ptr();
+    if (!g || !cui_rd8(g + cui_off(CUI_GAME_MENU)) || cui_rd8(g + cui_off(CUI_GAME_4DEF0))) return 0;
+    const uint64_t m = g + cui_off(CUI_GAME_MENU);
+    return cui_rd32(m + cui_off(CUI_MENU_10)) == 4 && cui_rd32(m + cui_off(CUI_MENU_40)) == 2 && cui_rd32(m + cui_off(CUI_MENU_2C4));
+}
+
 /* p[] = this tick's presses; consumed ones are cleared. Runs every tick (the L+R timers need it). */
 static void battle_ctl(int *p) {
     uint64_t b = battle_base();
     if (!b || !battle_ctl_scene() || !battle_child(3)) {
-        g_bl_pend[0] = g_bl_pend[1] = -1;
         g_bl_both = 0;
         g_bl_esc = 0;
         return;
@@ -2322,7 +2342,6 @@ static void battle_ctl(int *p) {
         }
     }
     if (st == 5) {  /* paused: Start or A closes the PAUSE box (a tap; any touch release does it) */
-        g_bl_pend[0] = g_bl_pend[1] = -1;
         g_bl_both = 0;
         if ((p[PB_A] || p[PB_START]) && cui_touch_ok() && g_tap_up_tick < 0) {
             to_surface(320.0f, 192.0f, &g_tap_x, &g_tap_y);
@@ -2334,7 +2353,6 @@ static void battle_ctl(int *p) {
         return;
     }
     if (st != 2) {
-        g_bl_pend[0] = g_bl_pend[1] = -1;
         g_bl_both = 0;
         return;
     }
@@ -2348,19 +2366,7 @@ static void battle_ctl(int *p) {
         rt_log("padui: battle Start = pause (key bit 0), frame %d\n", g_hook_frame);
         p[PB_START] = 0;
     }
-    { int cur; if (equip_change(&cur)) { g_bl_pend[0] = g_bl_pend[1] = -1; return; } }  /* (equip_keys has the pad there) */
-    /* L / R: act once the other will not join (or on release) */
-    static const int pb[2] = {PB_L, PB_R};
-    int held[2] = {hl, hr}, fire[2] = {0, 0};
-    for (int s = 0; s < 2; s++) {
-        if (p[pb[s]]) { g_bl_pend[s] = 0; p[pb[s]] = 0; }
-        if (g_bl_pend[s] < 0) continue;
-        if (held[1 - s]) g_bl_pend[s] = -1;  /* both down: the escape chord, no character switch */
-        else if (!held[s] || g_bl_pend[s] >= BATTLE_COMBO_TICKS) { fire[s] = 1; g_bl_pend[s] = -1; }
-        else g_bl_pend[s]++;
-    }
-    if (fire[1]) battle_rotate_queue();
-    if (fire[0] || fire[1]) p[PB_L] = 1;  /* KB_PREV pops the head (L: next in line; R: the one rotated to the head) */
+    { int cur; if (equip_change(&cur)) return; }  /* (equip_keys has the pad there) */
     if (hl && hr) {
         if (++g_bl_both >= BATTLE_ESC_TICKS && !g_bl_esc) {
             cui_wr8(battle_child(3) + cui_off(CUI_ITEM_12), 1);
@@ -2401,6 +2407,15 @@ static int sel_list(uint64_t *w) {
     if (w) *w = wid;
     return n;
 }
+/* Screens where the game itself draws its hand, whatever look is on and whatever was used last: a question's answers, the target of an attack or a spell, the title's menu. After a finger or the
+ * mouse the first press there does its work at once; elsewhere in the touch look nothing shows what A would do, and the first press only shows it (g_show).
+ * For the first ticks of such a list not yet: a press made with the tap that opened it does not answer it */
+static int g_game_hand;  /* ticks it has been there */
+static int target_hand(void) {  /* the row its hand is on */
+    const int fi = focus_index();
+    return padui_scene() == 4 && g_ctx_kind == CX_FALLBACK && !strncmp(g_fb_names, "SelectTargetExec", 16) && fi >= 0 && g_t[fi].kind == T_CELL && (int32_t)cui_rd32(g_t[fi].item + cui_off(CUI_ITEM_F8)) >= 0;
+}
+static void game_hand_tick(void) { g_game_hand = sel_list(NULL) || target_hand() || (title_menu_up(NULL) && (int32_t)cui_rd32(game_ptr() + cui_off(CUI_GAME_16A0C)) >= 0) ? g_game_hand + 1 : 0; }
 /* last row index when B may cancel the list now, else -1 */
 static int sel_cancel_row(void) {
     if (!ctrlui_active()) return -1;
@@ -2492,6 +2507,8 @@ static int g_reveal;  /* a touch-only screen just opened: its focused row is scr
 static char g_last_log[128];  /* padui_frame's input line: a held direction auto-repeats every 5 ticks, so a line is logged only when it
                                * says something new (cleared when nothing is held: the next press logs again) */
 static void item_discard_step(int *p);
+static void list_page(int *p);
+static void battle_page(int dir);
 static void menu_row_step(void);
 void ctrlui_off_shift(int on);
 void padui_frame(void) {
@@ -2522,6 +2539,7 @@ void padui_frame(void) {
     if (padui_modal) {  /* name entry keyboard (textbox.c): every pulse goes there, directions auto-repeat */
         for (int b = 0; b < PB_COUNT; b++)
             if (pulse_of(b) && padui_modal) padui_modal(b);
+        placebtn_drop();
         return;
     }
     int cx = classify();
@@ -2569,7 +2587,12 @@ void padui_frame(void) {
     if (g_help_host && !help_list()) g_help_host = 0;  /* any screen change drops the host focus */
     int p[PB_COUNT];
     for (int b = 0; b < PB_COUNT; b++) p[b] = pulse_of(b);
-    touch_auto_off(p, cx);
+    if (cx == CX_FIELD && p[PB_X] && field_tap(0x10000, "X = tap Disembark")) { p[PB_X] = 0; placebtn_drop(); }  /* (before the map, also on X) */
+    const int magic_all = magic_target_all();
+    if (placebtn_tick(p, cx == CX_FIELD, magic_all || padui_scene() == 4, held_all())) p[PB_R] = 1;  /* the map as on R */
+    if (padui_scene() != 4) list_page(p);
+    if (magic_all) p[PB_Y] = p[PB_L] = p[PB_R] = 0;  /* (Auto is no key there; the game reads no L / R in that step) */
+    touch_auto_off(p, cx);  /* (in a battle p[PB_Y] = Auto, p[PB_X] = one / all, p[PB_L] = the next hero from here on: placebtn.h) */
     battle_ctl(p);
     help_scroll_tick(p);
     int any = 0;
@@ -2596,6 +2619,7 @@ void padui_frame(void) {
     } else if (cx != CX_FALLBACK) g_reveal = 0;
     item_discard_step(p);  /* owner 12-14: X = Discard on the Item page */
     all_from_tick();
+    game_hand_tick();
     if (!any) {
         if (!held_all()) g_last_log[0] = 0;
         if (cx == CX_FALLBACK && focus_index() < 0) { int d = default_focus(); if (d >= 0) set_focus(d); }
@@ -2635,8 +2659,7 @@ void padui_frame(void) {
     uint32_t trig = 0, held = 0;
     switch (cx) {
     case CX_FIELD:
-        if (p[PB_X]) field_tap(0x10000, "X = tap Disembark");
-        if (p[PB_R]) field_tap(0x10001, "R = tap Map");
+        if (p[PB_R] && !field_tap(0x10001, "R = tap Map")) g_map_wanted = 1;  /* no Map button of the game here (towns, dungeons): our own page, if it can (host/mappage.h) */
         if (p[PB_A]) { trig |= KB_OK; held |= KB_OK; }
         /* owner 12-08 night: the pad's north face button (Y / Triangle / Nintendo X) or Start opens the menu on the field and world map, B no
          * longer does from a gamepad; the keyboard keeps Esc / X (they arrive as B) and test scripts (--key b) keep B. Controller UI on and off
@@ -2685,8 +2708,10 @@ void padui_frame(void) {
                 g_help_host = 1;
             }
         }
-        if (main_menu_grid() && !ctrlui_active()) {
-            /* controller UI (step 4a): one vertical command window, the game's own up / down. Otherwise: the main menu's 10 entries are drawn as a 2-column grid but the game steps them as one list (up = -1,
+        if (main_menu_grid() && ctrlui_active()) {  /* controller UI: one vertical command window, in our own order */
+            if (p[PB_UP] != p[PB_DOWN] && !p[PB_A]) { cmdlay_row_step(p[PB_DOWN] ? 1 : -1); cursor_se(); }
+        } else if (main_menu_grid()) {
+            /* touch look: the main menu's 10 entries are drawn as a 2-column grid but the game steps them as one list (up = -1,
              * down = +1, wrapping; left/right unused): left/right = one step, up/down = two steps (two ticks) */
             if (p[PB_LEFT]) trig |= KB_UP;
             if (p[PB_RIGHT]) trig |= KB_DOWN;
@@ -2708,11 +2733,12 @@ void padui_frame(void) {
         if (p[PB_R]) trig |= KB_NEXT;
         break;
     case CX_FALLBACK: {
+        battle_page(placebtn_page);
         side_keys(p);  /* issue #16: the Row / Defend side windows in the battle command list */
         if (p[PB_LEFT] && (target_all(PB_LEFT) || target_side(PB_LEFT))) p[PB_LEFT] = 0;
         else if (p[PB_RIGHT] && (target_all(PB_RIGHT) || target_side(PB_RIGHT))) p[PB_RIGHT] = 0;
         if (p[PB_X] && target_x()) p[PB_X] = 0;  /* owner 12-08 night: X = the single <-> all pill in battle target select */
-        int was_shown = g_show || ctrlui_active();  /* step 3: the hand is drawn also after a mouse use, so the first press moves it (the outline-only first press is for controller_ui off) */
+        int was_shown = g_show || ctrlui_active() || g_game_hand > 5;  /* step 3: the hand is drawn also after a mouse use, so the first press moves it (the outline-only first press is for controller_ui off) */
         if (p[PB_B] && sel_cancel()) p[PB_B] = 0;  /* step 2d: the result is written, no key bit (it would do nothing anyway) */
         if (p[PB_UP] || p[PB_DOWN] || p[PB_LEFT] || p[PB_RIGHT] || p[PB_A]) g_show = 1;
         if (focus_index() < 0) { int d = default_focus(); if (d >= 0) set_focus(d); }
@@ -2811,6 +2837,75 @@ static int job_popup(void) {  /* issue #5: the Job screen (MenuClass mode 1, Job
     if (!g || !cui_rd8(g + cui_off(CUI_GAME_MENU))) return 0;
     uint64_t m = g + cui_off(CUI_GAME_MENU);
     return cui_rd32(m + cui_off(CUI_MENU_10)) == 1 && cui_rd32(m + cui_off(CUI_MENU_40)) == 0 && !cui_rd8(g + cui_off(CUI_GAME_4DEF0)) && !cui_rd8(g + cui_off(CUI_GAME_4E0C8));
+}
+/* ---- L / R = one screen of a list (owner 12-28: "using lb and rb for paging should be fine on pages with lists"; controller look). Only where the two have no
+ * other job: the Item page's list, the save list, a battle's item and skill lists. One jump and one sound; the hand keeps its place on the screen; at the first and
+ * the last entry it stops */
+static int page_to(int at, int count, int cols, int rows, int top, int dir, int *ntop) {  /* the entry the hand goes to, -1 = none; *ntop: the first row in sight then */
+    if (count < 1 || cols < 1 || rows < 1 || at < 0 || at >= count) return -1;
+    const int last = (count - 1) / cols, row = at / cols, most = last + 1 > rows ? last + 1 - rows : 0;
+    int to = row + dir * rows;
+    to = to < 0 ? 0 : to > last ? last : to;
+    if (to == row) return -1;
+    top += dir * rows;
+    *ntop = top < 0 ? 0 : top > most ? most : top;
+    to = to * cols + at % cols;
+    return to < count ? to : count - 1;
+}
+/* the game's own lists: its hand (Item: MenuClass+0x28, two columns; saves: GameClass+0x4e0f0) and the scroll in units, as ItemFunc writes them. rows: in sight */
+static uint32_t *menu_list(int *count, int *cols, int *rows, int *pitch) {
+    const uint64_t g = game_ptr(), m = g + cui_off(CUI_GAME_MENU);
+    if (!g || !ctrlui_active() || cui_rd8(g + cui_off(CUI_GAME_4DEF0)) || cui_rd8(g + cui_off(CUI_GAME_4D968))) return NULL;
+    uint32_t *at;
+    if (cui_rd8(g + cui_off(CUI_GAME_4E0C8))) {
+        if (cui_rd32(g + cui_off(CUI_GAME_4E0EC)) != 1) return NULL;
+        at = (uint32_t *)cui_hptr(g + cui_off(CUI_GAME_4E0F0)); *cols = 1; *count = cui_rd32(m + cui_off(CUI_MENU_BE8));
+    } else {
+        const int st = cui_rd32(m + cui_off(CUI_MENU_40));
+        if (!cui_rd8(m) || cui_rd32(m + cui_off(CUI_MENU_10)) != 3 || (st != 0 && st != 1)) return NULL;  /* (0 the list, 1 where to put an item) */
+        at = (uint32_t *)cui_hptr(m + cui_off(CUI_MENU_28)); *cols = 2; *count = cui_rd32(m + cui_off(CUI_MENU_2C8));
+    }
+    *pitch = cui_rd32(m + cui_off(CUI_MENU_BF4));
+    *rows = *pitch > 0 ? cui_rd32(m + cui_off(CUI_MENU_BF8)) / *pitch : 0;
+    return *rows > 0 && *count > 0 ? at : NULL;
+}
+static int menu_list_pages(void) { int n, c, r, p; return menu_list(&n, &c, &r, &p) && n > r * c; }
+static void list_page(int *p) {
+    const int dir = p[PB_L] ? -1 : p[PB_R] ? 1 : 0;
+    int count, cols, rows, pitch, top = 0;
+    uint32_t *at = dir ? menu_list(&count, &cols, &rows, &pitch) : NULL;
+    if (!at) return;
+    p[PB_L] = p[PB_R] = 0;
+    uint32_t *scroll = (uint32_t *)cui_hptr(game_ptr() + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_BE4));
+    const int to = page_to((int)*at, count, cols, rows, ((int)*scroll + pitch / 2) / pitch, dir, &top);
+    if (to < 0) return;
+    rt_log("padui: list page %s: %d -> %d of %d, first row %d, frame %d\n", dir < 0 ? "up" : "down", (int)*at, to, count, top, g_hook_frame);
+    *at = (uint32_t)to;
+    *scroll = (uint32_t)(top * pitch);
+    cursor_se();
+}
+static void battle_page(int dir) {
+    const int fi = focus_index();
+    if (!dir || fi < 0 || g_t[fi].kind != T_CELL || !ctrlui_active() || padui_scene() != 4 ||
+        (strncmp(g_fb_names, "BattleMenuItem", 14) && strncmp(g_fb_names, "BattleMenuSkill", 15) && strncmp(g_fb_names, "StartBattleMenuSkill", 20))) return;
+    const uint64_t list = g_t[fi].item;
+    const int count = cui_rd32(list + cui_off(CUI_ITEM_C0)), head = cui_rd8(list + cui_off(CUI_ITEM_B8)) == 1;
+    int cols = cui_rd32(list + cui_off(CUI_ITEM_A8)), lo = count, hi = -1, top = 0;
+    if (cols < 1) cols = 1;
+    for (int k = 0; k < g_nt; k++) if (g_t[k].kind == T_CELL && g_t[k].item == list && g_t[k].vis) { if (g_t[k].cell < lo) lo = g_t[k].cell; if (g_t[k].cell > hi) hi = g_t[k].cell; }
+    if (hi < 0) return;
+    const int at = g_t[fi].cell, rows = hi / cols - lo / cols + 1;
+    int to = page_to(at, count, cols, rows, lo / cols, dir, &top);
+    if (to < 0) return;
+    if (head && to > 0 && to < cols) to = 0;  /* (a header row is entry 0 alone) */
+    const int edge = dir < 0 ? top * cols : (top + rows) * cols - 1;
+    for (int k = 0; k < g_nt; k++)
+        if (g_t[k].kind == T_CELL && g_t[k].item == list && g_t[k].cell == to) {
+            rt_log("padui: battle list page %s: %d -> %d of %d, %d rows in sight, frame %d\n", dir < 0 ? "up" : "down", at, to, count, rows, g_hook_frame);
+            focus_to(k);
+            scroll_to(list, edge < count ? edge : count - 1);  /* a whole screen on, the hand in it (the game keeps only the last wish of a tick, so after the hand's own) */
+            return;
+        }
 }
 static int save_yn_up(void) {  /* the save scene's Yes / No is up: mode 10 in any look, the delete page's in the controller look */
     uint64_t g = game_ptr();
@@ -3201,6 +3296,7 @@ int padui_prompts(padui_prompt_t *out, int max) {
     if (save) {  /* save / load list and its Yes / No */
         ADD(PB_A, 441); ADD(PB_B, 440);
         if (save_delete_live()) ADD(PB_X, 227);  /* step 2e: Delete (layout record 0x191 -> string 227) */
+        if (menu_list_pages()) { ADD(PB_L, 0); out[n++] = (padui_prompt_t){PB_R, 0, 0, page_word()}; }
         return n;
     }
     if (menu) {
@@ -3227,8 +3323,8 @@ int padui_prompts(padui_prompt_t *out, int max) {
             ADD(PB_A, 441); ADD(PB_B, 440);
             if (cui_rd32(m + cui_off(CUI_MENU_40)) == 2 && cui_rd32(m + cui_off(CUI_MENU_2C4))) {
                 /* ORCH 12-14: as in battle, "X Single" while All is on (MenuClass+0x2b4 = 1 after the toggle), "X All" otherwise */
-                if (cui_rd8(m + cui_off(CUI_MENU_2B4))) ADD(PB_X, 455);  /* "Single", the other side of "All" */
-                else ADD(PB_X, 0x1c6);
+                if (cui_rd8(m + cui_off(CUI_MENU_2B4))) ADD(PB_ALL, 455);  /* "Single", the other side of "All" */
+                else ADD(PB_ALL, 0x1c6);
             } else member_lr(out, &n);
             break;
         case 2: case 5:  /* ability, equipment: X = the list's sort order (zone 0x18a: +0x2d4 = (n + 1) % 3; needs the button present) */
@@ -3247,6 +3343,7 @@ int padui_prompts(padui_prompt_t *out, int max) {
             ADD(PB_A, 441); ADD(PB_B, 440);
             /* L / R = Use / Discard are shown by the host tag at the top right (step 4b), not twice here */
             if (zone_by_id(m, 0x94, r)) ADD(PB_START, 122);
+            if (menu_list_pages()) { ADD(PB_L, 0); out[n++] = (padui_prompt_t){PB_R, 0, 0, page_word()}; }
             break;
         case 13:  /* shop: L / R = Buy / Sell tabs, X = Details (keypad), Start = Equipment */
             ADD(PB_A, zone_by_id(m, 0x195, r) ? 112 : 441); ADD(PB_B, 440);  /* quantity / confirm page: A = Accept */
@@ -3294,16 +3391,16 @@ int padui_prompts(padui_prompt_t *out, int max) {
         if (st != 2) { if (st == 3) ADD(PB_A, 0); return n; }  /* result chain: A advances the waits (no game string); the battle keys do nothing there */
         int lists = g_ctx_kind == CX_FALLBACK && (!strncmp(g_fb_names, "Battle", 6) || !strncmp(g_fb_names, "SelectTargetExec", 16) ||
                                                   !strncmp(g_fb_names, "StartBattleMenuSkill", 20));
-        if (lists) { ADD(PB_A, 441); ADD(PB_B, 440); ADD(PB_L, 0); ADD(PB_R, 0); }
-        out[n++] = (padui_prompt_t){PB_Y, 471, battle_auto_on() ? PP_ON : 0};  /* AUTO (B32: text ids 0x1d7 / 0x1d5 / 0x1d6 = Auto / Pause / Escape) */
+        if (lists) { ADD(PB_A, 441); ADD(PB_B, 440); ADD(PB_NEXT, 0); }
+        out[n++] = (padui_prompt_t){PB_AUTO, 471, battle_auto_on() ? PP_ON : 0};  /* AUTO (B32: text ids 0x1d7 / 0x1d5 / 0x1d6 = Auto / Pause / Escape) */
         out[n++] = (padui_prompt_t){PB_START, 469, 0};
         out[n++] = (padui_prompt_t){PB_L, 470, PP_PLUS_R | (battle_esc_on() ? PP_ON : 0)};
         return n;
     }
-    if (scene == 4 && g_ctx_kind == CX_FALLBACK && !strncmp(g_fb_names, "Battle", 6)) {  /* command / skill / item lists: L = next ready member (no game string) */
-        ADD(PB_A, 441); ADD(PB_B, 440); ADD(PB_L, 0);
+    if (scene == 4 && g_ctx_kind == CX_FALLBACK && !strncmp(g_fb_names, "Battle", 6)) {  /* command / skill / item lists: the next ready member (no game string) */
+        ADD(PB_A, 441); ADD(PB_B, 440); ADD(PB_NEXT, 0);
     } else if (scene == 4 && g_ctx_kind == CX_FALLBACK && (!strncmp(g_fb_names, "SelectTargetExec", 16) || !strncmp(g_fb_names, "StartBattleMenuSkill", 20))) {
-        ADD(PB_A, 441); ADD(PB_B, 440); ADD(PB_L, 0);
+        ADD(PB_A, 441); ADD(PB_B, 440); ADD(PB_NEXT, 0);
     }
     return n;
 #undef ADD
@@ -3344,7 +3441,7 @@ static void menu_row_step(void) {
                     if (!(g_menu_row & 0x7fff)) { quiet = 0; held = 3; }  /* a page opens: A and B, they are always there (the two right places never change) */
                     if (n > 0) {
                         held = 3; quiet = 0;
-                        for (int i = 0; i < n; i++) held |= (p[i].button == PB_X || (p[i].flags & PP_PLUS_X) ? 4 : 0) | (p[i].button == PB_Y ? 8 : 0);
+                        for (int i = 0; i < n; i++) held |= (p[i].button == PB_X || (p[i].flags & PP_PLUS_X) ? 4 : 0) | (p[i].button == PB_Y || p[i].button == PB_ALL ? 8 : 0);
                         mask = held;
                     } else if (++quiet < 12) mask = held;  /* between two pages the line is away for a tick or two: X and Y must not flash. A page
                                                             * without a line (a question over the page) gets the four after that */

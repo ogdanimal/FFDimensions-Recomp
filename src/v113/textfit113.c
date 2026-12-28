@@ -78,16 +78,23 @@ static int hk_lay_entry(g32 *c, gaddr pc, void *u) {
     return G32_HOOK_CONTINUE;
 }
 int fourjob113_menu_label(int id, const char *label, char *o, size_t n);
+uint64_t menu_label_str(int id, uint64_t str) {  /* cmdlay.h */
+    static uint32_t left[2];
+    char t[96];
+    if ((id != 0x3b && id != 0x3c) || !str) return str;
+    uint32_t *a = &left[id - 0x3b];
+    if (!fourjob113_menu_label(id, gs((uint32_t)str), t, sizeof t) || (!*a && !(*a = g_malloc(sizeof t)))) return str;
+    memcpy(G2H(*a), t, sizeof t);
+    return *a;
+}
 static int hk_lay_str(g32 *c, gaddr pc, void *u) {  /* GameClass::DrawString / DrawStringMultiLine(gc, gfx, str, x, [sp] y, [sp+4] anchor) */
     (void)pc; (void)u;
     if (pc == IMG32(0xc7754)) padui_title_pre(c, g_lay_id, 2, 3, 4, 5);  /* finding 14: a sub-menu title in its title window */
     if (g_lay_id == 0x137 && g_test_place) c->r[2] = g_test_place;
     int x = (int)c->r[3], anchor = (int)gld32(c->r[13] + 4), room = g_lay_id == 0x137 ? 480 - x : 0;
     if (g_lay_id == 0x3b || g_lay_id == 0x3c) {  /* 1.2.0 twin: textfit.c, what is left of the saves */
-        static uint32_t left[2];
-        uint32_t *a = &left[g_lay_id - 0x3b];
-        char t[96];
-        if (fourjob113_menu_label(g_lay_id, gs(c->r[2]), t, sizeof t) && (*a || (*a = g_malloc(sizeof t)))) { memcpy(G2H(*a), t, sizeof t); c->r[2] = *a; room = anchor & 2 ? 118 : 140; }
+        const uint32_t t = (uint32_t)menu_label_str(g_lay_id, c->r[2]);
+        if (t != c->r[2]) { c->r[2] = t; room = anchor & 2 ? 118 : 140; }
     }
     if (fit_log()) g32_log("fit: layout %#x '%s' x %d anchor %#x room %d\n", g_lay_id, gs(c->r[2]), x, anchor, room);
     if (pc != IMG32(0xc7754) && portraits_low_rec(g_lay_id) && c->r[2] && *gs(c->r[2])) portraits_low_next(portraits_low_rec(g_lay_id));

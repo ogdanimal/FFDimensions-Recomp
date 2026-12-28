@@ -326,6 +326,7 @@ static void v2_row_step(int d) {
 }
 static void v2t_reset(void);  /* settings_touch.inc */
 static void v2_glide_stop(void);
+static void v2_rest(void) { g_v2_pop = g_v2_cf = g_v2_peek = g_v2_more = g_v2_big = g_v2_bigpress = 0; g_v2_xt = 0; }  /* (closed with a button held) */
 static void v2_open(void) {
     if (g_v2_cat < 0 || g_v2_cat >= NCATS || !v2_cat_shown(g_v2_cat)) { g_v2_cat = 0; while (g_v2_cat < NCATS - 1 && !v2_cat_shown(g_v2_cat)) g_v2_cat++; }
     g_v2_col = 0;
@@ -738,7 +739,18 @@ static float v2_value_fit(int r, char *v, size_t n, float z, float zmin, float r
         snprintf(cand[nc++], sizeof cand[0], "%.*s \xc2\xb7 %s", par ? (int)(par - lab) : (int)strlen(lab), lab, here ? "in use" : "move here");
     }
     if (r == R_RESTORE && g_bk_n > 0 && g_bk_sel >= 0 && g_bk_sel < g_bk_n)  /* M 12-20: the date and the time, the play time dropped (not cut mid-word) */
-        snprintf(cand[nc++], sizeof cand[0], "%s", g_bk[g_bk_sel].when);
+    {
+        const char *const w = g_bk[g_bk_sel].when;
+        static const char *const mon[12] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+        int m = 0, d = 0, hh = 0, mm = 0;
+        snprintf(cand[nc++], sizeof cand[0], "%s", w);
+        /* owner 12-28, "2026-12-2816:08": a pixel font's letters keep their size while a text shrinks to fit, only its spaces go. The same short form for every
+         * date where the widest one does not fit at the full size */
+        if (font_menu && sscanf(w, "%*4d-%2d-%2d, %2d:%2d", &m, &d, &hh, &mm) == 4 && m >= 1 && m <= 12 && bp_text_width("2000-00-00, 00:00", z) > room) {
+            nc = 0;
+            snprintf(cand[nc++], sizeof cand[0], "%s %d, %02d:%02d", mon[m - 1], d, hh, mm);
+        }
+    }
     size_t vl = strlen(v);
     if (vl > 5 && !SDL_strcasecmp(v + vl - 5, " pack")) snprintf(cand[nc++], sizeof cand[0], "%.*s", (int)(vl - 5), v);  /* an art set's name (Set.txt) */
     if (font_menu)  /* a pixel font has whole sizes only, the next one is a third smaller: every wording at the full size first (M 12-22, RP5) */
@@ -862,7 +874,7 @@ static void v2_capture(void) {
 static Uint64 g_cust_at;  /* settings_cust.inc: when the last value was changed that the game does not show yet; 0 = none */
 static int g_v2_redraw, g_v2_redraw_key[17];
 int settings_ui_take_redraw(void) {
-    if (!g_open || !v2_on()) return 0;
+    if (!g_open || !v2_on() || g_pg == PG_MAP) return 0;
     int key[17] = {g_settings.widescreen, settings_scaling(&g_settings), settings_field_zoom(&g_settings), g_settings.battle_full, g_settings.battle_lower,
                    g_settings.battle_large, g_settings.dialog_full, g_settings.dialog_lower, g_settings.dialog_large, g_settings.pixel_mode, g_settings.custom_assets, g_settings.font_custom, g_settings.menu_style, settings_language(), v2_pxkey(), ctrlui_host_pad_on(), v2_mmkey()};
     /* Customize: a choice the game's pictures don't follow yet asks for no draw (it would show the choice before); cust_apply asks when they do */
@@ -936,7 +948,9 @@ static void v2_px_draw(ov_canvas *c, const uint8_t *px, int W, int H, float bx, 
 }
 /* settings_examples.inc: the examples of the Portraits and Mini map rows */
 static lookpic_t ex_pic(int kind, int w, int h);
+static int ex_row(int r);
 static unsigned ex_tick(int shown);
+static unsigned g_ex_now;  /* this frame's number (ex_tick works on the pictures: once a frame) */
 static void ex_blit(ov_canvas *c, const uint8_t *px, int W, int H, float x, float y, float w, float h, float alpha);
 static void ex_scene(ov_canvas *c, int kind, float x, float y, float w, float h);
 static int ex_draw(ov_canvas *c, float bx, float by, float bw, float bh);
@@ -1532,8 +1546,9 @@ static void v2l_draw(int w, int h, const v2_item_t *it, int ni, float RH, float 
                 if (v2l_begin(VL_LTXT + lo.slot, PX + 40, PY + 26, fminf(fmaxf(tw, fmaxf(160, L->shownote ? bp_text_width(L->note[0] ? L->note : v2_pv_note(), 25) : 0)) + 20, BOXX - 10 - (PX + 40)), PH - 30, v2l_hs(q, v2_pv_note()))) { v2_low_draw(&g_vld.c, L, 1); v2l_end(VL_LTXT + lo.slot); }
                 int cw, ch, ser = 0;
                 gl1_capture(&cw, &ch, &ser);
-                const int which = v2_winprev_has(g_sel) ? g_sel + 1 : v2_battle_row(g_sel) ? -1 : 0;  /* (most rows show the same one: v2_mini) */
-                const int n[8] = {ser, (int)savedpics_gen(), (int)g_wp_gen, which, padui_scene(), g_pix_w, g_pix_h, cw};
+                const int which = v2_winprev_has(g_sel) || ex_row(g_sel) ? g_sel + 1 : v2_battle_row(g_sel) ? -1 : 0;  /* (most rows show the same one: v2_mini) */
+                /* (the examples: also when one of their pictures is ready, other faces are read, or the look changes. Owner 12-28: "Menus" kept its picture on "Dialogue") */
+                const int n[11] = {ser, (int)savedpics_gen(), (int)g_wp_gen, which, padui_scene(), g_pix_w, g_pix_h, cw, (int)g_ex_now, ex_row(g_sel) ? custom_art_gen() : 0, ex_row(g_sel) && ctrlui_active()};
                 if (v2l_begin(VL_PIC, BOXX - 6, BOXY - 6, BOXW + 12, BOXH + 12, v2l_hs(v2l_h(v2l_h(env_t, n, sizeof n), &g_settings, sizeof g_settings), v2_saved_name()))) { v2_low_draw(&g_vld.c, L, 2); v2l_end(VL_PIC); }
             } else {
                 v2l_window(VL_HWIN + lo.win, HX, L->HYv, HW, L->HHv, env);
@@ -1611,8 +1626,8 @@ static void v2l_draw(int w, int h, const v2_item_t *it, int ni, float RH, float 
 #undef VPX
     {   /* the key bar */
         const float bar = (float)(g_v2_lift + (int)(50 * k + .5f));  /* (bp_keys_z's own height) */
-        int n[10 + RM_COUNT * 3] = {style, pv, g_v2_pop, g_v2_cf, g_v2_col, g_v2_lift, g_settings.button_glyphs, v2_no_change(), g_v2_inr, g_v2_more ? 1 : v2_more_has(g_sel) ? 2 : 0};
-        memcpy(n + 10, remap_pad, sizeof remap_pad); memcpy(n + 10 + RM_COUNT, remap_key, sizeof remap_key);  /* (the buttons are drawn as bound) */
+        int n[10 + RM_COUNT * 4] = {style, pv, g_v2_pop, g_v2_cf, g_v2_col, g_v2_lift, g_settings.button_glyphs, v2_no_change(), g_v2_inr, g_v2_more ? 1 : v2_more_has(g_sel) ? 2 : 0};
+        memcpy(n + 10, remap_pad, sizeof remap_pad); memcpy(n + 10 + RM_COUNT, remap_key, sizeof remap_key); memcpy(n + 10 + RM_COUNT * 3, remap_pad2, sizeof remap_pad2);  /* (the buttons are drawn as bound) */
         const float ox = g_v2_ox, oy = g_v2_oy;
         g_v2_ox = 0; g_v2_oy = (float)h - bar;  /* (in window pixels: the bar is as wide as the window) */
         const int id = VL_KEYS + pv, must = v2l_begin(id, 0, 0, (float)w / k - .001f, bar / k - .001f, v2l_h(env_t, n, sizeof n));
@@ -1673,7 +1688,7 @@ static void v2_draw_page(int w, int h) {
         memset(&key, 0, sizeof key);
         int cw, ch;
         key.in = g_ui_inputs; key.w = w; key.h = h; key.st = v2_style_now(); key.fg = font_gen * 2 + font_menu; gl1_capture(&cw, &ch, &key.ser);
-        key.sg = savedpics_gen(); key.wg = g_wp_gen; key.ex = ex_tick(pv); key.pop = g_v2_pop; key.cf = g_v2_cf; key.cfy = g_v2_cf_yes; key.sel = g_sel; key.cat = g_v2_cat;
+        key.sg = savedpics_gen(); key.wg = g_wp_gen; key.ex = g_ex_now = ex_tick(pv); key.pop = g_v2_pop; key.cf = g_v2_cf; key.cfy = g_v2_cf_yes; key.sel = g_sel; key.cat = g_v2_cat;
         key.col = g_v2_col; key.left = g_v2_left; key.big = g_v2_big; key.peek = g_v2_peek; key.pv = pv; key.style = kstyle; key.lift = g_v2_lift;
         key.ox = g_v2_ox; key.oy = g_v2_oy; key.more = g_v2_more; key.mouse = g_v2_mouse;
         memcpy(&key.set, &g_settings, sizeof g_settings);

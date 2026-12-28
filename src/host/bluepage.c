@@ -13,7 +13,7 @@
 #include <string.h>
 
 #define RGBC(r, g, b) (0xff000000u | (uint32_t)(b) << 16 | (uint32_t)(g) << 8 | (uint32_t)(r))
-static const uint32_t C_WHITE = RGBC(255, 255, 255), C_SOFT = RGBC(190, 200, 232), C_GOOD = RGBC(150, 232, 170), C_BAD = RGBC(255, 190, 120), C_SHADOW = RGBC(4, 6, 30), C_DIM = RGBC(160, 172, 216);
+static const uint32_t C_WHITE = RGBC(255, 255, 255), C_SOFT = RGBC(190, 200, 232), C_GOOD = RGBC(150, 232, 170), C_BAD = RGBC(255, 190, 120), C_TIP = RGBC(255, 224, 130), C_SHADOW = RGBC(4, 6, 30), C_DIM = RGBC(160, 172, 216);
 
 static ov_canvas *V;        /* the view being drawn */
 static float K = 1, OX, OY; /* page -> canvas pixels */
@@ -288,14 +288,20 @@ void bp_window(float x, float y, float w, float h) { blue_window(x, y, w, h); }
 /* owner 12-19: the settings windows follow Menu colour (window_color, 5 bits each): the first-start gradient scaled per channel from the
  * classic blue (7, 10, 25), so that colour gives exactly the blue above */
 static float light(const int c[3]) { return .2126f * powf((float)c[0] / 255, 2.2f) + .7152f * powf((float)c[1] / 255, 2.2f) + .0722f * powf((float)c[2] / 255, 2.2f); }
-static void window_555(float x, float y, float w, float h, int rgb555, float most) {  /* most: how light its top may be */
+static void colours_555(int rgb555, float most, uint32_t *upper, uint32_t *lower) {  /* most: how light its top may be */
     static const int def[3] = {7, 10, 25}, top[3] = {44, 62, 176}, bot[3] = {8, 12, 62};
     int c[3] = {rgb555 >> 10 & 31, rgb555 >> 5 & 31, rgb555 & 31}, t[3], b[3];
     for (int i = 0; i < 3; i++) { t[i] = top[i] * c[i] / def[i]; b[i] = bot[i] * c[i] / def[i]; if (t[i] > 255) t[i] = 255; if (b[i] > 255) b[i] = 255; }
     const float l = light(t);
     if (l > most) { const float k = powf(most / l, 1 / 2.2f); for (int i = 0; i < 3; i++) { t[i] = (int)((float)t[i] * k); b[i] = (int)((float)b[i] * k); } }
-    window_fill(x, y, w, h, RGBC(t[0], t[1], t[2]), RGBC(b[0], b[1], b[2]));
+    *upper = RGBC(t[0], t[1], t[2]); *lower = RGBC(b[0], b[1], b[2]);
 }
+static void window_555(float x, float y, float w, float h, int rgb555, float most) {
+    uint32_t t, b;
+    colours_555(rgb555, most, &t, &b);
+    window_fill(x, y, w, h, t, b);
+}
+void bp_window_colours(uint32_t *top, uint32_t *bottom) { colours_555(settings_ui_window_key() & 0xffff, 2, top, bottom); }  /* as the settings menu's windows, never darkened (owner 12-28) */
 void bp_window_rgb555(float x, float y, float w, float h, int rgb555) { window_555(x, y, w, h, rgb555, 2); }
 /* the blue pieces on those pages: with a menu colour of the player's own they have none, only lighter or darker than the window */
 static int own_colour(void) { const int key = settings_ui_window_key(); return !(key >> 16) && key != WINDOW_COLOR_DEFAULT; }
@@ -457,7 +463,7 @@ const char *bp_words(const char *s) {
     }
     return out;
 }
-static const struct { float size, gap, first; } k_kind[] = {{36, 58, 80}, {26, 68, 80}, {32, 54, 70}, {26, 86, 70}, {32, 54, 70}, {32, 54, 70}, {36, 58, 80}, {32, 54, 80}, {26, 40, 80}};  /* baseline distances */
+static const struct { float size, gap, first; } k_kind[] = {{36, 58, 80}, {26, 68, 80}, {32, 54, 70}, {26, 86, 70}, {32, 54, 70}, {32, 54, 70}, {36, 58, 80}, {32, 54, 80}, {26, 40, 80}, {32, 48, 80}, {30, 66, 80}};  /* baseline distances */
 
 static int lines_at(const char *s, float z, float mw) {  /* how many lines s takes, cut at spaces */
     char t[640];
@@ -495,12 +501,12 @@ static float btn_size(const bp_page_t *p, float max, int *brief) {
 
 typedef struct { int kind; char t[640]; const char *right; float y, z; } row_t;
 /* wraps the page's lines for a window `w` wide; returns its height, *by = the buttons' baseline (both from the window's top) */
-static float layout(const bp_page_t *p, float w, row_t *r, int *nr, int max, float *by) {
+static float layout(const bp_page_t *p, float w, row_t *r, int *nr, int max, float *by, float tight) {  /* tight: the lines' distances times this */
     float y = 134, inner = w - 200;
     *nr = 0;
     for (int i = 0; i < p->n; i++) {
         int k = p->line[i].kind, again = 0;
-        float z = k_kind[k].size, mw = k == BP_BODY || k == BP_NOTE || k == BP_NEAR || k == BP_PAIR ? w - 80 : k == BP_MID ? w - 140 : inner;
+        float z = k_kind[k].size, mw = k == BP_BODY || k == BP_NOTE || k == BP_NEAR || k == BP_PAIR || k == BP_TIP ? w - 80 : k == BP_MID ? w - 140 : inner;
         const char *s = bp_words(p->line[i].left);
         if (k == BP_MID || (k == BP_BODY && strchr(s, ' '))) {  /* the narrowest width with as many lines: no single word on the last one */
             const int n = lines_at(s, z, mw);
@@ -535,19 +541,31 @@ static float layout(const bp_page_t *p, float w, row_t *r, int *nr, int max, flo
                 while (*s == ' ') s++;
             }
             int row = k == BP_FOUND || k == BP_BAD, prow = *nr && (r[*nr - 1].kind == BP_FOUND || r[*nr - 1].kind == BP_BAD);
-            y += !*nr ? k_kind[k].first : again ? z * 1.45f : k == BP_MID && r[*nr - 1].kind != BP_MID ? 78 : row && !prow ? 66 : k == BP_NOTE && r[*nr - 1].kind != BP_NOTE ? 64 : k_kind[k].gap;
+            const int after = *nr ? (int)r[*nr - 1].kind : -1;
+            y += !*nr ? k_kind[k].first : tight * (again ? z * 1.45f : k == BP_MID && r[*nr - 1].kind != BP_MID ? 78 : row && !prow ? 66 : k == BP_NOTE && r[*nr - 1].kind != BP_NOTE ? 64 : k == BP_FACT && after != BP_FACT ? 70 :
+                 after == BP_FACT && k != BP_FACT ? k == BP_NEAR ? 52 : 76 : k_kind[k].gap);
             q->y = y;
             again = 1;
             (*nr)++;
         } while (*s);
     }
-    *by = y + (p->column ? 100 : p->n > 2 ? 108 : 118);
+    *by = y + (p->n && p->line[p->n - 1].kind == BP_TIP ? 76 : p->column ? 100 : p->n > 2 ? 108 : 118);
     return p->nbtn ? *by + (p->column ? 66 * (float)(p->nbtn - 1) : 0) + 72 + (p->column && p->foot ? 54 : 0) : y + 78;
+}
+#define FACT_GAP 72
+/* BP_FACT: the widest left and right part, at the largest size at which every row is on one line; returns that size */
+static float facts(const row_t *r, int nr, float max, float *a, float *b) {
+    for (float z = k_kind[BP_FACT].size;; z--) {
+        *a = *b = 0;
+        for (int i = 0; i < nr; i++) if (r[i].kind == BP_FACT) { *a = fmaxf(*a, (float)t_width(r[i].t, z) / K); *b = fmaxf(*b, (float)t_width(bp_words(r[i].right), z) / K); }
+        if (z <= 20 || *a + FACT_GAP + *b <= max) return z;
+    }
 }
 float bp_draw(const bp_page_t *p, float minh, int focus) {  /* the window with title and text; returns its top, g_hit = the buttons */
     row_t r[24];
     int nr;
-    float w = p->title_size ? 1240 : 1140, by, h = layout(p, w, r, &nr, 24, &by), y, x = 960 - w / 2;
+    float w = p->title_size ? 1240 : 1140, by, h = layout(p, w, r, &nr, 24, &by, 1), y, x = 960 - w / 2;
+    for (float t = .98f; h > 980 && t > .8f; t -= .02f) h = layout(p, w, r, &nr, 24, &by, t);  /* a full page: its lines closer, so that it stays clear of the key line */
     if (h < minh) h = minh;
     y = 532 - h / 2;
     blue_window(x, y, w, h);
@@ -556,6 +574,8 @@ float bp_draw(const bp_page_t *p, float minh, int focus) {  /* the window with t
     text(960, y + 97, p->title, tz, C_WHITE, 1);
     bp_rule(x + 80, y + 133, w - 160);
     int mid = 0;
+    float fa, fb;
+    const float fz = facts(r, nr, w - 160, &fa, &fb), fx = 960 - (fa + FACT_GAP + fb) / 2;
     for (int i = 0; i < nr; i++) mid |= r[i].kind == BP_MID;
     for (int i = 0; i < nr; i++) {
         int k = r[i].kind;
@@ -563,7 +583,10 @@ float bp_draw(const bp_page_t *p, float minh, int focus) {  /* the window with t
             float a = (float)t_width(r[i].t, 36) / K, b = (float)t_width(r[i].right, 36) / K;
             text(960 - (a + b) / 2, y + r[i].y, r[i].t, 36, C_WHITE, 0);
             text(960 - (a + b) / 2 + a, y + r[i].y, r[i].right, 36, C_GOOD, 0);
-        } else if (k == BP_BODY || k == BP_NOTE || k == BP_NEAR || k == BP_MID || (mid && k == BP_PATH)) text(960, y + r[i].y, r[i].t, r[i].z, k == BP_BODY || k == BP_MID ? C_WHITE : C_SOFT, 1);
+        } else if (k == BP_FACT) {
+            text(fx, y + r[i].y, r[i].t, fz, C_SOFT, 0);
+            text(fx + fa + FACT_GAP, y + r[i].y, bp_words(r[i].right), fz, C_WHITE, 0);
+        } else if (k == BP_BODY || k == BP_NOTE || k == BP_NEAR || k == BP_MID || k == BP_TIP || (mid && k == BP_PATH)) text(960, y + r[i].y, r[i].t, r[i].z, k == BP_BODY || k == BP_MID ? C_WHITE : k == BP_TIP ? C_TIP : C_SOFT, 1);
         else {
             int row = k == BP_FOUND || k == BP_BAD;
             text(x + (row ? 140 : 100), y + r[i].y, r[i].t, r[i].z, k == BP_BAD ? C_BAD : k == BP_PATH ? C_SOFT : C_WHITE, 0);
@@ -586,9 +609,9 @@ float bp_draw(const bp_page_t *p, float minh, int focus) {  /* the window with t
         if (!p->column) bx += bw + gap;
     }
     if (p->column && p->foot) {
-        float fz = 26;
-        while (fz > 16 && t_width(p->foot, fz) > (w - 80) * K) fz--;
-        text(960, y + by + 66 * (float)(p->nbtn - 1) + 68, p->foot, fz, C_SOFT, 1);
+        float z = 26;
+        while (z > 16 && t_width(p->foot, z) > (w - 80) * K) z--;
+        text(960, y + by + 66 * (float)(p->nbtn - 1) + 68, p->foot, z, C_SOFT, 1);
     }
     return y;
 }

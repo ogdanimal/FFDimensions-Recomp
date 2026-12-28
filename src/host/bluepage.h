@@ -4,10 +4,12 @@
 #pragma once
 #include "overlay.h"
 
-enum { BP_BODY, BP_NOTE, BP_TEXT, BP_PATH, BP_FOUND, BP_BAD, BP_PAIR, BP_MID, BP_NEAR };  /* big centred / small centred / left / small left, shortened in the middle /
+enum { BP_BODY, BP_NOTE, BP_TEXT, BP_PATH, BP_FOUND, BP_BAD, BP_PAIR, BP_MID, BP_NEAR, BP_FACT, BP_TIP };  /* big centred / small centred / left / small left, shortened in the middle /
                                                                  * a file row: name left, state right (green), the same in orange / centred, right part green /
                                                                  * BP_TEXT centred, over lines of about one length (a BP_PATH on the same page is centred too) /
-                                                                 * BP_NEAR: a BP_NOTE close below the line before it */
+                                                                 * BP_NEAR: a BP_NOTE close below the line before it /
+                                                                 * BP_FACT: two columns, "What stays" | "The story ..": one size and one second column for all of the page's /
+                                                                 * BP_TIP: centred and yellow, what to do now: close above the buttons */
 #define BP_LINES 10
 typedef struct {
     const char *title;
@@ -50,6 +52,7 @@ void bp_rule(float x, float y, float w);
 void bp_dark_box(float x, float y, float w, float h, float r);
 void bp_row_mark(float x, float y, float w, float h, float r);
 void bp_dot(float x, float y, float d);
+void bp_window_colours(uint32_t *top, uint32_t *bottom);  /* what the settings menu's windows go from and to (0xAABBGGRR), in the player's menu colour */
 void bp_rect(float x, float y, float w, float h, float r, uint32_t top, uint32_t bottom, float alpha);  /* a rounded rectangle */
 void bp_image(float x, float y, float w, float h, const ov_canvas *im, uint32_t gen);  /* a picture without see-through parts, made to fit; gen: another number = another picture (for bp_sig) */
 void bp_text(float x, float y, const char *s, float z, uint32_t c, int ax);          /* baseline y; ax 0 left, 1 centre, 2 right */

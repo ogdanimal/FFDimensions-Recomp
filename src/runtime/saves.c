@@ -151,16 +151,16 @@ static int sync_file(FILE *f) {
 }
 
 #ifdef _WIN32
-static HANDLE g_tlock;  /* TEST FFD_TEST_SAVE_LOCK_MS (below) */
-static DWORD WINAPI test_unlock(void *ms) { Sleep((DWORD)(uintptr_t)ms); CloseHandle(g_tlock); return 0; }
+static DWORD WINAPI test_unlock(void *held) { Sleep((DWORD)atoi(test_getenv("FFD_TEST_SAVE_LOCK_MS"))); CloseHandle((HANDLE)held); return 0; }  /* TEST (below); two threads swap files */
 #endif
 static int replace(const char *tmp, const char *path) {
 #ifdef _WIN32
     {   /* TEST (test builds): FFD_TEST_SAVE_LOCK_MS=N holds the target open as antivirus would (no FILE_SHARE_DELETE) for N ms */
         const char *tl = test_getenv("FFD_TEST_SAVE_LOCK_MS");
-        if (tl && *tl && (g_tlock = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL)) != INVALID_HANDLE_VALUE) {
-            HANDLE th = CreateThread(NULL, 0, test_unlock, (void *)(uintptr_t)atoi(tl), 0, NULL);
-            if (th) CloseHandle(th);
+        HANDLE held = tl && *tl ? CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL) : INVALID_HANDLE_VALUE;
+        if (held != INVALID_HANDLE_VALUE) {
+            HANDLE th = CreateThread(NULL, 0, test_unlock, held, 0, NULL);
+            if (th) CloseHandle(th); else CloseHandle(held);
             rt_log("[save] test: %s held open for %s ms\n", path, tl);
         }
     }
@@ -263,9 +263,10 @@ static void one_thread(const char *what) {
 }
 int (*saves_resume_hook)(int have, int quick_left);
 static void place_name(char *out, size_t n, const char *name) { snprintf(out, n, "%s/%s", g_dir, name); }
+int saves_path(char *out, size_t n, const char *name) { place_name(out, n, name); return g_dir[0] != 0; }
 static int slot16(const char *name, uint8_t *slot) {  /* 1 = there and whole */
     char p[1200];
-    saves_idle(0);
+    saves_idle_game();
     place_name(p, sizeof p, name);
     FILE *f = fopen(p, "rb");
     if (!f) return 0;
@@ -273,24 +274,33 @@ static int slot16(const char *name, uint8_t *slot) {  /* 1 = there and whole */
     fclose(f);
     return ok && slot[0] == 3 && save_slot_whole(slot);
 }
-static int place_write(const uint8_t *slot) {  /* a new place.bin with this slot (NULL = none yet): written beside it, then swapped. 0 ok */
-    char p[1024], tmp[1034], from[1024];
-    place_name(p, sizeof p, "place.bin");
+int saves_put(const char *name, const void *bytes, size_t n) {
+    char p[1024], tmp[1034];
+    if (!g_dir[0]) return ENOENT;
+    place_name(p, sizeof p, name);
     snprintf(tmp, sizeof tmp, "%s.tmp", p);
+    no_save_after_fatal();
+    errno = 0;
+    FILE *f = fopen(tmp, "wb");
+    int bad = !f || fwrite(bytes, 1, n, f) != n || fflush(f) != 0 || sync_file(f) != 0;
+    int err = errno;
+    if (f && fclose(f) != 0 && !bad) { bad = 1; err = errno; }
+    if (!bad && replace(tmp, p) != 0) { bad = 1; err = errno; }
+    if (bad && f) remove(tmp);
+    return !bad ? 0 : err ? err : EIO;
+}
+static int place_write(const uint8_t *slot) {  /* a new place.bin with this slot (NULL = none yet): written beside it, then swapped. 0 ok */
+    char from[1024];
     uint8_t *b = calloc(1, SAVE_SIZE);
     if (!b) return -1;
     place_name(from, sizeof from, "save.bin");
     FILE *f = fopen(from, "rb");
     if (f) { if (fread(b, 1, SLOT0, f) != SLOT0) memset(b, 0, SLOT0); fclose(f); }
     if (slot) memcpy(b + PLACE_AT, slot, PLACE_SIZE);
-    no_save_after_fatal();
-    f = fopen(tmp, "wb");
-    int bad = !f || fwrite(b, 1, SAVE_SIZE, f) != SAVE_SIZE || fflush(f) != 0 || sync_file(f) != 0;
-    if (f && fclose(f) != 0) bad = 1;
-    if (!bad && replace(tmp, p) != 0) bad = 1;
-    if (bad) { rt_log("[save] place.bin could not be written (%s)\n", strerror(errno)); remove(tmp); }
+    const int err = saves_put("place.bin", b, SAVE_SIZE);
+    if (err) rt_log("[save] place.bin could not be written (%s)\n", strerror(err));
     free(b);
-    return bad ? -1 : 0;
+    return err ? -1 : 0;
 }
 /* TEST FFD_TEST_KILL_AT=<n>: the program ends at the n-th of these points: 1 a new Quick Save's count is reset, 2 the Quick Save is written, 3 it is place.bin
  * too, 4 a loaded Quick Save is place.bin, 5 its load is counted, 6 a slot is written, 7 it is counted, 8 the party has fallen, 9 the Game Over is known, 10 the party has
@@ -344,7 +354,7 @@ int saves_resume_chapter(void) {
     if (from && slot16(from == SAVES_PLACE ? "place.bin" : "save.bin", s)) return s[0x13];
     char p[1024];
     uint8_t last, h[0x14];
-    saves_idle(0);
+    saves_idle_game();
     place_name(p, sizeof p, "save.bin");
     FILE *f = fopen(p, "rb");
     if (!f) return -1;
@@ -403,7 +413,7 @@ static int is_save_file(const char *path) {  /* .../save.bin, .../place.bin: wha
 FILE *saves_fopen(const char *path, const char *mode) {
     char real[1400];
     path = saves_real_path(path, real, sizeof real);
-    if (is_save_file(path)) saves_idle(0);
+    if (is_save_file(path)) saves_idle_game();
     char place[1024];
     const size_t pl = strlen(path);
     if (g_place && mode[0] == 'r' && strchr(mode, '+') && pl > 8 && !strcmp(path + pl - 9, "/save.bin")) {
@@ -581,10 +591,49 @@ int saves_hand_save(int quick, long at, const void *bytes, size_t n) {  /* the g
     if (step) rt_log("[save] a save by hand: NOT WRITTEN (%s, %s failed, error %d: %s)\n", quick ? "Quick Save" : "slot", step, err, strerror(err));
     return !step;
 }
+/* A file of our own beside the saves: on another thread, so that no save of the game ever waits behind it */
+static struct { pthread_mutex_t m; pthread_cond_t cv; void (*job)(void); } g_job = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, NULL};
+static atomic_int g_job_busy;
+void (*saves_last_hook)(void);
+static void *job_thread(void *u) {
+    (void)u;
+    pthread_mutex_lock(&g_job.m);
+    for (;;) {
+        while (!g_job.job) {
+            atomic_store(&g_job_busy, 0);
+            pthread_cond_wait(&g_job.cv, &g_job.m);
+        }
+        void (*job)(void) = g_job.job;
+        g_job.job = NULL;
+        pthread_mutex_unlock(&g_job.m);
+        g_map_here = 0;
+        saves_idle_game();  /* the save it belongs to is on the drive first */
+        g_map_here = 1;
+        job();
+        pthread_mutex_lock(&g_job.m);
+    }
+    return NULL;
+}
+void saves_after(void (*job)(void)) {
+    static int way = -1;  /* 1 = the thread is there */
+    test_knobs();
+    pthread_mutex_lock(&g_job.m);
+    if (way < 0) {  /* (once, whoever comes first) */
+        pthread_t t;
+        way = !test_env_on("FFD_SAVE_ON_MAIN") && !g_test.direct && pthread_create(&t, NULL, job_thread, NULL) == 0;
+    }
+    if (!way) { pthread_mutex_unlock(&g_job.m); job(); return; }
+    g_job.job = job;
+    atomic_store(&g_job_busy, 1);
+    pthread_cond_broadcast(&g_job.cv);
+    pthread_mutex_unlock(&g_job.m);
+}
 void saves_idle(int max_ms) {
     if (g_map_here) return;
-    for (int ms = 0; atomic_load(&g_map_busy) && (!max_ms || ms < max_ms); ms++) usleep(1000);
+    for (int ms = 0; (atomic_load(&g_map_busy) || atomic_load(&g_job_busy)) && (!max_ms || ms < max_ms); ms++) usleep(1000);
 }
+void saves_last(int max_ms) { if (saves_last_hook) saves_last_hook(); saves_idle(max_ms); }
+void saves_idle_game(void) { while (!g_map_here && atomic_load(&g_map_busy)) usleep(1000); }
 
 /* ------------------------------------------------------------------ save folder check (before the game starts) */
 
@@ -704,7 +753,7 @@ static void hide_damaged_slots(const char *path, uint8_t *b, int placed) {
 
 void saves_load_check(const char *path) {
     int code = 0;
-    saves_idle(0);
+    saves_idle_game();
     FILE *f = fopen(path, "rb");
     if (!f) code = 1;
     else {

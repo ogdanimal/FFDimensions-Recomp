@@ -465,7 +465,8 @@ int ctrlui_off_pad_on(void);
 static void cui113_poll(void) {
     /* #15: off + a pad in use (ctrlui.c); a two-finger cancel's hidden pad; ctrlui_active: a battle held in the controller look by "Buttons in battle = All"
      * keeps its hooks to its end, also when the setting is changed in it (1.2.0: g_forced in hooks_on; B's review 12-24) */
-    int want = g_settings.controller_ui != CTRLUI_OFF || ctrlui_off_pad_on() || ctrlui_pad_hidden() || ctrlui_host_pad_on() || ctrlui_battle_all_on() || ctrlui_active();
+    int want = g_settings.controller_ui != CTRLUI_OFF || ctrlui_off_pad_on() || ctrlui_pad_hidden() || ctrlui_host_pad_on() || ctrlui_battle_all_on() || ctrlui_active()
+        || ctrlui_own_map_on();  /* the host's Map button stands for the game's own on the world map, which must not be drawn then (host/mapbtn.c) */
     if (want == g_on) return;
     if (want) install_hooks();
     else padui_release_all();

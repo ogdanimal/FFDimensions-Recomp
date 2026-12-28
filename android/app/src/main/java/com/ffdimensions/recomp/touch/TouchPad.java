@@ -243,6 +243,38 @@ public final class TouchPad {
         return true;
     }
 
+    private boolean editing;
+
+    /** The layout editor is open: the Map button is there to be moved. */
+    public void setEditing(boolean on) {
+        editing = on;
+        resolve();
+    }
+
+    /** There is a map to show where the party is: the Map button is there. */
+    private boolean mapHere;
+
+    /** @return true if that is new */
+    public boolean setMapHere(boolean here) {
+        if (here == mapHere) {
+            return false;
+        }
+        mapHere = here;
+        resolve();
+        return true;
+    }
+
+    /** The Map button in {@link #buttonMask}; it is no button of the gamepad, the game gets a call instead ({@link #consumeMap}). */
+    private static final int MAP_BIT = 1 << 30;
+    private boolean mapPressed;
+
+    /** True if the Map button was newly pressed. */
+    public boolean consumeMap() {
+        boolean was = mapPressed;
+        mapPressed = false;
+        return was;
+    }
+
     private void resolve() {
         List<TouchLayout.Geometry> list = new ArrayList<>();
         int top = menuRow & 0x7fff;
@@ -250,7 +282,7 @@ public final class TouchPad {
                 ? layout.menuRow(menuRow >> 16 & 15, (top - 1) / 16383f * height, width, height, insetLeft, insetTop, insetRight, insetBottom)
                 : null;
         for (TouchControl c : TouchControl.values()) {
-            if (layout.isVisible(c) && !isLeftOut(c)) {
+            if (layout.isVisible(c) && !isLeftOut(c) && (editing || mapHere || c != TouchControl.MAP)) {
                 TouchLayout.Geometry g = layout.geometry(c, width, height,
                         insetLeft, insetTop, insetRight, insetBottom);
                 if (c == TouchControl.FF && ffMoved) {
@@ -440,6 +472,9 @@ public final class TouchPad {
                     if (!p.holding) {
                         break;
                     }
+                    if (p.control == TouchControl.MAP) {
+                        mask |= MAP_BIT;
+                    }
                     if (p.control.sdlButton != TouchControl.Sdl.NONE) {
                         mask |= 1 << p.control.sdlButton;
                     }
@@ -460,6 +495,7 @@ public final class TouchPad {
         // 0->1 edge -- e.g. a finger sliding back onto a button while another finger is
         // moving would get no buzz. Cleared in consumePressed.
         pressedThisEvent |= (mask & ~previous) != 0;
+        mapPressed |= (mask & ~previous & MAP_BIT) != 0;
         buttonMask = mask;
     }
 
@@ -471,7 +507,7 @@ public final class TouchPad {
     }
 
     public int buttonMask() {
-        return buttonMask;
+        return buttonMask & ~MAP_BIT;
     }
 
     public float[] axes() {

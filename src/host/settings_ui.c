@@ -12,6 +12,7 @@
 #include "packsrc.h"
 #include "artsets.h"
 #include "settings_ui.h"
+#include "mapbtn.h"
 #include "textbox.h"
 #include "winlog.h"
 #include "menusound.h"
@@ -24,6 +25,7 @@
 #include "savedpics.h"
 #include "styleart.h"
 #include "../third_party/stb/stb_image.h"  /* declarations: the implementation is in jni.c */
+#include "promptbar.h"
 #include "overlay.h"
 #include "datadir.h"
 #include "gameicon.h"
@@ -79,10 +81,10 @@ static char g_save_msg[300];  /* v0.1.2 (#4): the last Import / Export save resu
 static int g_save_ok;
 /* the "Remap buttons" page (rm_* below) */
 enum { RMR_RESET = RM_COUNT, RMR_BACK, RMR_ROWS };
-static int g_rm, g_rm_sel, g_rm_col, g_rm_wait;
+static int g_rm, g_rm_sel, g_rm_col, g_rm_wait, g_rm_pg;  /* g_rm_col: gamepad 1, 2, key 1, 2; g_rm_pg: 0 the buttons, 1 walking and battle */
 static uint64_t g_rm_since, g_rm_now;
 static char g_rm_msg[96];
-static void rm_open(void) { g_rm = 1; g_rm_sel = 0; g_rm_col = 0; g_rm_wait = 0; g_rm_msg[0] = 0; }
+static void rm_open(void) { g_rm = 1; g_rm_sel = 0; g_rm_col = 0; g_rm_wait = 0; g_rm_pg = 0; g_rm_msg[0] = 0; }
 static uint64_t g_next_repeat[PB_COUNT];
 static int g_fp_rep, g_fp_rep_n;  /* Dimensional Rifts: this press is a held one's repeat number .., 0 = a real press; how many so far (a number moves in fives after ten) */
 static ov_canvas g_cv;
@@ -146,8 +148,13 @@ static void tab_step(int d) {
 
 static unsigned g_ui_inputs;  /* W 12-20 (M's RP5 pass): every input that can change what the menu shows; the touch layout redraws on a change */
 static int pinv_kind_counts(int c);
+static int badge_window(ov_canvas *c, float k, int x, int y, int w, int h) {
+    if (c) settings_ui_window(c, k, (float)x, (float)y, 0, 0, (float)w / k, (float)h / k);
+    return settings_ui_window_key() | (custom_art_gen() & 0x7ff) << 20;
+}
 void settings_ui_init(const settings_host_t *host, int boot_language) {
     pixpack_recolour(pix2010_colours_px);
+    promptbar_window = badge_window;
     settings_pix_kinds(pinv_kind_counts);
     g_host = *host;
     g_boot_lang = boot_language;
@@ -195,24 +202,30 @@ static struct { int on, hit, row, dir; float x, y, cx, cy; int at[4]; uint64_t n
 static int inside(const int r[4], float x, float y) { return r[2] > 0 && x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]; }
 static int g_opened_once;
 int settings_ui_opened(void) { return g_opened_once; }
-void settings_ui_open(void) {
-    g_ui_inputs++;
-    if (g_open) return;
-    saves_idle(0);  /* the game rests while the menu is open, so no save is under way behind any of its rows */
+static int g_map_only;  /* the map page alone is open: nothing of the settings was looked up, none was changed */
+/* what the settings and the map page have in common */
+static void open_begin(void) {
+    saves_idle_game();  /* the game rests while the menu is open, so no save is under way behind any of its rows */
     sheetahead_stop();  /* ... and no file is being read ahead */
     g_open = 1;
     settings_mark();  /* settings_ui_flush: what is changed from here on */
     menusound(MS_MOVE);
-    g_opened_once = 1;
-    /* (what the pixel art holds is read again after an import or a removal, custom_art_gen; Fable 12-20: not at every opening, a hitch) */
-    g_sel = R_LANG;
-    for (int r = 0; r < R_LANG; r++) if (row_visible(r)) { g_sel = r; break; }  /* the top row */
-    g_title_armed = g_quit_armed = g_remove_armed = 0;
+    g_map_only = 0;
     g_press.on = 0;  /* (a press from before the menu opened is no tap in it) */
     g_rm = g_rm_wait = 0;
     g_fp = 0;
     memset(g_held, 0, sizeof g_held);
     g_last_x = g_last_y = -1;
+}
+void settings_ui_open(void) {
+    g_ui_inputs++;
+    if (g_open) return;
+    open_begin();
+    g_opened_once = 1;
+    /* (what the pixel art holds is read again after an import or a removal, custom_art_gen; Fable 12-20: not at every opening, a hitch) */
+    g_sel = R_LANG;
+    for (int r = 0; r < R_LANG; r++) if (row_visible(r)) { g_sel = r; break; }  /* the top row */
+    g_title_armed = g_quit_armed = g_remove_armed = 0;
     if (datadir_root()[0]) dd_refresh();
     g_help_armed[0] = g_help_armed[1] = 0; g_help_result[0] = g_help_result[1] = 2;
     if (datadir_root()[0]) { g_bk_n = datadir_backup_list(g_bk, 10); if (g_bk_sel >= g_bk_n) g_bk_sel = 0; g_bk_armed = 0; }
@@ -231,14 +244,20 @@ static void moved_path(void) {
     const char *fs = SDL_getenv("FFD_SETTINGS"), *fl = SDL_getenv("FFD_SETTINGS_LAUNCHER");
     if (dd_state() == DM_DONE && (!(fs && *fs) || (fl && *fl == '1'))) settings_set_path(datadir_settings_path());
 }
-static void ex_free(void);
+static void ex_free(void), map_closed(void);
 void settings_ui_close(void) {
     if (!g_open) return;
     if (dd_state() == DM_RUNNING) return;  /* the data folder is being moved: the menu stays until it is done */
     cust_keep();
+    map_closed();                          /* (before pg_busy: it forgets which page is open) */
     if (pg_busy()) return;                 /* so does the page of a running pixel import */
     fp_type_end();
     g_open = 0;
+    if (g_map_only) {
+        settings_ui_flush();  /* (nothing on the page changes a setting; F11 may) */
+        rt_log("map page: left\n");
+        return;
+    }
     lookpic_free();
     ex_free();
     ui_log_state();
@@ -684,7 +703,7 @@ static void pix_poll(void) {
 }
 /* owner 12-16: the same pages as at the first run (bluepage.h), over the game's picture; while one is up it takes the menu's input. Android too
  * (M 12-22): the pages are artflow.h's, "Choose" is the system picker and its copy (custom_android.c), which takes a while: g_pg_pick */
-enum { PG_NONE, PG_CHOOSE, PG_RUN, PG_DONE, PG_FAILED, PG_FLOW, PG_LOOK, PG_CUST };  /* PG_FLOW: the pixel art pages (artflow.h); PG_LOOK: "How should your game look?" (settings_look.inc); PG_CUST: "Customize Pixel Mode" (settings_cust.inc) */
+enum { PG_NONE, PG_CHOOSE, PG_RUN, PG_DONE, PG_FAILED, PG_FLOW, PG_LOOK, PG_CUST, PG_MAP };  /* PG_FLOW: the pixel art pages (artflow.h); PG_LOOK: "How should your game look?" (settings_look.inc); PG_CUST: "Customize Pixel Mode" (settings_cust.inc); PG_MAP: the map of the place (settings_map.inc) */
 static int g_pg, g_pg_focus, g_pg_keys;  /* g_pg_keys: the last input in the menu was the keyboard or the mouse (as firstrun.c) */
 static bp_page_t g_pgp;
 static float g_pg_x = -1, g_pg_y = -1;
@@ -698,6 +717,7 @@ static void look_press(int pb), look_draw(int w, int h), look_pointer(float x, f
 static int look_hit(float x, float y), look_first(void), look_will(void), v2t_on(void);
 static void cust_press(int pb), cust_draw(int w, int h), cust_pointer(float x, float y, int click), cust_focus(int i);  /* settings_cust.inc */
 static int cust_hit(float x, float y);
+static void map_press(int pb), map_draw(int w, int h), map_touch(int action, float x, float y), map_poll(void);  /* settings_map.inc */
 static int pg_busy(void) {
     if (g_pg == PG_RUN && SDL_GetAtomicInt(&g_pix_state) == 1) return 1;
     if (g_pg == PG_FLOW && (g_pg_pick || af_running())) return 1;
@@ -756,6 +776,7 @@ static void pg_press(int pb) {
     if (g_pg == PG_RUN || g_pg_pick) return;
     if (g_pg == PG_LOOK) { look_press(pb); return; }
     if (g_pg == PG_CUST) { cust_press(pb); return; }
+    if (g_pg == PG_MAP) { map_press(pb); return; }
     if (g_pg == PG_FLOW) {
         const bp_page_t *p = af_page();
         if (pb == PB_UP || pb == PB_LEFT || pb == PB_DOWN || pb == PB_RIGHT) { if (p) g_pg_focus = flow_step(pb, p->nbtn, g_pg_focus); }
@@ -815,6 +836,7 @@ static void pg_poll(void) {
 static void pg_draw(int w, int h) {
     if (g_pg == PG_LOOK) { look_draw(w, h); return; }
     if (g_pg == PG_CUST) { cust_draw(w, h); return; }
+    if (g_pg == PG_MAP) { map_draw(w, h); return; }
     static ov_canvas box, keys;
     float k = (float)w / 1920 < (float)h / 1080 ? (float)w / 1920 : (float)h / 1080;
     const bp_page_t *fp = g_pg == PG_FLOW ? g_pg_pick ? NULL : af_page() : &g_pgp;  /* NULL: the flow is at work */
@@ -933,6 +955,7 @@ static void mm_covers_poll(void) {
     n = k / 4;
     if (n) g_mm_pad = 1;
 #endif
+    if (n <= 0 && mapbtn_cover(b[0])) n = 1;  /* no gamepad: our Map button */
     const int turned = !n != !g_mm_ncover;
     if (n > 0) memcpy(g_mm_cover, b, sizeof b[0] * (size_t)n);
     g_mm_ncover = n < 0 ? 0 : n;
@@ -941,6 +964,7 @@ static void mm_covers_poll(void) {
 }
 void settings_ui_poll(void) {  /* every frame: on Android the import can end while the menu is closed */
     art_update_poll();
+    map_poll();
     {  /* the faces (runtime/portraits.c) look at their folder once: after an import or a removed set they are read again, and whether the
         * message hooks run is worked out again (settings_apply_enhancements: dlgfaces_on), so faces come and go without a restart (B, 12-26) */
         static int gen = -1;
@@ -1445,13 +1469,16 @@ static void select_row(int r) {
 
 /* ---- the "Remap buttons" page (owner 12-12, remap.h): rows = the actions, columns gamepad / key 1 / key 2; Reset and Back at the foot.
  * A on a cell waits 5 s for the next pad button (gamepad column) or key (key columns); F1 / the pad's Back cancel; a clash swaps. */
+static void rm_page(int pg) { g_rm_pg = pg; g_rm_sel = pg ? RM_BASE : 0; }
 static void rm_press(int pb) {
     if (g_rm_wait) return;
     switch (pb) {
     case PB_UP: g_rm_sel = (g_rm_sel + RMR_ROWS - 1) % RMR_ROWS; break;
     case PB_DOWN: g_rm_sel = (g_rm_sel + 1) % RMR_ROWS; break;
     case PB_LEFT: if (g_rm_col > 0) g_rm_col--; break;
-    case PB_RIGHT: if (g_rm_col < 2) g_rm_col++; break;
+    case PB_RIGHT: if (g_rm_col < 3) g_rm_col++; break;
+    case PB_L: rm_page(0); break;
+    case PB_R: rm_page(1); break;
     case PB_A:
         if (g_rm_sel == RMR_BACK) g_rm = 0;
         else if (g_rm_sel == RMR_RESET) { remap_defaults(); snprintf(g_rm_msg, sizeof g_rm_msg, "Buttons and keys reset to the defaults."); }
@@ -1460,19 +1487,22 @@ static void rm_press(int pb) {
     case PB_B: case PB_START: g_rm = 0; break;
     default: break;
     }
+    if (g_rm_sel < RMR_RESET) g_rm_pg = g_rm_sel >= RM_BASE;  /* (up and down go on over both pages) */
 }
+static int g_rm_tab[2][4];  /* the two pages' names at the top */
 static int g_rm_hit[RMR_ROWS][4];  /* the page's rows, window pixels; the columns begin at g_rm_x0, g_rm_cw wide each */
 static int g_rm_x0, g_rm_cw;
 static int rm_at(float x, float y) {  /* a cell: row * 4 + column; the page beside the cells -2, outside the page -1 */
     for (int r = 0; r < RMR_ROWS; r++) {
-        if (!inside(g_rm_hit[r], x, y)) continue;
+        if ((r < RMR_RESET && (r >= RM_BASE) != g_rm_pg) || !inside(g_rm_hit[r], x, y)) continue;
         const int c = r >= RMR_RESET || x < (float)g_rm_x0 ? 0 : (int)((x - (float)g_rm_x0) / (float)(g_rm_cw > 0 ? g_rm_cw : 1));
-        return r * 4 + (c > 2 ? 2 : c);
+        return r * 4 + (c > 3 ? 3 : c);
     }
     return x >= g_px && x < g_px + g_pw && y >= g_py && y < g_py + g_ph ? -2 : -1;
 }
 static void rm_pointer(float x, float y, int click) {  /* a tap on a cell binds it, as A does; Reset and Back at the foot; a tap outside the page goes back */
     if (g_rm_wait) return;
+    for (int k = 0; k < 2; k++) if (inside(g_rm_tab[k], x, y)) { if (click) rm_page(k); return; }
     const int h = rm_at(x, y);
     if (h == -1 && click) g_rm = 0;
     if (h < 0) return;
@@ -1485,11 +1515,12 @@ static const char *pad_label(int b) { return remap_pad_label(b, ctrlui_pad_style
 int settings_ui_capture_pad(int b) {
     if (!g_open || !g_rm || !g_rm_wait) return 0;
     g_rm_wait = 0;
-    if (b == SDL_GAMEPAD_BUTTON_BACK && !(g_rm_col == 0 && g_rm_sel == RM_MENU)) { snprintf(g_rm_msg, sizeof g_rm_msg, "Cancelled."); return 1; }
-    if (g_rm_col != 0) { snprintf(g_rm_msg, sizeof g_rm_msg, "That column takes a key: press a key on the keyboard."); return 1; }
-    if (!remap_pad_name(b)[0]) { snprintf(g_rm_msg, sizeof g_rm_msg, "That button cannot be used."); return 1; }  /* Fable N16: Guide, Misc2-6 have no settings.ini name (saved as none) */
-    int kept = remap_bind_pad(g_rm_sel, b);
-    int n = snprintf(g_rm_msg, sizeof g_rm_msg, "%s: %s", remap_action_label(g_rm_sel), pad_label(b));
+    if (b == SDL_GAMEPAD_BUTTON_BACK && !(g_rm_col < 2 && g_rm_sel == RM_MENU)) { snprintf(g_rm_msg, sizeof g_rm_msg, "Cancelled."); return 1; }
+    if (g_rm_col > 1) { snprintf(g_rm_msg, sizeof g_rm_msg, "That column takes a key: press a key on the keyboard."); return 1; }
+    if (!remap_pad_name(b)[0]) { snprintf(g_rm_msg, sizeof g_rm_msg, "That button cannot be used."); return 1; }  /* Fable N16: Guide has no settings.ini name (saved as none) */
+    int kept = remap_bind_pad(g_rm_sel, g_rm_col, b);
+    int n = snprintf(g_rm_msg, sizeof g_rm_msg, "%s: %s%s", remap_action_label(g_rm_sel), pad_label(b), g_rm_col && remap_pad2[g_rm_sel] < 0 ? " is taken away again" : "");
+    if (kept & RM_REFUSED) snprintf(g_rm_msg, sizeof g_rm_msg, "%s is needed there. Choose another button.", pad_label(b));
     if (kept & RM_KEPT_PAD) snprintf(g_rm_msg + n, sizeof g_rm_msg - (size_t)n, ". %s opens the settings again.", pad_label(SDL_GAMEPAD_BUTTON_BACK));
     memset(g_held, 0, sizeof g_held);
     return 1;
@@ -1497,10 +1528,11 @@ int settings_ui_capture_pad(int b) {
 int settings_ui_capture_key(int sc) {
     if (!g_open || !g_rm || !g_rm_wait) return 0;
     g_rm_wait = 0;
-    if (sc == SDL_SCANCODE_AC_BACK || (sc == SDL_SCANCODE_F1 && !(g_rm_col != 0 && g_rm_sel == RM_MENU))) { snprintf(g_rm_msg, sizeof g_rm_msg, "Cancelled."); return 1; }  /* B: Android Back cancels, never bound */
-    if (g_rm_col == 0) { snprintf(g_rm_msg, sizeof g_rm_msg, "That column takes a gamepad button."); return 1; }
-    int kept = remap_bind_key(g_rm_sel, g_rm_col - 1, sc);
+    if (sc == SDL_SCANCODE_AC_BACK || (sc == SDL_SCANCODE_F1 && !(g_rm_col > 1 && g_rm_sel == RM_MENU))) { snprintf(g_rm_msg, sizeof g_rm_msg, "Cancelled."); return 1; }  /* B: Android Back cancels, never bound */
+    if (g_rm_col < 2) { snprintf(g_rm_msg, sizeof g_rm_msg, "That column takes a gamepad button."); return 1; }
+    int kept = remap_bind_key(g_rm_sel, g_rm_col - 2, sc);
     int n = snprintf(g_rm_msg, sizeof g_rm_msg, "%s: %s", remap_action_label(g_rm_sel), remap_key_name(sc));
+    if (kept & RM_REFUSED) snprintf(g_rm_msg, sizeof g_rm_msg, "%s is needed there. Choose another key.", remap_key_name(sc));
     if (kept & RM_KEPT_KEY) snprintf(g_rm_msg + n, sizeof g_rm_msg - (size_t)n, ". F1 opens the settings again.");
     memset(g_held, 0, sizeof g_held);
     return 1;
@@ -1531,11 +1563,11 @@ static void ui_button(int pb, int down, uint64_t ms, int keyboard) {
 #endif
     if (down) g_fp_keys = keyboard;
     int dir = pb == PB_UP || pb == PB_DOWN || pb == PB_LEFT || pb == PB_RIGHT;
-    if (pb == PB_Y && v2_on() && !g_rm && !g_fp) { v2_peek(down); return; }  /* hold to see the game */
+    if (pb == PB_Y && v2_on() && !g_rm && !g_fp && g_pg != PG_MAP) { v2_peek(down); return; }  /* hold to see the game */
     if (pb == PB_X && v2_on() && !g_rm && !g_fp && !g_pg) { v2_x(down, ms); return; }   /* More info; hold: the preview larger */
     if (!down) { g_held[pb] = 0; return; }
     if (g_held[pb]) return;
-    if (g_pg && g_pg != PG_CUST) { pg_press(pb); return; }
+    if (g_pg && g_pg != PG_CUST && g_pg != PG_MAP) { pg_press(pb); return; }
     if (dir) { g_held[pb] = 1; g_next_repeat[pb] = ms + 400; g_fp_rep_n = 0; }
     if (g_fp) { fp_press(pb); return; }
     if (g_pg) { pg_press(pb); return; }
@@ -1619,6 +1651,7 @@ static int pointer_hit(float x, float y, int at[4]) {  /* what is under the poin
 void settings_ui_pointer_press(float x, float y, int down) {
     g_ui_inputs++;
     if (g_open && down) ctrlui_input_pointer();  /* (Auto: touch / mouse, see settings_ui_button) */
+    if (g_open && g_pg == PG_MAP) { g_press.on = 0; if (down) map_touch(0, x, y); return; }
     if (g_open && v2_on() && !g_rm && !g_fp) v2_pointer_press(x, y, down);
     if (g_open && down) { g_press.on = 1; g_press.x = x; g_press.y = y; memset(g_press.at, 0, sizeof g_press.at); g_press.hit = pointer_hit(x, y, g_press.at); press_arrow(x, y); }
 }
@@ -1696,7 +1729,7 @@ void settings_ui_wheel(float x, float y, float dy, uint64_t ms) {
     static float sum;
     static uint64_t last, fine;
     (void)y;
-    if (!g_open || g_press.on || dy == 0) return;
+    if (!g_open || g_press.on || dy == 0 || g_pg == PG_MAP) return;  /* (the map has nothing for a wheel) */
     if (ms - last > 300 || (sum > 0) != (dy > 0)) sum = 0;  /* a new movement */
     last = ms;
     if (dy != rintf(dy)) fine = ms;
@@ -1724,6 +1757,13 @@ static void ui_pointer(float x, float y, int click) {
     g_last_x = x;
     g_last_y = y;
     if (!click && !moved) return;
+    if (g_pg == PG_MAP) {
+#ifndef __ANDROID__
+        g_pg_keys = 1;
+#endif
+        map_touch(click ? 2 : 1, x, y);
+        return;
+    }
     if (click && !pointer_tap(x, &y)) { v2_pointer_end(); return; }
     if (!click && g_press.on && (g_fp || g_pg || g_rm || !v2_on() || !v2t_on())) return;  /* down and moving: nothing is chosen on the way (the touch layout has its slider) */
     g_fp_keys = 2;  /* (also for a page this click opens) */
@@ -2144,17 +2184,17 @@ static const char *row_help(int r) {
                          "between two for a diagonal.";
     case R_DEADZONE: return "How far the stick must move before it counts (walking, and the stick as a d-pad in menus). 25 % is the default.";
 #ifdef __ANDROID__  /* (owner 12-24: only what exists there; More info, settings_more.inc, says the same) */
-    case R_REMAP: return "Choose the gamepad button and the keyboard keys of every action. The gamepad's Back button always opens this menu.";
+    case R_REMAP: return "Choose the gamepad button and the keyboard keys of every action. Actions named Walking or Battle count only there. The gamepad's Back button always opens this menu.";
 #else
-    case R_REMAP: return "Choose the gamepad button and the keyboard keys of every action. F1 and the gamepad's Back button always open this menu.";
+    case R_REMAP: return "Choose the gamepad button and the keyboard keys of every action. Actions named Walking or Battle count only there. F1 and the gamepad's Back button always open this menu.";
 #endif
     case R_ANYJOB: return "Cheat: the Warriors of Light can take the Dark jobs, and the other way round. Turn it off and save before you use the save in another version.";
-    case R_RUN: return "Off: hold the left trigger or Shift to walk twice as fast on the field and the world map (not on the chocobo "
+    case R_RUN: return "Off: hold B, the left trigger or Shift to walk twice as fast on the field and the world map (not on the chocobo "
                        "or the airship). On: always walk that fast.";
     case R_REFILL: return "Cheat: every party member's HP and MP to full (KO'd members are not revived). Only on the field, with no event, "
                           "menu or battle running. Press twice.";
     case R_ADDGIL: return "Cheat: adds 10,000 Gil (up to 9,999,999). Only on the field, with no event, menu or battle running. Press twice.";
-    case R_ENC: return "The chance of a random battle per step: 2x about halves the steps between battles. Off = none; story battles and bosses always happen.";
+    case R_ENC: return "The chance of a random battle per step: 2x about halves the steps between battles. Off = none; story battles and bosses always happen. While walking, a click on the right stick turns them off and on.";
     case R_JP: return "AP: the job level progress each battle gives. Battle rewards only; applies from the next battle. 1x = the original game, Off = none.";
     case R_EXP: case R_GIL: return "Battle rewards only; applies from the next battle. 1x = the original game, Off = none.";
     case R_SAVEIMP: return g_save_msg[0] ? g_save_msg : "Choose a save.bin (or a .zip with one inside), e.g. from an older install or another device. It replaces the "
@@ -2369,7 +2409,7 @@ static const char *row_value_help(int r) {
     case R_ANYJOB: return S->any_job ? "On: the Job page has a second list, the other side's jobs. Turn it off and save before you use this save in another version."
                                      : "Off: each side has its own jobs. A hero in a job of the other side becomes Jobless on the field.";
     case R_RUN: return S->always_run ? "On: always walk twice as fast on the field and the world map (not on the chocobo or the airship)."
-                                     : "Off: hold the left trigger or Shift to walk twice as fast on the field and the world map (not on the chocobo or the airship).";
+                                     : "Off: hold B, the left trigger or Shift to walk twice as fast on the field and the world map (not on the chocobo or the airship).";
     case R_TOUCH: return S->touch_controls == 0 ? "Off: no on-screen gamepad."
                        : S->touch_controls == 2 ? "Always: the on-screen gamepad stays over the game. Hold its menu button (three lines) for opacity, vibration and moving the buttons."
                                                 : "Auto: the on-screen gamepad is shown until a gamepad is used, and back at the next touch. Hold its menu button (three lines) for opacity, vibration and moving the buttons.";
@@ -2504,12 +2544,12 @@ static int draw_grouped(float s, int t, float big, float small, int mx, int y0, 
 static void rm_cell(int x, int y, int w, int h, float big, int sel, const char *text, int glyph) {
     if (sel) ov_fill(&g_cv, x, y, w, h, g_rm_wait ? 0xff3080c0u : 0xffa06a48u);
     if (sel) ov_outline(&g_cv, x, y, w, h, 1, 0xffe1f5faU);
-    if (glyph >= 0) {
+    if (glyph >= 0 && h >= 18) {  /* (smaller: its name is easier to read) */
         int gh = h - 6, st = ctrlui_glyph_style() == CTRLUI_KEYBOARD ? CTRLUI_XBOX : ctrlui_glyph_style();
         ov_glyph_raw(&g_cv, x + (w - ov_glyph_width(gh, st, glyph)) / 2, y + 3, gh, st, glyph);
         return;
     }
-    const char *t = sel && g_rm_wait ? (g_rm_col == 0 ? "press a button..." : "press a key...") : text;
+    const char *t = sel && g_rm_wait ? (g_rm_col < 2 ? "press a button..." : "press a key...") : text;
     ov_text(&g_cv, x + (w - ov_text_width(big, t)) / 2, y + (h - ov_font_height(big)) / 2, big, t, *text || (sel && g_rm_wait) ? 0xffffff : 0x808080);
 }
 static const char *rm_wait_text(void) {
@@ -2520,23 +2560,35 @@ static const char *rm_wait_text(void) {
 static int draw_remap(float s, int t, float big, float small, int mx, int y0) {
     (void)t;
     int rh = (int)(26 * s), gap = (int)(10 * s), bottom = g_ph - (int)(118 * s), foot = bottom - 2 * (int)(30 * s) - gap;
-    int ax = mx, cw = (g_pw - 2 * mx - (int)(250 * s)) / 3, cx = mx + (int)(250 * s);
-    static const char *const head[3] = {"Gamepad", "Key 1", "Key 2"};
+    int ax = mx, cw = (g_pw - 2 * mx - (int)(250 * s)) / 4, cx = mx + (int)(250 * s);
+    static const char *const head[4] = {"Gamepad 1", "Gamepad 2", "Key 1", "Key 2"}, *const page[2] = {"Buttons", "Walking and battle"};
+    for (int k = 0, x = ax; k < 2; k++) {  /* the two pages (LB / RB, a tap, or up and down over the end) */
+        const int w = ov_text_width(big, page[k]) + (int)(24 * s), h = (int)(26 * s);
+        g_rm_tab[k][0] = g_px + x; g_rm_tab[k][1] = g_py + y0; g_rm_tab[k][2] = w; g_rm_tab[k][3] = h;
+        ov_fill(&g_cv, x, y0, w, h, k == g_rm_pg ? 0xffa06a48u : 0xff302018u);
+        ov_text(&g_cv, x + (int)(12 * s), y0 + (h - ov_font_height(big)) / 2, big, page[k], k == g_rm_pg ? 0xffffff : 0xa0a0a0);
+        x += w + (int)(8 * s);
+    }
+    y0 += (int)(32 * s);
     ov_text(&g_cv, ax, y0, small, "Action", 0x80c8ff);
-    for (int c = 0; c < 3; c++) ov_text(&g_cv, cx + c * cw + (cw - ov_text_width(small, head[c])) / 2, y0, small, head[c], 0x80c8ff);
-    int y = y0 + (int)(24 * s);
+    for (int c = 0; c < 4; c++) ov_text(&g_cv, cx + c * cw + (cw - ov_text_width(small, head[c])) / 2, y0, small, head[c], 0x80c8ff);
+    int y = y0 + (int)(22 * s);
+    if (rh * RM_BASE > foot - gap - y) rh = (foot - gap - y) / RM_BASE;
     g_rm_x0 = g_px + cx; g_rm_cw = cw;
-    for (int a = 0; a < RM_COUNT; a++, y += rh) {
+    for (int a = g_rm_pg ? RM_BASE : 0; a < (g_rm_pg ? RM_COUNT : RM_BASE); a++, y += rh) {
         int sel = a == g_rm_sel;
         if (sel) ov_fill(&g_cv, mx - (int)(10 * s), y, g_pw - 2 * mx + (int)(20 * s), rh - 2, 0xff4a3428u);
         ov_text(&g_cv, ax, y + (rh - ov_font_height(big)) / 2, big, remap_action_label(a), 0xffffff);
-        int b = remap_pad[a], g = remap_pad_ovg(b);
-        if (g == OVG_DPAD_UD || g == OVG_DPAD_LR) g = -1;  /* the d-pad arms read better as words */
-        char pn[32];
-        snprintf(pn, sizeof pn, "%s", pad_label(b));
         g_rm_hit[a][0] = g_px + mx - (int)(10 * s); g_rm_hit[a][1] = g_py + y; g_rm_hit[a][2] = g_pw - 2 * mx + (int)(20 * s); g_rm_hit[a][3] = rh;
-        rm_cell(cx, y, cw - (int)(6 * s), rh - 2, big, sel && g_rm_col == 0, pn, g_rm_wait && sel && g_rm_col == 0 ? -1 : g);
-        for (int k = 0; k < 2; k++) rm_cell(cx + (k + 1) * cw, y, cw - (int)(6 * s), rh - 2, big, sel && g_rm_col == k + 1, remap_key_name(remap_key[a][k]), -1);
+        for (int k = 0; k < 2; k++) {
+            const int b = k ? remap_pad2[a] : remap_pad[a];
+            int g = remap_pad_ovg(b);
+            if (g == OVG_DPAD_UD || g == OVG_DPAD_LR) g = -1;  /* the d-pad arms read better as words */
+            char pn[32];
+            snprintf(pn, sizeof pn, "%s", pad_label(b));
+            rm_cell(cx + k * cw, y, cw - (int)(6 * s), rh - 2, big, sel && g_rm_col == k, pn, g_rm_wait && sel && g_rm_col == k ? -1 : g);
+        }
+        for (int k = 0; k < 2; k++) rm_cell(cx + (k + 2) * cw, y, cw - (int)(6 * s), rh - 2, big, sel && g_rm_col == k + 2, remap_key_name(remap_key[a][k]), -1);
     }
     ov_fill(&g_cv, mx, foot - gap / 2, g_pw - 2 * mx, 1, 0xff806050u);
     static const char *const footn[2] = {"Reset to defaults", "Back"};
@@ -2600,8 +2652,8 @@ static void settings_ui_draw_in(int win_w, int win_h) {
     ov_fill(&g_cv, mx, fy - (int)(10 * s), g_pw - 2 * mx, t, 0xff806050u);
     {   /* the help text, wrapped at word breaks onto up to two lines inside the panel (a long path breaks anywhere) */
         const char *h = !g_rm ? row_help(g_sel) : g_rm_msg[0] ? g_rm_msg : g_rm_wait ? rm_wait_text()
-                        : "Up/Down choose an action, Left/Right the column (gamepad, key 1, key 2), A rebind it. A button or key used by another "
-                          "action swaps with it.";
+                        : "Choose an action and a column, then A. A button that is in use changes places. Gamepad 2 is an extra button for the "
+                          "same action, for example a back button.";
         int maxw = g_pw - 2 * mx, line = 0;
         char buf[1600];
         while (*h && line < 2) {
@@ -2655,6 +2707,7 @@ static void settings_ui_draw_in(int win_w, int win_h) {
 #include "settings_folly.inc"  /* Dimensional Rifts' pages */
 #include "settings_menu.inc"  /* the new menu (owner 12-19): three windows, the categories */
 #include "settings_look.inc"  /* "How should your game look?" */
+#include "settings_map.inc"
 #include "settings_cust.inc"  /* "Customize Pixel Mode" */
 
 /* the sounds (menusound.h): what an input did is seen by comparing the menu before and after it, so every page and row has them without a call of its own.
@@ -2671,7 +2724,7 @@ static void snd_state(snd_state_t *s) {
     memset(s, 0, sizeof *s);
     s->v[0] = g_open;
     if (!g_open) return;
-    const int v[] = {g_fp, g_fp_more, g_fp_pg, g_fp_focus, g_fp_top, g_fp_tab, (int)g_fp_five, g_fp_type, g_pg, g_pg_focus, g_pg_pick, g_rm, g_rm_sel, g_rm_col, g_rm_wait, g_sel, g_tab, (int)g_version,
+    const int v[] = {g_fp, g_fp_more, g_fp_pg, g_fp_focus, g_fp_top, g_fp_tab, (int)g_fp_five, g_fp_type, g_pg, g_pg_focus, g_pg_pick, g_rm, g_rm_sel, g_rm_col, g_rm_wait, g_rm_pg, g_sel, g_tab, (int)g_version,
                      g_v2_col, g_v2_left, g_v2_cat, g_v2_pop, g_v2_cf, g_v2_cf_yes, g_v2t_page, g_title_armed, g_quit_armed, g_remove_armed, g_fp_bad, g_v2_more};
     memcpy(s->v + 1, v, sizeof v);
     memcpy(&s->set, &g_settings, sizeof s->set);

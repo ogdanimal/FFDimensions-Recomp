@@ -1,18 +1,13 @@
 package com.ffdimensions.recomp.touch;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.InputEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.SeekBar;
-import android.widget.TextView;
 
 /**
  * Owns the on-screen controls for one activity: installs the view over SDL's
@@ -77,6 +72,7 @@ public final class TouchOverlayController {
                 }
             }
             view.sendCovers();  // last: the size, the mode and the row are this tick's
+            view.syncMapButton();
             handler.postDelayed(this, MENU_POLL_MS);
         }
     };
@@ -196,75 +192,66 @@ public final class TouchOverlayController {
         }
         view.setEditing(true);
 
-        LinearLayout bar = new LinearLayout(activity);
-        bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setGravity(Gravity.CENTER);
-        bar.setBackgroundColor(0xCC000000);
-        int pad = dp(10);
-        bar.setPadding(pad, pad, pad, pad);
-
-        final TextView hint = new TextView(activity);
-        hint.setTextColor(0xFFFFFFFF);
-        hint.setPadding(0, 0, dp(16), 0);
-        bar.addView(hint);
+        final TouchControl[] all = TouchControl.values();
+        final String[] names = new String[all.length + 1];
+        for (int i = 0; i < all.length; i++) {
+            names[i] = "Size of: " + label(all[i]);
+        }
+        names[all.length] = "Tap a button to size it";
+        final EditorBar bar = new EditorBar(activity, "Drag to move", names);
 
         // Relabels as the selection changes, so the size buttons always say what they
         // are about to resize. Without it "-" and "+" are a guess.
         final Runnable relabel = () -> {
             TouchControl sel = view.selected();
-            hint.setText(sel == null
-                    ? "Drag to move  \u00b7  tap a control to size it"
-                    : "Drag to move  \u00b7  sizing: " + label(sel));
+            bar.words.say(sel == null ? names[all.length] : "Size of: " + label(sel));
+            bar.smaller.setEnabled(sel != null);
+            bar.bigger.setEnabled(sel != null);
         };
         relabel.run();
-
-        Button smaller = new Button(activity);
-        smaller.setText("\u2212");
-        smaller.setOnClickListener(v -> {
+        bar.smaller.setOnClickListener(v -> {
             view.nudgeSelectedScale(-0.1f);
             relabel.run();
         });
-        bar.addView(smaller);
-
-        Button bigger = new Button(activity);
-        bigger.setText("+");
-        bigger.setOnClickListener(v -> {
+        bar.bigger.setOnClickListener(v -> {
             view.nudgeSelectedScale(0.1f);
             relabel.run();
         });
-        bar.addView(bigger);
 
         // The view reports selection changes through the same callback it uses for
         // moves, so touching a control updates the label too.
+        // The bar is out of the way while something is dragged: it may lie where the control should go.
         view.setOnLayoutChanged(() -> {
             persist();
             relabel.run();
+            bar.setVisibility(view.isDragging() ? View.INVISIBLE : View.VISIBLE);
         });
-
-        Button reset = new Button(activity);
-        reset.setText("Reset");
-        reset.setOnClickListener(v -> {
+        bar.reset.setOnClickListener(v -> {
             view.setLayout(TouchLayout.defaults());
             persist();
         });
-        bar.addView(reset);
-
-        Button done = new Button(activity);
-        done.setText("Done");
-        bar.addView(done);
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        // At the bottom, where the stock layout has nothing: at the top it lay on Sprint, the menu handle, Map, START and FF, and none of
+        // them could be taken. The arrow takes the bar to the other side, for what the player has put under it.
+        lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        lp.topMargin = lp.bottomMargin = dp(10);
+        bar.side.setOnClickListener(v -> {
+            boolean down = (lp.gravity & Gravity.BOTTOM) == Gravity.BOTTOM;
+            lp.gravity = (down ? Gravity.TOP : Gravity.BOTTOM) | Gravity.CENTER_HORIZONTAL;
+            bar.side.shape(down ? EditorBar.Key.DOWN : EditorBar.Key.UP);
+            bar.setLayoutParams(lp);
+        });
 
         FrameLayout host = new FrameLayout(activity);
         host.addView(bar, lp);
-        parent.addView(host, new ViewGroup.LayoutParams(
+        parent.addView(host, new ViewGroup.LayoutParams(  // (takes no touch beside the bar: those are the view's)
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+                ViewGroup.LayoutParams.MATCH_PARENT));
 
-        done.setOnClickListener(v -> {
+        bar.done.setOnClickListener(v -> {
             view.setEditing(false);
             persist();
             view.setOnLayoutChanged(this::persist);
@@ -277,11 +264,6 @@ public final class TouchOverlayController {
         final ViewGroup parent = editorParent != null ? editorParent : host;
         TouchLayout layout = view.layout();
 
-        LinearLayout root = new LinearLayout(activity);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(20);
-        root.setPadding(pad, pad, pad, pad);
-
         // No show/hide control here on purpose. That setting lives in the game's own
         // menu (Settings -> Controls -> Touch controls) and is stored in settings.ini, which this sheet cannot write. The mode poll rewrites
         // layout.visibility from that config every 120 ms, so a duplicate control here
@@ -289,37 +271,18 @@ public final class TouchOverlayController {
         // SharedPreferences -- two stores disagreeing behind a control that looks like
         // it works.
         // FFD port: the size moved to the same menu, for the same reason.
-        TextView where = label("Show / hide and size: Settings (tap \u2630) \u2192 Controls");
-        where.setTextColor(0xFF93A1B0);
-        root.addView(where);
-
-        root.addView(label("Opacity"));
-        root.addView(slider(layout.opacity, TouchLayout.OPACITY_MIN, TouchLayout.OPACITY_MAX,
-                value -> {
-                    layout.opacity = value;
-                    view.setLayout(layout);
-                    persist();
-                }));
-
-        android.widget.CheckBox haptics = new android.widget.CheckBox(activity);
-        haptics.setText("Vibrate on press");
-        haptics.setChecked(layout.haptics);
-        haptics.setOnCheckedChangeListener((b, checked) -> {
-            layout.haptics = checked;
+        new OverlaySheet(activity, layout.opacity, TouchLayout.OPACITY_MIN, TouchLayout.OPACITY_MAX, value -> {
+            layout.opacity = value;
+            view.setLayout(layout);
             persist();
-        });
-        root.addView(haptics);
-
-        new AlertDialog.Builder(activity)
-                .setTitle("On-screen controls")
-                .setView(root)
-                .setPositiveButton("Close", null)
-                .setNeutralButton("Edit layout…", (d, which) -> {
-                    if (parent != null) {
-                        startEditing(parent);
-                    }
-                })
-                .show();
+        }, layout.haptics, on -> {
+            layout.haptics = on;
+            persist();
+        }, () -> {
+            if (parent != null) {
+                startEditing(parent);
+            }
+        }).show();
     }
 
     /** Human-readable name for the toolbar, since enum names are not player-facing. */
@@ -332,40 +295,9 @@ public final class TouchOverlayController {
                           return "A / B / X / Y";
             case RUN:     return "Sprint";
             case FF:      return "Fast-forward";
+            case MAP:     return "Map";
             default:      return control.name();
         }
-    }
-
-    private TextView label(String s) {
-        TextView t = new TextView(activity);
-        t.setText(s);
-        t.setPadding(0, dp(12), 0, 0);
-        return t;
-    }
-
-    private interface OnValue {
-        void accept(float value);
-    }
-
-    private SeekBar slider(float current, float min, float max, OnValue sink) {
-        SeekBar bar = new SeekBar(activity);
-        bar.setMax(100);
-        bar.setProgress((int) ((current - min) / (max - min) * 100f));
-        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar b, int progress, boolean fromUser) {
-                if (fromUser) {
-                    sink.accept(min + (max - min) * (progress / 100f));
-                }
-            }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar b) {}
-
-            @Override
-            public void onStopTrackingTouch(SeekBar b) {}
-        });
-        return bar;
     }
 
     private int dp(int value) {

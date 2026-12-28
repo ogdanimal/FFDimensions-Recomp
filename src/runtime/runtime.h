@@ -59,7 +59,8 @@ int keys_answer(int frame, int *dir, int *sub, float *mag);  /* CalcDir / CalcSu
 
 /* Gamepad UI (padui.c; docs/NOTES.md "Gamepad UI"): buttons -> the game's keypad bits, or a focus frame + taps on
  * touch-only screens. Directions also walk on the field (keys_dir above). Hosts map their keys/buttons to PB_*. */
-enum { PB_UP, PB_DOWN, PB_LEFT, PB_RIGHT, PB_A, PB_B, PB_X, PB_L, PB_R, PB_START, PB_Y, PB_COUNT, PB_STICK2 = PB_COUNT /* prompt bar only: the right stick glyph */ };
+enum { PB_UP, PB_DOWN, PB_LEFT, PB_RIGHT, PB_A, PB_B, PB_X, PB_L, PB_R, PB_START, PB_Y, PB_COUNT, PB_STICK2 = PB_COUNT /* prompt bar only: the right stick glyph */,
+       PB_AUTO, PB_NEXT, PB_ALL /* prompt bar only: the button of Auto, of the next hero, of one / all (remap.h RM_AUTO, RM_NEXT, RM_ALL) */ };
 void padui_button(int src, int b, int down);  /* src = KEYS_KEYBOARD / KEYS_GAMEPAD / KEYS_SCRIPT */
 /* freed.c: the guest frees the block p .. p + n (imports_libc.c / shims_libc.c, just before it is freed; host = where it is in this process).
  * The tables below drop what they keep inside it and return how many entries that were */
@@ -140,6 +141,16 @@ int padui_help_host(void);                               /* 1 while the host Con
 extern void (*padui_controls_open)(void);                /* set by the host (controls_page.c): opens the Controls page (it installs padui_modal) */
 int padui_item_mode(void);                               /* step 4b: Item page mode for the host tag (0 Use, 1 Organize, 2 Discard), -1 = no tag */
 int padui_worldmap_on(void);
+int padui_take_map(void);                               /* 1 = R was pressed on the field where the game has no map of its own (once; host/settings_map.inc) */
+void padui_ask_map(void);                              /* the same wish from the touch look's own button (host/mapbtn.c) */
+int ctrlui_field_menu(void);                          /* 1 = the game's Menu button is there now */
+int ctrlui_field_menu_box(float r[4]);                 /* the same, and where it is */
+void ctrlui_own_map(int on);                          /* the player's Map button stands elsewhere or has another size (host/mapbtn.c): the game's own is not drawn */
+int ctrlui_own_map_on(void);
+int padui_game_map_at(float x, float y);               /* 1 = a point of the window is on the game's own Map button */
+int padui_tap_game_map(void);                          /* taps it */
+int padui_game_menu_at(float box[4]);                   /* the game's Menu button in the window: left, top, right, bottom; 0 = not there */
+int padui_game_map(void);                              /* 1 = the game shows its own Map button now (the world map viewer) */
 uint32_t wm_edge_col(void);  /* padui.c: the viewer's margin colour */
 int padui_config_page(void);
 int padui_pick_widget(void);  /* padui.c: B69, the field target pick widget is being drawn */  /* padui.c: B69, the config page (controller look) */
@@ -220,6 +231,7 @@ const char *padui_sysmsg(int id);                        /* the game's own strin
 void langpack_set(int on);
 int langpack_active(void);
 uint8_t *langpack_patch(const uint8_t *t, size_t limit, int per, int nlang, int lang, size_t *out_len);
+int padui_minimap_flip(void);                 /* the game's Config "Display minimap" the other way: 1 on, 0 off now; -1 this map has none (nothing changed), -2 no map is up */
 int padui_minimap(void);                      /* the mini map: 2 on the screen's map, 1 this map has none, 0 off in the game's Config, -1 no map is up */
 int padui_scene(void);                        /* GameClass+0x175f8: 1 title, 3 field, 4 battle; -1 before init */
 int padui_title_menu(void);                   /* 1 = the title's menu is up (not "press start") */

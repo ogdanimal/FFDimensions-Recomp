@@ -88,7 +88,7 @@ void mk_page(const mk_page_t *p, int win_w, int win_h) {
     mix(&sig, in, sizeof in);
     bp_sig = &sig;
     view(&box, k, vx, vy);
-    mk_window(x, y, w, h);
+    if (!p->bare) mk_window(x, y, w, h);
     sb = sig;
     inside(p);
     bp_keys(&keys, k, p->style, p->btn, p->label, p->nkey);
@@ -99,7 +99,7 @@ void mk_page(const mk_page_t *p, int win_w, int win_h) {
         if (sb != shown_back || !back.px) {
             ov_begin(&back, bw, bh, 0);
             view(&back, k, vx, vy);
-            mk_window(x, y, w, h);
+            if (!p->bare) mk_window(x, y, w, h);
             shown_back = sb;
         }
         ov_begin(&box, bw, bh, 0);

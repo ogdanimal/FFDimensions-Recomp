@@ -206,13 +206,19 @@ static float cap_text_size(int h) { return h * 0.5f; }
 static gspec glyph_spec(int h, int style, int b) {
     if (b == OVG_FULL && style != CTRLUI_KEYBOARD) b = OVG_Y;
     gspec s = {G_CIRCLE, "", COL_DARK, COL_WHITE, h};
+    if (b >= OVG_PAD0) {
+        s.kind = G_CAP; s.text = remap_pad_short(b - OVG_PAD0);
+        s.w = ov_text_width(cap_text_size(h), s.text) + h * 3 / 5;
+        if (s.w < h * 3 / 2) s.w = h * 3 / 2;
+        return s;
+    }
     int face = b <= OVG_Y, trig = b >= OVG_L && b <= OVG_ZR;
     if (style == CTRLUI_KEYBOARD && (b == OVG_DPAD_L || b == OVG_DPAD_R)) { s.kind = G_KEY; s.text = ""; s.fill = COL_KEY; s.txt = COL_KEYTXT; s.w = h; return s; }  /* an arrow key, the arrow drawn */
     if ((b >= OVG_DPAD && b <= OVG_DPAD_LR) || b == OVG_DPAD_L || b == OVG_DPAD_R) { s.kind = G_DPAD; return s; }
     if (style == CTRLUI_KEYBOARD) {
         if (b == OVG_DPAD || b == OVG_DPAD_UD || b == OVG_DPAD_LR) { s.kind = G_DPAD; return s; }
         s.kind = G_KEY;
-        s.text = remap_glyph_key(b) ? remap_glyph_key(b) : KEY_NAME[b];  /* the bound key's name */
+        s.text = remap_glyph_key(b) ? remap_glyph_key(b) : b < OVG_COUNT ? KEY_NAME[b] : "-";  /* the bound key's name */
         s.fill = COL_KEY;
         s.txt = COL_KEYTXT;
         int tw = ov_text_width(cap_text_size(h), s.text) + h * 3 / 5;
@@ -253,7 +259,7 @@ static gspec glyph_spec(int h, int style, int b) {
 }
 
 static int glyph_width_raw(int h, int style, int button) {
-    if (button < 0 || button >= OVG_COUNT) return h;
+    if (button < 0 || (button >= OVG_COUNT && button < OVG_PAD0 && style != CTRLUI_KEYBOARD)) return h;
     gspec s = glyph_spec(h, style, button);
     return s.kind == G_DPAD || s.kind == G_STICK || s.kind == G_PLUS || s.kind == G_MINUS ? h : s.w;
 }
@@ -306,12 +312,12 @@ static void draw_dpad(ov_canvas *c, float x, float y, float h, int style, int b)
 }
 
 /* a game-button glyph (OVG_A ..) is drawn as the physical pad button bound to it (remap.c); the keyboard look names the bound key */
-static int glyph_map(int style, int b) { return style == CTRLUI_KEYBOARD || b < 0 || b >= OVG_COUNT ? b : remap_glyph_pad(b); }
+static int glyph_map(int style, int b) { return style == CTRLUI_KEYBOARD || b < 0 ? b : remap_glyph_pad(b); }
 int ov_glyph_width(int h, int style, int button) { return glyph_width_raw(h, style, glyph_map(style, button)); }
 int ov_glyph(ov_canvas *c, int xi, int yi, int hi, int style, int b) { return ov_glyph_raw(c, xi, yi, hi, style, glyph_map(style, b)); }
 
 int ov_glyph_raw(ov_canvas *c, int xi, int yi, int hi, int style, int b) {
-    if (b < 0 || b >= OVG_COUNT) return hi;
+    if (b < 0 || (b >= OVG_COUNT && b < OVG_PAD0 && style != CTRLUI_KEYBOARD)) return hi;
     gspec s = glyph_spec(hi, style, b);
     float x = (float)xi, y = (float)yi, h = (float)hi, w = (float)glyph_width_raw(hi, style, b);
     float cx = x + w / 2, cy = y + h / 2, ts = cap_text_size(hi);

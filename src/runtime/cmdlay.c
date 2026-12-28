@@ -58,6 +58,11 @@ static int g_lay_dx, g_lay_scope;
 #define CMD_W 200
 #define CMD_H 25
 #define CMD_FLAGS 0x10  /* label anchor: left, vertically centred (0x12 = centred in the button) */
+/* the order the rows are shown in (owner, 12-28: close to the FF5 Pixel Remaster's menu): Item, Magic / Skills, Equipment, Job, Ability, Status, Row, Config, Quick Save, Save.
+ * Only their places: an entry keeps the game's number (record 0x33 + k, MenuClass + 0x20 = k: Job 0, Ability 1, Item 2, Magic 3, Equipment 4), so all it does stays as it is, and
+ * the label, the hand and the hit cell follow the record. The game puts the hand on entry 2 at every opening (InitMenuMode), the top row here */
+static const uint8_t k_cmd_row[10] = {2, 3, 4, 0, 1, 5, 6, 7, 8, 9};  /* row -> entry */
+static int cmd_row_of(int k) { int r = 0; while (r < 9 && k_cmd_row[r] != k) r++; return r; }
 static int g_cmd_on, g_cmd_last;  /* wanted / last applied controller state */
 static int g_cmd_hold;            /* frames the window look is kept after the pointer took over (see layout_sync) */
 #define CMD_HOLD 30
@@ -80,6 +85,8 @@ static int g_cmd_tw[10];                /* measured label widths (0 = not yet) *
 static uint64_t g_cmd_str[10];    /* the string pointers they were measured from */
 static int g_cmd_s;               /* window shrink in layout units, 0 until all ten labels are measured */
 static int g_cmd_rw = 200;        /* hit / draw width of a row */
+static int g_cmd_c;               /* the labels so much farther right than CMD_PAD_L: the widest one has the same room on both sides (owner, 12-28). 0 where the hand needs the room */
+static int g_cell_c;              /* .. as the hit cells have it: they begin so much left of the label, where they did */
 static int16_t g_lay_wp[LAY_N], g_lay_wa[LAY_N];  /* pristine / applied w of the g_lay records (u16 at rec + 11) */
 static int g_lay_wscoped(int id) { return id == 0x2a || (id >= 0x2b && id <= 0x31); }
 static int16_t g_cmd_pr[10][4];   /* pristine y, w, h, flags of 0x33..0x3c */
@@ -97,10 +104,11 @@ static int pick_on(void) {
     if (!gc || !g_cmd_on || !g_cmd_s || !rd8(gc + MENU) || rd8(gc + cui_off(CUI_GAME_4E0C8)) || rd8(gc + cui_off(CUI_GAME_4DEF0))) return 0;
     return rd32(gc + MENU + cui_off(CUI_MENU_10)) == 0 && rd32(gc + MENU + cui_off(CUI_MENU_40)) == 1;
 }
-/* issue #20: the pick and Row (mode 7) keep the command window as it is, so the party rows do not move: all ten commands grey, a still hand on
+/* issue #20: the pick and Row (mode 7) keep the command window as it is, so the party rows do not move: the other nine commands grey, a still hand on
  * the chosen one, location / time / Gil as before (before: the pick took the whole page with a title window, Row lost Time / Gil). Around
  * DrawMainMenu's body, which only reads these fields (B150): mode 0 = the page's normal branch, +0x40 = 2 = not the pick branch and a hand
- * that does not move, +0x18 bit 0 = that hand does not flicker, +0x1c = 0 = every entry disabled, +0x20 = the entry of the hand (6 = Row).
+ * that does not move, +0x18 bit 0 = that hand does not flicker, +0x1c = the enabled entries (bit k + 1 = entry k, in the game's order): only the
+ * chosen one, so it stays white among the gray ones (owner, 12-28), +0x20 = the entry of the hand (6 = Row).
  * Returns the mode to draw; end puts the fields back before anything else reads them. The same offsets in both versions. */
 static int32_t g_keep[4];
 static int g_kept;
@@ -112,7 +120,8 @@ int cmdlay_keep_begin(int mode) {
     m += MENU;
     for (int i = 0; i < 4; i++) g_keep[i] = rd32(m + k_keep_off[i]);
     cui_wr32(m + 0x18, g_keep[0] | 1);
-    cui_wr32(m + 0x1c, 0);
+    const int at = mode == 7 ? 6 : g_keep[2];
+    cui_wr32(m + 0x1c, at >= 0 && at < 10 ? 2 << at : 0);
     if (mode == 7) cui_wr32(m + 0x20, 6);
     cui_wr32(m + 0x40, 2);
     g_kept = 1;
@@ -172,7 +181,7 @@ static void layout_apply(int dx, int scope) {
         }
         int e = g_lay[i].scoped ? ((scope & 1) ? dx : 0) : dx;
         int16_t base = g_lay_pristine[i];
-        if (g_cmd_on && g_lay[i].id >= 0x33 && g_lay[i].id <= 0x3c) base = (int16_t)(CMD_X + g_cmd_s);
+        if (g_cmd_on && g_lay[i].id >= 0x33 && g_lay[i].id <= 0x3c) base = (int16_t)(CMD_X + g_cmd_s + g_cmd_c);
         int sh = 0;
         if (g_cmd_on && scope && scope != 3 && g_cmd_s) {
             int id = g_lay[i].id;
@@ -223,7 +232,7 @@ static void layout_ctrl(int on) {
         }
         int16_t w[4];
         memcpy(w, g_cmd_pr[k], sizeof w);
-        if (on) { w[0] = (int16_t)(CMD_Y + CMD_PITCH * k); w[1] = (int16_t)g_cmd_rw; w[2] = CMD_H; w[3] = CMD_FLAGS; }
+        if (on) { w[0] = (int16_t)(CMD_Y + CMD_PITCH * cmd_row_of(k)); w[1] = (int16_t)(g_cmd_rw - g_cmd_c); w[2] = CMD_H; w[3] = CMD_FLAGS; }
         p[2] = (uint8_t)((uint16_t)w[0] >> 8); p[3] = (uint8_t)w[0];
         p[6] = (uint8_t)((uint16_t)w[1] >> 8); p[7] = (uint8_t)w[1];
         p[8] = (uint8_t)((uint16_t)w[2] >> 8); p[9] = (uint8_t)w[2];
@@ -261,6 +270,21 @@ static void widget_ctrl(int32_t o[10][4], int32_t n[10][4]) {
     }
 }
 
+/* the hit cell of a row begins at the window's edge side as before, not at the label that stands farther right now. The game makes the cells from the records at each opening:
+ * every frame, those that lie on their record go c to the left; back = to the record again (before widget_ctrl compares them) */
+static void cells_wide(int c, int back) {
+    uint64_t gc = game_class();
+    if (!gc || !c) return;
+    int32_t r[10][4];
+    cmd_rects(r);
+    for (int e = 0; e < 32; e++) {
+        uint64_t a = gc + MENU + cui_off(CUI_MENU_ZONES) + cui_off(CUI_ZONE_STRIDE) * (uint64_t)e;
+        const int k = (int)rd32(a) - 0x33;
+        if (k < 0 || k > 9 || (int)rd32(a + ZY) != r[k][1] || (int)rd32(a + ZX) != r[k][0] - (back ? c : 0) || (int)rd32(a + ZW) != r[k][2] + (back ? c : 0)) continue;
+        cui_wr32(a + ZX, r[k][0] - (back ? 0 : c)); cui_wr32(a + ZW, r[k][2] + (back ? 0 : c));
+    }
+}
+
 /* the widest of the ten labels with the game's string width, once every label string is loaded (the pointers are kept: a different language
  * or a reload measures again); g_cmd_s = the window's slack, 0 until then */
 static void cmd_measure(void) {
@@ -278,20 +302,32 @@ static void cmd_measure(void) {
         str[k] = rd64(tbl + cui_ptr_size * (int64_t)idx);
         if (!str[k]) return;
     }
-    if (!memcmp(str, g_cmd_str, sizeof str) && g_cmd_s >= 0 && g_cmd_tw[0]) return;
+    static unsigned again;  /* now and then all the same: Pixel mode on or off may change the font with the menu open */
+    if (!memcmp(str, g_cmd_str, sizeof str) && g_cmd_s >= 0 && g_cmd_tw[0] && ++again % 60) return;
     int mx = 0;
+    float seen = 0;  /* the widest label as it is drawn: the game's own measure is about .65 a letter wider (padui_centre_text), and limited saving has longer ones */
     for (int k = 0; k < 10; k++) {
         int w = cui_str_width(c, str[k]);
         if (w <= 0 || w > 400) return;
         g_cmd_tw[k] = w;
         if (w > mx) mx = w;
+        const uint64_t s = menu_label_str(0x33 + k, str[k]);
+        if (s != str[k]) w = cui_str_width(c, s);
+        int n = 0;
+        for (const char *p = cui_cstr(s); *p; p++) n += (*p & 0xc0) != 0x80;
+        const float d = (float)w - .65f * (float)n;
+        if (d > seen) seen = d;
     }
     memcpy(g_cmd_str, str, sizeof str);
     int need = CMD_PAD_L + mx + CMD_PAD_R;
     if (need < CMD_MIN_W) need = CMD_MIN_W;  /* issue #12: room for the place name in the Time / Gil window below */
     g_cmd_s = need < CMD_WIN_W ? CMD_WIN_W - need : 0;
     g_cmd_rw = CMD_WIN_W - g_cmd_s - CMD_PAD_L - 8;
-    if (g_enh_log) cl_log("enh: cmd window label width %d -> shrink %d row w %d\n", mx, g_cmd_s, g_cmd_rw);
+    const float c1 = ((float)(CMD_WIN_W - g_cmd_s) - seen) / 2 - CMD_PAD_L;
+    g_cmd_c = c1 > 0 ? (int)(c1 + .5f) : 0;
+    static int said;
+    if (g_enh_log && mx * 1000 + g_cmd_c != said) cl_log("enh: cmd window label width %d -> shrink %d row w %d, labels %d right\n", mx, g_cmd_s, g_cmd_rw, g_cmd_c);
+    said = mx * 1000 + g_cmd_c;
 }
 
 /* the main page's two item lists (JobsMenuItemListControl: the party list at x 3, w 369 [+ g_cmd_s], and the member-pick prompt list at the command
@@ -418,7 +454,7 @@ void cmdlay_sync(int dx, int cmd) {
     cmdlay_page_recs_sync();
     page_zones_sync();
     if (!g_enh_log) g_enh_log = getenv("FFD_ENH_LOG") || getenv("FFD113_ENH_LOG") ? 1 : 0;
-    static int s_last;
+    static int s_last, c_last;
     if (cmd) cmd_measure();
     /* a tap in auto mode switches the presentation at once, but its hit test runs a few frames later: the window rows stay the hit cells (and
      * the look) for CMD_HOLD frames so the tap lands on the row the player saw, then the grid comes back */
@@ -426,13 +462,14 @@ void cmdlay_sync(int dx, int cmd) {
     else if (cmd || !g_cmd_last) g_cmd_hold = 0;
     if (!dx && !g_lay_dx && !cmd && !g_cmd_last) return;
     int32_t o[10][4], n[10][4];
-    int hit = cmd != g_cmd_last || (cmd && (dx != g_lay_dx || g_cmd_s != s_last));
-    s_last = g_cmd_s;
-    if (hit) cmd_rects(o);
+    int hit = cmd != g_cmd_last || (cmd && (dx != g_lay_dx || g_cmd_s != s_last || g_cmd_c != c_last));
+    s_last = g_cmd_s; c_last = g_cmd_c;
+    if (hit) { cells_wide(g_cell_c, 1); g_cell_c = 0; cmd_rects(o); }
     g_cmd_on = cmd;
     layout_apply(dx, 0);
     layout_ctrl(cmd);
     if (hit) { cmd_rects(n); widget_ctrl(o, n); }
+    if (cmd) cells_wide(g_cell_c = g_cmd_c, 0);
     g_lay_dx = dx;
     g_cmd_last = cmd;
     pl_sync();
@@ -445,6 +482,14 @@ int cmdlay_member_rows(void) {  /* the controller-look member rows are what Draw
     uint64_t gc = game_class();
     int mode = gc && rd8(gc + MENU) && !rd8(gc + cui_off(CUI_GAME_4E0C8)) ? (int)rd32(gc + MENU + cui_off(CUI_MENU_10)) : -1;
     return g_cmd_on && g_cmd_s && (mode == 0 || mode == 7 || mode == 9);
+}
+/* Up / Down (d = -1 / 1) on the entry list: to the next row as it is shown, round at the ends. The game's own step is +1 / -1 in its numbers and the cursor sound, no more
+ * (MenuSelectFunc 0x3fc4e8), so padui.c calls this instead of sending it the key, and makes the sound */
+void cmdlay_row_step(int d) {
+    uint64_t gc = game_class();
+    if (!gc) return;
+    const uint64_t at = gc + MENU + 0x20;
+    cui_wr32(at, k_cmd_row[(cmd_row_of((int)rd32(at)) + (d < 0 ? 9 : 1)) % 10]);
 }
 int cmdlay_menu_state(void) { uint64_t gc = game_class(); return gc ? (int)rd32(gc + MENU + cui_off(CUI_MENU_40)) : -1; }
 int cmdlay_menu_mode(void) {  /* the menu's page while the menu is up (0 main, 6 status, ..), else -1 */

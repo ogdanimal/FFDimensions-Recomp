@@ -18,6 +18,7 @@
 #include "settings.h"
 #include "settings_ui.h"
 #include "textbox.h"
+#include "mapbtn.h"
 #include "gpu_surface.h"
 #include "remap.h"  /* REMAP_TOUCH_PAD_ID */
 #include "../runtime/runtime.h"
@@ -50,7 +51,7 @@ int touch_info_local(int what) {
     if (what >= TOUCH_INFO_GAMEBTN) {
         const float x = (float)(what >> 14 & 0x3fff) / 16383.0f, y = (float)(what & 0x3fff) / 16383.0f;
         const int box = textbox_key_at(x, y);  /* the name's text box lies on the page: only its own keys count */
-        return box >= 0 ? box : padui_game_button_at(x, y);
+        return box >= 0 ? box : padui_game_button_at(x, y) || mapbtn_at(x, y);
     }
     switch (what) {
     case TOUCH_INFO_MODE: return g_settings.touch_controls;  /* 0 off, 1 auto, 2 on */
@@ -213,6 +214,35 @@ JNIEXPORT void JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeSetC
         SDL_SetFloatProperty(p, name, v[i] >= 0.0f ? v[i] <= 1.0f ? v[i] : 1.0f : 0.0f);
     }
     SDL_SetNumberProperty(p, "ffd.touch_covers", n);
+}
+
+/* the Map button (mapbtn.c, both engines): what the layout says about it, "ffd.map_set_<i>": moved, centre x, y (0..1 of the surface), its own size, the editor is
+ * open, the gamepad is up (it draws the button then) */
+JNIEXPORT void JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeSetMapButton(JNIEnv *env, jclass cls, jfloatArray state) {
+    (void)cls;
+    float v[6];
+    if (!state || (*env)->GetArrayLength(env, state) != 6) return;
+    (*env)->GetFloatArrayRegion(env, state, 0, 6, v);
+    for (int i = 0; i < 6; i++) {
+        char name[32];
+        SDL_snprintf(name, sizeof name, "ffd.map_set_%d", i);
+        SDL_SetFloatProperty(SDL_GetGlobalProperties(), name, v[i]);
+    }
+}
+/* there is a map to show where the party is: the gamepad has its Map button */
+JNIEXPORT jboolean JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeMapHere(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    return SDL_GetNumberProperty(SDL_GetGlobalProperties(), "ffd.map_here", 0) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT void JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeTapMap(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    SDL_SetNumberProperty(SDL_GetGlobalProperties(), "ffd.map_tap", 1);
+}
+/* the colours of our windows (Menu colour) for the editor's bar, 0xAARRGGBB; 0 = not known yet */
+JNIEXPORT jint JNICALL Java_com_ffdimensions_recomp_touch_NativeTouch_nativeWindowColour(JNIEnv *env, jclass cls, jboolean bottom) {
+    (void)env; (void)cls;
+    const uint32_t c = (uint32_t)SDL_GetNumberProperty(SDL_GetGlobalProperties(), bottom ? "ffd.window_bottom" : "ffd.window_top", 0);
+    return (jint)((c & 0xff00ff00u) | (c & 0xffu) << 16 | (c >> 16 & 0xffu));
 }
 
 /* issue #7: Settings > Controls > Touch movement is D-pad: the stick's place shows a d-pad that sends d-pad buttons. Polled with the size. */

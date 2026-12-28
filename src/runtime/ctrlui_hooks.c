@@ -1010,6 +1010,17 @@ static void side_window(cui_hook_t c, uint64_t bc, uint64_t gfx) {
 static int field_button(uint64_t f, uint64_t item) {
     return cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) == 3 && (item == cui_rd_ptr(f + O(CUI_FIELD_FBE8)) || item == cui_rd_ptr(f + O(CUI_FIELD_FBF0)));
 }
+static uint64_t field_menu(void) {  /* not 0 = the game's Menu button is there now (also where the look or the on-screen gamepad leaves it undrawn): not in a scene, a banner, a message */
+    const uint64_t f = field_class(), it = f && cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) == 3 ? cui_rd_ptr(f + O(CUI_FIELD_FBE8)) : 0;
+    return it && cui_rd8(it + O(CUI_ITEM_C)) && cui_rd8(it + O(CUI_ITEM_14)) && cui_rd8(it + O(CUI_ITEM_D)) ? it : 0;
+}
+int ctrlui_field_menu(void) { return field_menu() != 0; }
+int ctrlui_field_menu_box(float r[4]) {  /* x, y, width, height in the game's units; 0 = not there */
+    const uint64_t it = field_menu();
+    if (!it) return 0;
+    r[0] = cui_rdf(it + O(CUI_ITEM_28)); r[1] = cui_rdf(it + O(CUI_ITEM_2C)); r[2] = cui_rdf(it + O(CUI_ITEM_30)); r[3] = cui_rdf(it + O(CUI_ITEM_34));
+    return r[2] > 0 && r[3] > 0;
+}
 int rt_ctrlui(cui_hook_t c, uint64_t off) {
     uint64_t item = cui_hook_arg(c, 0), f = field_class();
     if (off == 0x3921f8) return item ? bcmd_hook(c, off, item) : 0;  /* issue #16 (every look: the widget's mode decides) */
@@ -1017,6 +1028,7 @@ int rt_ctrlui(cui_hook_t c, uint64_t off) {
     if (off == 0x397850) return target_hand(c, off, f);
     if (off == 0x419458 && ctrlui_pad_hidden()) return item == cui_rd_ptr(f + O(CUI_FIELD_FBE0));  /* ctrlui_hide_pad (ctrlui.c) */
     if (off == 0x3ac178 && f && item && ctrlui_host_pad_on() && field_button(f, item)) return 1;  /* ctrlui_host_pad */
+    if (off == 0x3ac178 && f && item && ctrlui_own_map_on() && !ctrlui_active() && cui_rd32(item + O(CUI_ITEM_8)) == 0x10001 && cui_rd32(f - O(CUI_GAME_FIELD) + O(CUI_GAME_175F8)) == 3) return 1;  /* the host's stands for it (host/mapbtn.c) */
     if (!ctrlui_active()) {
         /* owner 12-14 (v0.1.5, BACKLOG #15): touch look + a pad in use. The member pick (Job / Ability / Magic / Equipment / Status): the
          * pad moved the game's member (+0x38) but the hands stayed on the touch selection. The row hand follows the pad (0x3ae7fc below) and

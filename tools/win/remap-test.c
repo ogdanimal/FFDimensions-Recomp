@@ -36,10 +36,10 @@ int main(void) {
     /* the Remap page */
     remap_defaults();
     want("as delivered", remap_keep_menu(), 0, "F1", "back");
-    want("Menu put on the gamepad's Y", remap_bind_pad(RM_MENU, SDL_GAMEPAD_BUTTON_NORTH), 0, "F1", "north");
+    want("Menu put on the gamepad's Y", remap_bind_pad(RM_MENU, 0, SDL_GAMEPAD_BUTTON_NORTH), 0, "F1", "north");
     same("  Y's job is on Back", remap_pad[RM_Y], SDL_GAMEPAD_BUTTON_BACK);
     remap_defaults();
-    want("Menu put on the gamepad's A", remap_bind_pad(RM_MENU, SDL_GAMEPAD_BUTTON_SOUTH), 0, "F1", "south");
+    want("Menu put on the gamepad's A", remap_bind_pad(RM_MENU, 0, SDL_GAMEPAD_BUTTON_SOUTH), 0, "F1", "south");
     same("  A's job is on Back", remap_pad[RM_A], SDL_GAMEPAD_BUTTON_BACK);
     remap_defaults();
     want("Menu put on M, a free key", remap_bind_key(RM_MENU, 0, SDL_SCANCODE_M), 0, "M F1", "back");
@@ -49,6 +49,12 @@ int main(void) {
     want("then Tab as Y's second key", remap_bind_key(RM_Y, 1, SDL_SCANCODE_TAB), RM_KEPT_KEY, "F1", "back");
     same("  Y has Tab", remap_action_of_key(SDL_SCANCODE_TAB), RM_Y);
     same("  F1 is gone from fast-forward", remap_key[RM_FF][0], 0);
+    remap_defaults();
+    remap_bind_pad(RM_A, 1, SDL_GAMEPAD_BUTTON_BACK);
+    want("Menu's button as A's second one", remap_keep_menu(), 0, "F1", "back");
+    remap_defaults();
+    remap_bind_pad(RM_MENU, 1, SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1);
+    want("Menu on a back button too", remap_keep_menu(), 0, "F1", "back paddle1");
     /* settings.ini, older or edited by hand */
     want("file: no Menu key at all", file("key_menu=none;key_ff=F1"), RM_KEPT_KEY, "F1", "back");
     want("file: no Menu key, F1 free", file("key_menu=none"), 0, "F1", "back");

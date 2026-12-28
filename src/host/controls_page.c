@@ -8,6 +8,8 @@
 #include "overlay.h"
 #include "../gfx/gl1.h"
 #include "../runtime/runtime.h"
+#include "../runtime/placebtn.h"
+#include "remap.h"
 
 static ov_canvas g_row, g_pg;
 static int g_open;
@@ -87,17 +89,32 @@ static void page_draw(int win_w, int win_h) {
     const part_t MOVE_K[] = {{E_G, OVG_DPAD}, {E_G, OVG_STICK_L}, {E_END}};
     const part_t PA[] = {{E_G, OVG_A}, {E_END}}, PB[] = {{E_G, OVG_B}, {E_END}}, PX[] = {{E_G, OVG_X}, {E_END}}, PY[] = {{E_G, OVG_Y}, {E_END}};
     const part_t PS[] = {{E_G, OVG_START}, {E_END}}, PLR[] = {{E_G, OVG_L}, {E_G, OVG_R}, {E_END}}, PESC[] = {{E_G, OVG_L}, {E_PLUS}, {E_G, OVG_R}, {E_END}};
-    const part_t PR[] = {{E_G, OVG_R}, {E_END}};
-    /* owner 12-11: the field's script buttons are hidden in this look: X = Change (menus) / Disembark / Embark (the vehicle pill, 484 / 488),
-     * R = Map (489, the world-map viewer pill); all game strings */
-    struct { const part_t *p; int s[3]; } rows[9] = {
-        {MOVE_K, {0}}, {PA, {441}}, {PB, {440}}, {PX, {448, 484, 488}}, {PR, {489}},
-        {PY, {443, 471}}, {PS, {443, 469}}, {PLR, {-1}}, {PESC, {470}},  /* -1: "Character" in the controller look (owner 12-14), else Change 448 */
-    };
-    int n = 9, half = 5;
+    /* owner 12-28: the buttons with a job of their own while walking and in a battle, as the player has them */
+    const part_t PM[] = {{E_G, OVG_P_MAP}, {E_G, OVG_R}, {E_END}}, PRUN[] = {{E_G, OVG_P_SPRINT}, {E_G, OVG_ZL}, {E_END}}, PRUN1[] = {{E_G, OVG_ZL}, {E_END}}, PR1[] = {{E_G, OVG_R}, {E_END}};
+    const part_t PMM[] = {{E_G, OVG_P_MINIMAP}, {E_END}}, PRB[] = {{E_G, OVG_P_RANDOM}, {E_END}}, PAU[] = {{E_G, OVG_P_AUTO}, {E_END}}, PALL[] = {{E_G, OVG_P_ALL}, {E_END}}, PNX[] = {{E_G, OVG_P_NEXT}, {E_END}};
+#define HAS(a) (kb ? remap_key[a][0] > 0 : remap_pad[a] >= 0 || remap_pad2[a] >= 0)
+    /* owner 12-11: the field's script buttons are hidden in this look: X = Disembark / Embark (the vehicle pill, 484 / 488), Map (489); the game's strings where it has them */
+    typedef struct { const part_t *p; int s[3]; } row_t;
+    row_t rows[16];
+    int n = 0;
+#define ROW(P, ...) rows[n++] = (row_t){P, {__VA_ARGS__}}
+    ROW(MOVE_K, 0); ROW(PA, 441); ROW(PB, 440);
+    if (ctrlui_active()) ROW(PX, 484, 488); else ROW(PX, 448, 484, 488);  /* (no Change in the controller look's main menu) */
+    ROW(PY, 443); ROW(PS, 443, 469); ROW(PLR, -1);  /* -1: "Character" in the controller look (owner 12-14), else Change 448; -2 ..: placebtn_word */
+    ROW(HAS(RM_MAP) && remap_pad[RM_MAP] != remap_pad[RM_R] ? PM : PR1, 489);
+    ROW(HAS(RM_SPRINT) ? PRUN : PRUN1, -2);
+    if (HAS(RM_MINIMAP)) ROW(PMM, -3);
+    if (HAS(RM_RANDOM)) ROW(PRB, -4);
+    if (HAS(RM_AUTO)) ROW(PAU, 471);
+    if (HAS(RM_NEXT)) ROW(PNX, -6);
+    if (HAS(RM_ALL)) ROW(PALL, -5);
+    ROW(PESC, 470);
+#undef ROW
+#undef HAS
+    int half = (n + 1) / 2;
     int gh, gap, pad, between, kbh, pw, ph, cw[2], colw[2], glw[2];
     float ts;
-    const char *lab[9][3];
+    const char *lab[16][3];
     for (int pass = 0;; pass++) {  /* owner 12-11: every word stays; too wide for the window -> shorter spacing first, then a smaller page */
         gh = rh * 3 / 4; gap = rh / 3; pad = rh / 2; ts = rh * 0.46f; between = rh;
         if (pass > 0) { gap = rh / 5; between = rh / 2; }
@@ -111,7 +128,7 @@ static void page_draw(int win_w, int win_h) {
         for (int i = 0; i < n; i++) {
             int c = i / half, w = 0;
             for (int k = 0; k < 3; k++) {
-                lab[i][k] = rows[i].s[k] == -1 ? (ctrlui_active() ? padui_char_word() : padui_sysmsg(448)) : rows[i].s[k] ? padui_sysmsg(rows[i].s[k]) : NULL;
+                lab[i][k] = rows[i].s[k] < -1 ? placebtn_word(-2 - rows[i].s[k]) : rows[i].s[k] == -1 ? (ctrlui_active() ? padui_char_word() : padui_sysmsg(448)) : rows[i].s[k] ? padui_sysmsg(rows[i].s[k]) : NULL;
                 if (lab[i][k]) w += (k ? ov_text_width(ts, " / ") : 0) + ov_text_width(ts, lab[i][k]);
             }
             if (w > colw[c]) colw[c] = w;

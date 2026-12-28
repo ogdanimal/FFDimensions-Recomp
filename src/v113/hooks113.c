@@ -8,6 +8,7 @@
 #include "g32.h"
 #include "../runtime/saves.h"
 #include "../runtime/savelimit.h"
+#include "../runtime/mapseen.h"
 #include "../runtime/textsafe.h"
 #include "../runtime/fixedrand.h"
 #include "../runtime/jobart.h"
@@ -205,6 +206,7 @@ static int save_data(g32 *c, gaddr pc, void *u) {  /* saveData(name, offset, byt
     const long at = (long)(int32_t)c->r[2];
     const void *bytes = G2H(c->r[3]);
     const uint32_t n = gld32(c->r[13]);
+    mapseen_saved(bytes, n, own);  /* the visited maps of this save, in a file of their own (mapseen.h): written later, whatever becomes of the save */
     if (own) {  /* the map's own save: on a thread (saves.c). Its answer is not looked at */
         g_map_own = 0;
         if (!saves_map_save(at, bytes, n)) return G32_HOOK_CONTINUE;
@@ -212,6 +214,8 @@ static int save_data(g32 *c, gaddr pc, void *u) {  /* saveData(name, offset, byt
     } else c->r[0] = (uint32_t)saves_hand_save(suspend, at, bytes, n);
     return G32_HOOK_RETURN;
 }
+static void seen_loaded(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; if (c->r[1]) mapseen_loaded(G2H(c->r[1])); }  /* GetGameData(bytes): a save is loaded */
+static void seen_new(g32 *c, gaddr pc, void *u) { (void)c; (void)pc; (void)u; mapseen_new(); }  /* InitGameData */
 static int limit_slot(g32 *c, gaddr pc, void *u) {  /* SaveGameData(slot) */
     LIMIT_IN();
     const gaddr gc = c->r[0];
@@ -301,6 +305,8 @@ void saves113_install(void) {
     g32_hook_call(IMG32(F_LOAD_SAVE_FILE), load_save_file, NULL, "loadSaveFile");
     g32_hook_call(IMG32(0xcdec1), limit_suspend, NULL, "GameClass::SaveSuspendData");
     g32_hook_call(IMG32(0x9eda9), save_data, NULL, "GameClass::saveData");
+    g32_hook_observe(IMG32(0xcd8b9), seen_loaded, NULL, "GameClass::GetGameData");
+    g32_hook_observe(IMG32(0xc1675), seen_new, NULL, "GameClass::InitGameData");
     g32_hook_call(IMG32(0xcb661), limit_slot, NULL, "GameClass::SaveGameData");
     g32_hook_call(IMG32(0xcb8cd), limit_load, NULL, "GameClass::LoadSuspendData");
     g32_hook_call(IMG32(0xc2935), limit_resume, NULL, "GameClass::StartSaveScene");

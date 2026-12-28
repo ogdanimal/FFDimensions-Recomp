@@ -5,11 +5,17 @@
  * button open the menu unless the player gives them another job; something always opens it (remap_keep_menu). Fixed: the Android back key opens it, keypad Enter is A, the left stick walks. */
 #pragma once
 
-enum { RM_UP, RM_DOWN, RM_LEFT, RM_RIGHT, RM_A, RM_B, RM_X, RM_L, RM_R, RM_START, RM_Y, RM_MENU, RM_FF, RM_RUN, RM_COUNT };
+enum { RM_UP, RM_DOWN, RM_LEFT, RM_RIGHT, RM_A, RM_B, RM_X, RM_L, RM_R, RM_START, RM_Y, RM_MENU, RM_FF, RM_RUN, RM_BASE,
+       /* actions of one place only (owner 12-28; runtime/placebtn.c), two layers over the ones above: a button can have a job in each. X is "Map" while walking,
+        * "Auto" in a battle and X everywhere else */
+       RM_MAP = RM_BASE, RM_SPRINT, RM_MINIMAP, RM_RANDOM,  /* walking */
+       RM_FIGHT, RM_AUTO = RM_FIGHT, RM_NEXT, RM_ALL,        /* battle: Auto, the next ready hero, one / all targets; RM_ALL also where the menu's magic page asks for the target */
+       RM_COUNT };
 /* gamepad "buttons": SDL_GAMEPAD_BUTTON_* (0..SDL_GAMEPAD_BUTTON_COUNT-1) plus the two triggers */
 enum { RM_PAD_LT = 100, RM_PAD_RT = 101 };
 
 extern int remap_pad[RM_COUNT];     /* -1 = none */
+extern int remap_pad2[RM_COUNT];    /* a second button for the same action (owner 12-28: the back buttons), -1 = none */
 extern int remap_key[RM_COUNT][2];  /* SDL_Scancode, 0 = none */
 
 void remap_defaults(void);
@@ -18,16 +24,19 @@ int remap_action_of_key(int scancode);  /* RM_* bound to the key (fixed aliases 
  * so they go through the default table, never the player's gamepad remap */
 #define REMAP_TOUCH_PAD_ID 0x7ffff00du
 int remap_default_action_of_pad(int button);  /* as remap_action_of_pad with the default table */
-int remap_action_of_pad(int button);    /* RM_* bound to the pad button / RM_PAD_LT / RM_PAD_RT, -1 none */
+int remap_action_of_pad(int button);    /* RM_* bound to the pad button / RM_PAD_LT / RM_PAD_RT, -1 none (never one of a place) */
+int remap_place_of_pad(int button, int fight, int defaults);  /* the walking (fight 0) or battle (1) action on it, -1 none; defaults: the default table (the on-screen pad) */
+int remap_place_of_key(int scancode, int fight);
+void remap_loaded(void);                /* after the last remap_parse: a file without a line for one of these actions gets it, and no button of the player's loses its job */
 /* binds: the action's pad button (a clash swaps: the other action gets this one's old button) / key slot (a clash swaps too) */
-int remap_bind_pad(int action, int button);
+int remap_bind_pad(int action, int slot, int button);  /* slot 0, 1; slot 1 with the button that is in it already: empty again */
 int remap_bind_key(int action, int slot, int scancode);
 /* after a bind (they do it themselves) and after the last remap_parse: if no key / no gamepad button opens the settings, F1 / Back does again.
  * All three return what was put back: RM_KEPT_*, 0 = nothing */
-enum { RM_KEPT_KEY = 1, RM_KEPT_PAD = 2 };
+enum { RM_KEPT_KEY = 1, RM_KEPT_PAD = 2, RM_REFUSED = 4 /* an action of a place on a button that is needed there (directions, A, Menu; battle: B): nothing was changed */ };
 int remap_keep_menu(void);
 
-/* settings.ini: pad_<action>=<button name>, key_<action>=<key>[,<key>] (SDL key names); names are the action ids below */
+/* settings.ini: pad_<action>=<button name>[,<button name>], key_<action>=<key>[,<key>] (SDL key names); names are the action ids below */
 const char *remap_action_id(int action);    /* "up", "a", "menu", "ff", "run", ... */
 const char *remap_action_label(int action); /* "A (OK)", "Fast-forward (hold)", ... for the remap page */
 int remap_parse(const char *k, const char *v);  /* 1 = a pad_* / key_* line, taken */
@@ -40,6 +49,8 @@ void remap_set_key_names(const char *(*name)(int scancode), int (*from)(const ch
  * key name for it (NULL = keep the default label) */
 int remap_glyph_pad(int ovg);
 const char *remap_pad_label(int button, int style);  /* what the player calls it: "View", "Share", "-"; style CTRLUI_* */
+void remap_pad_used(int vendor, int product);        /* the gamepad in use: what its back buttons are called */
+const char *remap_pad_short(int button);             /* for the prompt lines, where a button has no sign of its own: "R4", "P1", "Back 1" */
 const char *remap_menu_key(void);                   /* what opens the settings now: "F1" (Mac: "fn + F1"), another key, "" */
 const char *remap_menu_pad(int style);              /* .. "View", another button, "" */
 int remap_pad_ovg(int button);  /* OVG_* drawing a physical pad button, -1 none (paddles, guide, ...) */

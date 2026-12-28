@@ -62,6 +62,13 @@ void textfit_layout_entry(ctx_t *c) {
     if (portraits_layout_delta(g_lay_id, &ddx, &ddy)) { c->x[3] = (uint64_t)(uint32_t)((int32_t)c->x[3] + ddx); c->x[4] = (uint64_t)(uint32_t)((int32_t)c->x[4] + ddy); }
 }
 
+uint64_t menu_label_str(int id, uint64_t str) {  /* cmdlay.h */
+    static char left[2][96];
+    if ((id != 0x3b && id != 0x3c) || !str) return str;
+    char *t = left[id - 0x3b];
+    return rt_menu_label(id, (const char *)str, t, sizeof left[0]) ? (uint64_t)(uintptr_t)t : str;
+}
+
 int textfit_pre(ctx_t *c, uint64_t addr) {
     switch (addr) {
     case 0x3ac788: case 0x3ac7ec: {  /* JobsMenuButton::Draw: the label (DrawString / DrawStringMultiLine) */
@@ -105,9 +112,8 @@ int textfit_pre(ctx_t *c, uint64_t addr) {
         for (size_t i = 0; i < sizeof k_lay_room / sizeof k_lay_room[0]; i++)
             if (k_lay_room[i].id == g_lay_id) room = k_lay_room[i].end_x - x;
         if (g_lay_id == 0x3b || g_lay_id == 0x3c) {  /* the main menu's Quick Save and Save: a run with limited saving shows what is left */
-            static char left[2][96];
-            char *t = left[g_lay_id - 0x3b];
-            if (rt_menu_label(g_lay_id, (const char *)str, t, sizeof left[0])) { c->x[2] = str = (uint64_t)(uintptr_t)t; room = anchor & 2 ? MENU_BTN_ROOM : MENU_ROW_ROOM; }
+            const uint64_t t = menu_label_str(g_lay_id, str);
+            if (t != str) { c->x[2] = str = t; room = anchor & 2 ? MENU_BTN_ROOM : MENU_ROW_ROOM; }
         }
         if (fit_log()) rt_log("fit: layout %#x '%s' x %d y %d anchor %#x w %d room %d\n", g_lay_id, (const char *)str, x, (int)(int32_t)c->x[4], anchor,
                               rt_str_width(c, str), room);

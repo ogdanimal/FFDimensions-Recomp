@@ -1,6 +1,8 @@
 package com.ffdimensions.recomp.touch;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -93,6 +95,12 @@ public final class TouchLayout {
      */
     public boolean placed;
 
+    /**
+     * The Map button (owner 12-28): whether the player moved it. While false it stands under R, clear of the pad's other buttons;
+     * once moved it stays where it is. Apart from {@link #placed}: moving a button of the pad does not pin this one, nor the other way round.
+     */
+    public boolean mapMoved;
+
     public float cSpread = 1.75f;  /* FFD port: the face diamond (bigger buttons than the C cluster, so a smaller multiple) */
 
     private TouchLayout() {}
@@ -129,6 +137,8 @@ public final class TouchLayout {
         // Centre, out of the way of both thumbs.
         l.placements.put(TouchControl.START, new Placement(0.560f, 0.905f, 1.0f, true));
         l.placements.put(TouchControl.MENU, new Placement(0.440f, 0.905f, 1.0f, true));
+
+        l.placements.put(TouchControl.MAP, new Placement(0.925f, 0.205f, 1.0f, true));  // used once it is moved (mapMoved)
 
         return l;
     }
@@ -205,7 +215,7 @@ public final class TouchLayout {
             case STICK:   return 0.150f;
             case Y: case B: case A: case X:
                           return 0.068f;
-            case L: case R: case RUN: case FF:
+            case L: case R: case RUN: case FF: case MAP:
                           return 0.062f;
             case START: case MENU:
                           return 0.042f;
@@ -226,6 +236,9 @@ public final class TouchLayout {
         float unit = sizingUnit(availW, availH);
 
         Placement p = placement(control);
+        if (control == TouchControl.MAP && !mapMoved) {
+            return mapPlace(p.scale, w, h, insetLeft, insetTop, insetRight, insetBottom);
+        }
         float scale = clamp(globalScale, SCALE_MIN, SCALE_MAX) * p.scale;
         float r = baseRadius(control) * unit * scale;
 
@@ -272,6 +285,56 @@ public final class TouchLayout {
         cy = clamp(cy, insetTop + ry, insetTop + availH - ry);
 
         return new Geometry(control, cx, cy, rx, ry);
+    }
+
+    /**
+     * The Map button's place as long as the player has not moved it (owner 12-28): right under R, as large, their right edges in line. Where another
+     * control stands there (a wide screen, a large Size, the player's own layout): the nearest free place, never in the middle of the screen.
+     */
+    private Geometry mapPlace(float own, float w, float h, float insetLeft, float insetTop, float insetRight, float insetBottom) {
+        float availW = Math.max(1f, w - insetLeft - insetRight), availH = Math.max(1f, h - insetTop - insetBottom);
+        float unit = sizingUnit(availW, availH), gap = 0.013f * unit, right = insetLeft + availW, bottom = insetTop + availH, mid = insetLeft + availW / 2f;
+        List<Geometry> others = new ArrayList<>();
+        for (TouchControl c : TouchControl.values()) {
+            if (c != TouchControl.MAP && isVisible(c)) {
+                others.add(geometry(c, w, h, insetLeft, insetTop, insetRight, insetBottom));
+            }
+        }
+        Geometry r = geometry(TouchControl.R, w, h, insetLeft, insetTop, insetRight, insetBottom);
+        for (float k = own; r.cx > mid && k > 0.6f * own; k *= 0.98f) {  /* under R, a little smaller if need be (a large Size) */
+            float x = Math.min(r.cx + r.rx, right) - r.rx * k, y = r.cy + r.ry + gap + r.ry * k;
+            if (y + r.ry * k <= bottom && isFree(others, x, y, r.rx * k, r.ry * k, gap)) {
+                return new Geometry(TouchControl.MAP, x, y, r.rx * k, r.ry * k);
+            }
+        }
+        for (float k = own; ; k *= 0.95f) {
+            float rx = r.rx * k, ry = r.ry * k;
+            float wantX = clamp(r.cx + r.rx - rx, insetLeft + rx, Math.max(insetLeft + rx, right - rx));
+            float wantY = clamp(r.cy + r.ry + gap + ry, insetTop + ry, Math.max(insetTop + ry, bottom - ry));
+            float bestX = wantX, bestY = wantY, best = Float.MAX_VALUE, step = Math.max(1f, ry / 4f);
+            for (float y = wantY - step * (float) Math.floor((wantY - insetTop - ry) / step); y <= bottom - ry + 0.01f; y += step) {
+                for (float x = wantX - step * (float) Math.floor((wantX - insetLeft - rx) / step); x <= right - rx + 0.01f; x += step) {
+                    float far = Math.abs(x - wantX) + Math.abs(y - wantY);
+                    if (far < best && Math.abs(x - mid) - rx > 0.06f * availW && isFree(others, x, y, rx, ry, gap)) {
+                        best = far;
+                        bestX = x;
+                        bestY = y;
+                    }
+                }
+            }
+            if (best < Float.MAX_VALUE || k < 0.4f * own) {
+                return new Geometry(TouchControl.MAP, bestX, bestY, rx, ry);
+            }
+        }
+    }
+
+    private static boolean isFree(List<Geometry> others, float x, float y, float rx, float ry, float gap) {
+        for (Geometry g : others) {
+            if (Math.abs(g.cx - x) < g.rx + rx + gap - 0.5f && Math.abs(g.cy - y) < g.ry + ry + gap - 0.5f) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -456,6 +519,9 @@ public final class TouchLayout {
         float unit = sizingUnit(availW, availH);
         float g = clamp(globalScale, SCALE_MIN, SCALE_MAX);
         for (TouchControl c : TouchControl.values()) {
+            if (c == TouchControl.MAP) {
+                continue;  /* mapPlace: after all the others */
+            }
             float[] d = defaultCentre(c, w, h, insetLeft, insetTop, insetRight, insetBottom);
             if (d == null) {
                 Placement p = placement(c);
@@ -509,6 +575,25 @@ public final class TouchLayout {
             a[0] = cx;     a[1] = cy + s;
             b[0] = cx + s; b[1] = cy;
             x[0] = cx - s; x[1] = cy;
+        }
+        if (!wide && !mapMoved && isVisible(TouchControl.MAP) && isVisible(TouchControl.R)) {
+            /* the Map button right under R (mapPlace): the diamond makes room for it, as long as it stays above the game's windows */
+            float[] d = f.at.get(TouchControl.R);
+            float hh = halfH(TouchControl.R, d[2]) * placement(TouchControl.MAP).scale, ry = Math.max(d[1], top + halfH(TouchControl.R, d[2]));
+            float end = ry + halfH(TouchControl.R, d[2]) + gap + 2f * hh + gap;
+            float start = Math.max(d[0], left + halfW(TouchControl.R, d[2])) + halfW(TouchControl.R, d[2]) - 2f * halfW(TouchControl.R, d[2]) * placement(TouchControl.MAP).scale - gap;
+            float down = 0f;
+            if (y[0] + y[2] > start) {
+                down = Math.max(down, end - (y[1] - y[2]));
+            }
+            if (b[0] + b[2] > start) {
+                down = Math.max(down, end - (b[1] - b[2]));
+            }
+            if (down > 0f && a[1] + a[2] + down <= insetTop + 0.64f * availH) {
+                for (TouchControl c : TouchControl.FACE) {
+                    f.at.get(c)[1] += down;
+                }
+            }
         }
         if (wide) {
             below(f, TouchControl.STICK, TouchControl.MENU, gap, top);
@@ -616,8 +701,8 @@ public final class TouchLayout {
     private boolean atOldDefaults() {
         TouchLayout d = defaults();
         for (TouchControl c : TouchControl.values()) {
-            if (c.isFace() && c != TouchControl.Y) {
-                continue;  /* placed from Y */
+            if (c.isFace() && c != TouchControl.Y || c == TouchControl.MAP) {
+                continue;  /* placed from Y; by mapPlace */
             }
             Placement a = placement(c), b = d.placement(c);
             if (Math.abs(a.x - b.x) > 1e-4f || Math.abs(a.y - b.y) > 1e-4f) {
@@ -670,6 +755,9 @@ public final class TouchLayout {
             Placement p = placement(c);
             sb.append(String.format(Locale.US, ";%s=%.5f,%.5f,%.4f,%d",
                     c.name(), p.x, p.y, p.scale, p.visible ? 1 : 0));
+            if (c == TouchControl.MAP) {
+                sb.append(mapMoved ? ",1" : ",0");  /* (a version before 0.9.4 does not know MAP and skips it) */
+            }
         }
         return sb.toString();
     }
@@ -724,6 +812,10 @@ public final class TouchLayout {
                 p.y = clamp01(Float.parseFloat(f[1]));
                 p.scale = clamp(Float.parseFloat(f[2]), 0.5f, 2.0f);
                 p.visible = "1".equals(f[3]);
+                if (control == TouchControl.MAP) {
+                    p.visible = true;
+                    l.mapMoved = f.length > 4 && "1".equals(f[4]);
+                }
             } catch (IllegalArgumentException ignored) {
                 // Unknown enum name or unparseable number: keep the default for that
                 // key. A corrupt preference must never stop the overlay from drawing.

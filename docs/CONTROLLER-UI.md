@@ -87,7 +87,7 @@ touch art back at once, so a player is never left with a hidden target they mean
 | Item / Ability / Magic / Equip / Status / Job | bottom button bars (I1, A1, E1, S1, J5), page triangles (J1) | L/R member, X/Start actions, B Back | framed rows (Q18), scrollbars (Q12), member strip (J2) | M |
 | Config | Control row (touch walk style, C2), page tabs (C3) | L/R page | sliders -> stepped meter (C1), segmented buttons (C2) | M |
 | Help | scrollbar | up/down, L/R page | rows | M |
-| Battle | pane handle (B1), AUTO/PAUSE/ESCAPE block (B4, B5), swipe pill (B9), Back pills (B8, B10) | Start Pause, Y Auto, hold B Escape (proposal), L/R ready member, B Back | command pane -> classic command window with the hand (B2), skill/item lists (B10, B11) | M/L (Q30, Q34-Q37) |
+| Battle | pane handle (B1), AUTO/PAUSE/ESCAPE block (B4, B5), swipe pill (B9), Back pills (B8, B10) | Start Pause, X Auto (Y until 12-28), hold B Escape (proposal), L/R ready member, B Back | command pane -> classic command window with the hand (B2), skill/item lists (B10, B11) | M/L (Q30, Q34-Q37) |
 | Shops | Buy/Sell tab frames, Details/Equipment/Back pills, +/- buttons | first the hand on Buy / Sell (left / right, A into the list, B back to it), L/R Buy/Sell, X Details, Start Equip, arrows for quantity | rows, quantity page (SH6) | M |
 | Save / load | Delete, Back pills | X Delete (needs a key, Q52), B Back | compact rows, 6-8 slots per page (SV1) | M |
 | Dialogs | host outline once the hand is the cursor | "(A)" instead of the "more" triangle (D1) | YES_NO / DIVERGE rows (D4), two-button dialogs (T5, SV6) | S/M |
@@ -123,7 +123,7 @@ every screen at 4:3 / 16:9 / 32:9, `auto` switching by a key press and a touch, 
 
 1. Direction: **all of it**: hide + glyphs + prompt bar + cursor everywhere + restyle.
 2. Switching: **`controller_ui=auto`** (switch by the last input) is wanted; `off` and `on` stay.
-3. Battle: **auto-open the command pane** when a character is ready. **Y = Auto, Start = Pause, hold L+R = Escape.**
+3. Battle: **auto-open the command pane** when a character is ready. **X = Auto (Y until 12-28), Start = Pause, hold L+R = Escape.**
 4. Main menu: **classic single command window**: the ten entries down one side, the party beside them (as in the mockup).
 5. "Tap" texts: **hide them** and let the prompt bar speak; no new translations.
 6. Title cloud icon: **hidden** in controller mode.
@@ -142,7 +142,7 @@ Corrections from the answers (B31-B33, docs/decomp/CTRLUI-B31/32/33.md; the inve
 - Equip Optimize (0xa8) / Remove all (0xa9) are touch only: give them pad keys by result injection; 0x200000 = Row (0x18a) in Equip and Ability.
 - B as cancel in YES_NO / DIVERGE: write the list result (+0x40 = 1, +0x44 = 1, +0x48 = idx) only for YES_NO or a last row Leave / No /
   Do nothing; 6 of 87 DIVERGE lists have no exit (B does nothing there).
-- Battle prompt bar (owner 12-08): the LB / RB pair (previous / next ready member) stays unlabelled ("this is normal for Final Fantasy").
+- Battle prompt bar (owner 12-08): the LB / RB pair (previous / next ready member) stays unlabelled ("this is normal for Final Fantasy"). Since 12-28 (owner) Y = the next ready member and LB / RB = one / all targets while a target is picked (src/runtime/placebtn.c); held together they are still the escape. In a battle's item and skill lists, on the Item page and in the save list LB / RB go one screen up / down (padui.c page_to).
 - Tap texts to hide: sysmsg 35 (formation), 38 (title), 394; title cloud state 2000 is unreachable (hiding is safe).
 - Card game: script-driven, already reads the d-pad / OK.
 

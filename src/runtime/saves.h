@@ -37,6 +37,18 @@ int saves_hand_save(int quick, long at, const void *bytes, size_t n);
  * max_ms (0 = without a limit). 1.1.3 is a library with a copy of saves.c of its own, and the thread is in THAT copy: call this on the engine's side
  * (settings_ui.c, datadir.c, the end of main_win.c's loop), not in the program's import.c or launcher.c */
 void saves_idle(int max_ms);
+/* The same wait for the game's own saves alone, without the file below: for everything that only reads or writes save.bin or place.bin, and for the menu */
+void saves_idle_game(void);
+/* For a file of our own beside the saves (mapseen.c). saves_after: this runs on a thread of its own once no save of the game is under way, or at once where there is no
+ * thread; asked again before it ran, it runs once. It must not touch the game, and must not open a save: on Windows an open file cannot be swapped. No save or load of the
+ * game waits for it; saves_idle does. saves_last = saves_idle at an orderly end or pause of the program: saves_last_hook first hands over what is not yet;
+ * after an error nothing new is begun. saves_put: a whole new file in the save folder, written beside the
+ * old one, then swapped: 0, or an errno and the old one is still there. saves_path: a name in the save folder; 0 = there is no such folder (yet) */
+void saves_after(void (*job)(void));
+void saves_last(int max_ms);
+extern void (*saves_last_hook)(void);
+int saves_put(const char *name, const void *bytes, size_t n);
+int saves_path(char *out, size_t n, const char *name);
 #define SAVES_MAP_THREAD 1  /* tools/win/mapsave-test.c */
 int saves_check_dir(const char *dir, char *err, size_t en);  /* before the game starts: 0 = fine, else the reason in err */
 void saves_load_check(const char *path);                     /* loadSaveFile's open / whole read, before the game's body: exits as the game's Error Code dialog */

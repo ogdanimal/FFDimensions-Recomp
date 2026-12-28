@@ -129,6 +129,55 @@ public final class NativeTouch {
         }
     }
 
+    /** The Map button: {moved by the player, centre x, centre y (0..1 of the surface), its own size, the editor is open, the pad is up and draws it}. */
+    public static void setMapButton(float[] state) {
+        if (!available()) {
+            return;
+        }
+        try {
+            nativeSetMapButton(state);
+        } catch (UnsatisfiedLinkError ignored) {
+            // an older library: it has no such button
+        }
+    }
+
+    /** Is there a map to show where the party is? Then the pad has its Map button. */
+    public static boolean mapHere() {
+        if (!available()) {
+            return false;
+        }
+        try {
+            return nativeMapHere();
+        } catch (UnsatisfiedLinkError ignored) {
+            return false;
+        }
+    }
+
+    /** The pad's Map button was pressed. */
+    public static void tapMap() {
+        if (!available()) {
+            return;
+        }
+        try {
+            nativeTapMap();
+        } catch (UnsatisfiedLinkError ignored) {
+            // an older library: it has no such button
+        }
+    }
+
+    /** The upper or lower colour of the game's windows, in the player's Menu colour; {@code other} when it is not known. */
+    public static int windowColour(boolean bottom, int other) {
+        if (!available()) {
+            return other;
+        }
+        try {
+            int c = nativeWindowColour(bottom);
+            return c != 0 ? c : other;
+        } catch (UnsatisfiedLinkError ignored) {
+            return other;
+        }
+    }
+
     /** Whether one of the game's own buttons (Back, the member's name, the target list's small ones; the name entry page's) is at x, y (0..1 of the surface) in the touch look. */
     public static boolean overGameButton(float x, float y) {
         if (!available()) {
@@ -279,6 +328,10 @@ public final class NativeTouch {
     private static native void nativeSetMenuRowLeft(float left);
 
     private static native void nativeSetCovers(float[] boxes);
+    private static native int nativeWindowColour(boolean bottom);
+    private static native void nativeSetMapButton(float[] state);
+    private static native boolean nativeMapHere();
+    private static native void nativeTapMap();
     private static native boolean nativeOverGameButton(float x, float y);
     private static native boolean nativePageIgnores(int sdlButton);
 
