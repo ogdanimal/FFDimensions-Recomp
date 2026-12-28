@@ -27,6 +27,7 @@ int remap_default_action_of_pad(int button);  /* as remap_action_of_pad with the
 int remap_action_of_pad(int button);    /* RM_* bound to the pad button / RM_PAD_LT / RM_PAD_RT, -1 none (never one of a place) */
 int remap_place_of_pad(int button, int fight, int defaults);  /* the walking (fight 0) or battle (1) action on it, -1 none; defaults: the default table (the on-screen pad) */
 int remap_place_of_key(int scancode, int fight);
+extern int remap_news;                  /* 1: this player's settings are from before the actions of one place, and the page "New default buttons" was not shown yet (settings.ini new_buttons) */
 void remap_loaded(void);                /* after the last remap_parse: a file without a line for one of these actions gets it, and no button of the player's loses its job */
 /* binds: the action's pad button (a clash swaps: the other action gets this one's old button) / key slot (a clash swaps too) */
 int remap_bind_pad(int action, int slot, int button);  /* slot 0, 1; slot 1 with the button that is in it already: empty again */

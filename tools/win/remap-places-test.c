@@ -1,6 +1,7 @@
 /* The buttons of one place (src/host/remap.c, owner 12-28): what an old settings.ini gets, and what a change on the Remap page moves. Without the game:
  *   cc -Isrc/runtime -I<SDL3 include> -I<a folder with build/gen, two levels down> tools/win/remap-places-test.c src/host/remap.c -o /tmp/rp && /tmp/rp */
 #include "../../src/host/remap.h"
+#include "../../src/host/overlay.h"
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <string.h>
@@ -20,6 +21,9 @@ static void file(const char *lines) {
     char b[400], *s = b; snprintf(b, sizeof b, "%s", lines); remap_defaults();
     for (char *l; (l = strsep(&s, " "));) { char *e = strchr(l, '='); if (e) { *e = 0; remap_parse(l, e + 1); } }
     remap_loaded(); remap_keep_menu();
+}
+static void news(const char *what, const char *lines, int want) {  /* is the page "New default buttons" due? */
+    file(lines); printf("%s new buttons, %s: %d\n", remap_news == want ? "PASS" : "FAIL", what, remap_news); if (remap_news != want) bad = 1;
 }
 #define NEW "west east lb rstick west north lb,rb / C - Q R C V Q,E"
 int main(void) {
@@ -48,6 +52,11 @@ int main(void) {
     file("pad_a=south,paddle1 pad_map=west,misc4 pad_auto=west pad_x=west"); if (remap_pad2[RM_A] != SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1 || remap_pad2[RM_MAP] != SDL_GAMEPAD_BUTTON_MISC4 || remap_pad2[RM_AUTO] >= 0) { puts("FAIL read from the file"); bad = 1; }
     is("two buttons in the file", "west,misc4 east lb rstick west north lb,rb / C - Q R C V Q,E");
     remap_bind_pad(RM_A, 1, SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1); if (remap_pad2[RM_A] >= 0) { puts("FAIL the same button again takes it away"); bad = 1; }
+    news("no file", "", 0); news("a launcher's new file", "settings_version=3 window_mode=windowed", 0); news("a file of 0.9.3.1", "pad_x=west pad_y=north key_x=C", 1);
+    news("own buttons in a file of 0.9.3.1", "pad_x=north pad_y=west", 1); news("a file of 0.9.4 on another path", "pad_x=west pad_map=west", 0);
+    news("not shown yet", "pad_x=west pad_map=west new_buttons=due", 1); news("shown", "pad_x=west pad_map=west new_buttons=seen", 0); news("shown, an old file", "pad_x=west new_buttons=seen", 0);
+    remap_news = 1; remap_defaults(); if (!remap_news) { puts("FAIL Reset takes the page away"); bad = 1; }
+    file("key_map=none,Q"); if (!remap_glyph_key(OVG_P_MAP) || strcmp(remap_glyph_key(OVG_P_MAP), "Q")) { puts("FAIL the second key's sign"); bad = 1; }
     remap_defaults();
     if (remap_action_of_pad(SDL_GAMEPAD_BUTTON_WEST) != RM_X || remap_action_of_key(SDL_SCANCODE_C) != RM_X) { puts("FAIL X is X"); bad = 1; }
     puts(bad ? "BAD" : "GOOD");

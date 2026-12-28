@@ -33,6 +33,8 @@ static int g_get, g_got, g_downloaded;  /* a download runs; how the last one end
 #define MAKERS "Optional. Art from the 2010 game, and by ogdanimal, Jorsall1 and PowerPanda."
 static void btn2(const char *t, const char *soft, const char *brief, int act) {
     if (g_p.nbtn >= 4) return;
+    if (g_p.n && g_p.line[g_p.n - 1].kind == BP_TIP)  /* "What is Pixel Mode?": the yellow line follows the hand (owner 12-28) */
+        g_p.tip[g_p.nbtn] = act == A_BROWSER ? "Download it yourself, then import the .zip into the game." : act == A_PICK || act == A_CHOOSE ? "Import your own .zip file or folder." : NULL;
     g_act[g_p.nbtn] = act; g_p.soft[g_p.nbtn] = soft; g_p.brief[g_p.nbtn] = brief; g_p.btn[g_p.nbtn++] = t;
 }
 static void btn(const char *t, int act) { btn2(t, NULL, NULL, act); }

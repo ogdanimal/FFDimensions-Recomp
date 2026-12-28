@@ -87,6 +87,7 @@ enum { CTRLUI_XBOX, CTRLUI_PLAYSTATION, CTRLUI_NINTENDO, CTRLUI_KEYBOARD };  /* 
 void ctrlui_configure(int mode, int glyph_setting);  /* mode CTRLUI_*; glyph_setting 0 = auto, 1..4 = style + 1 (button_glyphs) */
 void ctrlui_set_pad_type(int style);                 /* host: the pad that sends buttons looks like this (CTRLUI_XBOX..NINTENDO) */
 void ctrlui_input(int src);                          /* padui: a button/stick/key press from KEYS_* (KEYS_SOURCES = the stick) */
+int ctrlui_by_pointer(void);                         /* 1 = the last input was the mouse or a finger (also before the first one) */
 void ctrlui_input_pointer(void);                     /* padui: mouse or touch used */
 int rt_cmd_layout(void);                            /* step 4a: the main-menu single-window layout is applied this frame (enhance.c) */
 int rt_save_compact(void);                         /* step 6c: the compact save list is applied (latched at the save scene's widget build) */

@@ -463,7 +463,7 @@ const char *bp_words(const char *s) {
     }
     return out;
 }
-static const struct { float size, gap, first; } k_kind[] = {{36, 58, 80}, {26, 68, 80}, {32, 54, 70}, {26, 86, 70}, {32, 54, 70}, {32, 54, 70}, {36, 58, 80}, {32, 54, 80}, {26, 40, 80}, {32, 48, 80}, {30, 66, 80}};  /* baseline distances */
+static const struct { float size, gap, first; } k_kind[] = {{36, 58, 80}, {26, 68, 80}, {32, 54, 70}, {26, 86, 70}, {32, 54, 70}, {32, 54, 70}, {36, 58, 80}, {32, 54, 80}, {26, 40, 80}, {32, 48, 80}, {30, 66, 80}, {32, 48, 80}};  /* baseline distances */
 
 static int lines_at(const char *s, float z, float mw) {  /* how many lines s takes, cut at spaces */
     char t[640];
@@ -499,7 +499,15 @@ static float btn_size(const bp_page_t *p, float max, int *brief) {
     return z;
 }
 
-typedef struct { int kind; char t[640]; const char *right; float y, z; } row_t;
+static float tip_size(const bp_page_t *p, const char *s, float max) {  /* BP_TIP: one size for all it may say, each on one line */
+    float z = k_kind[BP_TIP].size, w;
+    for (;; z--) {
+        w = (float)t_width(s, z);
+        for (int i = 0; i < p->nbtn; i++) if (p->tip[i]) w = fmaxf(w, (float)t_width(p->tip[i], z));
+        if (z <= 16 || w <= max * K) return z;
+    }
+}
+typedef struct { int kind; char t[640]; const char *right, *after; int glyph; float y, z; } row_t;
 /* wraps the page's lines for a window `w` wide; returns its height, *by = the buttons' baseline (both from the window's top) */
 static float layout(const bp_page_t *p, float w, row_t *r, int *nr, int max, float *by, float tight) {  /* tight: the lines' distances times this */
     float y = 134, inner = w - 200;
@@ -508,6 +516,7 @@ static float layout(const bp_page_t *p, float w, row_t *r, int *nr, int max, flo
         int k = p->line[i].kind, again = 0;
         float z = k_kind[k].size, mw = k == BP_BODY || k == BP_NOTE || k == BP_NEAR || k == BP_PAIR || k == BP_TIP ? w - 80 : k == BP_MID ? w - 140 : inner;
         const char *s = bp_words(p->line[i].left);
+        if (k == BP_TIP) z = tip_size(p, s, mw);
         if (k == BP_MID || (k == BP_BODY && strchr(s, ' '))) {  /* the narrowest width with as many lines: no single word on the last one */
             const int n = lines_at(s, z, mw);
             for (float lo = 300; n > 1 && mw - lo > 10; ) { float m = (lo + mw) / 2; if (lines_at(s, z, m) == n) mw = m; else lo = m; }
@@ -515,7 +524,7 @@ static float layout(const bp_page_t *p, float w, row_t *r, int *nr, int max, flo
         do {
             row_t *q = &r[*nr];
             if (*nr >= max) break;
-            q->z = z; q->kind = k; q->right = again ? NULL : p->line[i].right;
+            q->z = z; q->kind = k; q->right = again ? NULL : p->line[i].right; q->after = p->line[i].after; q->glyph = p->line[i].glyph;
             if (k == BP_PATH) { ellipsis(q->t, sizeof q->t, s, z, mw); s = ""; }
             else if (k == BP_FOUND || k == BP_BAD) {  /* a long file name is drawn smaller first: it is what the player looks for */
                 while (q->z > 24 && t_width(s, q->z) > (mw - 220) * K) q->z--;
@@ -542,8 +551,8 @@ static float layout(const bp_page_t *p, float w, row_t *r, int *nr, int max, flo
             }
             int row = k == BP_FOUND || k == BP_BAD, prow = *nr && (r[*nr - 1].kind == BP_FOUND || r[*nr - 1].kind == BP_BAD);
             const int after = *nr ? (int)r[*nr - 1].kind : -1;
-            y += !*nr ? k_kind[k].first : tight * (again ? z * 1.45f : k == BP_MID && r[*nr - 1].kind != BP_MID ? 78 : row && !prow ? 66 : k == BP_NOTE && r[*nr - 1].kind != BP_NOTE ? 64 : k == BP_FACT && after != BP_FACT ? 70 :
-                 after == BP_FACT && k != BP_FACT ? k == BP_NEAR ? 52 : 76 : k_kind[k].gap);
+            y += !*nr ? k_kind[k].first : tight * (again ? z * 1.45f : k == BP_MID && r[*nr - 1].kind != BP_MID ? 78 : row && !prow ? 66 : k == BP_NOTE && r[*nr - 1].kind != BP_NOTE ? 64 : (k == BP_FACT || k == BP_KEY) && after != k ? 70 :
+                 (after == BP_FACT || after == BP_KEY) && k != after ? k == BP_NEAR ? 52 : 76 : k_kind[k].gap);
             q->y = y;
             again = 1;
             (*nr)++;
@@ -559,6 +568,25 @@ static float facts(const row_t *r, int nr, float max, float *a, float *b) {
         *a = *b = 0;
         for (int i = 0; i < nr; i++) if (r[i].kind == BP_FACT) { *a = fmaxf(*a, (float)t_width(r[i].t, z) / K); *b = fmaxf(*b, (float)t_width(bp_words(r[i].right), z) / K); }
         if (z <= 20 || *a + FACT_GAP + *b <= max) return z;
+    }
+}
+/* BP_KEY: a page has a handful of short rows, so one size; the three columns as wide as their widest */
+#define KEY_Z 32
+#define KEY_H 42
+static float key_wide(const row_t *q, int style) { return (float)ov_glyph_width((int)(KEY_H * K + .5f), style, q->glyph) / K + (q->after ? 10 + (float)t_width(q->after, KEY_Z) / K : 0); }
+static void keys_draw(const row_t *r, int nr, int style, float y) {
+    float a = 0, b = 0, c = 0;
+    for (int i = 0; i < nr; i++) if (r[i].kind == BP_KEY) { a = fmaxf(a, (float)t_width(r[i].t, KEY_Z) / K); b = fmaxf(b, key_wide(&r[i], style)); c = fmaxf(c, (float)t_width(r[i].right, KEY_Z) / K); }
+    const float x = 960 - (a + b + c + 2 * 60) / 2;
+    for (int i = 0; i < nr; i++) {
+        if (r[i].kind != BP_KEY) continue;
+        const float at = y + r[i].y, gx = x + a + 60;
+        text(x, at, r[i].t, KEY_Z, C_SOFT, 0);
+        const char *const key = style == CTRLUI_KEYBOARD ? remap_glyph_key(r[i].glyph) : NULL;
+        if (!SIG('g', key, (uint32_t)style, (uint32_t)(key ? 0 : remap_glyph_pad(r[i].glyph)), gx, at, KEY_H))
+            ov_glyph(V, (int)(OX + gx * K + .5f), (int)(OY + (at - 11 - KEY_H / 2.f) * K + .5f), (int)(KEY_H * K + .5f), style, r[i].glyph);  /* (11: half a capital's height) */
+        if (r[i].after) text(gx + key_wide(&r[i], style) - (float)t_width(r[i].after, KEY_Z) / K, at, r[i].after, KEY_Z, C_TIP, 0);
+        text(gx + b + 60, at, r[i].right, KEY_Z, C_WHITE, 0);
     }
 }
 float bp_draw(const bp_page_t *p, float minh, int focus) {  /* the window with title and text; returns its top, g_hit = the buttons */
@@ -577,16 +605,19 @@ float bp_draw(const bp_page_t *p, float minh, int focus) {  /* the window with t
     float fa, fb;
     const float fz = facts(r, nr, w - 160, &fa, &fb), fx = 960 - (fa + FACT_GAP + fb) / 2;
     for (int i = 0; i < nr; i++) mid |= r[i].kind == BP_MID;
+    keys_draw(r, nr, p->style, y);
     for (int i = 0; i < nr; i++) {
         int k = r[i].kind;
-        if (k == BP_PAIR) {  /* "Pixel mode: On" */
+        if (k == BP_KEY) continue;
+        if (k == BP_TIP) text(960, y + r[i].y, focus >= 0 && focus < p->nbtn && p->tip[focus] ? p->tip[focus] : r[i].t, r[i].z, C_TIP, 1);
+        else if (k == BP_PAIR) {  /* "Pixel mode: On" */
             float a = (float)t_width(r[i].t, 36) / K, b = (float)t_width(r[i].right, 36) / K;
             text(960 - (a + b) / 2, y + r[i].y, r[i].t, 36, C_WHITE, 0);
             text(960 - (a + b) / 2 + a, y + r[i].y, r[i].right, 36, C_GOOD, 0);
         } else if (k == BP_FACT) {
             text(fx, y + r[i].y, r[i].t, fz, C_SOFT, 0);
             text(fx + fa + FACT_GAP, y + r[i].y, bp_words(r[i].right), fz, C_WHITE, 0);
-        } else if (k == BP_BODY || k == BP_NOTE || k == BP_NEAR || k == BP_MID || k == BP_TIP || (mid && k == BP_PATH)) text(960, y + r[i].y, r[i].t, r[i].z, k == BP_BODY || k == BP_MID ? C_WHITE : k == BP_TIP ? C_TIP : C_SOFT, 1);
+        } else if (k == BP_BODY || k == BP_NOTE || k == BP_NEAR || k == BP_MID || (mid && k == BP_PATH)) text(960, y + r[i].y, r[i].t, r[i].z, k == BP_BODY || k == BP_MID ? C_WHITE : C_SOFT, 1);
         else {
             int row = k == BP_FOUND || k == BP_BAD;
             text(x + (row ? 140 : 100), y + r[i].y, r[i].t, r[i].z, k == BP_BAD ? C_BAD : k == BP_PATH ? C_SOFT : C_WHITE, 0);
@@ -651,6 +682,11 @@ void bp_line(bp_page_t *p, int kind, const char *left, const char *right) {
     p->line[p->n].kind = kind;
     snprintf(p->line[p->n].left, sizeof p->line[p->n].left, "%s", left);
     p->line[p->n++].right = right;
+}
+void bp_key(bp_page_t *p, const char *left, int glyph, const char *after, const char *right) {
+    const int i = p->n;
+    bp_line(p, BP_KEY, left, right);
+    if (p->n > i) { p->line[i].glyph = glyph; p->line[i].after = after; }
 }
 float bp_para(float x, float y, float w, const char *s, float z, float step, uint32_t c, int draw) {
     char l[600];

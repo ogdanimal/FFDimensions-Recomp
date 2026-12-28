@@ -179,7 +179,10 @@ static void write_file(void) {
 
 /* ---- the game's side */
 void mapseen_new(void) { memset(g_now, 0, sizeof g_now); g_stood = 0; }
+static unsigned g_loads;
+unsigned mapseen_loads(void) { return g_loads; }
 void mapseen_loaded(const uint8_t *save) {
+    g_loads++;
     const uint64_t key = sum(save, MAPSEEN_SAVE);
     int maps = -1;
     mapseen_new();

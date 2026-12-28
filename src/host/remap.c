@@ -44,13 +44,14 @@ static const char *const k_label[RM_COUNT] = {"Up", "Down", "Left", "Right", "A 
                                               "Walking: map", "Walking: sprint (hold)", "Walking: mini map", "Walking: random battles",
                                               "Battle: Auto", "Battle: next hero", "Battle: one / all"};
 
-static uint8_t g_seen_pad[RM_COUNT], g_seen_key[RM_COUNT];  /* the file had a line for it */
+static uint8_t g_seen_pad[RM_COUNT], g_seen_key[RM_COUNT], g_seen_news;  /* the file had a line for it */
+int remap_news;
 
 void remap_defaults(void) {  /* buttons and keys; the dead zone is its own row (remap_deadzone_pct is reset by settings_load only) */
     memcpy(remap_pad, k_def_pad, sizeof remap_pad);
     memcpy(remap_key, k_def_key, sizeof remap_key);
     memcpy(remap_pad2, k_def_pad2, sizeof remap_pad2);
-    memset(g_seen_pad, 0, sizeof g_seen_pad); memset(g_seen_key, 0, sizeof g_seen_key);
+    memset(g_seen_pad, 0, sizeof g_seen_pad); memset(g_seen_key, 0, sizeof g_seen_key); g_seen_news = 0;
 }
 
 int remap_action_of_key(int sc) {
@@ -103,6 +104,11 @@ void remap_loaded(void) {
     static const struct { int g[2], own[2]; } from[RM_COUNT - RM_BASE] = {  /* the game buttons it shares: by default; for whoever changed X or Y (battle) */
         {{RM_X, RM_COUNT}}, {{RM_B, RM_COUNT}}, {{RM_L, RM_COUNT}}, {{-1, RM_COUNT}},
         {{RM_X, RM_COUNT}, {RM_Y, RM_COUNT}}, {{RM_Y, RM_COUNT}, {RM_L, RM_R}}, {{RM_L, RM_R}, {RM_X, RM_COUNT}}};
+    if (!g_seen_news) {  /* a file our menu wrote (a launcher's new one has no line for a button), and none of the new lines in it: from before 0.9.4 */
+        int old = 0, new = 0;
+        for (int a = 0; a < RM_COUNT; a++) *(a < RM_BASE ? &old : &new) |= g_seen_pad[a] | g_seen_key[a];
+        remap_news = old && !new;
+    }
     const int own_pad = remap_pad[RM_X] != k_def_pad[RM_X] || remap_pad[RM_Y] != k_def_pad[RM_Y];
     const int own_key = memcmp(remap_key[RM_X], k_def_key[RM_X], sizeof k_def_key[0]) || memcmp(remap_key[RM_Y], k_def_key[RM_Y], sizeof k_def_key[0]);
     for (int a = RM_BASE; a < RM_COUNT; a++) {
@@ -206,6 +212,7 @@ int remap_parse(const char *k, const char *v) {
         remap_deadzone_pct = p < 10 ? 10 : p > 50 ? 50 : p / 5 * 5;
         return 1;
     }
+    if (!strcmp(k, "new_buttons")) { g_seen_news = 1; remap_news = !strcmp(v, "due"); return 1; }
     if (!pad && !key) return 0;
     int a = -1;
     for (int i = 0; i < RM_COUNT; i++) if (!strcmp(k + 4, k_id[i])) a = i;
@@ -255,6 +262,7 @@ void remap_write(void *file) {
         fprintf(f, "key_%s=%s%s%s\n", k_id[a], *k0 ? k0 : "none", *k1 ? "," : "", k1);
     }
     fprintf(f, "# stick_deadzone: percent of the stick's travel ignored, 10..50 (default 25)\nstick_deadzone=%d\n", remap_deadzone_pct);
+    fprintf(f, "# new_buttons: the page about the new default buttons of 0.9.4, once after an update: due, seen\nnew_buttons=%s\n", remap_news ? "due" : "seen");
 }
 
 /* ---- glyphs */
@@ -309,13 +317,14 @@ int remap_pad_ovg(int b) {
 
 const char *remap_glyph_key(int ovg) {
     int a = ovg_action(ovg);
-    if (a < 0 || !remap_key[a][0]) return NULL;
+    const int sc = a < 0 ? 0 : remap_key[a][0] ? remap_key[a][0] : remap_key[a][1];  /* ("none, Q": the second key does it) */
+    if (!sc) return NULL;
     static const struct { int sc; const char *n; } shortn[] = {
         {SDL_SCANCODE_RETURN, "Enter"}, {SDL_SCANCODE_ESCAPE, "Esc"}, {SDL_SCANCODE_BACKSPACE, "Bksp"}, {SDL_SCANCODE_LSHIFT, "Shift"},
         {SDL_SCANCODE_RSHIFT, "Shift"}, {SDL_SCANCODE_LCTRL, "Ctrl"}, {SDL_SCANCODE_RCTRL, "Ctrl"}, {SDL_SCANCODE_LALT, "Alt"},
         {SDL_SCANCODE_RALT, "Alt"}, {SDL_SCANCODE_SPACE, "Space"}, {SDL_SCANCODE_TAB, "Tab"}};
-    for (size_t i = 0; i < sizeof shortn / sizeof shortn[0]; i++) if (shortn[i].sc == remap_key[a][0]) return shortn[i].n;
-    return remap_key_name(remap_key[a][0]);
+    for (size_t i = 0; i < sizeof shortn / sizeof shortn[0]; i++) if (shortn[i].sc == sc) return shortn[i].n;
+    return remap_key_name(sc);
 }
 
 /* ---- names for the player ---- */

@@ -5,6 +5,7 @@
 #include <stdint.h>
 void mapseen_new(void);                             /* the game's data is emptied (the title, New Game) */
 void mapseen_loaded(const uint8_t *save);           /* it is filled from this save (GetGameData; at least MAPSEEN_SAVE bytes) */
+unsigned mapseen_loads(void);                       /* how many saves were loaded since the start */
 void mapseen_saved(const void *save, size_t n, int by_map);  /* the game hands over this save for writing: a slot, a Quick Save or (by_map) the one it makes on every map */
 void mapseen_tick(void);                            /* once a frame: is the party on a map it has not been on? Is there something to write? */
 int mapseen_was(int chapter, int map);

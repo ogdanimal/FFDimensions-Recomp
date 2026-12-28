@@ -4,22 +4,25 @@
 #pragma once
 #include "overlay.h"
 
-enum { BP_BODY, BP_NOTE, BP_TEXT, BP_PATH, BP_FOUND, BP_BAD, BP_PAIR, BP_MID, BP_NEAR, BP_FACT, BP_TIP };  /* big centred / small centred / left / small left, shortened in the middle /
+enum { BP_BODY, BP_NOTE, BP_TEXT, BP_PATH, BP_FOUND, BP_BAD, BP_PAIR, BP_MID, BP_NEAR, BP_FACT, BP_TIP, BP_KEY };  /* big centred / small centred / left / small left, shortened in the middle /
                                                                  * a file row: name left, state right (green), the same in orange / centred, right part green /
                                                                  * BP_TEXT centred, over lines of about one length (a BP_PATH on the same page is centred too) /
                                                                  * BP_NEAR: a BP_NOTE close below the line before it /
                                                                  * BP_FACT: two columns, "What stays" | "The story ..": one size and one second column for all of the page's /
-                                                                 * BP_TIP: centred and yellow, what to do now: close above the buttons */
+                                                                 * BP_TIP: centred and yellow, what to do now: close above the buttons, always one line /
+                                                                 * BP_KEY: three columns, "Walking" | a button's sign and a word | "Map" (bp_key) */
 #define BP_LINES 10
 typedef struct {
     const char *title;
     int title_size;              /* 0 = 50 */
     int focus;                   /* the button the hand starts on (first run) */
     int n, nbtn, column;         /* column: the buttons below each other */
-    struct { int kind; char left[600]; const char *right; } line[BP_LINES];
+    struct { int kind; char left[600]; const char *right, *after; int glyph; } line[BP_LINES];
+    int style;                   /* BP_KEY: the signs, CTRLUI_* */
     const char *btn[4];
     const char *soft[4];         /* column: said after a button's words, smaller and softer: "(via Google Drive)" */
     const char *brief[4];        /* column: shorter words, used when the button's line does not fit */
+    const char *tip[4];          /* column: said in the BP_TIP line while the hand is on this button; NULL = the line's own words. Nothing moves with it */
     const char *foot;            /* column: one small line below the buttons */
     const char *esc;             /* Esc / the pad's B = the last button, with this word in the key line; NULL = they do nothing */
 } bp_page_t;
@@ -31,6 +34,7 @@ typedef struct {
 extern int bp_way_style;
 const char *bp_words(const char *s);  /* s with that filled in (one buffer: valid until the next call) */
 void bp_line(bp_page_t *p, int kind, const char *left, const char *right);
+void bp_key(bp_page_t *p, const char *left, int glyph, const char *after, const char *right);  /* glyph: OVG_*, as the player bound it */
 void bp_view(ov_canvas *c, float k, float ox, float oy);          /* page point (x, y) = canvas pixel (ox + x * k, oy + y * k), for all calls below */
 void bp_view_keep(int back);  /* 0: remember the view (one), 1: take it back: for a picture drawn between two pages */
 /* not NULL: nothing is drawn, every drawing call below goes into this number instead (what, where, how). A page that is drawn each frame runs once

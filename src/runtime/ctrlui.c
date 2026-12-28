@@ -154,6 +154,7 @@ void ctrlui_off_shift(int on) {
     hooks_on();
 }
 
+int ctrlui_by_pointer(void) { return g_last_pointer; }
 void ctrlui_input_pointer(void) {
     g_last_pointer = 1;
     changed();

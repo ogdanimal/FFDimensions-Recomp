@@ -25,7 +25,7 @@ static void map_poll(void) {
     padui_release_all();  /* the button is let go on the page, so the game never hears of it: the hero walked on, the next R did nothing (1.1.3; W 12-28) */
     g_ui_inputs++;
     open_begin();
-    g_map_only = 1;
+    g_page_only = ONLY_MAP;
     v2_rest();
     g_pg = PG_MAP;
     g_pg_keys = ctrlui_glyph_style() == CTRLUI_KEYBOARD;  /* opened with E: the keyboard's signs at once */

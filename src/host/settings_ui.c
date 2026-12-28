@@ -202,7 +202,9 @@ static struct { int on, hit, row, dir; float x, y, cx, cy; int at[4]; uint64_t n
 static int inside(const int r[4], float x, float y) { return r[2] > 0 && x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]; }
 static int g_opened_once;
 int settings_ui_opened(void) { return g_opened_once; }
-static int g_map_only;  /* the map page alone is open: nothing of the settings was looked up, none was changed */
+enum { ONLY_MAP = 1, ONLY_BTNS };
+static int g_page_only;  /* ONLY_*: that page alone is open: nothing of the settings was looked up, none was changed */
+static int g_rm_only;    /* the Remap page alone, from "New default buttons": leaving it goes back to the game */
 /* what the settings and the map page have in common */
 static void open_begin(void) {
     saves_idle_game();  /* the game rests while the menu is open, so no save is under way behind any of its rows */
@@ -210,7 +212,7 @@ static void open_begin(void) {
     g_open = 1;
     settings_mark();  /* settings_ui_flush: what is changed from here on */
     menusound(MS_MOVE);
-    g_map_only = 0;
+    g_page_only = g_rm_only = 0;
     g_press.on = 0;  /* (a press from before the menu opened is no tap in it) */
     g_rm = g_rm_wait = 0;
     g_fp = 0;
@@ -253,9 +255,9 @@ void settings_ui_close(void) {
     if (pg_busy()) return;                 /* so does the page of a running pixel import */
     fp_type_end();
     g_open = 0;
-    if (g_map_only) {
+    if (g_page_only) {
         settings_ui_flush();  /* (nothing on the page changes a setting; F11 may) */
-        rt_log("map page: left\n");
+        rt_log(g_page_only == ONLY_MAP ? "map page: left\n" : "settings: new buttons: Continue\n");
         return;
     }
     lookpic_free();
@@ -703,7 +705,7 @@ static void pix_poll(void) {
 }
 /* owner 12-16: the same pages as at the first run (bluepage.h), over the game's picture; while one is up it takes the menu's input. Android too
  * (M 12-22): the pages are artflow.h's, "Choose" is the system picker and its copy (custom_android.c), which takes a while: g_pg_pick */
-enum { PG_NONE, PG_CHOOSE, PG_RUN, PG_DONE, PG_FAILED, PG_FLOW, PG_LOOK, PG_CUST, PG_MAP };  /* PG_FLOW: the pixel art pages (artflow.h); PG_LOOK: "How should your game look?" (settings_look.inc); PG_CUST: "Customize Pixel Mode" (settings_cust.inc); PG_MAP: the map of the place (settings_map.inc) */
+enum { PG_NONE, PG_CHOOSE, PG_RUN, PG_DONE, PG_FAILED, PG_FLOW, PG_LOOK, PG_CUST, PG_MAP, PG_BTNS };  /* PG_FLOW: the pixel art pages (artflow.h); PG_LOOK: "How should your game look?" (settings_look.inc); PG_CUST: "Customize Pixel Mode" (settings_cust.inc); PG_MAP: the map of the place (settings_map.inc) */
 static int g_pg, g_pg_focus, g_pg_keys;  /* g_pg_keys: the last input in the menu was the keyboard or the mouse (as firstrun.c) */
 static bp_page_t g_pgp;
 static float g_pg_x = -1, g_pg_y = -1;
@@ -717,6 +719,7 @@ static void look_press(int pb), look_draw(int w, int h), look_pointer(float x, f
 static int look_hit(float x, float y), look_first(void), look_will(void), v2t_on(void);
 static void cust_press(int pb), cust_draw(int w, int h), cust_pointer(float x, float y, int click), cust_focus(int i);  /* settings_cust.inc */
 static int cust_hit(float x, float y);
+static void btns_press(int pb), btns_fill(void), btns_poll(void);  /* settings_btns.inc */
 static void map_press(int pb), map_draw(int w, int h), map_touch(int action, float x, float y), map_poll(void);  /* settings_map.inc */
 static int pg_busy(void) {
     if (g_pg == PG_RUN && SDL_GetAtomicInt(&g_pix_state) == 1) return 1;
@@ -777,6 +780,7 @@ static void pg_press(int pb) {
     if (g_pg == PG_LOOK) { look_press(pb); return; }
     if (g_pg == PG_CUST) { cust_press(pb); return; }
     if (g_pg == PG_MAP) { map_press(pb); return; }
+    if (g_pg == PG_BTNS) { btns_press(pb); return; }
     if (g_pg == PG_FLOW) {
         const bp_page_t *p = af_page();
         if (pb == PB_UP || pb == PB_LEFT || pb == PB_DOWN || pb == PB_RIGHT) { if (p) g_pg_focus = flow_step(pb, p->nbtn, g_pg_focus); }
@@ -837,6 +841,7 @@ static void pg_draw(int w, int h) {
     if (g_pg == PG_LOOK) { look_draw(w, h); return; }
     if (g_pg == PG_CUST) { cust_draw(w, h); return; }
     if (g_pg == PG_MAP) { map_draw(w, h); return; }
+    if (g_pg == PG_BTNS) btns_fill();
     static ov_canvas box, keys;
     float k = (float)w / 1920 < (float)h / 1080 ? (float)w / 1920 : (float)h / 1080;
     const bp_page_t *fp = g_pg == PG_FLOW ? g_pg_pick ? NULL : af_page() : &g_pgp;  /* NULL: the flow is at work */
@@ -846,7 +851,7 @@ static void pg_draw(int w, int h) {
 #else
     const int fpc = g_pg == PG_FLOW && !fp ? af_progress(&ft, &fph, &fn, &fc) : 0;
 #endif
-    const int X0 = 330, Y0 = g_pg == PG_FLOW ? 20 : 232, W = 1260, H = g_pg == PG_FLOW ? 1024 : 610;  /* the part of the 1920x1080 page the windows and their shadow are in (the custom summary is taller) */
+    const int X0 = 330, tall = g_pg == PG_FLOW || g_pg == PG_BTNS, Y0 = tall ? 20 : 232, W = 1260, H = tall ? 1024 : 610;  /* the part of the 1920x1080 page the windows and their shadow are in (the custom summary is taller) */
     const int style = g_pg_keys && !g_settings.button_glyphs ? CTRLUI_KEYBOARD : ctrlui_pad_style();
     bp_way_style = v2t_on() ? BP_WAY_TOUCH : style;
     ov_begin(&box, (int)((float)W * k), (int)((float)H * k), 0);
@@ -965,6 +970,7 @@ static void mm_covers_poll(void) {
 void settings_ui_poll(void) {  /* every frame: on Android the import can end while the menu is closed */
     art_update_poll();
     map_poll();
+    btns_poll();
     {  /* the faces (runtime/portraits.c) look at their folder once: after an import or a removed set they are read again, and whether the
         * message hooks run is worked out again (settings_apply_enhancements: dlgfaces_on), so faces come and go without a restart (B, 12-26) */
         static int gen = -1;
@@ -1470,6 +1476,7 @@ static void select_row(int r) {
 /* ---- the "Remap buttons" page (owner 12-12, remap.h): rows = the actions, columns gamepad / key 1 / key 2; Reset and Back at the foot.
  * A on a cell waits 5 s for the next pad button (gamepad column) or key (key columns); F1 / the pad's Back cancel; a clash swaps. */
 static void rm_page(int pg) { g_rm_pg = pg; g_rm_sel = pg ? RM_BASE : 0; }
+static void rm_leave(void) { g_rm = 0; if (g_rm_only) settings_ui_close(); }
 static void rm_press(int pb) {
     if (g_rm_wait) return;
     switch (pb) {
@@ -1480,11 +1487,11 @@ static void rm_press(int pb) {
     case PB_L: rm_page(0); break;
     case PB_R: rm_page(1); break;
     case PB_A:
-        if (g_rm_sel == RMR_BACK) g_rm = 0;
+        if (g_rm_sel == RMR_BACK) { rm_leave(); return; }
         else if (g_rm_sel == RMR_RESET) { remap_defaults(); snprintf(g_rm_msg, sizeof g_rm_msg, "Buttons and keys reset to the defaults."); }
         else { g_rm_wait = 1; g_rm_since = g_rm_now; g_rm_msg[0] = 0; }
         break;
-    case PB_B: case PB_START: g_rm = 0; break;
+    case PB_B: case PB_START: rm_leave(); return;
     default: break;
     }
     if (g_rm_sel < RMR_RESET) g_rm_pg = g_rm_sel >= RM_BASE;  /* (up and down go on over both pages) */
@@ -1504,7 +1511,7 @@ static void rm_pointer(float x, float y, int click) {  /* a tap on a cell binds 
     if (g_rm_wait) return;
     for (int k = 0; k < 2; k++) if (inside(g_rm_tab[k], x, y)) { if (click) rm_page(k); return; }
     const int h = rm_at(x, y);
-    if (h == -1 && click) g_rm = 0;
+    if (h == -1 && click) { rm_leave(); return; }
     if (h < 0) return;
     g_rm_sel = h / 4;
     if (g_rm_sel < RMR_RESET) g_rm_col = h % 4;
@@ -1563,7 +1570,7 @@ static void ui_button(int pb, int down, uint64_t ms, int keyboard) {
 #endif
     if (down) g_fp_keys = keyboard;
     int dir = pb == PB_UP || pb == PB_DOWN || pb == PB_LEFT || pb == PB_RIGHT;
-    if (pb == PB_Y && v2_on() && !g_rm && !g_fp && g_pg != PG_MAP) { v2_peek(down); return; }  /* hold to see the game */
+    if (pb == PB_Y && v2_on() && !g_rm && !g_fp && g_pg != PG_MAP && g_pg != PG_BTNS) { v2_peek(down); return; }  /* hold to see the game */
     if (pb == PB_X && v2_on() && !g_rm && !g_fp && !g_pg) { v2_x(down, ms); return; }   /* More info; hold: the preview larger */
     if (!down) { g_held[pb] = 0; return; }
     if (g_held[pb]) return;
@@ -2708,6 +2715,7 @@ static void settings_ui_draw_in(int win_w, int win_h) {
 #include "settings_menu.inc"  /* the new menu (owner 12-19): three windows, the categories */
 #include "settings_look.inc"  /* "How should your game look?" */
 #include "settings_map.inc"
+#include "settings_btns.inc"  /* "New default buttons" */
 #include "settings_cust.inc"  /* "Customize Pixel Mode" */
 
 /* the sounds (menusound.h): what an input did is seen by comparing the menu before and after it, so every page and row has them without a call of its own.
@@ -2762,6 +2770,7 @@ static void ui_log_state(void) {
     else if (g_fp) snprintf(t, sizeof t, "rifts page %d hand %d%s%s", g_fp, g_fp_focus, g_fp_more ? " more info" : "", g_fp_pg ? " next" : "");
     else if (g_pg == PG_CUST) snprintf(t, sizeof t, "customize page row '%s' = '%s'", row_label(g_sel), v);
     else if (g_pg == PG_LOOK) snprintf(t, sizeof t, "look page hand %d", g_pg_focus);
+    else if (g_pg == PG_BTNS) snprintf(t, sizeof t, "new buttons page hand %d", g_pg_focus);
     else if (g_pg) snprintf(t, sizeof t, "import page %d hand %d", g_pg, g_pg_focus);
     else if (g_rm) snprintf(t, sizeof t, "remap row %d col %d %s'%s'", g_rm_sel, g_rm_col, g_rm_wait ? "waits " : "", g_rm_msg);
     else snprintf(t, sizeof t, "%s cat %d %s left %d%s%s%s row '%s' = '%s'", v2_on() && v2t_on() ? "touch" : "pad", g_v2_cat, g_v2_col ? "rows" : "cats", g_v2_left,

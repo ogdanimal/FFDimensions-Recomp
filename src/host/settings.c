@@ -236,6 +236,7 @@ void settings_load(const char *path) {
      * default stays off for the headless test tools; the tools that pass a settings file pin FFD_MOTION_SMOOTH=0 (or write the key). */
     g_settings.motion_smoothing = 1;
     remap_defaults();
+    remap_news = 0;
     remap_deadzone_pct = 25;
     FILE *f = fopen(path, "r");
     if (!f) { rt_log("settings: %s not found, defaults\n", path); settings_env_overrides(); return; }
