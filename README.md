@@ -71,6 +71,7 @@ Final Fantasy Dimensions began in 2010 as **Final Fantasy Legends: Warriors of L
 
 #### Classic Final Fantasy menus
 - Console-style menus with a gamepad or keyboard, instead of the touch UI
+- **See the difference:** [every menu page in pictures](docs/MENUS.md): original, pixel and portraits
 - One cursor, button prompts, no touch buttons
 - **Naming your heroes:** letters, numbers and accents, each on their own page
 - **Ailments in battle:** big signs beside the name show who is poisoned, blinded and more
