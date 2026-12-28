@@ -22,7 +22,7 @@ libraries and a Vulkan driver (`libvulkan.so.1`), which SDL and Dawn open with d
 ## Portable binary: glibc 2.34+ (CMake `FFD_GLIBC_COMPAT`, on for Linux x86_64)
 
 Built on Ubuntu 26.04 (glibc 2.43), a plain link needs glibc 2.43: glibc gave new symbol versions to the C23
-`strtol`/`sscanf` family, `strlcpy`/`strlcat`, `fmod`/`fmodf` (2.38), `arc4random` (2.36) and `sqrtf`, `acosf`, `asinf`,
+`strtol`/`sscanf` family, `strlcpy`/`strlcat`, `fmod`/`fmodf` (2.38), `hypotf` (2.35), `arc4random` (2.36) and `sqrtf`, `acosf`, `asinf`,
 `atan2f`, `acoshf`, `atanhf`, `coshf`, `sinhf`, `log10f` (2.43), and every object (ours, SDL3, the prebuilt Dawn)
 binds to the newest. `FFD_GLIBC_COMPAT` links with `-Wl,--wrap=<name>` for each, and `src/runtime/glibc_compat.c`
 defines the `__wrap_<name>` functions, which call the `GLIBC_2.2.5` versions (same results: the newer versions only

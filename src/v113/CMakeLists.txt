@@ -213,7 +213,7 @@ if(UNIX AND NOT APPLE)
     target_sources(ffd113 PRIVATE "${SRC}/runtime/glibc_compat.c")
     target_compile_definitions(ffd113 PRIVATE FFD_GLIBC_COMPAT=1)
     target_link_options(ffd113 PRIVATE -static-libstdc++)
-    foreach(_s sqrtf acosf asinf atan2f acoshf atanhf coshf sinhf log10f fmod fmodf __isoc23_strtol __isoc23_strtoll __isoc23_strtoul
+    foreach(_s sqrtf acosf asinf atan2f acoshf atanhf coshf sinhf log10f fmod fmodf hypotf __isoc23_strtol __isoc23_strtoll __isoc23_strtoul
                __isoc23_strtoull __isoc23_wcstol __isoc23_vsscanf __isoc23_sscanf __isoc23_fscanf strlcpy strlcat wcslcpy wcslcat arc4random)
       target_link_options(ffd113 PRIVATE "-Wl,--wrap=${_s}")
     endforeach()

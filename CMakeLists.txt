@@ -164,7 +164,7 @@ else()
     option(FFD_GLIBC_COMPAT "Linux: bind to glibc 2.34 symbol versions, static libstdc++ (portable binaries)" ON)
   endif()
   if(FFD_GLIBC_COMPAT)
-    set(FFD_COMPAT_WRAP sqrtf acosf asinf atan2f acoshf atanhf coshf sinhf log10f fmod fmodf __isoc23_strtol
+    set(FFD_COMPAT_WRAP sqrtf acosf asinf atan2f acoshf atanhf coshf sinhf log10f fmod fmodf hypotf __isoc23_strtol
         __isoc23_strtoll __isoc23_strtoul __isoc23_strtoull __isoc23_wcstol __isoc23_vsscanf __isoc23_sscanf
         __isoc23_fscanf strlcpy strlcat wcslcpy wcslcat arc4random)
     # libgcc stays shared: its static unwinder needs glibc 2.35's _dl_find_object

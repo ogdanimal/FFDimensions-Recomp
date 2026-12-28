@@ -1,6 +1,6 @@
 /* Linux x86_64 release builds: run on glibc 2.34 and later, not only on the glibc we build with
  * (CMake FFD_GLIBC_COMPAT, on by default for Linux x86_64; docs/PLATFORM-LINUX.md).
- * Newer glibc gave some functions new symbol versions (C23 strtol/scanf 2.38, strlcpy 2.38, fmod 2.38, arc4random 2.36,
+ * Newer glibc gave some functions new symbol versions (C23 strtol/scanf 2.38, strlcpy 2.38, fmod 2.38, hypotf 2.35, arc4random 2.36,
  * float math 2.43), and every object linked in (ours, SDL, the prebuilt Dawn) binds to the newest. The link wraps those names
  * (-Wl,--wrap=NAME sends each reference to __wrap_NAME) and the wrappers below call the GLIBC_2.2.5 versions, which
  * compute the same results (the newer versions drop the old SVID error handling or add C23 binary prefixes). */
@@ -27,6 +27,7 @@ OLD(float, sinhf, (float))
 OLD(float, log10f, (float))
 OLD(double, fmod, (double, double))
 OLD(float, fmodf, (float, float))
+OLD(float, hypotf, (float, float))
 OLD(long, strtol, (const char *, char **, int))
 OLD(long long, strtoll, (const char *, char **, int))
 OLD(unsigned long, strtoul, (const char *, char **, int))
@@ -46,6 +47,7 @@ float __wrap_sinhf(float x) { return old_sinhf(x); }
 float __wrap_log10f(float x) { return old_log10f(x); }
 double __wrap_fmod(double x, double y) { return old_fmod(x, y); }
 float __wrap_fmodf(float x, float y) { return old_fmodf(x, y); }
+float __wrap_hypotf(float x, float y) { return old_hypotf(x, y); }
 long __wrap___isoc23_strtol(const char *s, char **e, int b) { return old_strtol(s, e, b); }
 long long __wrap___isoc23_strtoll(const char *s, char **e, int b) { return old_strtoll(s, e, b); }
 unsigned long __wrap___isoc23_strtoul(const char *s, char **e, int b) { return old_strtoul(s, e, b); }
