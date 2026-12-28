@@ -26,12 +26,13 @@ static unsigned ex_tick(int shown) {  /* every frame of the menu; another number
 
 static uint8_t *g_ex_face[3];
 static int g_ex_face_gen = -1;  /* custom_art_gen of the faces read */
-static void ex_free(void) {
+static void ex_faces_free(void) {
     for (int i = 0; i < 3; i++) { if (g_ex_face[i]) stbi_image_free(g_ex_face[i]); g_ex_face[i] = NULL; }
-    g_ex_face_gen = -1; g_ex_n = 0; g_ex_sel = -1;
+    g_ex_face_gen = -1;
 }
+static void ex_free(void) { ex_faces_free(); g_ex_n = 0; g_ex_sel = -1; }  /* the menu closes */
 static const uint8_t *ex_face(int i) {
-    if (g_ex_face_gen != custom_art_gen()) { ex_free(); g_ex_face_gen = custom_art_gen(); for (int k = 0; k < 3; k++) g_ex_face[k] = portraits_member_any(k_ex_hero[k].id); }
+    if (g_ex_face_gen != custom_art_gen()) { ex_faces_free(); g_ex_face_gen = custom_art_gen(); for (int k = 0; k < 3; k++) g_ex_face[k] = portraits_member_any(k_ex_hero[k].id); }
     return g_ex_face[i];
 }
 /* RGBA over what is there, stretched to a page rect: each pixel the part of the picture below it, averaged */
