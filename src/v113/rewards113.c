@@ -5,6 +5,7 @@
 #include "g32.h"
 #include "proto_game.h"
 #include "../runtime/rewards.h"
+#include "../runtime/bstnote.h"
 #include "../runtime/interp_core.h"
 #include "../runtime/savelimit.h"
 #include "../runtime/sheetahead.h"
@@ -24,6 +25,7 @@ static int hk_reward(g32 *c, gaddr pc, void *u) {
     static int inside, logged, tlog = -1;
     (void)u;
     if (tlog < 0) { const char *e = getenv("FFD_REWARD_LOG"); tlog = e && *e == '1'; }  /* tests: the totals after every call, 1x too */
+    if ((pc | 1u) == IMG32(0x92525) && !inside && gld32(c->r[1] + 0x10) == 1) bst_beaten((int)gld32(c->r[1] + 0xc));
     if (inside || (!rewards_active() && !tlog)) return G32_HOOK_CONTINUE;
     gaddr gc = game_class(), battle = c->r[0];
     if (!gc) return G32_HOOK_CONTINUE;
@@ -97,7 +99,21 @@ static int hk_damage(g32 *c, gaddr pc, void *u) {
     return G32_HOOK_CONTINUE;
 }
 
-static void hk_battle_end(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; battle_ended(gld32(c->r[5] + 0x7394), gld32(c->r[5] + 0x737c), (int)c->r[1]); }  /* EndBattle: r5 = the battle, r1 = the mode after it */
+/* the bestiary (runtime/bstnote.h; rewards.c who_is_there): slots 5 .. 12, +0xc the monster, +0xb8 bit 26 = it began hidden, +0x5f8 what is drawn: byte +0x76 (BSC_SetDrawFlag 0x9d41c) */
+static void who_is_there(gaddr b, int moment) {
+    for (uint32_t i = 5; i < 13; i++) {
+        const gaddr e = b + 0x180u + 0x780u * i, o = gld32(e + 0x5f8);
+        if (gld8(e) && gld32(e + 0x10) == 1) bst_saw((int)gld32(e + 0xc), gld32(e + 0xb8) >> 26 & 1, o && gld8(o + 0x76));
+    }
+    bst_battle(moment);
+}
+int rt_battle_look(void) {
+    const gaddr gc = game_class();
+    if (!gc || gld32(gc + 0x166dcu) != 4) return 0;
+    who_is_there(gc + 0x40518u, BST_GOES_ON);
+    return 1;
+}  /* rewards.c */
+static void hk_battle_end(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; who_is_there(c->r[5], BST_ENDS); battle_ended(gld32(c->r[5] + 0x7394), gld32(c->r[5] + 0x737c), (int)c->r[1]); }  /* EndBattle: r5 = the battle, r1 = the mode after it */
 static int hk_dead(g32 *c, gaddr pc, void *u) {  /* BattleClass::DeadBtlCharacter 0x83795: any KO path; 1.2.0 0x389d34 */
     (void)pc; (void)u;
     gaddr b = c->r[0], t = c->r[1];
@@ -125,7 +141,7 @@ static int hk_slow(g32 *c, gaddr pc, void *u) {  /* BattleClass::AddSlowlyStone 
  * the target's display / pending HP (+0xc4, read by the damage popup) is scaled; the enemies' HP (max +0x28, current +0x2c) once per battle
  * before its first hit. BTLACT side +0x10 (0 party, 1 enemy), slots +0x180 + i * 0x780 (13); battles meant to be lost (+0x737c bit 1) stay. */
 static int g_diff_done, g_hit_depth;
-static int hk_battle_init(g32 *c, gaddr pc, void *u) { (void)c; (void)pc; (void)u; g_diff_done = 0; return G32_HOOK_CONTINUE; }
+static int hk_battle_init(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; g_diff_done = 0; who_is_there(c->r[0], BST_BEGINS); return G32_HOOK_CONTINUE; }
 static void diff_battle_start(gaddr b) {
     if (g_diff_done) return;
     g_diff_done = 1;

@@ -82,11 +82,12 @@ int pthread_key_delete(pthread_key_t k) { return TlsFree(k) ? 0 : EINVAL; }
 void *pthread_getspecific(pthread_key_t k) { return TlsGetValue(k); }
 int pthread_setspecific(pthread_key_t k, const void *v) { return TlsSetValue(k, (void *)v) ? 0 : EINVAL; }
 
-struct win_thread { HANDLE h; void *(*fn)(void *); void *arg; void *ret; };
+struct win_thread { HANDLE h; void *(*fn)(void *); void *arg; void *ret; volatile LONG users; };  /* users: the thread itself and whoever started it; the last one frees this */
 
 static unsigned __stdcall thread_tramp(void *p) {
     struct win_thread *t = p;
     t->ret = t->fn(t->arg);
+    if (!InterlockedDecrement(&t->users)) free(t);
     return 0;
 }
 /* Generated code nests a host C call per guest call, so threads get the same 16 MB stack as the main thread
@@ -97,6 +98,7 @@ int pthread_create(pthread_t *out, const void *attr, void *(*fn)(void *), void *
     if (!t) return EAGAIN;
     t->fn = fn;
     t->arg = arg;
+    t->users = 2;
     t->h = (HANDLE)_beginthreadex(NULL, 16u << 20, thread_tramp, t, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (!t->h) { free(t); return EAGAIN; }
     *out = t;
@@ -108,6 +110,13 @@ int pthread_join(pthread_t t, void **ret) {
     CloseHandle(t->h);
     if (ret) *ret = t->ret;
     free(t);
+    return 0;
+}
+
+int pthread_detach(pthread_t t) {
+    if (!t) return EINVAL;
+    CloseHandle(t->h);
+    if (!InterlockedDecrement(&t->users)) free(t);
     return 0;
 }
 

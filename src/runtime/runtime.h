@@ -126,6 +126,7 @@ int ctrlui_menus_all_on(void);
 void ctrlui_host_row(float left);           /* the left edge of Android's row of on-screen buttons under a menu page, 0..1 of the window's width; 0 = none: the prompt line ends before it */
 float ctrlui_host_row_left(void);
 int padui_idle_button(int pb);              /* the PB_* button does nothing on the page up now (X in the controller look's main menu); any thread */
+int padui_game_button_over(const float b[4]);  /* .. a box (left, top, right, bottom) lies on one of them */
 int padui_game_button_at(float x, float y); /* a battle or the name entry page in the touch look: one of the game's own buttons (Back / the name, the target list's small ones; Reset, Accept, the name line) is at x, y (0..1
                                              * of the surface); any thread */
 const char *padui_controls_word(void);       /* padui.c: the host Controls pill word (v0.1.5) */
@@ -142,6 +143,8 @@ int padui_help_host(void);                               /* 1 while the host Con
 extern void (*padui_controls_open)(void);                /* set by the host (controls_page.c): opens the Controls page (it installs padui_modal) */
 int padui_item_mode(void);                               /* step 4b: Item page mode for the host tag (0 Use, 1 Organize, 2 Discard), -1 = no tag */
 int padui_worldmap_on(void);
+int padui_take_beasts(void);                            /* 1 = the main menu's row "Bestiary" was chosen (once; host/settings_beasts.inc) */
+void padui_ask_beasts(void);
 int padui_take_map(void);                               /* 1 = R was pressed on the field where the game has no map of its own (once; host/settings_map.inc) */
 void padui_ask_map(void);                              /* the same wish from the touch look's own button (host/mapbtn.c) */
 int ctrlui_field_menu(void);                          /* 1 = the game's Menu button is there now */

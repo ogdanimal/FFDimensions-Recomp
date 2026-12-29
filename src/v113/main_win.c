@@ -41,6 +41,7 @@ int rt_msg_shown(void);  /* enhance113.c */
 #include "../host/runmark.h"
 #include "../runtime/placebtn.h"
 #include "../host/mapbtn.h"
+#include "../host/beastnote.h"
 #include "../runtime/rewards.h"  /* run_hold (owner 12-12) */
 #include "../host/packdl.h"  /* dl_args */
 #include "../host/remap.h"  /* buttons / keys (owner 12-12) */
@@ -714,6 +715,7 @@ int main(int argc, char **argv) {
         rifts_title_draw(pw, ph);
         runmark_draw(pw, ph);
         mapbtn_draw(pw, ph);
+        beastnote_draw(pw, ph);
         if (rifts_title_chosen()) { menu_open(); settings_ui_rifts(); }  /* the title menu's row */
         { int have, left; if (rifts_title_resume(&have, &left)) { menu_open(); settings_ui_resume(have, left); } }  /* limited saving: which save */
         double t_ovl = proto_now_ms(), ft = t_ovl - fs;

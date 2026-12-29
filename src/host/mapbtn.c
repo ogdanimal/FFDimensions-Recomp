@@ -150,6 +150,10 @@ int mapbtn_at(float x, float y) {
     x *= 65535; y *= 65535;
     return r && x >= (float)(r >> 48) && y >= (float)(r >> 32 & 0xffff) && x <= (float)(r >> 16 & 0xffff) && y <= (float)(r & 0xffff);
 }
+int mapbtn_over(const float b[4]) {
+    const uint64_t r = atomic_load(&g_shown);
+    return r && b[2] * 65535 > (float)(r >> 48) && b[3] * 65535 > (float)(r >> 32 & 0xffff) && b[0] * 65535 < (float)(r >> 16 & 0xffff) && b[1] * 65535 < (float)(r & 0xffff);
+}
 int mapbtn_pointer(int action, float x, float y) {
     const float m = NEAR * g_at.s;
     const int on = g_at.w > 0 && x >= g_at.x - m && y >= g_at.y - m && x < g_at.x + g_at.w + m && y < g_at.y + g_at.h + m;

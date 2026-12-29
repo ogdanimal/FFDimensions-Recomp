@@ -1446,7 +1446,7 @@ static void layout_scope(int on) { cmdlay_scope(on, ws_dx()); }
 static int hk_dmm(g32 *c, gaddr pc, void *u) {  /* MenuClass::DrawMainMenu(this, gfx, int) */
     (void)pc; (void)u;
     if (g_in_dmm) return G32_HOOK_CONTINUE;
-    const gaddr menu = c->r[0];
+    const gaddr menu = c->r[0], gfx = c->r[1];
     const int lay = cmdlay_wanted(ws_dx());
     const uint32_t grey = limit113_grey(menu);  /* limited saving */
     if (!lay && !grey) return G32_HOOK_CONTINUE;
@@ -1456,6 +1456,7 @@ static int hk_dmm(g32 *c, gaddr pc, void *u) {  /* MenuClass::DrawMainMenu(this,
     }
     c->r[0] = call_body(c, IMG32(0xe1bcd), 3, &g_in_dmm);
     if (lay) {
+        cmdlay_own_draw(gfx);
         cmdlay_keep_end();
         layout_scope(0);
     }

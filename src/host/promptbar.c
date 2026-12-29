@@ -16,6 +16,7 @@
 #include "../runtime/wsaxis.h"
 #include "../runtime/minimap.h"
 #include "../runtime/placebtn.h"
+#include "../runtime/cmdlay.h"
 
 static ov_canvas g_cv;
 static const char *const k_pbname[PB_ALL + 1] = {"up", "down", "left", "right", "A", "B", "X", "L", "R", "Start", "Y", "stick2", "Auto", "Next", "All"};
@@ -94,8 +95,21 @@ static int text_outlined(ov_canvas *c, int x, int y, float ts, const char *t, ui
 /* the Job page's two lists (any job for either side, runtime/anyjob.h): both names on the page's header row, beside its title (the touch look has the members on the right), the shown one lit; a tap on them shows
  * the other list. Both looks. */
 static int g_side_r[4], g_side_on;  /* window pixels, as the taps */
+/* the main menu's own row "Bestiary": a click on it is ours, the game has no cell there */
+static int own_row_at(float x, float y) {
+    int w, h;
+    gl1_window_size(&w, &h);
+    float ox, oy;
+    const float s = ws_box(w, h, &ox, &oy);
+    return s > 0 && cmdlay_own_at((x - ox) / s, (y - oy - (float)padui_menu_off_px(w, h)) / s);
+}
 static int side_tap(int action, float x, float y) {
-    static int held;
+    static int held, row;
+    if (action == 0 && (row = own_row_at(x, y))) { cmdlay_own_take(); return 1; }
+    if (row) {
+        if (action == 2) { row = 0; if (own_row_at(x, y)) padui_ask_beasts(); }
+        return 1;
+    }
     if (action == 0) {
         held = g_side_on && x >= g_side_r[0] && x < g_side_r[2] && y >= g_side_r[1] && y < g_side_r[3];
         if (held) anyjob_ask();

@@ -17,6 +17,7 @@ enum { PIXPACK_PATH = 1300, PIXPACK_TRIES = 16 };
 int pixpack_paths(const char *file, int scenario, int map, int slot, char (*paths)[PIXPACK_PATH]);
 uint8_t *pixpack_other(const char *name, int w, int h);  /* another image's Pixel Mode picture as pixpack_take gives it ("mc77_0"), RGBA, malloc'd; NULL = none */
 uint8_t *pixpack_example(const char *name, int src, const char *id, int w, int h, int sc, int map, const int set[2], const int pal[2]);  /* the same for a chosen source, on that map; NULL = 1.2.0's (lookpic.c) */
+int pixpack_now(int cat, char *id  /* [PXSET_ID] */);  /* 1 = the game shows this category in pixel art now; id: the set chosen for it, for pixpack_example, also when it does not */
 unsigned pixpack_example_key(void);
 const char *pixpack_seen(void);  /* the image file being loaded (tagged by the loader, Pixel mode on or off), "" = none */
 void pixpack_note(uint32_t tex, int w, int h);  /* after a game image's upload (on or off): remembered for pixpack_refresh */

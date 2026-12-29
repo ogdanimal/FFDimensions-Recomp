@@ -6,4 +6,5 @@
 void mapbtn_draw(int win_w, int win_h);          /* each frame, after the game's picture; draws nothing where there is no map */
 int mapbtn_pointer(int action, float x, float y);  /* 0 down, 1 move, 2 up, in window pixels; 1 = it is this button's: the game must not get it */
 int mapbtn_at(float x, float y);                 /* any thread: a point (0..1 of the window) is on the button now */
+int mapbtn_over(const float b[4]);               /* a box (left, top, right, bottom, 0..1 of the window) lies on it */
 int mapbtn_cover(float b[4]);                    /* 1 = the mini map keeps clear of it: left, top, right, bottom, 0..1 of the window */

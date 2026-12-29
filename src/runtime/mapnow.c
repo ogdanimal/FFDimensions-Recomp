@@ -24,6 +24,12 @@ int mapnow_get(mapnow_t *o) {
     for (int i = 0; i < n && i < 8; i++) if (*(const uint8_t *)(uintptr_t)(rec + 0x28u * (uint64_t)i)) o->layer[i] = (const uint16_t *)(uintptr_t)rd64(rec + 0x28u * (uint64_t)i + 0x10);
     return 1;
 }
+int mapnow_where(int *scen, int *map) {
+    const uint64_t gc = game();
+    if (gc) { *scen = rd32(gc + 0x19fe0); *map = rd32(gc + 0x350d0 + 0xdc10); }
+    return gc != 0;
+}
+int mapnow_lang(void) { const uint64_t gc = game(); return gc ? rd32(gc + 0xc) : -1; }  /* SetJigenLanguageType */
 int mapnow_flag(void *u, int type, int bank, int id) {
     static const int size[6] = {128, 512, 96, 512, 32, 32};
     static const uint32_t at[6] = {0xe478, 0xe494, 0xe488, 0xe614, 0xe794, 0};

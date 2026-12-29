@@ -378,6 +378,25 @@ int font_rise(float size) {
     return r > 0 ? r : 0;
 }
 static int own_advance(float a, float size) { int v = (int)lroundf(a), m = (int)(size * 16) + 1; return v < 0 ? 0 : v > m ? m : v; }  /* a damaged width stays in bounds */
+/* the space between two words of our own pages in the player's font: that font's own, as wide as the letters beside it are drawn (a pixel font's stand on a grid, often
+ * larger than the size asked for: Noto Sans's space was half as wide, "Steel Bat" read "SteelBat"; ORCH 12-28). A font with none, or an odd one: by its n.
+ * A line that shrinks to fit keeps a pixel font's letters down to the end of their step: shortly before it the spaces get narrower, down to two fifths, so that it often fits
+ * without the smaller letters */
+static int own_space(font_t *cf, float size) {
+    const float scale = stbtt_ScaleForMappingEmToPixels(&cf->info, custom_ppem(size, 1));
+    int adv = 0, n = 0, lsb, g = font_glyph(cf, 'n');
+    if (!g) g = font_glyph(cf, 'H');
+    if (g) stbtt_GetGlyphHMetrics(&cf->info, g, &n, &lsb);
+    if ((g = stbtt_FindGlyphIndex(&cf->info, ' '))) stbtt_GetGlyphHMetrics(&cf->info, g, &adv, &lsb);
+    if (n > 0) adv = adv < n * 2 / 5 || adv > n ? n / 2 : adv;
+    float part = 1;
+    if (g_custom_grid) {
+        const float r = 0.714f * size / (g_custom_cap > 0.2f ? g_custom_cap : 0.7f) / (float)g_custom_grid - .05f, m = ceilf(r) - 1;  /* custom_ppem's step, up */
+        part = m < 1 ? r * 1.6f : .4f + 3 * (r - m);
+        part = part < .4f ? .4f : part > 1 ? 1 : part;
+    }
+    return own_advance((float)adv * scale * part, size);
+}
 int font_probe(const char *path, char *family, size_t n, int *nchars) {
     font_t f = {0};
     if (family && n) family[0] = 0;
@@ -407,6 +426,7 @@ int font_advance(const char *utf8, int len, float size) {
     font_t *f = NULL;
     int glyph = 0;
     font_t *cf = font_menu ? custom_font() : NULL;
+    if (cf && cp == ' ') return own_space(cf, size);
     if (cf && cp != ' ' && (glyph = font_glyph(cf, cp))) f = cf;
     else if (g_latin.ok && (glyph = font_glyph(&g_latin, cp))) f = &g_latin;
     else if ((f = cjk_font(cp, &glyph)) != NULL) {}
@@ -440,6 +460,7 @@ static int draw_core(const char *utf8, int len, float size, int cell, int32_t *o
     font_t *f = NULL;
     int glyph = 0;
     font_t *cf = game || font_menu ? custom_font() : NULL;  /* the game's text, and the settings menu's (font_menu) */
+    if (cf && !game && cp == ' ') { out[0] = own_space(cf, size); return h; }
     if (cf && cp != ' ' && (glyph = font_glyph(cf, cp))) f = cf;  /* the player's font first (game text only) */
     else if (g_latin.ok && (glyph = font_glyph(&g_latin, cp))) f = &g_latin;
     else if ((f = cjk_font(cp, &glyph)) != NULL) {}

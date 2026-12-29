@@ -31,7 +31,7 @@
 settings_t g_settings = {.custom_assets = 1, .language = -1, .window_mode = WM_WINDOWED, .width = 1280, .height = 720, .vsync = 1, .volume = 100,
                          .pause_unfocused = 1, .music_resume = 1, .dialog_portraits = 1, .menu_sounds = 1, .run_code = 1, .menu_portraits = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
                          .ff_speed = 2, .controller_ui = 0, .button_glyphs = BG_AUTO, .window_color = WINDOW_COLOR_DEFAULT, .upscale = UP_OFF,
-                         .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .encounter_back = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .mini_map_place = MM_STANDARD, .mini_map_size = 100, .mini_map_area = MM_AREA_16_9, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT, .frame_rate = 60};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
+                         .bestiary_notice = 1, .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .encounter_back = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .mini_map_place = MM_STANDARD, .mini_map_size = 100, .mini_map_area = MM_AREA_16_9, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT, .frame_rate = 60};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
 
 int g_mm_place = MM_STANDARD, g_mm_size = 100, g_mm_area = MM_AREA_16_9, g_mm_pad, g_mm_prompt, g_mm_ncover;  /* runtime/minimap.h */
 float g_mm_cover[MM_COVERS][4];
@@ -291,6 +291,8 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "invincible")) s->invincible = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "music_resume")) s->music_resume = tag_index(v, k_onoff_tags, 2, 1);
         else if (!strcmp(k, "menu_portraits")) s->menu_portraits = tag_index(v, k_onoff_tags, 2, 1);
+        else if (!strcmp(k, "bestiary_view")) s->bestiary_view = !ci_cmp(v, "big");
+        else if (!strcmp(k, "bestiary_notice")) s->bestiary_notice = ci_cmp(v, "off") != 0;
         else if (!strcmp(k, "mini_map_place")) s->mini_map_place = tag_index(v, k_mmplace_tags, MM_PLACES, MM_STANDARD);
         else if (!strcmp(k, "mini_map_area")) s->mini_map_area = tag_index(v, k_mmarea_tags, MM_AREAS, MM_AREA_16_9);
         else if (!strcmp(k, "mini_map_size")) { const int p = atoi(v); s->mini_map_size = p == 75 || p == 125 || p == 150 ? p : 100; }
@@ -487,6 +489,8 @@ int settings_save(void) {
     fprintf(f, "# run_code: on (default: during a run of Dimensional Rifts its code stands small in the lower left corner), off\nrun_code=%s\n", k_onoff_tags[s->run_code != 0]);
     fprintf(f, "# menu_portraits: on (default: the members' portraits in the controller look's menu pages, when the art pack has them), off\n"
                "menu_portraits=%s\n", k_onoff_tags[s->menu_portraits != 0]);
+    fprintf(f, "# bestiary_view: compact (default), big: the one used last. bestiary_notice: on (default), off: a line after a battle with a new monster\n"
+               "bestiary_view=%s\nbestiary_notice=%s\n", s->bestiary_view ? "big" : "compact", s->bestiary_notice ? "on" : "off");
     fprintf(f, "# mini_map_place: standard (default: where the game puts it), top_left, top_right, bottom_left, bottom_right (the two lower ones only without touch controls)\n"
                "mini_map_place=%s\n# mini_map_size: in percent: 75, 100 (default), 125, 150\nmini_map_size=%d\n"
                "# mini_map_area: 4:3, 16:9 (default: at the edge of a 16:9 picture, as the buttons), full (at the window's edge)\nmini_map_area=%s\n",

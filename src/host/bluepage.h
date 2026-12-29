@@ -59,6 +59,7 @@ void bp_dot(float x, float y, float d);
 void bp_window_colours(uint32_t *top, uint32_t *bottom);  /* what the settings menu's windows go from and to (0xAABBGGRR), in the player's menu colour */
 void bp_rect(float x, float y, float w, float h, float r, uint32_t top, uint32_t bottom, float alpha);  /* a rounded rectangle */
 void bp_image(float x, float y, float w, float h, const ov_canvas *im, uint32_t gen);  /* a picture without see-through parts, made to fit; gen: another number = another picture (for bp_sig) */
+void bp_sprite(float x, float y, float w, float h, const ov_canvas *im, int dots, uint32_t gen);  /* a picture with see-through parts, over what is there; dots: pixel art, each dot stays one colour */
 void bp_text(float x, float y, const char *s, float z, uint32_t c, int ax);          /* baseline y; ax 0 left, 1 centre, 2 right */
 void bp_text_vc(float x, float by, float bh, const char *s, float z, uint32_t c, int ax);  /* vertically centred by its ink in by..by+bh */
 void bp_text_line(float x, float by, float bh, const char *s, float z, uint32_t c);  /* one of several lines: the same by the ink of a capital, so a bracket moves none of them */

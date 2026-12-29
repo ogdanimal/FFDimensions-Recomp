@@ -54,15 +54,17 @@ static int g_lay_dx, g_lay_scope;
  * written by layout_ctrl from their own pristine copy, and the hit cells of the widget table follow (widget_ctrl). */
 #define CMD_X 409   /* #16 hand rule (spacing A): was 424, with CMD_PAD_L 34 (was 49) the window edge comes 15 nearer the labels */
 #define CMD_Y 14
-#define CMD_PITCH 25
+#define CMD_PITCH 23  /* was 25: eleven rows with our own (owner 12-28) */
 #define CMD_W 200
-#define CMD_H 25
+#define CMD_H 23
 #define CMD_FLAGS 0x10  /* label anchor: left, vertically centred (0x12 = centred in the button) */
 /* the order the rows are shown in (owner, 12-28: close to the FF5 Pixel Remaster's menu): Item, Magic / Skills, Equipment, Job, Ability, Status, Row, Config, Quick Save, Save.
  * Only their places: an entry keeps the game's number (record 0x33 + k, MenuClass + 0x20 = k: Job 0, Ability 1, Item 2, Magic 3, Equipment 4), so all it does stays as it is, and
  * the label, the hand and the hit cell follow the record. The game puts the hand on entry 2 at every opening (InitMenuMode), the top row here */
 static const uint8_t k_cmd_row[10] = {2, 3, 4, 0, 1, 5, 6, 7, 8, 9};  /* row -> entry */
-static int cmd_row_of(int k) { int r = 0; while (r < 9 && k_cmd_row[r] != k) r++; return r; }
+enum { OWN_AT = 7, CMD_ROWS = 11 };  /* our own row, "Bestiary": above Config (owner 12-28). Its place is only here; the rows from there on stand one lower */
+static int cmd_row_of(int k) { int r = 0; while (r < 9 && k_cmd_row[r] != k) r++; return r + (r >= OWN_AT); }
+static int g_own, g_own_entry, g_own_draw;  /* the hand is on it; the game's entry meanwhile; it is being drawn */
 static int g_cmd_on, g_cmd_last;  /* wanted / last applied controller state */
 static int g_cmd_hold;            /* frames the window look is kept after the pointer took over (see layout_sync) */
 #define CMD_HOLD 30
@@ -318,6 +320,14 @@ static void cmd_measure(void) {
         const float d = (float)w - .65f * (float)n;
         if (d > seen) seen = d;
     }
+    {   /* our own row's */
+        const uint64_t s = menu_label_str(CMDLAY_OWN, 0);
+        const int w = s ? cui_str_width(c, s) : 0;
+        if (w > mx && w < 400) mx = w;
+        int n = 0;
+        for (const char *p = cmdlay_own_word(); *p; p++) n += (*p & 0xc0) != 0x80;
+        if (w && (float)w - .65f * (float)n > seen) seen = (float)w - .65f * (float)n;
+    }
     memcpy(g_cmd_str, str, sizeof str);
     int need = CMD_PAD_L + mx + CMD_PAD_R;
     if (need < CMD_MIN_W) need = CMD_MIN_W;  /* issue #12: room for the place name in the Time / Gil window below */
@@ -450,6 +460,34 @@ static void page_zones_sync(void) {
         if ((int)rd32(a + ZH) != r[3]) cui_wr32(a + ZH, r[3]);
     }
 }
+/* the touch look's "Bestiary" button, between Change and Back at the foot of the main menu (the owner's drawing 12-28): an entry of ours in the game's own table of
+ * buttons, so the game draws it, lights it up under a finger and says when it was tapped, as those two. Its number is the Status page's own Change, which has the same shape
+ * and which the main menu does not know; its text comes in ctrlui_hooks.c 0x406000. The place across is the middle, all the rest is Change's */
+enum { CHANGE_ZONE = 0x187, OWN_ZONE = 0x188, OWN_ZONE_X = 244 };
+int cmdlay_own_zone(int id) { return id == OWN_ZONE && cmdlay_menu_mode() == 0; }
+static void own_button_sync(int cmd) {
+    uint64_t gc = game_class(), own = 0, room = 0, change = 0;
+    if (!gc || cmdlay_menu_mode() != 0) return;
+    for (int e = 0; e < 32; e++) {
+        const uint64_t a = gc + MENU + cui_off(CUI_MENU_ZONES) + cui_off(CUI_ZONE_STRIDE) * (uint64_t)e;
+        const int id = (int)rd32(a);
+        if (id == OWN_ZONE) own = a;
+        else if (id == CHANGE_ZONE) change = a;
+        else if (!id && !room) room = a;
+    }
+    if (cmd || !change) { if (own) cui_wr32(own, 0); return; }
+    if (!own && !(own = room)) return;
+    cui_wr32(own + ZX, OWN_ZONE_X);
+    cui_wr32(own + ZY, (int)rd32(change + ZY)); cui_wr32(own + ZW, (int)rd32(change + ZW)); cui_wr32(own + ZH, (int)rd32(change + ZH));
+    cui_wr32(own + cui_off(CUI_ZONE_14), (int)rd32(change + cui_off(CUI_ZONE_14)) | (cmdlay_menu_state() ? 4 : 0));  /* grey while a member is picked, as the row of the controller look */
+    cui_wr32(own, OWN_ZONE);
+}
+int cmdlay_own_tapped(void) {  /* once for a tap */
+    uint64_t gc = game_class();
+    if (!gc || cmdlay_menu_mode() != 0 || (int)rd32(gc + MENU + cui_off(CUI_MENU_BA8)) != OWN_ZONE) return 0;
+    cui_wr32(gc + MENU + cui_off(CUI_MENU_BA8), 0);
+    return cmdlay_menu_state() == 0;
+}
 void cmdlay_sync(int dx, int cmd) {
     cmdlay_page_recs_sync();
     page_zones_sync();
@@ -460,6 +498,7 @@ void cmdlay_sync(int dx, int cmd) {
      * the look) for CMD_HOLD frames so the tap lands on the row the player saw, then the grid comes back */
     if (!cmd && g_cmd_last && g_cmd_hold < CMD_HOLD) { g_cmd_hold++; cmd = 1; }
     else if (cmd || !g_cmd_last) g_cmd_hold = 0;
+    own_button_sync(cmd);
     if (!dx && !g_lay_dx && !cmd && !g_cmd_last) return;
     int32_t o[10][4], n[10][4];
     int hit = cmd != g_cmd_last || (cmd && (dx != g_lay_dx || g_cmd_s != s_last || g_cmd_c != c_last));
@@ -489,7 +528,46 @@ void cmdlay_row_step(int d) {
     uint64_t gc = game_class();
     if (!gc) return;
     const uint64_t at = gc + MENU + 0x20;
-    cui_wr32(at, k_cmd_row[(cmd_row_of((int)rd32(at)) + (d < 0 ? 9 : 1)) % 10]);
+    const int r = ((cmdlay_own_row() ? OWN_AT : cmd_row_of((int)rd32(at))) + (d < 0 ? CMD_ROWS - 1 : 1)) % CMD_ROWS;
+    if (r == OWN_AT) { cmdlay_own_take(); return; }
+    g_own = 0;
+    cui_wr32(at, k_cmd_row[r - (r > OWN_AT)]);
+}
+/* our own row. It ends with the menu, with another page of it and with whatever puts the game's hand on another entry */
+int cmdlay_own_row(void) {
+    if (g_own && (!g_cmd_on || cmdlay_menu_mode() != 0 || cmdlay_menu_state() != 0 || (int)rd32(game_class() + MENU + 0x20) != g_own_entry)) g_own = 0;
+    return g_own;
+}
+void cmdlay_own_take(void) {
+    if (!g_cmd_on || cmdlay_menu_mode() != 0) return;
+    g_own = 1;
+    g_own_entry = (int)rd32(game_class() + MENU + 0x20);
+}
+int cmdlay_own_hand(void) { return cmdlay_own_row() ? CMD_PITCH * (OWN_AT - cmd_row_of(g_own_entry)) : 0; }
+const char *cmdlay_own_word(void) {  /* host words, in the game's languages (as padui's wm_word) */
+    static const char *const w[] = {"\u30e2\u30f3\u30b9\u30bf\u30fc\u56f3\u9451", "Bestiary", "Bestiaire", "\u602a\u7269\u56fe\u9274", "\u602a\u7269\u5716\u9451", "\ubaac\uc2a4\ud130 \ub3c4\uac10"};
+    const int l = font_language == 0 ? 0 : font_language == 2 ? 2 : font_language == 6 ? 3 : font_language == 7 ? 4 : font_language == 8 ? 5 : 1;
+    return l == 1 && langpack_active() ? "Bestiario" : w[l];
+}
+int cmdlay_own_drawing(void) { return g_own_draw; }
+int cmdlay_own_at(float x, float y) {
+    if (!g_cmd_on || cmdlay_menu_mode() != 0 || cmdlay_menu_state() != 0) return 0;
+    const float x0 = (float)(CMD_X + g_cmd_s), y0 = CMD_Y + CMD_PITCH * OWN_AT;
+    return x >= x0 && x < x0 + (float)g_cmd_rw && y >= y0 && y < y0 + CMD_H;
+}
+/* drawn as the entry of record 0x3a with another text and at its own height: the font, the anchor and the place across are the other rows' */
+void cmdlay_own_draw(uint64_t gfx) {
+    uint64_t gc = game_class();
+    cui_hook_t c = cui_cur_hook();
+    if (!gc || !c || !g_cmd_on || !g_cmd_s) return;
+    uint64_t col[2] = {gc, g_kept ? 0x808080ffu : 0xffffffffu};  /* gray while a member is picked, as the game's */
+    uint64_t a[5] = {gc, gfx, 0x3a, 0, (uint64_t)(uint32_t)(CMD_PITCH * (OWN_AT - cmd_row_of(0x3a - 0x33)))};
+    cui_call_nested(c, CUI_FN_SET_COLOR, 2, col);
+    g_own_draw = 1;
+    cui_call_nested(c, CUI_FN_DRAW_LAYOUT, 5, a);
+    g_own_draw = 0;
+    col[1] = 0xffffffffu;
+    cui_call_nested(c, CUI_FN_SET_COLOR, 2, col);
 }
 int cmdlay_menu_state(void) { uint64_t gc = game_class(); return gc ? (int)rd32(gc + MENU + cui_off(CUI_MENU_40)) : -1; }
 int cmdlay_menu_mode(void) {  /* the menu's page while the menu is up (0 main, 6 status, ..), else -1 */

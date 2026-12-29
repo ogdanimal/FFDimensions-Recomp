@@ -1,0 +1,510 @@
+/* See beastpage.h. Positions in page units, 1920 x 1080 (menukit.h); the edges are those of the map page. */
+#include "beastpage.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <SDL3/SDL_timer.h>
+#include "menukit.h"
+#include "settings.h"
+#include "../gfx/gl1.h"
+#include "../runtime/bestiary.h"
+#include "../runtime/cmdlay.h"
+#include "../runtime/runtime.h"
+
+enum { X0 = 66, X1 = 1860, HEAD = 80, GAP = 9, IN = 8, PAD = 33,
+       LIST_W = 669,                                                   /* the compact view's list; its details begin at the page's top */
+       BIG_W = 900,                                                    /* the big view's picture */
+       FOOT_W = 292, VIEW_W = 400, FOOT_GAP = 27, BAR_W = 14, FAST = 60,                            /* the touch look: a button at the foot, the list's bar, how fast a list may run on (rows a second) */
+       SIDE = 104, T_ROW = 38, T_VAL = 38, LINE = 62 };
+/* the heights. The touch look has fewer and higher rows, for a finger, and its buttons at the foot; where the screen is taller than 16:9 it uses all of it. The same
+ * parts in the same order everywhere (as the map page) */
+static int g_touch;
+static struct { int top, y0, y1, rows, foot_y, foot_h, up; float row_y, row_h; } g_l = {21, 114, 996, 14, 0, 0, 0, 135, 60};  /* up: what the compact view's picture has more */
+static float g_k = 1;
+static void layout(int touch, int h) {
+    g_touch = touch;
+    const float more = touch ? fminf(((float)h / g_k - 1080) / 2, 240) : 0;  /* free above and below the 1080 */
+    const int e = more > 0 ? (int)more : 0, big = e < 180 ? e : 180;
+    g_l.top = 21 - e; g_l.y0 = 114 - e;
+    g_l.foot_h = 98 + big / 9;  /* nearly the height of the game's own Change and Back, for a thumb */ g_l.foot_y = 1077 + e - g_l.foot_h;
+    g_l.y1 = touch ? g_l.foot_y - 12 : 996;
+    const float room = (float)(g_l.y1 - g_l.y0 - 42), high = 76 + (float)big / 10;
+    g_l.rows = touch ? (int)(room / high) : 14;
+    g_l.row_h = touch ? room / (float)g_l.rows : 60;
+    g_l.row_y = (float)g_l.y0 + 21;
+    g_l.up = (g_l.y1 - g_l.y0 - 882) * 45 / 100;
+}
+#define ROWS g_l.rows
+#define ROW_H g_l.row_h
+#define ROW_Y g_l.row_y
+#define Y0 g_l.y0
+#define Y1 g_l.y1
+#define TOP g_l.top
+#define YELLOW 0xff40d8ffu  /* ABGR, as the game's own yellow words */
+typedef struct { uint8_t *px; int w, h; } art_t;
+static struct {
+    int open, n, *show, nshow, only, at;     /* show: the entries of the list, only: those that were met; at: the hand, a place in it */
+    int in, top, lines, all;                 /* the hand is in the window of the places; the first one it shows; how many fit; how many there are */
+    float py;                                /* the top edge of that window */
+    int first;                               /* the touch look: the first row the list shows; a finger moves it, the chosen monster stays */
+    int big, from_list, swap;                /* the view; the big view was reached from the list; the other art than the settings', for this monster */
+    unsigned change;
+    int e, art; art_t mon, ground;           /* the pictures of entry e in that art */
+    uint32_t gen;
+    ov_canvas pic; uint32_t pic_of; int pic_w, pic_h;  /* the big view's picture, put together */
+} B;
+static struct { int on, what, moved, at; float x0, y0, y, speed, rest; uint64_t ms; } T;  /* a press: where it began, the first row or place then; speed: rows a second, also after it */
+
+static int entry(void) { return B.nshow ? B.show[B.at] : -1; }
+static int art_now(void) { return bst_art() ^ B.swap; }
+static void art_free(void) { free(B.mon.px); free(B.ground.px); memset(&B.mon, 0, sizeof B.mon); memset(&B.ground, 0, sizeof B.ground); B.e = -1; }
+static int top_row(void) {  /* the page of the list turns as a whole: LB / RB and the hand's way over its end show the same pages */
+    return g_touch ? B.first : B.at / ROWS * ROWS;
+}
+static void first_to(int r) { const int last = B.nshow - ROWS; r = r > last ? last : r; B.first = r < 0 ? 0 : r; }
+static void first_seen(void) { if (B.at < B.first) first_to(B.at); else if (B.at >= B.first + ROWS) first_to(B.at - ROWS + 1); }  /* the chosen one is among them */
+/* the list anew; the hand stays on its monster, or goes to the next one that is shown */
+static void list_make(void) {
+    const int was = entry();
+    B.n = bst_count();
+    free(B.show);
+    B.show = malloc(sizeof *B.show * (size_t)(B.n > 0 ? B.n : 1));
+    B.nshow = 0;
+    if (!B.show) return;
+    if (!bst_met()) B.only = 0;
+    int at = -1;
+    for (int e = 0; e < B.n; e++) {
+        if (B.only && !bst_name(e)) continue;
+        if (at < 0 && e >= was) at = B.nshow;
+        B.show[B.nshow++] = e;
+    }
+    B.at = at >= 0 ? at : B.nshow ? B.nshow - 1 : 0;
+    B.change = bst_change();
+    first_to(B.first);
+}
+static void looked(void) {  /* no longer new, when the hand leaves it: the mark stays while the player reads */
+    if (B.nshow) { bst_looked(entry()); B.change = bst_change(); }
+}
+static void go(int at) {
+    if (!B.nshow) return;
+    at = at < 0 ? 0 : at >= B.nshow ? B.nshow - 1 : at;
+    if (at == B.at) return;
+    looked();
+    B.at = at;
+    B.in = B.top = 0;
+    first_seen();
+    B.swap = 0;  /* (owner 12-28: "temporarily while on that enemy") */
+}
+static void round_go(int d) { if (B.nshow) go((B.at + d + B.nshow) % B.nshow); }
+int beastpage_open(void) {
+    if (!bst_open() || bst_count() <= 0) return 0;
+    B.open = 1; B.swap = B.in = B.top = 0; B.big = g_settings.bestiary_view; B.from_list = 0;
+    list_make();  /* (the hand is where it was the last time) */
+    first_seen();
+    B.e = -1;
+    memset(&T, 0, sizeof T);
+    return B.nshow > 0;
+}
+void beastpage_close(void) {
+    if (!B.open) return;
+    looked();
+    B.open = 0;
+    art_free();
+    free(B.pic.px); memset(&B.pic, 0, sizeof B.pic); B.pic_of = 0;
+    bst_close();
+}
+static int more(void) { return B.all > B.lines; }  /* places that do not fit */
+static void places_go(int d) { const int last = more() ? B.all - B.lines : 0; B.top = B.top + d < 0 ? 0 : B.top + d > last ? last : B.top + d; }
+static void view(int big) { T.speed = 0; if (!big) first_seen(); B.in = B.top = 0; B.from_list = big; B.big = g_settings.bestiary_view = big; }
+int beastpage_press(int pb) {
+    if (B.in) switch (pb) {  /* in the window of the places: Up / Down move them, Left, A or B leaves it */
+    case PB_UP: places_go(-1); return 0;
+    case PB_DOWN: places_go(1); return 0;
+    case PB_LEFT: case PB_A: case PB_B: B.in = B.top = 0; return 0;
+    case PB_RIGHT: case PB_X: return 0;
+    }
+    switch (pb) {
+    case PB_UP: round_go(-1); break;
+    case PB_DOWN: round_go(1); break;
+    case PB_RIGHT: if (more()) B.in = 1; break;
+    case PB_L: if (B.big) round_go(-1); else go(B.at - ROWS); break;
+    case PB_R: if (B.big) round_go(1); else go(B.at + ROWS); break;
+    case PB_A: view(!B.big); break;
+    case PB_X: if (bst_met()) { looked(); B.only ^= 1; B.swap = B.top = 0; T.speed = 0; list_make(); first_seen(); } break;
+    case PB_Y: if (bst_both(entry())) B.swap ^= 1; break;
+    case PB_B: case PB_START:
+        if (B.big && B.from_list) { view(0); break; }
+        return 1;
+    }
+    return 0;
+}
+void beastpage_wheel(int d) { if (B.in) places_go(d); else go(B.at + d); }
+
+/* ---- drawing ---- */
+static void words(float x, float y, float h, const char *s, float z, uint32_t c, int right) { bp_text_line(right ? x - bp_text_width(s, z) : x, y, h, s, z, c); }
+static uint32_t dim(void) { return 0xffb09a90u; }  /* what is not known */
+/* output pixels a dot of the sheet: pixel art has dots of 2 x 2, each a whole number of pixels; no larger than `most` page units a dot of the sheet, but a tiny one may
+ * grow until its longer side has `least` units */
+static float scale_of(const art_t *a, float w, float h, int pixel, float most, float least) {
+    most = fmaxf(most, least / (float)(a->w > a->h ? a->w : a->h));
+    float s = fminf(fminf(w * g_k / (float)a->w, h * g_k / (float)a->h), most * g_k);
+    if (pixel && s * 2 >= 1) s = floorf(s * 2) / 2;
+    return s;
+}
+static void art_read(int e, int art) {
+    if (B.e == e && B.art == art) return;
+    art_free();
+    B.e = e; B.art = art; B.gen++;
+    B.mon.px = bst_picture(e, art, &B.mon.w, &B.mon.h);
+    if (!B.mon.px) B.mon.px = bst_picture(e, !art, &B.mon.w, &B.mon.h);
+}
+static void ground_read(void) {
+    if (B.ground.px || B.ground.w < 0) return;
+    B.ground.px = bst_ground(B.e, B.art, &B.ground.w, &B.ground.h);
+    if (!B.ground.px) B.ground.px = bst_ground(B.e, !B.art, &B.ground.w, &B.ground.h);
+    if (!B.ground.px) B.ground.w = -1;
+}
+static void sample(const art_t *a, float x, float y, int pixel, uint8_t o[4]) {
+    if (pixel) {
+        const int u = (int)floorf(x), v = (int)floorf(y);
+        if (u < 0 || v < 0 || u >= a->w || v >= a->h) { memset(o, 0, 4); return; }
+        memcpy(o, a->px + ((size_t)v * (size_t)a->w + (size_t)u) * 4, 4);
+        return;
+    }
+    x -= .5f; y -= .5f;
+    const int u = (int)floorf(x), v = (int)floorf(y);
+    const float fx = x - (float)u, fy = y - (float)v;
+    float s[4] = {0};
+    for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {
+        if (u + i < 0 || v + j < 0 || u + i >= a->w || v + j >= a->h) continue;
+        const uint8_t *q = a->px + ((size_t)(v + j) * (size_t)a->w + (size_t)(u + i)) * 4;
+        const float g = (i ? fx : 1 - fx) * (j ? fy : 1 - fy) * (float)q[3];
+        for (int k = 0; k < 3; k++) s[k] += g * (float)q[k];
+        s[3] += g;
+    }
+    for (int k = 0; k < 3; k++) o[k] = (uint8_t)(s[3] > 0 ? s[k] / s[3] + .5f : 0);
+    o[3] = (uint8_t)(s[3] + .5f);
+}
+static void blit(ov_canvas *c, const art_t *a, float s, int x0, int y0, int pixel) {
+    const int w = (int)lroundf((float)a->w * s), h = (int)lroundf((float)a->h * s);
+    for (int y = y0 < 0 ? -y0 : 0; y < h && y0 + y < c->h; y++)
+        for (int x = x0 < 0 ? -x0 : 0; x < w && x0 + x < c->w; x++) {
+            uint8_t p[4], *q = c->px + ((size_t)(y0 + y) * (size_t)c->w + (size_t)(x0 + x)) * 4;
+            sample(a, ((float)x + .5f) / s, ((float)y + .5f) / s, pixel, p);
+            for (int k = 0; k < 3; k++) q[k] = (uint8_t)((p[k] * p[3] + q[k] * (255 - p[3]) + 127) / 255);
+            q[3] = 255;
+        }
+}
+/* the big view's picture: the ground of the first place where the party has been, the monster on it; without a ground the window's own colours */
+static void big_make(void) {
+    const int w = (int)lroundf((BIG_W - 2 * IN) * g_k), h = (int)lroundf((Y1 - Y0 - 2 * IN) * g_k), pixel = B.art == BST_PIXEL;
+    if (!B.mon.px) return;
+    ground_read();
+    if (B.pic.px && B.pic_of == B.gen && B.pic.w == w && B.pic.h == h) return;
+    if (!B.pic.px || B.pic.w != w || B.pic.h != h) {
+        free(B.pic.px);
+        B.pic = (ov_canvas){malloc((size_t)w * (size_t)h * 4), w, h, (size_t)w * (size_t)h * 4};
+        if (!B.pic.px) return;
+    }
+    if (B.ground.px) {
+        float s = fmaxf((float)w / (float)B.ground.w, (float)h / (float)B.ground.h);
+        if (pixel) s = ceilf(s * 2) / 2;
+        blit(&B.pic, &B.ground, s, (w - (int)((float)B.ground.w * s)) / 2, 0, pixel);
+    } else {
+        uint32_t c[2];
+        bp_window_colours(&c[0], &c[1]);
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            uint8_t *q = B.pic.px + ((size_t)y * (size_t)w + (size_t)x) * 4;
+            for (int k = 0; k < 3; k++) { const int a = c[0] >> (8 * k) & 255, b = c[1] >> (8 * k) & 255; q[k] = (uint8_t)(a + (b - a) * y / h); }
+            q[3] = 255;
+        }
+    }
+    const float s = scale_of(&B.mon, 800, 660, pixel, 4.5f, 260);
+    const int mw = (int)((float)B.mon.w * s), mh = (int)((float)B.mon.h * s), foot = (int)((float)h * .86f), mid = (int)((float)h * .6f) + mh / 2;  /* a small one stands about the middle, a tall one on the same ground */
+    blit(&B.pic, &B.mon, s, (w - mw) / 2, (mid < foot ? mid : foot) - mh, pixel);
+    B.pic_of = B.gen;
+}
+static void value(float x, float right, float y, float h, const char *name, const char *v, int known) {
+    words(x, y, h, name, T_VAL, mk_soft(), 0);
+    words(right, y, h, known ? v : "???", T_VAL, known ? MK_WHITE : dim(), 1);
+}
+static void elements(char *o, size_t n, int bits) {
+    size_t at = 0;
+    if (bits == 255) { snprintf(o, n, "All"); return; }
+    int k = 0;
+    for (int b = 0; b < 8; b++) k += bits >> b & 1;
+    if (k > 5) { at = (size_t)snprintf(o, n, "All but "); bits ^= 255; }  /* "All but Dark": the long list does not fit */
+    else o[0] = 0;
+    const size_t start = at;
+    for (int b = 0; b < 8; b++) if (bits >> b & 1 && at < n) at += (size_t)snprintf(o + at, n - at, "%s%s", at > start ? ", " : "", bst_element(b));
+    if (!o[0]) snprintf(o, n, "-");
+}
+static void fact(float x, float col, float right, float y, float h, const char *name, const char *v, int known) {
+    words(x, y, h, name, mk_fit(name, T_VAL, 20, col - x - 15), mk_soft(), 0);
+    const char *s = known ? v : "???";
+    words(col, y, h, s, mk_fit(s, T_VAL, 18, right - col), known ? MK_WHITE : dim(), 0);
+}
+/* the two windows under the numbers: what it is weak to and so on, as many lines as it has something to say; the places get the rest */
+static void drops_text(const bst_entry *m, char *o, size_t n) {
+    if (m->ndrop > 1) snprintf(o, n, "%s, %s", m->drop[0].item, m->drop[1].item);
+    else snprintf(o, n, "%s", m->ndrop ? m->drop[0].item : "-");
+}
+static void small_arrow(float cx, float y, int up) { for (int i = 0; i < 8; i++) { const float w = 3.f * (float)(up ? i + 1 : 8 - i); bp_rect(cx - w / 2, y + 2 * (float)i, w, 2, 0, MK_WHITE, MK_WHITE, 1); } }
+static void facts(const bst_entry *m, float X, float W, float y0, float y1, float col) {
+    char t[200];
+    const float x = X + PAD, r = X1 - PAD, H = 57;
+    const int bits[4] = {m->weak, m->half, m->none, m->absorb};
+    static const char *const word[4] = {"Weak to", "Resists", "Immune to", "Absorbs"};
+    int n = 3;
+    for (int i = 1; i < 4; i++) n += bits[i] != 0;
+    const float in = 22, h = fmaxf(52, (y1 - GAP - y0 - 2 * in) / (float)n), end = y0 + 2 * in + h * (float)n;
+    float y = y0 + in;
+    mk_window(X, y0, W, end - y0);
+    for (int i = 0; i < 4; i++) if (!i || bits[i]) { elements(t, sizeof t, bits[i]); fact(x, col, r, y, h, word[i], t, m->met); y += h; }
+    drops_text(m, t, sizeof t); fact(x, col, r, y, h, "Drops", t, m->met);
+    fact(x, col, r, y + h, h, "Steal", m->steal ? m->steal : "-", m->met);
+    const float p0 = B.py = end + GAP;
+    mk_window(X, p0, W, Y1 - p0);
+    B.lines = (int)((Y1 - p0 - 30) / H);
+    B.all = m->met ? m->nknown + (m->nhidden > 0) : 0;
+    y = p0 + 15 + (Y1 - p0 - 30 - H * (float)B.lines) / 2;
+    words(x, y, H, "Found in", mk_fit("Found in", T_VAL, 20, col - x - 15), mk_soft(), 0);
+    if (!B.all) { words(col, y, H, m->met ? "-" : "???", T_VAL, m->met ? MK_WHITE : dim(), 0); return; }
+    if (B.top > B.all - B.lines) places_go(0);
+    const int cut = more() && !B.in && !g_touch, show = cut ? B.lines - 1 : B.lines;
+    for (int i = B.top; i < B.all && i < B.top + show; i++, y += H) {
+        const char *s = i < m->nknown ? bst_place(B.e, i) : NULL;
+        if (!s) { if (m->nhidden > 1) snprintf(t, sizeof t, "??? x %d", m->nhidden); else snprintf(t, sizeof t, "???"); s = t; }
+        words(col, y, H, s, mk_fit(s, T_VAL, 18, r - col), i < m->nknown ? MK_WHITE : dim(), 0);
+    }
+    if (cut) { snprintf(t, sizeof t, "and %d more", m->nknown + m->nhidden - show); words(col, y, H, t, T_VAL, mk_soft(), 0); }
+    if (B.in || g_touch) {
+        const float ax = g_touch ? X1 - 36 : X + W / 2;  /* (the touch look shows a full window of them: beside the names) */
+        if (B.top > 0) small_arrow(ax, p0 + (g_touch ? 24 : 9), 1);
+        if (B.top + B.lines < B.all) small_arrow(ax, (float)Y1 - (g_touch ? 40 : 24), 0);
+        if (B.in) mk_hand(x + 6, p0 + ((float)Y1 - p0) / 2, 0);
+    }
+}
+static void head(void) {
+    char t[40];
+    mk_window(X0, TOP, 342, HEAD);
+    bp_text_box(X0, TOP, 342, HEAD, cmdlay_own_word(), mk_fit(cmdlay_own_word(), 44, 24, 342 - 40), MK_WHITE);
+    mk_window(X0 + 342 + GAP, TOP, LIST_W - 342 - GAP, HEAD);
+    snprintf(t, sizeof t, "%d / %d", bst_met(), B.n);
+    bp_text_box(X0 + 342 + GAP, TOP, LIST_W - 342 - GAP, HEAD, t, 40, MK_WHITE);
+}
+static void numbers_text(const bst_entry *m, char v[5][16]) {
+    const int n[5] = {m->level, m->hp, m->exp, m->gil, m->ap};
+    for (int i = 0; i < 5; i++) snprintf(v[i], 16, "%d", n[i]);
+}
+/* the numbers' names as the game writes them in its language ("Niv. " has a space at its end) */
+static const char *value_name(int i) {
+    static const int id[5] = {80, 83, 86, 116, 103};
+    static const char *const en[5] = {"LV", "HP", "EXP", "Gil", "AP"};
+    static char t[5][24];
+    const char *s = padui_sysmsg(id[i]);
+    snprintf(t[i], sizeof t[i], "%s", s && strlen(s) < sizeof t[i] ? s : en[i]);
+    for (size_t n = strlen(t[i]); n && t[i][n - 1] == ' ';) t[i][--n] = 0;
+    return t[i];
+}
+static void compact(const bst_entry *m) {
+    char v[5][16], t[200];
+    const float X = X0 + LIST_W + GAP, W = X1 - X, y2 = (float)(TOP + 444 + g_l.up), y3 = y2 + 267;
+    mk_window(X0, Y0, LIST_W, Y1 - Y0);
+    const int top = top_row();
+    for (int i = top; i < B.nshow && i < top + ROWS; i++) {
+        bst_entry r;
+        bst_get(B.show[i], &r);
+        const float y = ROW_Y + ROW_H * (float)(i - top);
+        if (i == B.at) mk_bar(X0 + 12, y + 3, LIST_W - 24 - (g_touch && B.nshow > ROWS ? BAR_W + 6 : 0), ROW_H - 6);
+        snprintf(t, sizeof t, "%d", r.number);
+        words(X0 + 186, y, ROW_H, t, T_ROW, r.met ? mk_soft() : dim(), 1);
+        const float room = LIST_W - 27 - 210 - (g_touch ? 12 : 0) - (r.fresh ? 75 : 0);
+        const char *s = r.met ? r.name : "???";
+        words(X0 + 210, y, ROW_H, s, mk_fit(s, T_ROW, 20, room), r.met ? MK_WHITE : dim(), 0);
+        if (r.fresh) words(X0 + LIST_W - (g_touch ? 39 : 27), y, ROW_H, "New", 28, YELLOW, 1);
+        if (i == B.at && !B.in && !g_touch) mk_hand(X0 + 100, y + ROW_H / 2, 0);
+    }
+    if (g_touch && B.nshow > ROWS) {  /* where in the list this is */
+        const float x = X0 + LIST_W - 9 - BAR_W, y = (float)Y0 + 16, h = (float)(Y1 - Y0) - 32, part = fmaxf(h * (float)ROWS / (float)B.nshow, 48);
+        bp_rect(x, y, BAR_W, h, BAR_W / 2.f, 0x60201008u, 0x60201008u, 1);
+        bp_rect(x, y + (h - part) * (float)top / (float)(B.nshow - ROWS), BAR_W, part, BAR_W / 2.f, 0xffe0d0c8u, 0xffe0d0c8u, 1);
+    }
+    if (!g_touch && top > 0) small_arrow(X0 + LIST_W / 2.f, Y0 + 9, 1);
+    if (!g_touch && top + ROWS < B.nshow) small_arrow(X0 + LIST_W / 2.f, Y1 - 24, 0);
+    mk_window(X, TOP, W, y2 - GAP - TOP);
+    const float px = X + 27, pw = 510, ph = 390 + (float)g_l.up, tx = X + 570, tr = X + 945, y = (float)TOP + 36 + (float)g_l.up / 2;
+    if (m->met && B.mon.px) {
+        const float s = scale_of(&B.mon, pw, ph, B.art == BST_PIXEL, 3, 170), w = (float)B.mon.w * s / g_k, h = (float)B.mon.h * s / g_k;
+        const ov_canvas im = {B.mon.px, B.mon.w, B.mon.h, 0};
+        bp_sprite(px + (pw - w) / 2, TOP + (y2 - GAP - TOP - h) / 2, w, h, &im, B.art == BST_PIXEL, B.gen);
+    } else if (!m->met) bp_text_box(px, TOP, pw, y2 - GAP - TOP, "?", 240, dim());
+    const char *s = m->met ? m->name : "???";
+    words(tx, y, LINE, s, mk_fit(s, 42, 24, W - 570 - PAD), m->met ? MK_WHITE : dim(), 0);
+    if (m->boss) words(X1 - PAD, y + LINE, LINE, "Boss", T_VAL, YELLOW, 1);
+    numbers_text(m, v);
+    for (int i = 0; i < 5; i++) value(tx, tr, y + LINE * (float)(i + 1), LINE, value_name(i), v[i], m->met);
+    facts(m, X, W, y2, y3, X + 300);
+}
+static void big(const bst_entry *m) {
+    char v[5][16], t[200];
+    const float X = X0 + BIG_W + GAP, W = X1 - X, y2 = (float)Y0 + 240, y3 = y2 + 264, r = X1 - PAD;
+    mk_window(X0, Y0, BIG_W, Y1 - Y0);
+    if (m->met && B.pic.px && B.pic_of == B.gen) bp_image(X0 + IN, Y0 + IN, BIG_W - 2 * IN, Y1 - Y0 - 2 * IN, &B.pic, B.gen);
+    else if (!m->met) bp_text_box(X0, Y0, BIG_W, Y1 - Y0, "?", 380, dim());
+    if (g_touch && B.nshow > 1) for (int i = 0; i < 2; i++) {  /* to the next one */
+        const float x = i ? X0 + BIG_W - IN - 12 - SIDE : X0 + IN + 12, y = (float)(Y0 + Y1) / 2 - SIDE / 2.f;
+        bp_rect(x, y, SIDE, SIDE, SIDE / 2.f, 0x90401c10u, 0x90401c10u, 1);
+        mk_arrow(x + SIDE / 2.f, y + SIDE / 2.f, 52, i ? 1 : -1, MK_WHITE);
+    }
+    mk_window(X, TOP, W, HEAD);
+    snprintf(t, sizeof t, "%d", m->number);
+    words(X + 105, TOP, HEAD, t, T_VAL, m->met ? mk_soft() : dim(), 1);
+    const char *s = m->met ? m->name : "???";
+    const float room = W - 129 - PAD - (m->boss || m->fresh ? 130 : 0);
+    words(X + 129, TOP, HEAD, s, mk_fit(s, 42, 24, room), m->met ? MK_WHITE : dim(), 0);
+    if (m->boss || m->fresh) words(r, TOP, HEAD, m->boss ? "Boss" : "New", T_VAL, YELLOW, 1);
+    mk_window(X, Y0, W, y2 - GAP - Y0);
+    numbers_text(m, v);
+    for (int i = 0; i < 5; i++) { const float x = X + PAD + (i > 2 ? 435.f : 0); value(x, x + 375, Y0 + 22 + LINE * (float)(i % 3), LINE, value_name(i), v[i], m->met); }
+    facts(m, X, W, y2, y3, X + 294);
+}
+/* the touch look's buttons: what the controller look has as keys, always at the same places */
+enum { F_ONLY, F_VIEW, F_ART, F_BACK, F_N };
+static const char *foot_word(int i) {
+    switch (i) {
+    case F_ONLY: return bst_met() ? B.only ? "Show all" : "Only met" : NULL;
+    case F_VIEW: return B.big ? "Compact view" : "Big view";
+    case F_ART: return bst_both(entry()) ? B.art == BST_PIXEL ? "HD art" : "Pixel art" : NULL;
+    default: return "Back";
+    }
+}
+static float foot_w(int i) { return i == F_VIEW ? VIEW_W : FOOT_W; }
+static float foot_x(int i) { return i == F_ONLY ? X0 : i == F_VIEW ? X1 - 2 * (FOOT_W + FOOT_GAP) - VIEW_W : (float)(X1 - FOOT_W - (F_BACK - i) * (FOOT_W + FOOT_GAP)); }
+static void inside(void *user) {
+    const bst_entry *m = user;
+    head();
+    if (B.big) big(m); else compact(m);
+    if (g_touch) for (int i = 0; i < F_N; i++) if (foot_word(i)) {
+        mk_window(foot_x(i), g_l.foot_y, foot_w(i), g_l.foot_h);
+        bp_text_box(foot_x(i), g_l.foot_y, foot_w(i), g_l.foot_h, foot_word(i), mk_fit(foot_word(i), 42, 24, foot_w(i) - 36), MK_WHITE);
+    }
+}
+/* the list runs on after the finger, slower and slower */
+static void run_on(void) {
+    const uint64_t now = SDL_GetTicks();
+    float dt = (float)(now - T.ms) / 1000;
+    if (T.on || T.speed == 0) return;
+    T.ms = now;
+    dt = fminf(dt, .1f);
+    T.rest += T.speed * dt;
+    const int n = (int)T.rest, was = B.first;
+    T.rest -= (float)n;
+    if (n) { first_to(B.first + n); if (B.first != was + n) T.speed = 0; }
+    T.speed *= expf(-2.2f * dt);
+    if (fabsf(T.speed) < 1.5f) T.speed = T.rest = 0;
+}
+void beastpage_draw(int w, int h, int touch, int style) {
+    if (!B.open || !B.nshow) return;
+    if (B.change != bst_change()) { art_free(); list_make(); }
+    g_k = fminf((float)w / 1920, (float)h / 1080);
+    const int was_touch = g_touch, was_rows = ROWS;
+    layout(touch, h);
+    if (touch != was_touch || ROWS != was_rows) { B.in = 0; first_to(touch && !was_touch ? B.at / 14 * 14 : B.first); first_seen(); }
+    if (touch) run_on();
+    const int e = entry(), both = bst_both(e);
+    bst_entry m;
+    bst_get(e, &m);
+    art_read(e, art_now());
+    if (B.big) big_make();
+    int btn[7], n = 0;
+    const char *label[7];
+    if (B.in) { btn[n] = OVG_DPAD_UD; label[n++] = "Places"; btn[n] = OVG_B; label[n++] = "Back"; }
+    else {
+    btn[n] = OVG_A; label[n++] = B.big ? "Compact view" : "Big view";
+    btn[n] = OVG_B; label[n++] = "Back";
+    if (both) { btn[n] = OVG_Y; label[n++] = B.art == BST_PIXEL ? "HD art" : "Pixel art"; }
+    if (bst_met()) { btn[n] = OVG_X; label[n++] = B.only ? "Show all" : "Only met"; }
+    btn[n] = OVG_L; label[n++] = "";
+    btn[n] = OVG_R; label[n++] = B.big ? "Monster" : "Page";
+    if (more() && m.met) { btn[n] = OVG_DPAD_R; label[n++] = "Places"; }
+    }
+    gl1_overlay_fill(0, 0, w, h, .03f, .05f, .16f, 1);
+    const mk_page_t p = {.x = X0, .y = TOP, .w = X1 - X0, .h = (touch ? g_l.foot_y + g_l.foot_h : Y1) - TOP, .bare = 1, .draw = inside, .user = &m, .nkey = touch ? 0 : n, .btn = btn, .label = label, .style = style};
+    mk_page(&p, w, h);
+}
+
+/* ---- a finger, or the mouse: a row chooses it, the chosen one or the picture swaps the view, the space outside leaves ---- */
+enum { W_NONE, W_OUT, W_PIC, W_PLACES, W_PREV, W_NEXT, W_BAR, W_FOOT, W_ROW = W_FOOT + F_N };
+static int at(float wx, float wy, float *x, float *y) {
+    *x = *y = 0;
+    const int in = mk_point(wx, wy, x, y);
+    if (g_touch && *y >= g_l.foot_y - 6) {  /* the buttons at the foot, down to the screen's edge */
+        for (int i = 0; i < F_N; i++) if (foot_word(i) && *x >= foot_x(i) - 12 && *x < foot_x(i) + foot_w(i) + 12) return W_FOOT + i;
+        return in ? W_NONE : W_OUT;
+    }
+    if (!in) return W_OUT;
+    if (*y >= B.py && *x >= X0 + GAP + (B.big ? BIG_W : LIST_W) && (B.in || more())) return W_PLACES;
+    if (B.big) {
+        if (*x >= X0 + BIG_W || *y < Y0) return W_NONE;
+        if (g_touch && B.nshow > 1 && fabsf(*y - (float)(Y0 + Y1) / 2) < SIDE * 1.2f) { if (*x < X0 + IN + 48 + SIDE) return W_PREV; if (*x > X0 + BIG_W - IN - 48 - SIDE) return W_NEXT; }  /* larger than what is drawn */
+        return W_PIC;
+    }
+    if (*x >= X0 + LIST_W + GAP) return *y < TOP + 435 + g_l.up ? W_PIC : W_NONE;
+    if (g_touch && B.nshow > ROWS && *x >= X0 + LIST_W - 45 && *x < X0 + LIST_W + GAP && *y >= Y0) return W_BAR;
+    const int k = (int)floorf((*y - ROW_Y) / ROW_H);
+    return *y >= ROW_Y && k < ROWS && top_row() + k < B.nshow && *x < X0 + LIST_W ? W_ROW + k : W_NONE;
+}
+static void bar_to(float y) { first_to((int)lroundf((y - (float)Y0 - 60) / ((float)(Y1 - Y0) - 120) * (float)(B.nshow - ROWS))); }
+int beastpage_touch(int action, float wx, float wy) {
+    float x, y;
+    if (!B.open) return 0;
+    const int what = at(wx, wy, &x, &y);
+    const uint64_t now = SDL_GetTicks();
+    if (action == 0) {
+        const int ran = what >= W_ROW && fabsf(T.speed) > 4;  /* a finger on a list that runs stops it, no more */
+        T.on = 1; T.what = what; T.moved = ran; T.at = what == W_PLACES ? B.top : g_touch ? B.first : B.at; T.x0 = x; T.y0 = T.y = y; T.speed = T.rest = 0; T.ms = now;
+        return 0;
+    }
+    if (!T.on) return 0;
+    if (fabsf(x - T.x0) > 18 || fabsf(y - T.y0) > 18) T.moved = 1;
+    if (action == 1) {
+        if (T.what == W_BAR) { bar_to(y); return 0; }
+        if (!T.moved) return 0;
+        if (T.what == W_PLACES) { B.top = T.at; places_go(-(int)lroundf((y - T.y0) / 57)); }
+        else if (T.what >= W_ROW && !g_touch) go(T.at - (int)lroundf((y - T.y0) / ROW_H));  /* the list goes with the finger */
+        else if (T.what >= W_ROW) {
+            first_to(T.at - (int)lroundf((y - T.y0) / ROW_H));
+            if (now > T.ms) {
+                const float v = -(y - T.y) / ROW_H * 1000 / (float)(now - T.ms), part = fminf((float)(now - T.ms) / 60, 1);
+                T.speed += (v - T.speed) * part;
+                T.speed = fmaxf(-FAST, fminf(T.speed, FAST));
+                T.ms = now; T.y = y;
+            }
+        }
+        return 0;
+    }
+    T.on = 0;
+    if (now - T.ms > 90 || T.what < W_ROW || !g_touch || action != 2) T.speed = 0;  /* it stood still before it was lifted */
+    T.ms = now;
+    if (action != 2) return 0;
+    if (T.moved && g_touch && B.big && (T.what == W_PIC || T.what == W_PREV || T.what == W_NEXT) && fabsf(x - T.x0) > 90 && fabsf(x - T.x0) > fabsf(y - T.y0)) { round_go(x < T.x0 ? 1 : -1); return 0; }
+    if (T.moved || what != T.what) return 0;
+    T.speed = 0;
+    if (what == W_OUT) return beastpage_press(PB_B);
+    if (what >= W_FOOT && what < W_ROW) {
+        static const int key[F_N] = {PB_X, PB_A, PB_Y, PB_B};
+        return beastpage_press(key[what - W_FOOT]);
+    }
+    if (what == W_PREV || what == W_NEXT) round_go(what == W_NEXT ? 1 : -1);
+    else if (what == W_BAR) bar_to(y);
+    else if (what == W_PLACES) { if (!g_touch) { B.in ^= 1; B.top = 0; } }
+    else if (what == W_PIC) view(!B.big);
+    else if (what >= W_ROW) { const int i = top_row() + what - W_ROW; if (i == B.at) view(1); else go(i); }
+    return 0;
+}
+void beastpage_log(char *o, int n) {
+    const int k = snprintf(o, (size_t)n, "bestiary %s %d of %d%s%s", B.big ? "big" : "compact", entry() + 1, B.nshow, B.only ? " only met" : "", B.nshow ? art_now() == BST_PIXEL ? " pixel" : " hd" : "");
+    if (B.in && k > 0 && k < n) snprintf(o + k, (size_t)(n - k), " places from %d of %d", B.top + 1, B.all);
+}

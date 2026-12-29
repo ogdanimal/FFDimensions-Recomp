@@ -26,6 +26,12 @@ int mapnow_get(mapnow_t *o) {
     }
     return 1;
 }
+int mapnow_where(int *scen, int *map) {
+    const gaddr gc = game();
+    if (gc) { *scen = (int)gld32(gc + 0x190c0); *map = (int)gld32(gc + 0x32c08u + 0xbf00u); }
+    return gc != 0;
+}
+int mapnow_lang(void) { const gaddr gc = game(); return gc ? (int)gld32(gc + 8) : -1; }
 int mapnow_flag(void *u, int type, int bank, int id) {
     static const int size[6] = {128, 512, 96, 512, 32, 32};
     static const gaddr at[6] = {0xc360, 0xc37c, 0xc370, 0xc4fc, 0xc67c, 0};

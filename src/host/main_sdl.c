@@ -41,6 +41,7 @@
 #include "runresult.h"
 #include "runmark.h"
 #include "mapbtn.h"
+#include "beastnote.h"
 #include "savedpics.h"
 #include "prelude.h"
 #include "menusound.h"
@@ -1303,6 +1304,7 @@ static int app_main(int argc, char **argv) {
         rifts_title_draw(pw, ph);
         runmark_draw(pw, ph);
         mapbtn_draw(pw, ph);
+        beastnote_draw(pw, ph);
         if (rifts_title_chosen()) { settings_toggle(); settings_ui_rifts(); }  /* the title menu's row */
         { int have, left; if (rifts_title_resume(&have, &left)) { settings_toggle(); settings_ui_resume(have, left); } }  /* limited saving: which save */
         game_script_after();

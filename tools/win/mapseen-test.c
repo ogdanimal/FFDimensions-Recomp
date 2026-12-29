@@ -361,6 +361,20 @@ static void t_waits(void) {
     snprintf(g_dir, sizeof g_dir, "%s", d);
     check(ok && entries() == 2, "no save folder: nothing is read, nothing is written");
 }
+static int g_ran[3], g_turn;
+static void job_a(void) { g_ran[0] = ++g_turn; }
+static void job_b(void) { g_ran[1] = ++g_turn; }
+static void t_two(void) {  /* two files of ours wait at once (mapseen.bin, bestiary.bin) */
+    fresh();
+    hand(1, 77);
+    atomic_store(&g_map_busy, 1);
+    saves_after(job_a); saves_after(job_b); saves_after(job_a);
+    usleep(20000);
+    const int early = g_turn;
+    atomic_store(&g_map_busy, 0);
+    saves_idle(0);
+    check(!early && g_ran[0] && g_ran[1] && g_ran[0] != g_ran[1] && g_turn <= 3, "two files of ours at once: both are written, after the game's save");
+}
 int main(int argc, char **argv) {
     t_main = 1;
     char d[900], c[950];
@@ -376,7 +390,7 @@ int main(int argc, char **argv) {
 #ifndef _WIN32
     t_killed();
 #endif
-    t_limit(); t_mixed(); t_waits();
+    t_limit(); t_mixed(); t_waits(); t_two();
     check(!t_again, "no file had to be swapped twice, in all of this (Windows: a save that is open cannot be swapped)");
     fresh(); gone("save.bin"); rmdir(d);
     printf("%s\n", g_fails ? "FAILED" : "all passed");

@@ -820,7 +820,10 @@ static void fp_draw_in(void) {
         else if (why) bp_text(960, y + 436, why, 28, FC_BAD, 1);
         else if (same >= 0) { snprintf(t, sizeof t, "You already have a run with this code (%s): see Continue a run.", g_fp_run[same].created); bp_text(960, y + 436, t, fp_fit(t, 28, 1080), FC_BAD, 1); }
         else if (g_fp_msg[0]) fp_message(y + 436);
-        else if (fo_no_healer(&s)) bp_text(960, y + 436, "One side gets no White Mage and no Red Mage in this draw.", 28, FC_SOFT, 1);
+        else if (fo_no_healer(&s)) {
+            static const char none[] = "One side gets no White Mage and no Red Mage in this draw.";
+            bp_text(960, y + 436, none, fp_fit(none, 28, 1120), FC_SOFT, 1);
+        }
         fp_button(FB_START, 800, b, "Start this run", 38); b += 58;
         fp_button(FB_OPT, 800, b, "Run options...", 38); b += 58;
         fp_button(FB_NEWCODE, 800, b, "New code", 38); b += 58;

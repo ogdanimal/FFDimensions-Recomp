@@ -64,6 +64,7 @@ void textfit_layout_entry(ctx_t *c) {
 
 uint64_t menu_label_str(int id, uint64_t str) {  /* cmdlay.h */
     static char left[2][96];
+    if (id == CMDLAY_OWN) return (uint64_t)(uintptr_t)cmdlay_own_word();
     if ((id != 0x3b && id != 0x3c) || !str) return str;
     char *t = left[id - 0x3b];
     return rt_menu_label(id, (const char *)str, t, sizeof left[0]) ? (uint64_t)(uintptr_t)t : str;
@@ -111,6 +112,7 @@ int textfit_pre(ctx_t *c, uint64_t addr) {
         int room = 0;
         for (size_t i = 0; i < sizeof k_lay_room / sizeof k_lay_room[0]; i++)
             if (k_lay_room[i].id == g_lay_id) room = k_lay_room[i].end_x - x;
+        if (cmdlay_own_drawing()) c->x[2] = str = menu_label_str(CMDLAY_OWN, 0);
         if (g_lay_id == 0x3b || g_lay_id == 0x3c) {  /* the main menu's Quick Save and Save: a run with limited saving shows what is left */
             const uint64_t t = menu_label_str(g_lay_id, str);
             if (t != str) { c->x[2] = str = t; room = anchor & 2 ? MENU_BTN_ROOM : MENU_ROW_ROOM; }

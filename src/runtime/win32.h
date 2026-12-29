@@ -44,6 +44,7 @@ void *pthread_getspecific(pthread_key_t k);
 int pthread_setspecific(pthread_key_t k, const void *v);
 int pthread_create(pthread_t *t, const void *attr, void *(*fn)(void *), void *arg);  /* 16 MB stack */
 int pthread_join(pthread_t t, void **ret);
+int pthread_detach(pthread_t t);
 
 /* ---- clocks: Linux clock ids (the guest's), QueryPerformanceCounter for the monotonic ones */
 typedef int clockid_t;

@@ -202,6 +202,7 @@
     X(CUI_MENU_300, 0x300, 0x300)  /* shop: 1 = there is something to sell */ \
     X(CUI_MENU_88C, 0x88c, 0x7f8)  /* 3 */ \
     X(CUI_MENU_BB0, 0xbb0, 0xb1c)  /* the touch zone that is held */ \
+    X(CUI_MENU_BA8, 0xba8, 0xb14)  /* .. that was let go in this tick */ \
     X(CUI_MENU_890, 0x890, 0x7fc)  /* 3 */ \
     X(CUI_MENU_ZONES, 0x8a4, 0x810)  /* 4 */ \
     X(CUI_MENU_BD4, 0xbd4, 0xb40)  /* the top window's slide (another hero) */ \

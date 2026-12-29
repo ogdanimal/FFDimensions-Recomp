@@ -143,7 +143,8 @@ static void v2t_pill_c(ov_canvas *c, float x, float y, float w, int held, int ic
     v2t_skin(c, x, y, w, 40 * TP, 0, held ? 168 : 128, 152, 40, 20, 1);
     float tx = x + w / 2;
     if (icon) { v2t_pic(c, x + 16 * TP, y + 9 * TP, 22 * TP, 22 * TP, 1, 209, 22, 22); tx = x + 16 * TP + 22 * TP + (w - 38 * TP - 16 * TP) / 2; }
-    while (z > 22 && bp_text_width(label, z) > w - (icon ? 60 * TP : 24 * TP)) z -= 1;
+    while (z > 24 && bp_text_width(label, z) > w - (icon ? 60 * TP : 24 * TP)) z -= 1;
+    while (z > 22 && bp_text_width(label, z) > w - (icon ? 52 * TP : 10 * TP)) z -= 1;  /* (closer to the ends before a pixel font drops to half its size) */
     float bx0 = icon ? x + 38 * TP : x, bw0 = icon ? w - 38 * TP - 16 * TP : w;
     (void)tx;
     bp_text_box(bx0, y, bw0, 40 * TP, label, z, col);  /* owner 12-20: centred by the ink */
@@ -173,7 +174,7 @@ static const struct { int r; const char *v[5]; } k_tseg[] = {
     {R_PIXEL, {"On", "Off"}}, {R_LOWLAT, {"On", "Off"}}, {R_PXVARIANTS, {"On", "Off"}}, {R_PXCOLOURS, {"i-mode", V2_HD " colours"}},
     {R_MUSRES, {"Continue", "Restart"}}, {R_SS, {"Off", "2x"}}, {R_SCALING, {"Fit", "Pixel-perfect"}},
     {R_BWIDTH, {"Compact", "Full"}}, {R_BPOS, {"Standard", "Lower"}}, {R_BSIZE, {"Standard", "Large"}},
-    {R_DWIDTH, {"Compact", "Full"}}, {R_DPOS, {"Standard", "Lower"}}, {R_DSIZE, {"Standard", "Large"}}, {R_MFACES, {"On", "Off"}}, {R_DFACES, {"On", "Off"}},
+    {R_DWIDTH, {"Compact", "Full"}}, {R_DPOS, {"Standard", "Lower"}}, {R_DSIZE, {"Standard", "Large"}}, {R_MFACES, {"On", "Off"}}, {R_DFACES, {"On", "Off"}}, {R_BSTNOTE, {"On", "Off"}},
     {R_MMSIZE, {"75%", "100%", "125%", "150%"}}, {R_MMAREA, {"4:3", "16:9", "Full width"}},
     {R_FONT, {"Game", "Custom"}}, {R_FFMODE, {"Hold", "Toggle"}}, {R_TMOVE, {"Stick", "D-pad"}}, {R_TBATTLE, {"Auto", "All"}}, {R_TMENUS, {"Auto", "All"}},
     {R_PXMISSING, {V2_HD " as is", "Half size"}}, {R_PXGRID, {"Sharp", "Smooth"}}, {R_PXZOOM, {"Off", "1.25x", "1.5x"}}, {R_PXPERFECT, {"Off", "On"}},
@@ -425,10 +426,10 @@ static void v2t_row(ov_canvas *c, int slot, int r, float X, float RW, float y, f
         char t[120];
         if (r == R_REFILL) snprintf(t, sizeof t, "%s", g_help_armed[0] ? "Press again to refill" : "Refill");
         else if (r == R_ADDGIL) snprintf(t, sizeof t, "%s", g_help_armed[1] ? "Press again to add" : "Add 10,000 Gil");
-        else snprintf(t, sizeof t, "%s", r == R_DATADIR || r == R_RESTORE ? cur : r == R_WINRESET ? "Reset" : r == R_KEEPRM ? "Remove" : r == R_TITLE ? "Return" : "Open");
+        else snprintf(t, sizeof t, "%s", r == R_DATADIR || r == R_RESTORE ? cur : r == R_WINRESET || r == R_BSTRESET ? "Reset" : r == R_REMOVE || r == R_PXRM || r == R_CUSTRM || r == R_KEEPRM ? "Remove" : r == R_TITLE ? "Return" : "Open");
         float z = 31;
         while (z > 22 && bp_text_width(t, z) > x1 - x0 - 30) z -= 1;
-        bp_text_box(x0, cyy, x1 - x0, ch, t, z, V2_WHITE);
+        bp_text_box(x0, cyy, x1 - x0, ch, t, z, off ? V2_DIM : V2_WHITE);
     }
     if (sel) {
         const float lstart = cc - lw / 2, HT = lstart - HG - 13 * HK;  /* the tip HG units left of the first letter (bp hand box: 113 left, 13 right of the tip) */
@@ -453,13 +454,8 @@ static void v2t_overlays(ov_canvas *c, int w, int h, int pv) {
         if (sample) v2_swatch(px + pw / 2 - 160, py + 120 + n * bh + 10, 320, sample - 30);
     }
     if (g_v2_cf) {
-        char q[200], v[96];
-        if (g_v2_cf == R_QUIT) snprintf(q, sizeof q, "Quit the game?");
-        else if (g_v2_cf == R_TITLE || g_v2_cf == R_TITLE_B) snprintf(q, sizeof q, "%s", k_title_ask);
-        else if (g_v2_cf == R_REMOVE) snprintf(q, sizeof q, "Remove the %s game files?", datadir_version_name((ffd_ver_t)other_version()));
-        else if (g_v2_cf == R_CUSTRM) rmset_question(q, sizeof q);
-        else if (g_v2_cf == R_KEEPRM) snprintf(q, sizeof q, "Remove the kept download?");
-        else { row_value(R_RESTORE, v, sizeof v); snprintf(q, sizeof q, "Restore the backup %s?", v); }
+        char q[200];
+        v2_question(g_v2_cf, q, sizeof q);
         char left[120];
         const int more = v2_cf_saves(left, sizeof left);  /* (a line more: the window is taller, so it stands clear of the buttons) */
         const float pw = 1000, ph = more ? 400 : 360, px = (1920 - pw) / 2, py = (1080 - ph) / 2, bw = 152 * TP * .9f;

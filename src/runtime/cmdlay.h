@@ -8,8 +8,19 @@ void cmdlay_sync(int dx, int cmd);   /* every frame before render: dx = widescre
 void cmdlay_scope(int on, int dx);   /* around DrawMainMenu / InitMenuItemCtrl (dx = the current ws_dx()) */
 void cmdlay_member_scope(int on);    /* around DrawMemberInfo */
 int cmdlay_member_rows(void);  /* v0.1.5: DrawMemberInfo draws the HP / MP and JLV / AP blocks together (ctrlui_w.c) */
+/* our own row of the main menu, "Bestiary", controller look only. The game knows nothing of it: its entry (MenuClass + 0x20) stays the one the hand came from */
+int cmdlay_own_row(void);      /* 1 = the hand is on it */
+void cmdlay_own_draw(uint64_t gfx);  /* right after DrawMainMenu's body, before cmdlay_keep_end; both engines */
+int cmdlay_own_hand(void);     /* how much lower the main menu's hand is drawn for it (0 = the hand is not on it) */
+int cmdlay_own_drawing(void);  /* the record that is drawn now is this row: its text is menu_label_str(CMDLAY_OWN) */
+int cmdlay_own_at(float x, float y);  /* a point in the menu's units is on it */
+void cmdlay_own_take(void);    /* the hand goes there (a click) */
+int cmdlay_own_zone(int id);   /* the touch look: this entry of the game's table of buttons is our "Bestiary" button */
+int cmdlay_own_tapped(void);   /* .. and it was tapped just now; reads the game only */
+enum { CMDLAY_OWN = -2 };
+const char *cmdlay_own_word(void);  /* its text in the game's language, the bestiary page's title too */
 void cmdlay_row_step(int d);   /* main menu, controller look: the hand one row up (-1) or down (1), as the rows are shown */
-uint64_t menu_label_str(int id, uint64_t str);  /* textfit.c / textfit113.c: what the main menu shows for that record: str, or "Save (3 left)" with limited saving */
+uint64_t menu_label_str(int id, uint64_t str);  /* textfit.c / textfit113.c: what the main menu shows for that record: str, or "Save (3 left)" with limited saving; CMDLAY_OWN: our own row's */
 int cmdlay_menu_state(void);   /* the page's state (MenuClass + 0x40; the Job page: 0 popup, 1 picking, 2 the change preview, 10 a dialog) */
 void cmdlay_rec_dump(int from, int to);  /* TEST: records from .. to of the table into the log (type, parameter, x, y, w, h, flags) */
 void cmdlay_page_recs_sync(void);  /* portraits: the pages' windows in the layout table, as the page wants them now */

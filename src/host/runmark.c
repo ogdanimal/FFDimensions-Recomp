@@ -30,10 +30,11 @@ static void make(const char *code, int win_h) {
     if (ts < 10) ts = 10;
     const int o = (int)(ts / 14) + 1;
     font_menu = font_custom_on;  /* the player's own font, as on the title (rifts_title.c) */
-    ov_begin(&g_cv, ov_text_width(ts, code) + 2 * o, ov_font_height(ts) + 2 * o, 0);
+    const int top = o + font_rise(ts);  /* a pixel font's letters are taller than their line at some sizes: their tops were cut off */
+    ov_begin(&g_cv, ov_text_width(ts, code) + 2 * o, ov_font_height(ts) + top + o, 0);
     ov_over = 1;
-    for (int dy = -o; dy <= o; dy += o) for (int dx = -o; dx <= o; dx += o) if (dx || dy) ov_text(&g_cv, o + dx, o + dy, ts, code, 0x000000);
-    ov_text(&g_cv, o, o, ts, code, 0xffffff);
+    for (int dy = -o; dy <= o; dy += o) for (int dx = -o; dx <= o; dx += o) if (dx || dy) ov_text(&g_cv, o + dx, top + dy, ts, code, 0x000000);
+    ov_text(&g_cv, o, top, ts, code, 0xffffff);
     ov_over = 0;
     font_menu = 0;
     for (int i = 0; i < g_cv.w * g_cv.h; i++) g_cv.px[4 * i + 3] = (uint8_t)(g_cv.px[4 * i + 3] * 11 / 20);

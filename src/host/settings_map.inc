@@ -2,6 +2,7 @@
  * (padui.c); the menu below it is never seen: leaving the page closes it */
 #include "mappage.h"
 #include "twofinger.h"
+#include "../runtime/bstnote.h"
 #include "../runtime/mapseen.h"
 
 int settings_ui_map_close(void) { if (!g_open || g_pg != PG_MAP) return 0; settings_ui_close(); return 1; }
@@ -20,6 +21,7 @@ static int g_map_new;
 int settings_ui_map_new(void) { const int n = g_map_new; g_map_new = 0; return n; }
 static void map_poll(void) {
     mapseen_tick();
+    bst_tick();
     if (!padui_take_map()) return;
     if (g_open || !mappage_open()) { rt_log("map page: not now\n"); return; }
     padui_release_all();  /* the button is let go on the page, so the game never hears of it: the hero walked on, the next R did nothing (1.1.3; W 12-28) */

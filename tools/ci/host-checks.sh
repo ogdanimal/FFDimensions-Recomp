@@ -65,7 +65,7 @@ else no "recomplauncher.json" "missing or not the repository's"; fi
 
 if [ "$EXE" = "$PKG/ffd" ]; then
     CC=${CC:-cc}
-    for t in obbfile-test artkeep-test winfit-test padstate-test fourjob-test savelimit-test rando-test overlay-test runfile-test runcount-test textsafe-test savecheck-test titleword-test tilehole-test ratelist-test mapsave-test sheetahead-test mapdata-test mapplace-test mapseen-test mapview-test twofinger-test; do
+    for t in obbfile-test artkeep-test winfit-test padstate-test fourjob-test savelimit-test rando-test overlay-test runfile-test runcount-test textsafe-test savecheck-test titleword-test tilehole-test ratelist-test mapsave-test sheetahead-test mapdata-test bstdata-test bstseen-test mapplace-test mapseen-test mapview-test twofinger-test; do
         if "$CC" -O1 -Wall -Werror -o "$T/$t" "$R/tools/win/$t.c" -lm && "$T/$t" > "$T/$t.txt"; then ok "unit $t ($(grep -c '^PASS ' "$T/$t.txt") cases)"
         else no "unit $t" "$(grep FAIL "$T/$t.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
     done
@@ -90,6 +90,8 @@ if [ "$EXE" = "$PKG/ffd" ]; then
     if echo '#include <curl/curl.h>' | "$CC" -E - > /dev/null 2>&1; then
         if "$CC" -w -fsyntax-only "$R/tools/ci/curl-opts.c"; then ok "curl's numbers"; else no "curl's numbers" "src/host/net_curl_opts.h differs from curl's own header"; fi
     else echo "SKIP curl's numbers (no curl/curl.h here: libcurl4-openssl-dev)"; fi
+    # every row that asks has its question in v2_question, for both looks: no look has words of its own
+    if grep -nE 'g_v2_cf == R_' "$R"/src/host/settings_*.inc "$R/src/host/settings_ui.c" > "$T/cf.txt"; then no "a question outside v2_question" "$(head -3 "$T/cf.txt" | tr '\n' ' ')"; else ok "the settings' questions stand in one place"; fi
     if bash "$R/tools/ci/hidewin-check.sh" > "$T/hw.txt" 2>&1; then ok "hidden test runs: $(sed -n 's/^PASS //p' "$T/hw.txt")"; else no "hidden test runs" "$(head -3 "$T/hw.txt" | tr '\n' ' ')"; fi
     if bash "$R/tools/pack/test-pack-source.sh" > "$T/ps.txt" 2>&1; then ok "pack-source.txt ($(tail -n 1 "$T/ps.txt"))"; else no "pack-source.txt" "$(grep FAILED "$T/ps.txt" | head -3 | tr '\n' ' ')"; fi
 fi

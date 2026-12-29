@@ -79,8 +79,14 @@ static int hk_lay_entry(g32 *c, gaddr pc, void *u) {
 }
 int fourjob113_menu_label(int id, const char *label, char *o, size_t n);
 uint64_t menu_label_str(int id, uint64_t str) {  /* cmdlay.h */
-    static uint32_t left[2];
+    static uint32_t left[2], own;
     char t[96];
+    if (id == CMDLAY_OWN) {
+        const char *w = cmdlay_own_word();
+        if (!own && !(own = g_malloc(sizeof t))) return 0;
+        snprintf((char *)G2H(own), sizeof t, "%s", w);
+        return own;
+    }
     if ((id != 0x3b && id != 0x3c) || !str) return str;
     uint32_t *a = &left[id - 0x3b];
     if (!fourjob113_menu_label(id, gs((uint32_t)str), t, sizeof t) || (!*a && !(*a = g_malloc(sizeof t)))) return str;
@@ -92,6 +98,7 @@ static int hk_lay_str(g32 *c, gaddr pc, void *u) {  /* GameClass::DrawString / D
     if (pc == IMG32(0xc7754)) padui_title_pre(c, g_lay_id, 2, 3, 4, 5);  /* finding 14: a sub-menu title in its title window */
     if (g_lay_id == 0x137 && g_test_place) c->r[2] = g_test_place;
     int x = (int)c->r[3], anchor = (int)gld32(c->r[13] + 4), room = g_lay_id == 0x137 ? 480 - x : 0;
+    if (cmdlay_own_drawing()) { const uint32_t t = (uint32_t)menu_label_str(CMDLAY_OWN, 0); if (t) c->r[2] = t; }
     if (g_lay_id == 0x3b || g_lay_id == 0x3c) {  /* 1.2.0 twin: textfit.c, what is left of the saves */
         const uint32_t t = (uint32_t)menu_label_str(g_lay_id, c->r[2]);
         if (t != c->r[2]) { c->r[2] = t; room = anchor & 2 ? 118 : 140; }

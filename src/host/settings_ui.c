@@ -63,8 +63,8 @@
 
 enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_VOLUME, R_PAUSE, R_MUSRES, R_SOUNDS, R_RUNCODE, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE, R_PIXEL, R_MSTYLE,
        R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE,  /* battle reward rates, encounter rate (owner 12-11) */
-       R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_ANYJOB, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_FFMODE, R_TURNMARK, R_MFACES, R_DFACES, R_MMPLACE, R_MMSIZE, R_MMAREA, R_WINR, R_WING, R_WINB, R_FONT, R_PXPRESET, R_PXSRC0, R_PXSRC_LAST = R_PXSRC0 + 9, R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS,  /* issue #17 (W 12-20): Pixel mode art source rows */  /* owner 12-18: custom font / art (value rows) */  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
-       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_PXCUST, R_PXRM, R_SHORTCUT, R_LOGDIR, R_TITLE, R_FOLLY, R_REFILL, R_ADDGIL, R_REMAP, R_WINRESET, R_WINPOP, R_CHEATS, R_BACK, R_TITLE_B, R_QUIT, R_COUNT };  /* R_TITLE_B: Return to title again, between Back and Quit (the owner, 12-23) */  /* R_WINPOP / R_CHEATS: the new menu's pop-ups (settings_menu.inc) */  /* R_IMPORT on: action rows */
+       R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_ANYJOB, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_FFMODE, R_TURNMARK, R_MFACES, R_DFACES, R_MMPLACE, R_MMSIZE, R_MMAREA, R_BSTNOTE, R_WINR, R_WING, R_WINB, R_FONT, R_PXPRESET, R_PXSRC0, R_PXSRC_LAST = R_PXSRC0 + 9, R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS,  /* issue #17 (W 12-20): Pixel mode art source rows */  /* owner 12-18: custom font / art (value rows) */  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
+       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_PXCUST, R_PXRM, R_SHORTCUT, R_LOGDIR, R_TITLE, R_FOLLY, R_REFILL, R_ADDGIL, R_REMAP, R_BSTRESET, R_WINRESET, R_WINPOP, R_CHEATS, R_BACK, R_TITLE_B, R_QUIT, R_COUNT };  /* R_TITLE_B: Return to title again, between Back and Quit (the owner, 12-23) */  /* R_WINPOP / R_CHEATS: the new menu's pop-ups (settings_menu.inc) */  /* R_IMPORT on: action rows */
 
 static settings_host_t g_host;
 int settings_ui_save_file(const char *name, unsigned char *b, size_t *n, char *msg, size_t mn) { return g_host.run_file ? g_host.run_file(1, name, b, n, msg, mn) : -1; }
@@ -74,6 +74,7 @@ static datadir_backup_t g_bk[10];
 static int g_bk_n, g_bk_sel, g_bk_armed, g_bk_staged;
 static int px_no_diff(void);  /* settings_menu.inc: Pixel Mode's Pixel-perfect display gives the same picture On and Off here (0 = it does not) */
 static int g_pix_w, g_pix_h;  /* owner finding 21: the window's drawable size (settings_ui_draw), for the pixel-perfect note on the size row */
+static int g_bst_armed, g_bst_failed;  /* Reset bestiary */
 static int g_boot_lang, g_boot_ws, g_open, g_sel, g_title_armed, g_quit_armed, g_remove_armed, g_remove_failed, g_version;  /* g_version: the Game version row's choice */
 static int g_held[PB_COUNT];
 static int g_log_state;  /* the log row's last result (winlog_open_folder; 3 = it failed), shown as its help on Android */
@@ -102,7 +103,7 @@ static int g_shortcut_state;  /* R_SHORTCUT: 0 not asked, 1 asked the launcher, 
 #pragma clang diagnostic push
 #pragma clang diagnostic error "-Wexcess-initializers"  /* a list too long would lose its end mark (gcc only warns) */
 #endif
-static const struct { const char *name; int rows[22]; } k_groups[] = {  /* rows + the -1 end mark */
+static const struct { const char *name; int rows[24]; } k_groups[] = {  /* rows + the -1 end mark */
     {"Game", {R_TITLE, R_VER, R_LANG, R_FOLLY, R_RUNCODE, R_FONT, R_DATADIR, R_IMPORT, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_SHORTCUT, R_LOGDIR, -1}},
     {"Gameplay", {R_EXP, R_GIL, R_JP, R_ENC, R_TURNMARK, R_BSPEED, R_INVINCIBLE, R_ANYJOB, R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_REFILL, R_ADDGIL, R_WINR, R_WING, R_WINB, R_WINRESET, -1}},  /* owner 12-15: the turn marker + menu colour moved here from Display */
 #ifdef __ANDROID__
@@ -110,7 +111,7 @@ static const struct { const char *name; int rows[22]; } k_groups[] = {  /* rows 
 #else
 #define PAUSE_MIN " A minimized game always pauses."  /* (main_sdl.c, v113/main_win.c: want_pause = minimized || ...) */
 #endif
-    {"Display", {R_MODE, R_SIZE, R_PAUSE, R_VSYNC, R_LOWLAT, R_FPS, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_MFACES, R_DFACES, R_MMPLACE, R_MMSIZE, R_MMAREA, R_FZOOM, -1}},  /* owner 12-18: the dialog rows, a dup of the battle rows */
+    {"Display", {R_MODE, R_SIZE, R_PAUSE, R_VSYNC, R_LOWLAT, R_FPS, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_MFACES, R_DFACES, R_MMPLACE, R_MMSIZE, R_MMAREA, R_FZOOM, R_BSTNOTE, R_BSTRESET, -1}},  /* owner 12-18: the dialog rows, a dup of the battle rows */
     {"Picture", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_PIXEL, R_MSTYLE, R_MOTION, -1}},
     {"Controls", {R_CUI, R_GLYPH, R_FF, R_FFMODE, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_REMAP, -1}},
     {"Sound", {R_VOLUME, R_SOUNDS, R_MUSRES, -1}},  /* (owner 12-25: "Pause in background" is under Display) */
@@ -176,6 +177,9 @@ static void v2_x_clock(uint64_t ms);
 static void v2_pointer_press(float x, float y, int down);
 static int row_visible(int r);
 static int g_fp_more;  /* its "More info" is up, about the row under the hand */
+#include "beastpage.h"
+#include "../runtime/bestiary.h"
+#include "../runtime/anyjob.h"  /* rt_field_idle */
 #include "runresult.h"
 static int g_fp;  /* the page of Dimensional Rifts shown (settings_folly.inc), 0 = none */
 static int g_fp_focus, g_fp_keys, g_fp_type, g_fp_nb;
@@ -202,7 +206,7 @@ static struct { int on, hit, row, dir; float x, y, cx, cy; int at[4]; uint64_t n
 static int inside(const int r[4], float x, float y) { return r[2] > 0 && x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]; }
 static int g_opened_once;
 int settings_ui_opened(void) { return g_opened_once; }
-enum { ONLY_MAP = 1, ONLY_BTNS };
+enum { ONLY_MAP = 1, ONLY_BTNS, ONLY_BEASTS };
 static int g_page_only;  /* ONLY_*: that page alone is open: nothing of the settings was looked up, none was changed */
 static int g_rm_only;    /* the Remap page alone, from "New default buttons": leaving it goes back to the game */
 /* what the settings and the map page have in common */
@@ -246,18 +250,19 @@ static void moved_path(void) {
     const char *fs = SDL_getenv("FFD_SETTINGS"), *fl = SDL_getenv("FFD_SETTINGS_LAUNCHER");
     if (dd_state() == DM_DONE && (!(fs && *fs) || (fl && *fl == '1'))) settings_set_path(datadir_settings_path());
 }
-static void ex_free(void), map_closed(void);
+static void ex_free(void), map_closed(void), beasts_closed(void);
 void settings_ui_close(void) {
     if (!g_open) return;
     if (dd_state() == DM_RUNNING) return;  /* the data folder is being moved: the menu stays until it is done */
     cust_keep();
+    beasts_closed();
     map_closed();                          /* (before pg_busy: it forgets which page is open) */
     if (pg_busy()) return;                 /* so does the page of a running pixel import */
     fp_type_end();
     g_open = 0;
     if (g_page_only) {
         settings_ui_flush();  /* (nothing on the page changes a setting; F11 may) */
-        rt_log(g_page_only == ONLY_MAP ? "map page: left\n" : "settings: new buttons: Continue\n");
+        rt_log(g_page_only == ONLY_MAP ? "map page: left\n" : g_page_only == ONLY_BEASTS ? "bestiary: left\n" : "settings: new buttons: Continue\n");
         return;
     }
     lookpic_free();
@@ -705,7 +710,7 @@ static void pix_poll(void) {
 }
 /* owner 12-16: the same pages as at the first run (bluepage.h), over the game's picture; while one is up it takes the menu's input. Android too
  * (M 12-22): the pages are artflow.h's, "Choose" is the system picker and its copy (custom_android.c), which takes a while: g_pg_pick */
-enum { PG_NONE, PG_CHOOSE, PG_RUN, PG_DONE, PG_FAILED, PG_FLOW, PG_LOOK, PG_CUST, PG_MAP, PG_BTNS };  /* PG_FLOW: the pixel art pages (artflow.h); PG_LOOK: "How should your game look?" (settings_look.inc); PG_CUST: "Customize Pixel Mode" (settings_cust.inc); PG_MAP: the map of the place (settings_map.inc) */
+enum { PG_NONE, PG_CHOOSE, PG_RUN, PG_DONE, PG_FAILED, PG_FLOW, PG_LOOK, PG_CUST, PG_MAP, PG_BTNS, PG_BEASTS };  /* PG_FLOW: the pixel art pages (artflow.h); PG_LOOK: "How should your game look?" (settings_look.inc); PG_CUST: "Customize Pixel Mode" (settings_cust.inc); PG_MAP: the map of the place (settings_map.inc) */
 static int g_pg, g_pg_focus, g_pg_keys;  /* g_pg_keys: the last input in the menu was the keyboard or the mouse (as firstrun.c) */
 static bp_page_t g_pgp;
 static float g_pg_x = -1, g_pg_y = -1;
@@ -721,6 +726,7 @@ static void cust_press(int pb), cust_draw(int w, int h), cust_pointer(float x, f
 static int cust_hit(float x, float y);
 static void btns_press(int pb), btns_fill(void), btns_poll(void);  /* settings_btns.inc */
 static void map_press(int pb), map_draw(int w, int h), map_touch(int action, float x, float y), map_poll(void);  /* settings_map.inc */
+static void beasts_press(int pb), beasts_draw(int w, int h), beasts_touch(int action, float x, float y), beasts_poll(void);  /* settings_beasts.inc */
 static int pg_busy(void) {
     if (g_pg == PG_RUN && SDL_GetAtomicInt(&g_pix_state) == 1) return 1;
     if (g_pg == PG_FLOW && (g_pg_pick || af_running())) return 1;
@@ -780,6 +786,7 @@ static void pg_press(int pb) {
     if (g_pg == PG_LOOK) { look_press(pb); return; }
     if (g_pg == PG_CUST) { cust_press(pb); return; }
     if (g_pg == PG_MAP) { map_press(pb); return; }
+    if (g_pg == PG_BEASTS) { beasts_press(pb); return; }
     if (g_pg == PG_BTNS) { btns_press(pb); return; }
     if (g_pg == PG_FLOW) {
         const bp_page_t *p = af_page();
@@ -841,6 +848,7 @@ static void pg_draw(int w, int h) {
     if (g_pg == PG_LOOK) { look_draw(w, h); return; }
     if (g_pg == PG_CUST) { cust_draw(w, h); return; }
     if (g_pg == PG_MAP) { map_draw(w, h); return; }
+    if (g_pg == PG_BEASTS) { beasts_draw(w, h); return; }
     if (g_pg == PG_BTNS) btns_fill();
     static ov_canvas box, keys;
     float k = (float)w / 1920 < (float)h / 1080 ? (float)w / 1920 : (float)h / 1080;
@@ -971,6 +979,7 @@ void settings_ui_poll(void) {  /* every frame: on Android the import can end whi
     art_update_poll();
     map_poll();
     btns_poll();
+    beasts_poll();
     {  /* the faces (runtime/portraits.c) look at their folder once: after an import or a removed set they are read again, and whether the
         * message hooks run is worked out again (settings_apply_enhancements: dlgfaces_on), so faces come and go without a restart (B, 12-26) */
         static int gen = -1;
@@ -1193,6 +1202,7 @@ static const char *row_off(int r) {
     }
     case R_MMPLACE: case R_MMSIZE: case R_MMAREA: return padui_minimap() ? NULL : "The mini map is off. Turn it on in the game's own menu: Config > Display minimap.";
     case R_MFACES: case R_DFACES: return portraits_dir() ? NULL : "You have no art pack with face pictures yet. This does nothing until you import one.";  /* ORCH 12-26: shown, and it says why */
+    case R_BSTRESET: return bst_met() ? NULL : bst_in_run() ? "You haven't met any monster in this Rift yet." : "You haven't met any monster yet.";
     case R_WINPOP: case R_WINR: case R_WING: case R_WINB: case R_WINRESET:  /* owner 12-20 (a): the game draws an i-mode style's windows in its own bands */
         return v2_style_now() ? "The i-mode menu style has its own colours." : NULL;
     case R_RESTORE: return !sl_restore_ok() ? "Locked in this run." : g_bk_n ? NULL : "No backup yet: a copy of your save is kept at every start.";
@@ -1349,6 +1359,7 @@ static void change(int d) {
         break; }
     case R_MMSIZE: { const int i = g_settings.mini_map_size / 25 - 3; g_settings.mini_map_size = 75 + (i + d + 4) % 4 * 25; apply_settings(); break; }
     case R_MMAREA: g_settings.mini_map_area = (g_settings.mini_map_area + d + MM_AREAS) % MM_AREAS; apply_settings(); break;
+    case R_BSTNOTE: g_settings.bestiary_notice = !g_settings.bestiary_notice; break;
     case R_TURNMARK: g_settings.turn_marker = (g_settings.turn_marker + 2) % 3; apply_settings(); break;  /* auto -> side -> above -> auto */
     case R_WINR: case R_WING: case R_WINB: {  /* #11: 0..31 per component, as the classic games' window-colour Config */
         int sh = g_sel == R_WINR ? 10 : g_sel == R_WING ? 5 : 0, v = (g_settings.window_color >> sh & 31) + d;
@@ -1446,6 +1457,13 @@ static void change(int d) {
     case R_DEADZONE: remap_deadzone_pct = remap_deadzone_pct + 5 * d < 10 ? 10 : remap_deadzone_pct + 5 * d > 50 ? 50 : remap_deadzone_pct + 5 * d;
         apply_settings(); break;
     case R_REMAP: if (d > 0) rm_open(); break;
+    case R_BSTRESET:
+        if (d <= 0) break;
+        if (!g_bst_armed) { g_bst_armed = 1; g_bst_failed = 0; break; }
+        g_bst_armed = 0;
+        g_bst_failed = !bst_reset();
+        rt_log("bestiary: reset%s\n", g_bst_failed ? " FAILED" : "");
+        break;
     case R_WINRESET: if (d > 0) { g_settings.window_color = WINDOW_COLOR_DEFAULT; apply_settings(); } break;
     case R_REFILL: case R_ADDGIL: {
         int k = g_sel == R_REFILL ? 0 : 1;
@@ -1469,7 +1487,7 @@ static void change(int d) {
 }
 
 static void select_row(int r) {
-    if (r != g_sel) g_title_armed = g_quit_armed = g_remove_armed = g_bk_armed = g_help_armed[0] = g_help_armed[1] = 0;
+    if (r != g_sel) g_bst_armed = g_title_armed = g_quit_armed = g_remove_armed = g_bk_armed = g_help_armed[0] = g_help_armed[1] = 0;
     g_sel = r;
 }
 
@@ -1570,12 +1588,12 @@ static void ui_button(int pb, int down, uint64_t ms, int keyboard) {
 #endif
     if (down) g_fp_keys = keyboard;
     int dir = pb == PB_UP || pb == PB_DOWN || pb == PB_LEFT || pb == PB_RIGHT;
-    if (pb == PB_Y && v2_on() && !g_rm && !g_fp && g_pg != PG_MAP && g_pg != PG_BTNS) { v2_peek(down); return; }  /* hold to see the game */
+    if (pb == PB_Y && v2_on() && !g_rm && !g_fp && g_pg != PG_MAP && g_pg != PG_BTNS && g_pg != PG_BEASTS) { v2_peek(down); return; }  /* hold to see the game */
     if (pb == PB_X && v2_on() && !g_rm && !g_fp && !g_pg) { v2_x(down, ms); return; }   /* More info; hold: the preview larger */
     if (!down) { g_held[pb] = 0; return; }
     if (g_held[pb]) return;
-    if (g_pg && g_pg != PG_CUST && g_pg != PG_MAP) { pg_press(pb); return; }
-    if (dir) { g_held[pb] = 1; g_next_repeat[pb] = ms + 400; g_fp_rep_n = 0; }
+    if (g_pg && g_pg != PG_CUST && g_pg != PG_MAP && g_pg != PG_BEASTS) { pg_press(pb); return; }
+    if (dir || (g_pg == PG_BEASTS && (pb == PB_L || pb == PB_R))) { g_held[pb] = 1; g_next_repeat[pb] = ms + 400; g_fp_rep_n = 0; }
     if (g_fp) { fp_press(pb); return; }
     if (g_pg) { pg_press(pb); return; }
     press(pb);
@@ -1624,7 +1642,7 @@ void settings_ui_update(uint64_t ms) {
     press_repeat(ms);
     static int no_rep = -1;  /* TEST FFD_TEST_NO_REPEAT: scripted presses on a slow software render (4K Xvfb) never auto-repeat */
     if (no_rep < 0) no_rep = test_getenv("FFD_TEST_NO_REPEAT") != NULL;
-    for (int b = PB_UP; b <= PB_RIGHT && !no_rep; b++)
+    for (int b = 0; b < PB_COUNT && !no_rep; b++)  /* (held: a direction, and LB / RB in the bestiary) */
         if (g_held[b] && ms >= g_next_repeat[b]) {
             /* a stall (a slow fullscreen switch) can hold back the key-up event: do not repeat for the time we were away */
             if (ms - g_next_repeat[b] > 250) { g_next_repeat[b] = ms + 400; continue; }
@@ -1659,6 +1677,7 @@ void settings_ui_pointer_press(float x, float y, int down) {
     g_ui_inputs++;
     if (g_open && down) ctrlui_input_pointer();  /* (Auto: touch / mouse, see settings_ui_button) */
     if (g_open && g_pg == PG_MAP) { g_press.on = 0; if (down) map_touch(0, x, y); return; }
+    if (g_open && g_pg == PG_BEASTS) { g_press.on = 0; if (down) beasts_touch(0, x, y); return; }
     if (g_open && v2_on() && !g_rm && !g_fp) v2_pointer_press(x, y, down);
     if (g_open && down) { g_press.on = 1; g_press.x = x; g_press.y = y; memset(g_press.at, 0, sizeof g_press.at); g_press.hit = pointer_hit(x, y, g_press.at); press_arrow(x, y); }
 }
@@ -1724,6 +1743,7 @@ static void wheel_step(int d, float x) {
     const int pb = d < 0 ? PB_UP : PB_DOWN;
     if (g_fp) { if (!g_fp_type && g_fp_focus + d >= 0 && g_fp_focus + d < g_fp_nb) fp_press(pb); }
     else if (g_pg == PG_LOOK) { if (g_pg_focus + d >= 0 && g_pg_focus + d < LOOK_BUTTONS) g_pg_focus += d; }
+    else if (g_pg == PG_BEASTS) beastpage_wheel(d);
     else if (g_pg == PG_CUST) { const int was = g_pg_focus; cust_focus(was + d); if (g_pg_focus != was + d) cust_focus(was); }  /* (no way round with the wheel) */
     else if (g_pg) {
         const bp_page_t *p = g_pg == PG_FLOW ? af_page() : &g_pgp;
@@ -1764,6 +1784,7 @@ static void ui_pointer(float x, float y, int click) {
     g_last_x = x;
     g_last_y = y;
     if (!click && !moved) return;
+    if (g_pg == PG_BEASTS) { beasts_touch(click ? 2 : 1, x, y); return; }
     if (g_pg == PG_MAP) {
 #ifndef __ANDROID__
         g_pg_keys = 1;
@@ -1862,6 +1883,8 @@ static const char *row_label(int r) {
     case R_MMPLACE: return "Mini map place";
     case R_MMSIZE: return "Mini map size";
     case R_MMAREA: return "Mini map screen area";
+    case R_BSTNOTE: return "Bestiary notice";
+    case R_BSTRESET: return g_bst_armed ? "Empty the bestiary? Press again" : g_bst_failed ? "Could not empty the bestiary (see the log)" : "Reset bestiary";
     case R_TURNMARK: return "Active turn marker";
     case R_WINR: return "Menu colour: red";  /* owner 12-15: "Window" read as the PC window; these colour the in-game menus */
     case R_WING: return "Menu colour: green";
@@ -2041,6 +2064,7 @@ static void row_value(int r, char *out, size_t n) {
     case R_MMPLACE: { static const char *const v[MM_PLACES] = {"Standard", "Top left", "Top right", "Bottom left", "Bottom right"}; snprintf(out, n, "%s", v[mm_drawn(g_settings.mini_map_place, mm_touch())]); break; }
     case R_MMSIZE: snprintf(out, n, "%d%%", g_settings.mini_map_size); break;
     case R_MMAREA: snprintf(out, n, "%s", g_settings.mini_map_area == MM_AREA_4_3 ? "4:3" : g_settings.mini_map_area == MM_AREA_FULL ? "Full width" : "16:9"); break;
+    case R_BSTNOTE: snprintf(out, n, "%s", g_settings.bestiary_notice ? "On" : "Off"); break;
     case R_TURNMARK: snprintf(out, n, "%s", g_settings.turn_marker == 1 ? "Above head" : g_settings.turn_marker == 0 ? "Side" : "Auto"); break;
     case R_WINR: case R_WING: case R_WINB: snprintf(out, n, "%d", g_settings.window_color >> (r == R_WINR ? 10 : r == R_WING ? 5 : 0) & 31); break;
     case R_FZOOM: snprintf(out, n, settings_pixel_zoom(&g_settings) ? "%s (pixel mode)" : "%s", k_fzoom_words[settings_field_zoom(&g_settings)]); break;
@@ -2154,6 +2178,8 @@ static const char *row_help(int r) {
     case R_MMPLACE: return mm_touch() ? "Where the mini map is on the world map. The lower corners need a controller: your thumbs are there." : "Where the mini map is on the world map: the usual place, or a corner you pick.";
     case R_MMSIZE: return "How big the mini map is on the world map.";
     case R_MMAREA: return "How far out the mini map is: closer to the middle, the usual place, or at the edge of a very wide screen.";
+    case R_BSTNOTE: return "On: after a battle, a line at the top tells you which monsters are new in your bestiary. Off: no line.";
+    case R_BSTRESET: return bst_in_run() ? "Forgets the monsters you met in this Rift. Your other bestiary stays." : "Forgets all the monsters you met, for all your saves. It asks first.";
     case R_TURNMARK: return "A small arrow shows whose turn it is in battle. Auto: above the head with a controller, at the side with touch. "
                              "Side: left of the member, as in the original. Above head: it points down, as in older Final Fantasy games.";
     case R_FZOOM: return "Shows more of towns, dungeons and the world map around you. Menus, battles and buttons keep their size.";
@@ -2396,6 +2422,7 @@ static const char *row_value_help(int r) {
     case R_MMAREA:
         if (S->mini_map_area == MM_AREA_FULL) return g_pix_w * 9 > g_pix_h * 16 + 16 ? "Full width: the mini map is at the edge of your screen." : "Full width: for very wide screens. On yours it looks like 16:9.";
         return S->mini_map_area == MM_AREA_4_3 ? "4:3: the mini map is closer to the middle." : "16:9: the usual place.";
+    case R_BSTNOTE: return S->bestiary_notice ? "On: a line at the top after a battle, when a monster is new in your bestiary." : "Off: no line. Your bestiary still fills up.";
     case R_TURNMARK: return S->turn_marker == 1 ? "Above head: a small arrow points down at the member whose turn it is, as in older Final Fantasy games."
                           : S->turn_marker == 0 ? "Side: a small arrow stands left of the member whose turn it is, as in the original game."
                                                 : "Auto: the arrow is above the head with a controller, and at the side with touch.";
@@ -2564,11 +2591,26 @@ static const char *rm_wait_text(void) {
     snprintf(t, sizeof t, "Waiting 5 s. F1 or %s on the gamepad cancels.", pad_label(SDL_GAMEPAD_BUTTON_BACK));
     return t;
 }
+/* one size for the whole table, the largest that keeps every name in its column (the player's own font may be wider: names touched and ran into each other) */
+static float rm_fit(float z, const char *const *head, int first, int cw, float cell) {
+    for (const float least = z * .55f; z > least; z -= .5f) {
+        int wide = 0;
+        for (int c = 0; c < 4; c++) wide |= ov_text_width(z, head[c]) > cw - cell;
+        for (int a = g_rm_pg ? RM_BASE : 0; !wide && a < (g_rm_pg ? RM_COUNT : RM_BASE); a++) {
+            wide = ov_text_width(z, remap_action_label(a)) > first;
+            for (int k = 0; k < 2 && !wide; k++) wide = ov_text_width(z, remap_key_name(remap_key[a][k])) > cw - cell || ov_text_width(z, pad_label(k ? remap_pad2[a] : remap_pad[a])) > cw - cell;
+        }
+        if (!wide) break;
+    }
+    return z;
+}
 static int draw_remap(float s, int t, float big, float small, int mx, int y0) {
     (void)t;
     int rh = (int)(26 * s), gap = (int)(10 * s), bottom = g_ph - (int)(118 * s), foot = bottom - 2 * (int)(30 * s) - gap;
     int ax = mx, cw = (g_pw - 2 * mx - (int)(250 * s)) / 4, cx = mx + (int)(250 * s);
     static const char *const head[4] = {"Gamepad 1", "Gamepad 2", "Key 1", "Key 2"}, *const page[2] = {"Buttons", "Walking and battle"};
+    big = rm_fit(big, head, (int)(242 * s), cw, 12 * s);
+    if (small > big) small = big;
     for (int k = 0, x = ax; k < 2; k++) {  /* the two pages (LB / RB, a tap, or up and down over the end) */
         const int w = ov_text_width(big, page[k]) + (int)(24 * s), h = (int)(26 * s);
         g_rm_tab[k][0] = g_px + x; g_rm_tab[k][1] = g_py + y0; g_rm_tab[k][2] = w; g_rm_tab[k][3] = h;
@@ -2656,6 +2698,14 @@ static void settings_ui_draw_in(int win_w, int win_h) {
     int y0 = (int)(64 * s), vx = (int)(400 * s), vw = g_pw - vx - mx, aw = (int)(40 * s);
     int fy = g_rm ? draw_remap(s, t, big * 0.9f, small, mx, y0) : draw_grouped(s, t, big, small, mx, y0, vx, vw, aw);
     /* help for the selected row, the pending language change, the controls */
+#ifdef __ANDROID__
+    const char *ctl = g_rm ? "D-pad / touch select    A change    B / Select back" : "D-pad / touch select and change    L / R tab    A choose    B / Select close";
+#else
+    char rmctl[96];  /* the buttons that do it now, after a remap too */
+    snprintf(rmctl, sizeof rmctl, "Up/Down/Left/Right select    %s/Enter change    %s/Esc/F1 back", remap_pad[RM_A] >= 0 ? pad_label(remap_pad[RM_A]) : "-", remap_pad[RM_B] >= 0 ? pad_label(remap_pad[RM_B]) : "-");
+    const char *ctl = g_rm ? rmctl : "Up/Down select    Left/Right change    Q/E or LB/RB tab    A/Enter choose    B/Esc/F1 close";
+#endif
+    if (g_rm) for (const float least = small * .55f; small > least && ov_text_width(small, ctl) > g_pw - 2 * mx;) small -= .5f;
     ov_fill(&g_cv, mx, fy - (int)(10 * s), g_pw - 2 * mx, t, 0xff806050u);
     {   /* the help text, wrapped at word breaks onto up to two lines inside the panel (a long path breaks anywhere) */
         const char *h = !g_rm ? row_help(g_sel) : g_rm_msg[0] ? g_rm_msg : g_rm_wait ? rm_wait_text()
@@ -2700,13 +2750,6 @@ static void settings_ui_draw_in(int win_w, int win_h) {
         ov_text(&g_cv, mx, fy + (int)(44 * s), small, note, 0x60d0ff);
     } else if ((g_host.features & SHF_WS_RESTART) && g_settings.widescreen != g_boot_ws)
         ov_text(&g_cv, mx, fy + (int)(44 * s), small, "Restart the game to apply the widescreen change.", 0x60d0ff);
-#ifdef __ANDROID__
-    const char *ctl = g_rm ? "D-pad / touch select    A change    B / Select back" : "D-pad / touch select and change    L / R tab    A choose    B / Select close";
-#else
-    char rmctl[96];  /* the buttons that do it now, after a remap too */
-    snprintf(rmctl, sizeof rmctl, "Up/Down/Left/Right select    %s/Enter change    %s/Esc/F1 back", remap_pad[RM_A] >= 0 ? pad_label(remap_pad[RM_A]) : "-", remap_pad[RM_B] >= 0 ? pad_label(remap_pad[RM_B]) : "-");
-    const char *ctl = g_rm ? rmctl : "Up/Down select    Left/Right change    Q/E or LB/RB tab    A/Enter choose    B/Esc/F1 close";
-#endif
     ov_text(&g_cv, mx, g_ph - (int)(34 * s), small, ctl, 0xa0a0a0);
     gl1_overlay_rgba(g_cv.px, g_pw, g_ph, g_px, g_py);
 }
@@ -2715,6 +2758,7 @@ static void settings_ui_draw_in(int win_w, int win_h) {
 #include "settings_menu.inc"  /* the new menu (owner 12-19): three windows, the categories */
 #include "settings_look.inc"  /* "How should your game look?" */
 #include "settings_map.inc"
+#include "settings_beasts.inc"  /* the bestiary */
 #include "settings_btns.inc"  /* "New default buttons" */
 #include "settings_cust.inc"  /* "Customize Pixel Mode" */
 
@@ -2770,6 +2814,7 @@ static void ui_log_state(void) {
     else if (g_fp) snprintf(t, sizeof t, "rifts page %d hand %d%s%s", g_fp, g_fp_focus, g_fp_more ? " more info" : "", g_fp_pg ? " next" : "");
     else if (g_pg == PG_CUST) snprintf(t, sizeof t, "customize page row '%s' = '%s'", row_label(g_sel), v);
     else if (g_pg == PG_LOOK) snprintf(t, sizeof t, "look page hand %d", g_pg_focus);
+    else if (g_pg == PG_BEASTS) beastpage_log(t, sizeof t);
     else if (g_pg == PG_BTNS) snprintf(t, sizeof t, "new buttons page hand %d", g_pg_focus);
     else if (g_pg) snprintf(t, sizeof t, "import page %d hand %d", g_pg, g_pg_focus);
     else if (g_rm) snprintf(t, sizeof t, "remap row %d col %d %s'%s'", g_rm_sel, g_rm_col, g_rm_wait ? "waits " : "", g_rm_msg);

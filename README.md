@@ -86,6 +86,11 @@ Final Fantasy Dimensions began in 2010 as **Final Fantasy Legends: Warriors of L
 - **It shows** you, the exits and the chests, and counts what you have found
 - **No spoilers:** a floor you haven't been to is just "???"
 
+#### Bestiary
+- **Every monster you meet gets a page:** its numbers, what it is weak to, what it drops, and where to find it
+- **No spoilers:** a monster you haven't met is just "???"
+- **One for all your saves.** Each Dimensional Rift has its own
+
 #### Dimensional Rifts
 New ways to play, right from the title menu. Every run has its own saves, so your normal game is never touched.
 - **Dimensional Job Fiesta:** make your own rules for jobs. Pick them yourself or leave it to luck

@@ -3,7 +3,7 @@
  * (owner 12-22: as the main menu's commands), the chosen category's groups on the left, one help window below, the key line at the bottom. The default since 12-20 (owner);
  * FFD_SETTINGS_V2=0 brings back the old tabbed menu in test builds only (v2_on). Page units: a 1920 x 1080 page scaled to the window (bp_view), as the first start. */
 
-#define V2_NG 6
+#define V2_NG 7
 #define V2_NR 12
 typedef struct { const char *name; int rows[V2_NR]; } v2_group_t;  /* name NULL = unused, "" = no heading; rows end with -1 */
 typedef struct { const char *name, *help; v2_group_t g[V2_NG]; } v2_cat_t;
@@ -30,9 +30,9 @@ static const v2_cat_t k_cats[] = {  /* SETTINGS-REDESIGN-DRAFT.md: every existin
      {{"", {R_PIXEL, R_PXPRESET, R_PXCUST, R_PIXIMP, R_PXRM, -1}},
       {"Rules", {R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS, -1}},
       {"Look", {R_MSTYLE, R_FONT, -1}}}},
-    {"Interface", "The controller look, the menu colour, the turn marker, the battle and dialog windows, the portraits and the mini map.",
+    {"Interface", "The controller look, the menu colour, the turn marker, the battle and dialog windows, the portraits, the mini map and the bestiary.",
      {{"Look", {R_CUI, R_GLYPH, R_WINPOP, -1}}, {"Battle", {R_TURNMARK, -1}}, {"Battle windows", {R_BWIDTH, R_BPOS, R_BSIZE, -1}}, {"Dialog windows", {R_DWIDTH, R_DPOS, R_DSIZE, -1}},
-      {"Portraits", {R_MFACES, R_DFACES, -1}}, {"Mini map", {R_MMPLACE, R_MMSIZE, R_MMAREA, -1}}}},  /* ORCH 12-26: the two face switches together (M's menu_portraits, B's dialog_portraits) */
+      {"Portraits", {R_MFACES, R_DFACES, -1}}, {"Mini map", {R_MMPLACE, R_MMSIZE, R_MMAREA, -1}}, {"Bestiary", {R_BSTNOTE, R_BSTRESET, -1}}}},  /* ORCH 12-26: the two face switches together (M's menu_portraits, B's dialog_portraits) */
     {"Controls", "Buttons and keys, fast-forward and the touch controls.",
      {{"Buttons", {R_REMAP, R_DEADZONE, -1}}, {"Fast-forward", {R_FF, R_FFMODE, -1}}, {"Touch", {R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, -1}}}},
     {"Sound", "Volume, menu sounds and music.", {{"", {R_VOLUME, R_SOUNDS, R_MUSRES, -1}}}},
@@ -77,7 +77,22 @@ static const char *v2_more_of(int r, int download) {
         "\xe2\x80\xa2 Your files are copied.";
     return r == R_PIXIMP && download ? get : k_row_more[r];
 }
-static int v2_confirm_row(int r) { return r == R_REMOVE || r == R_RESTORE || r == R_CUSTRM || r == R_KEEPRM || r == R_QUIT || r == R_TITLE || r == R_TITLE_B; }
+/* the question of a row that asks before it does something, for both looks. A row asks only if it has one here (v2_confirm_row, v2_cf_open): so none can ask in the
+ * words of another (M 12-28: the touch look asked "Restore the backup ..?" and Yes emptied the bestiary). 0 = it doesn't ask */
+static int v2_question(int r, char *q, size_t n) {
+    char v[96];
+    switch (r) {
+    case R_QUIT: snprintf(q, n, "Quit the game?"); return 1;
+    case R_TITLE: case R_TITLE_B: snprintf(q, n, "%s", k_title_ask); return 1;
+    case R_REMOVE: snprintf(q, n, "Remove the %s game files?", datadir_version_name((ffd_ver_t)other_version())); return 1;
+    case R_RESTORE: row_value(R_RESTORE, v, sizeof v); snprintf(q, n, "Restore the backup %s?", v); return 1;
+    case R_CUSTRM: rmset_question(q, n); return 1;
+    case R_KEEPRM: snprintf(q, n, "Remove the kept download?"); return 1;
+    case R_BSTRESET: snprintf(q, n, "%s You have found %d of %d. This can't be undone.", bst_in_run() ? "Empty this Rift's bestiary?" : "Empty your bestiary?", bst_met(), bst_count()); return 1;
+    default: q[0] = 0; return 0;
+    }
+}
+static int v2_confirm_row(int r) { char q[200]; return v2_question(r, q, sizeof q); }
 static float g_v2_k, g_v2_ox, g_v2_oy;
 static float g_v2_art_m = 1;  /* the window art's scale (1 = the menu's own; the window rows' drawn Preview draws it smaller) */
 
@@ -149,6 +164,14 @@ static void v2_cf_text(const char *q, float x, float y, float w, float h, float 
     snprintf(a, sizeof a, "%.*s", b ? (int)(b + 1 - q) : (int)strlen(q), q);
     b = b ? b + 2 : "";
     while (z > 26 && (bp_text_width(a, z) > w - 120 || bp_text_width(b, z) > w - 120)) z -= 1;
+    const char *c = *b && bp_text_width(b, z) > w - 80 ? strstr(b, ". ") : NULL;  /* a wide font of the player's own: its two sentences below each other */
+    if (c) {
+        char d[200];
+        snprintf(d, sizeof d, "%.*s", (int)(c + 1 - b), b);
+        const char *const line[3] = {a, d, c + 2};
+        for (int i = 0; i < 3; i++) bp_text_box(x, y - 14 + (h + 14) / 3 * (float)i, w, (h + 14) / 3, line[i], z, V2_WHITE);
+        return;
+    }
     bp_text_box(x, y, w, *b ? h / 2 : h, a, z, V2_WHITE);
     if (*b) bp_text_box(x, y + h / 2, w, h / 2, b, z, V2_WHITE);
 }
@@ -279,7 +302,7 @@ static int v2_rows(int c, int *out) {  /* the category's visible rows in order *
     return n;
 }
 static int v2_cat_shown(int c) { int l[V2_NG * V2_NR]; return v2_rows(c, l) > 0; }  /* a category without a visible row is not listed */
-static void v2_disarm(void) { g_title_armed = g_quit_armed = g_remove_armed = g_bk_armed = g_help_armed[0] = g_help_armed[1] = 0; }
+static void v2_disarm(void) { g_bst_armed = g_title_armed = g_quit_armed = g_remove_armed = g_bk_armed = g_help_armed[0] = g_help_armed[1] = 0; }
 /* M's recheck 3 (12-20): each category opens on the row (so the touch page) it was left on, for the session */
 static int g_v2_lastrow[NCATS] = {[0 ... NCATS - 1] = -1};
 static int v2_in_cat(int c, int r) { int l[V2_NG * V2_NR], n = v2_rows(c, l); for (int i = 0; i < n; i++) if (l[i] == r) return 1; return 0; }
@@ -346,7 +369,12 @@ static void v2_open(void) {
 static void v2_pop_open(int p) { v2_disarm(); g_v2_pop = p; g_v2_pop_from = g_sel; select_row(k_pops[p].rows[0]); }
 static void v2_pop_close(void) { v2_disarm(); g_v2_pop = 0; select_row(g_v2_pop_from); }
 static int g_v2_cf_from;  /* the row the hand was on when the question came */
-static void v2_cf_open(int r) { v2_disarm(); g_cu_rm_armed = g_keep_armed = 0; g_v2_cf_from = g_sel; select_row(r); g_v2_cf = r; g_v2_cf_yes = 0; }
+static void v2_cf_open(int r) {
+    char q[200];
+    if (!v2_question(r, q, sizeof q)) { rt_log("settings: '%s' has no question: nothing is done\n", row_label(r)); return; }
+    rt_log("settings: asks: %s\n", q);
+    v2_disarm(); g_cu_rm_armed = g_keep_armed = 0; g_v2_cf_from = g_sel; select_row(r); g_v2_cf = r; g_v2_cf_yes = 0;
+}
 static void v2_cf_answer(int yes) {
     int r = g_v2_cf;
     g_v2_cf = 0;
@@ -602,6 +630,7 @@ static const char *v2_label(int r) {
     case R_MMPLACE: return "Place";  /* under the heading "Mini map" */
     case R_MMSIZE: return "Size";
     case R_MMAREA: return "Screen area";
+    case R_BSTNOTE: return "Notice";  /* under the heading "Bestiary" */
     case R_MFACES: return "Menus";  /* under the heading "Portraits" */
     case R_DFACES: return "Dialogue";
     case R_WINR: return "Red";
@@ -1040,6 +1069,7 @@ static const char *v2_more_title(int r) {
     if (r == R_DATADIR) return "Data folder";  /* (its label is the path) */
     if (r == R_KEEPRM) return "Kept download";
     if (r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA) return row_label(r);
+    if (r == R_BSTNOTE) return row_label(r);
     if (r == R_MFACES) return "Menu portraits";  /* (their labels in the group are "Menus" and "Dialogue") */
     if (r == R_DFACES) return "Dialogue portraits";
     const char *const w = r == R_BWIDTH || r == R_BPOS || r == R_BSIZE ? "Battle windows: " : r == R_DWIDTH || r == R_DPOS || r == R_DSIZE ? "Dialog windows: " :
@@ -1097,13 +1127,8 @@ static void v2_overlays(ov_canvas *c, int w, int h, int pv) {
     }
 
     if (g_v2_cf) {  /* the Yes / No window */
-        char q[200], v[96];
-        if (g_v2_cf == R_QUIT) snprintf(q, sizeof q, "Quit the game?");
-        else if (g_v2_cf == R_TITLE || g_v2_cf == R_TITLE_B) snprintf(q, sizeof q, "%s", k_title_ask);
-        else if (g_v2_cf == R_REMOVE) snprintf(q, sizeof q, "Remove the %s game files?", datadir_version_name((ffd_ver_t)other_version()));
-        else if (g_v2_cf == R_CUSTRM) rmset_question(q, sizeof q);
-        else if (g_v2_cf == R_KEEPRM) snprintf(q, sizeof q, "Remove the kept download?");
-        else { row_value(R_RESTORE, v, sizeof v); snprintf(q, sizeof q, "Restore the backup %s?", v); }
+        char q[200];
+        v2_question(g_v2_cf, q, sizeof q);
         const float pw = 960, ph = 320, px = (1920 - pw) / 2, py = (1030 - ph) / 2;
         g_v2_pop_box[0] = px; g_v2_pop_box[1] = py; g_v2_pop_box[2] = pw; g_v2_pop_box[3] = ph;
         v2_window(c, px, py, pw, ph);
@@ -1346,6 +1371,11 @@ static void v2_low_draw(ov_canvas *c, v2_low_t *L, int parts) {  /* parts: 1 the
         }
     }
 }
+static float v2_end_room(void) { return LW - 94 + v2_left_in() - 24; }
+static const char *v2_end_word(int r) {  /* "Back to game" in a wide font of the player's own: a pixel font's next smaller size is half as large */
+    const char *t = row_label(r);
+    return r == R_BACK && bp_text_width(t, 24) > v2_end_room() ? "Back to game" : t;
+}
 /* the right side: the title window's word, the categories, Back / Quit. parts: 1 the words, 2 the hand, 4 where clicks count; returns the hand's height on the page, < 0 none */
 static float v2_right(int parts) {
     float hy = -1;
@@ -1369,11 +1399,12 @@ static float v2_right(int parts) {
     const int ne = v2_ends(e);  /* the last entry stays where it is; a third one goes above, and the line with it */
     if (parts & 1) bp_rect(LX + 38, LY + (ne > 2 ? 532 : 586), LW - 76, 2, 0, V2_LINE, V2_LINE, 1);
     float bz = 36;  /* one size for all of them, the smallest that fits each (the imported pixel font is wider) */
-    for (int i = 0; i < ne; i++) while (bz > 24 && bp_text_width(row_label(e[i]), bz) > LW - 94 + v2_left_in() - 24) bz -= 1;
+    for (int i = 0; i < ne; i++) while (bz > 24 && bp_text_width(v2_end_word(e[i]), bz) > v2_end_room()) bz -= 1;
+    for (int i = 0; i < ne; i++) while (bz > 20 && bp_text_width(v2_end_word(e[i]), bz) > v2_end_room() + 12) bz -= 1;  /* (smaller only when it would touch the frame) */
     for (int i = 0; i < ne; i++) {
         int r = e[i];
         float by = LY + 702 - 60 * (ne - 1 - i);
-        if (parts & 1) bp_text_vc(LX + 94 - v2_left_in(), by - 44, 62, row_label(r), bz, r == R_QUIT && g_quit_armed ? V2_ARMED : row_off(r) ? V2_DIM : V2_WHITE, 0);
+        if (parts & 1) bp_text_vc(LX + 94 - v2_left_in(), by - 44, 62, v2_end_word(r), bz, r == R_QUIT && g_quit_armed ? V2_ARMED : row_off(r) ? V2_DIM : V2_WHITE, 0);
         if (g_v2_col == 0 && g_v2_left == NCATS + i) { hy = by - 13; if (parts & 2) (g_v2_cf ? bp_hand_dim : bp_hand)(LX + 86 - v2_left_in(), hy, .8f); }
         if (!(parts & 4)) continue;
         int *rr = g_row_rect[r];

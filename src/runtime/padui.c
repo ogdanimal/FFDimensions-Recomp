@@ -141,6 +141,13 @@ int padui_game_button_at(float x, float y) {
     }
     return 0;
 }
+int padui_game_button_over(const float b[4]) {  /* a box (left, top, right, bottom, 0..1 of the window) lies on one of them */
+    for (int i = 0; i < N_GAME_BTN; i++) {
+        const uint64_t r = g_game_btn[i];
+        if (r && b[2] * 65535.0f > (float)(r >> 48) && b[3] * 65535.0f > (float)(r >> 32 & 0xffff) && b[0] * 65535.0f < (float)(r >> 16 & 0xffff) && b[1] * 65535.0f < (float)(r & 0xffff)) return 1;
+    }
+    return 0;
+}
 /* a button that does nothing on the page up now (x_idle): on Android a tap on it is the game's, so the row under it is picked. Set each tick, read on the UI thread */
 static _Atomic int g_idle_x;
 int padui_idle_button(int pb) { return pb == PB_X && g_idle_x; }
@@ -187,6 +194,7 @@ static void row_command_name(void) {
     written = row;
 }
 static void pick_sound(void);
+static int g_beasts_wanted;  /* the main menu's "Bestiary" was chosen */
 void padui_tick(void) {
     row_command_name();
     const int scene = padui_scene();
@@ -195,6 +203,7 @@ void padui_tick(void) {
     if (left_out != g_touch_battle) { g_touch_battle = left_out; rt_log("padui: on-screen buttons: %s, frame %d\n", left_out == 0 ? "all" : left_out == 1 ? "title" : left_out == 2 ? "battle" : "battle, list open", g_hook_frame); }
     /* NO call into the game from here: on 1.1.3 this runs inside the game's own getKeyEvent, while the JIT is executing (v0.9.0 to v0.9.2 played
      * the hero pick's sound here: the program ended at the first Up or Down in that pick). Calls belong in padui_frame */
+    if (cmdlay_own_tapped()) g_beasts_wanted = 1;
     g_tick++;
     g_cur ^= 1;
     g_nobs[g_cur] = 0;
@@ -2187,6 +2196,8 @@ static int field_pill(uint32_t id, float r[4]) {
  * fast-forward is the right TRIGGER / Tab, not the shoulder) */
 static int g_map_wanted;
 int padui_take_map(void) { const int r = g_map_wanted; g_map_wanted = 0; return r; }
+int padui_take_beasts(void) { const int r = g_beasts_wanted; g_beasts_wanted = 0; return r; }
+void padui_ask_beasts(void) { g_beasts_wanted = 1; }  /* a click on the row (host/promptbar.c) */
 void padui_ask_map(void) { g_map_wanted = 1; }  /* the touch look's button (host/mapbtn.c) */
 int padui_game_map(void) { float r[4]; return field_pill(0x10001, r); }
 int padui_game_menu_at(float box[4]) {  /* where the game has its Menu button: left, top, right, bottom in the window; 0 = it is not there now */
@@ -2717,6 +2728,7 @@ void padui_frame(void) {
             }
         }
         if (main_menu_grid() && ctrlui_active()) {  /* controller UI: one vertical command window, in our own order */
+            if (p[PB_A] && cmdlay_own_row()) { p[PB_A] = 0; g_beasts_wanted = 1; }  /* our own row: the page opens over the menu (host/settings_beasts.inc) */
             if (p[PB_UP] != p[PB_DOWN] && !p[PB_A]) { cmdlay_row_step(p[PB_DOWN] ? 1 : -1); cursor_se(); }
         } else if (main_menu_grid()) {
             /* touch look: the main menu's 10 entries are drawn as a 2-column grid but the game steps them as one list (up = -1,

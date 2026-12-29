@@ -330,6 +330,31 @@ void bp_image(float x, float y, float w, float h, const ov_canvas *im, uint32_t 
         if (all > 0) { for (int k = 0; k < 3; k++) o[k] = (uint8_t)(sum[k] / all + .5f); o[3] = 255; }
     }
 }
+void bp_sprite(float x, float y, float w, float h, const ov_canvas *im, int dots, uint32_t gen) {
+    if (SIG('s', NULL, gen, (uint32_t)dots, x, y, w, h)) return;
+    const int x0 = (int)(OX + x * K + .5f), y0 = (int)(OY + y * K + .5f), dw = (int)(w * K + .5f), dh = (int)(h * K + .5f);
+    if (!im->px || dw < 1 || dh < 1) return;
+    const float sx = (float)im->w / (float)dw, sy = (float)im->h / (float)dh;
+    for (int j = 0; j < dh; j++) for (int i = 0; i < dw; i++) {
+        if (x0 + i < 0 || y0 + j < 0 || x0 + i >= V->w || y0 + j >= V->h || ov_clipped(x0 + i, y0 + j)) continue;
+        /* smooth: the part of the picture below the pixel, at least as wide as one of its dots, so a larger one is a mix of two */
+        const float mx = ((float)i + .5f) * sx, my = ((float)j + .5f) * sy, rx = dots ? 0 : fmaxf(sx, 1) / 2, ry = dots ? 0 : fmaxf(sy, 1) / 2;
+        float sum[4] = {0}, all = 0;
+        for (int v = (int)floorf(my - ry); v <= (int)floorf(my + ry); v++) for (int u = (int)floorf(mx - rx); u <= (int)floorf(mx + rx); u++) {
+            const float g = dots ? 1 : fmaxf(0, fminf(mx + rx, (float)u + 1) - fmaxf(mx - rx, (float)u)) * fmaxf(0, fminf(my + ry, (float)v + 1) - fmaxf(my - ry, (float)v));
+            all += g;
+            if (u < 0 || v < 0 || u >= im->w || v >= im->h) continue;
+            const uint8_t *q = im->px + ((size_t)v * (size_t)im->w + (size_t)u) * 4;
+            for (int k = 0; k < 3; k++) sum[k] += g * (float)q[k] * (float)q[3];
+            sum[3] += g * (float)q[3];
+        }
+        if (all <= 0 || sum[3] <= 0) continue;
+        uint8_t *o = V->px + ((size_t)(y0 + j) * (size_t)V->w + (size_t)(x0 + i)) * 4;
+        const float a = sum[3] / all / 255, b = (float)o[3] / 255 * (1 - a), t = a + b;
+        for (int k = 0; k < 3; k++) o[k] = (uint8_t)((sum[k] / sum[3] * a + (float)o[k] * b) / t + .5f);
+        o[3] = (uint8_t)(t * 255 + .5f);
+    }
+}
 /* owner 12-20: a text centred in a box by its ink (the glyph pixels, not the advance width): horizontally on the ink, vertically on the
  * ink from its top to the baseline (descenders hang below, so the words of one row keep one baseline). FFD_CENTRE_LOG: each placement, its
  * offset from the box centre in pixels and whether it overflows the box */

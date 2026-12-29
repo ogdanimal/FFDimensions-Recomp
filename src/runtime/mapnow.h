@@ -10,6 +10,8 @@ typedef struct {
     const uint16_t *layer[8];      /* w * h tiles by the layer's number in the map file (md_map layer[].index), NULL = absent */
 } mapnow_t;
 int mapnow_get(mapnow_t *o);       /* 1 = the party stands on a map and nothing else runs: no menu, shop, message, saving, battle, script or scene */
+int mapnow_where(int *scen, int *map);  /* only which map, at any time, in a battle too: 0 = none yet */
+int mapnow_lang(void);             /* the game's column of texts: 0 ja, 1 en, 2 fr, 3 zh-Hans, 4 zh-Hant, 5 ko (Spanish: 1, with langpack_active); -1 = no game yet */
 int mapnow_flag(void *u, int type, int bank, int id);  /* md_flag of mapdata.h */
 const char *mapnow_name(int id);  /* a map's name (md_map name) in the game's language, "" = none */
 int mapnow_seen(int event, int *x, int *y);  /* (the cell it stands on, too) 1 = the figure or thing of that event stands on the map and is shown, 0 = hidden (by its condition or by a script), -1 = there is none */

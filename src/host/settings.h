@@ -61,6 +61,8 @@ typedef struct {
     int any_job;         /* cheat: 1 = the heroes may take the other side's jobs too (runtime/anyjob.h) */
     int always_run;      /* owner 12-12: 1 = walk at run speed without holding the run button (rewards.h run_*) */
     int field_zoom;      /* FZ_*: field zoom-out off / 1.25x / 1.5x (owner 12-12, docs/FIELD-ZOOM.md) */
+    int bestiary_view;     /* 0 the compact view, 1 the big one: the one used last (beastpage.h) */
+    int bestiary_notice;   /* owner 12-28: a line after a battle with a monster that is new in it; default on */
     int mini_map_place;  /* owner 12-26: runtime/minimap.h MM_*: 0 Standard (the game's place), 1 top left, 2 top right, 3 bottom left, 4 bottom right */
     int mini_map_size;   /* in percent: 75, 100 (default), 125, 150 */
     int mini_map_area;   /* owner 12-26: MM_AREA_*: 0 4:3, 1 16:9 (default, as before), 2 the whole width */

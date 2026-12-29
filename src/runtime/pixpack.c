@@ -938,6 +938,7 @@ static uint8_t *take_named(const char *name, int w, int h, int *use) {
     return px;
 }
 uint8_t *pixpack_other(const char *name, int w, int h) { return take_named(name, w, h, NULL); }
+int pixpack_now(int cat, char *id) { snprintf(id, PXSET_ID, "%s", g_pick[cat].id); return any_art() && !g_orig[cat]; }
 /* another number = pixpack_example may give other pictures */
 unsigned pixpack_example_key(void) { return g_imports << 12 ^ (unsigned)g_rule << 4 ^ (unsigned)((g_halfsize + 1) << 2 | g_c120 << 1 | g_variants); }
 /* lookpic.c: picture `name` as the game would show it on that map (sc, map, its two tile slots) with src / id chosen for its category (pixpack_source),

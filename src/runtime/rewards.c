@@ -5,6 +5,7 @@
  * pct * rate / 100 for the one call and restore them, so nothing is scaled twice and the item drop roll is untouched. */
 #include "runtime.h"
 #include "rewards.h"
+#include "bstnote.h"
 #include "interp_core.h"
 #include "savelimit.h"
 #include "sheetahead.h"
@@ -139,10 +140,24 @@ static int setparam_hook(ctx_t *c) {
     c->x[2] = (uint32_t)s;
     return 0;  /* the game's body runs with the scaled value */
 }
+/* the bestiary (bstnote.h): the enemies' rows are slots 5 .. 12; +0x10 the monster, +0xbc bit 26 = it began hidden (BATTLE-B38.md 2.1), +0x648 what is drawn: byte +0x8e */
+static void who_is_there(uint64_t b, int moment) {
+    for (int i = 5; i < BT_SLOTS; i++) {
+        const uint64_t e = b + BT_PARTY0 + (uint64_t)i * BT_STRIDE, o = rd64(e + 0x648);
+        if (*(uint8_t *)(uintptr_t)e && rd32(e + 0x14) == 1) bst_saw(rd32(e + 0x10), rd32(e + 0xbc) >> 26 & 1, o && *(uint8_t *)(uintptr_t)(o + 0x8e));
+    }
+    bst_battle(moment);
+}
+int rt_battle_look(void) {
+    const uint64_t gc = game_class();
+    if (!gc || rd32(gc + 0x175f8) != 4) return 0;
+    who_is_there(gc + 0x44d80, BST_GOES_ON);
+    return 1;
+}  /* the scene is a battle; BattleClass is a part of GameClass */
 static int hit_hook(ctx_t *c, uint64_t off) {
     static int tlog = -1;
     if (tlog < 0) { const char *e = getenv("FFD_DIFF_LOG"); tlog = e && *e == '1'; }
-    if (off == 0x399ac8) { g_diff_done = 0; return 0; }  /* InitBtlStatus: a new battle; the body runs */
+    if (off == 0x399ac8) { g_diff_done = 0; who_is_there(c->x[0], BST_BEGINS); return 0; }  /* InitBtlStatus: a new battle; the body runs */
     if (tlog && !g_hit_depth)  /* tests: which damage path hit whom (physical 0x39f1fc, magic 0x39fd44, ability / item 0x3a1314) */
         rt_log("hit: %s on +%#llx\n", off == 0x39f1fc ? "physical" : off == 0x39fd44 ? "magic" : "ability", (unsigned long long)(c->x[2] - c->x[0]));
     if (!fight_scaled() || g_hit_depth) return 0;  /* off, or nested in an outer hit (that one measures) */
@@ -363,7 +378,7 @@ void rt_level_pre(ctx_t *c, uint64_t addr) {
     static int tlog = -1;
     if (tlog < 0) { const char *e = getenv("FFD_LEVEL_LOG"); tlog = e && *e == '1'; }
     if (addr == 0x3dd240) { level_table(c); return; }
-    if (addr == 0x384fb4) { const uint64_t b = c->x[21] - 0x7d78; battle_ended((unsigned)rd32(b + 0x7dec), (unsigned)rd32(b + 0x7dd4), (int)(uint32_t)c->x[1]); return; }
+    if (addr == 0x384fb4) { const uint64_t b = c->x[21] - 0x7d78; who_is_there(b, BST_ENDS); battle_ended((unsigned)rd32(b + 0x7dec), (unsigned)rd32(b + 0x7dd4), (int)(uint32_t)c->x[1]); return; }
     if (addr == 0x3a1470 || addr == 0x3a1480 || addr == 0x3a1494 || addr == 0x3a1498) {  /* SetMagicDamage full heal (x19 = target BTLACT) */
         if (g_level_cap == 99) return;
         int mp = addr == 0x3a1480 || addr == 0x3a1498, r = addr == 0x3a1498 ? 10 : 9, max = rd32(c->x[19] + (mp ? 0x34 : 0x2c));
@@ -395,6 +410,7 @@ int rewards_hook(ctx_t *c, uint64_t off) {
     if (off == 0x3cf588) return encounter_hook(c);
     static int inside, logged, tlog = -1;
     if (tlog < 0) { const char *e = getenv("FFD_REWARD_LOG"); tlog = e && *e == '1'; }  /* tests: the totals after every call, 1x too */
+    if (off == 0x39c4f8 && !inside && rd32(c->x[1] + 0x14) == 1) bst_beaten(rd32(c->x[1] + 0x10));
     if (inside || (!rewards_active() && !tlog)) return 0;
     uint64_t gc = game_class(), battle = c->x[0];
     if (!gc) return 0;

@@ -592,19 +592,20 @@ int saves_hand_save(int quick, long at, const void *bytes, size_t n) {  /* the g
     return !step;
 }
 /* A file of our own beside the saves: on another thread, so that no save of the game ever waits behind it */
-static struct { pthread_mutex_t m; pthread_cond_t cv; void (*job)(void); } g_job = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, NULL};
+enum { AFTERS = 4 };  /* (two files: mapseen.c, bstseen.c) */
+static struct { pthread_mutex_t m; pthread_cond_t cv; void (*job[AFTERS])(void); } g_job = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, {NULL}};  /* those that wait, in order, each once */
 static atomic_int g_job_busy;
 void (*saves_last_hook)(void);
 static void *job_thread(void *u) {
     (void)u;
     pthread_mutex_lock(&g_job.m);
     for (;;) {
-        while (!g_job.job) {
+        while (!g_job.job[0]) {
             atomic_store(&g_job_busy, 0);
             pthread_cond_wait(&g_job.cv, &g_job.m);
         }
-        void (*job)(void) = g_job.job;
-        g_job.job = NULL;
+        void (*job)(void) = g_job.job[0];
+        for (int i = 0; i < AFTERS; i++) g_job.job[i] = i + 1 < AFTERS ? g_job.job[i + 1] : NULL;
         pthread_mutex_unlock(&g_job.m);
         g_map_here = 0;
         saves_idle_game();  /* the save it belongs to is on the drive first */
@@ -623,7 +624,9 @@ void saves_after(void (*job)(void)) {
         way = !test_env_on("FFD_SAVE_ON_MAIN") && !g_test.direct && pthread_create(&t, NULL, job_thread, NULL) == 0;
     }
     if (!way) { pthread_mutex_unlock(&g_job.m); job(); return; }
-    g_job.job = job;
+    int i = 0;
+    while (i < AFTERS - 1 && g_job.job[i] && g_job.job[i] != job) i++;
+    g_job.job[i] = job;
     atomic_store(&g_job_busy, 1);
     pthread_cond_broadcast(&g_job.cv);
     pthread_mutex_unlock(&g_job.m);

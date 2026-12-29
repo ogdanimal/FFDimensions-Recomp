@@ -2171,7 +2171,9 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         if (in_dmm) return 0;
         layout_scope(1);
         c->x[2] = (uint32_t)cmdlay_keep_begin((int)c->x[2]);  /* issue #20 */
+        const uint64_t dmm_gfx = c->x[1];
         call_body(c, off, &in_dmm);
+        cmdlay_own_draw(dmm_gfx);
         cmdlay_keep_end();
         layout_scope(0);
         return 1;

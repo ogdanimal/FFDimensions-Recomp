@@ -2089,6 +2089,12 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
 #define MM_HAND 26
 #endif
         if (rt_cmd_layout()) cui_hook_set_arg(c, 1, (uint32_t)((int32_t)cui_hook_arg(c, 1) - MM_HAND));  /* #16 hand rule: was 22 */
+        /* our own row (cmdlay.h): the hand stands there. 1.2.0 makes the height after this place, from the record's y in w21 */
+#ifdef FFD_V113
+        if (rt_cmd_layout()) cui_hook_set_arg(c, 2, (uint32_t)((int32_t)cui_hook_arg(c, 2) + cmdlay_own_hand()));
+#else
+        if (rt_cmd_layout()) c->x[21] = (uint32_t)((int32_t)c->x[21] + cmdlay_own_hand());
+#endif
         /* issue #20: the still hand of the pick / Row fully opaque (the body's own alpha there: 0xc0) */
 #ifdef FFD_V113
         if (rt_cmd_layout()) cui_hook_set_arg(c, 4, 0xff);
@@ -2125,6 +2131,10 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
     case 0x3eebb0: if (g_sv_on) cui_hook_set_reg(c, 10, SAVE_P); break;  /* DrawSaveSlot: row y = slot * pitch - scroll */
     case 0x3eec5c: if (g_sv_on) cui_hook_set_arg(c, 4, SAVE_P); break;  /* DrawSaveSlot: DrawEdge height */
     case 0x3eec60: if (g_sv_on) cui_hook_set_arg(c, 2, (uint32_t)-2000); break;  /* B69 (12-14): ... and the slot's DrawEdge frame itself goes (y w2; classic: hand only) */
+    }
+    if (addr == 0x406000 && cmdlay_own_zone((int)cui_rd32(cui_hook_reg(c, 26)))) {  /* the touch look's "Bestiary" button (cmdlay.c): drawString(gfx, mtx, str, ..) of a button's label */
+        const uint64_t own = menu_label_str(CMDLAY_OWN, 0);
+        if (own) cui_hook_set_arg(c, 2, own);
     }
     if (!ctrlui_active()) return;
     switch (addr) {
