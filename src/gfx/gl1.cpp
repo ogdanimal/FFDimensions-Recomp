@@ -2534,6 +2534,20 @@ int gl1_gpu_init(const void *surface_desc, int width, int height) {
     cache.dawnLoadCacheDataCallbackInfo.callback = [](size_t kn, uint8_t const *k, size_t vn, uint8_t *v, void *, void *) -> size_t { return blobs_load(kn, k, vn, v); };
     cache.dawnStoreCacheDataCallbackInfo.callback = [](size_t kn, uint8_t const *k, size_t vn, uint8_t const *v, void *, void *) { blobs_store(kn, k, vn, v); };
     if (!test_getenv("FFD_TEST_NO_BLOBS")) dd.nextInChain = reinterpret_cast<const wgpu::ChainedStruct *>(&cache.chain);  // TEST: as before
+    // Issue 34 (Intel Iris Xe, D3D12): single-coloured blocks, 8 x 4 dots each, in the empty parts of sprites, other ones after each map change. A known fault of that driver
+    // (gfx-rs/wgpu 10651, 3552): where a new texture is written empty, 0,0,0,0, old memory stays. Two of Dawn's switches together avoid it: each 2D texture gets memory of its own,
+    // and that is asked for zeroed; one alone is not enough. For the chips of Intel's Gen12 LP family. FFD_GPU_OWN_MEMORY=1 / 0: on / as Dawn has it, whatever the graphics card
+    static const char *const own_memory[] = {"disable_sub_allocation_for_2d_texture_with_copy_dst_or_render_attachment", "d3d12_dont_use_not_zeroed_heap_flag_on_textures_as_commited_resources"};
+    WGPUDawnTogglesDescriptor toggles = WGPU_DAWN_TOGGLES_DESCRIPTOR_INIT;
+    toggles.enabledToggleCount = 2; toggles.enabledToggles = own_memory;
+    const uint32_t family = info.deviceID & 0xff00;
+    const bool gen12lp = info.vendorID == 0x8086 && (family == 0x4600 || family == 0x4900 || family == 0x4c00 || family == 0x9a00 || family == 0xa700);
+    const char *own = getenv("FFD_GPU_OWN_MEMORY");
+    if (own ? *own == '1' : gen12lp && info.backendType == wgpu::BackendType::D3D12) {
+        toggles.chain.next = reinterpret_cast<WGPUChainedStruct *>(const_cast<wgpu::ChainedStruct *>(dd.nextInChain));
+        dd.nextInChain = reinterpret_cast<const wgpu::ChainedStruct *>(&toggles.chain);
+        log_msg("each texture in zeroed memory of its own (issue 34), device %04x\n", info.deviceID);
+    }
     auto f2 = G.adapter.RequestDevice(&dd, wgpu::CallbackMode::WaitAnyOnly,
         [](wgpu::RequestDeviceStatus st, wgpu::Device d, wgpu::StringView msg) {
             if (st == wgpu::RequestDeviceStatus::Success) G.device = std::move(d);
