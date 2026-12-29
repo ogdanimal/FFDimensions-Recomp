@@ -5,7 +5,7 @@ A native port of **Final Fantasy Dimensions** for **Windows, Linux, macOS and An
 - Plays both Android versions: **1.2.0** (current) and **1.1.3** (older)
 - One save and every feature in both
 
-**Looking for a community dedicated to Final Fantasy Dimensions?** [Join this Discord](https://discord.gg/TbNWz7ETR) and talk with other fans about several FFD projects!
+**Looking for a community dedicated to Final Fantasy Dimensions?** [Join this Discord](https://discord.gg/BebkTvR83W) and talk with other fans about several FFD projects!
 
 ![The title screen with the classic menu and Dimensional Rifts](docs/images/rifts-title.jpg)
 
