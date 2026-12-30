@@ -135,7 +135,9 @@ for so in $(echo "$LIST" | grep '\.so$'); do
   # The language packs (src/runtime/lang_*.c: one NUL-terminated block that starts "# ffd-langpack ") are the translators' text, not
   # build paths: cut them out before the search, so "Vata:\n" style text can't trip the strict drive-letter pattern (Fable S4 12-13).
   # The ELF symbol hash tables (.hash / .gnu.hash, found by name AND type in the section headers) are binary hash words, never text:
-  # zero them first (same length), so hash bytes that happen to read "c:\K" can't trip it either (v0.5.0 RC 12-15). Only those two
+  # zero them first (same length), so hash bytes that happen to read "c:\K" can't trip it either (v0.5.0 RC 12-15). The same for the
+  # machine code (.text / .plt, by name, type AND the executable flag): "mov w1, #24" + "bl" read as "R:\" and a tab and stopped the
+  # release build of 0.9.6 (12-30); texts are in .rodata, and pathcheck.py below still reads every raw byte. Only those four
   # sections; the pattern stays as strict. A section header that does not parse stops python -> no strings -> FAIL below (fail closed).
   S=$(python3 -c 'import sys,struct
 d=bytearray(open(sys.argv[1],"rb").read())
@@ -147,7 +149,7 @@ if d[:4]==b"\x7fELF" and d[4] in (1,2) and d[5]==1:
     sto=hdr[shstrndx][4]
     for nm,typ,fl,ad,off,size in hdr:
         n=bytes(d[sto+nm:d.index(b"\0",sto+nm)])
-        if (n,typ) in ((b".hash",5),(b".gnu.hash",0x6ffffff6)):
+        if (n,typ) in ((b".hash",5),(b".gnu.hash",0x6ffffff6)) or (n,typ,fl&4) in ((b".text",1,4),(b".plt",1,4)):
             if off+size>len(d): raise SystemExit("section past the end of file")
             d[off:off+size]=bytes(size)
 d=bytes(d)
