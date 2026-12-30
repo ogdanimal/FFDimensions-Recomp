@@ -13,7 +13,7 @@ typedef struct {
     uint8_t *buf;
     size_t cap;
     int64_t have, from, length;  /* from: where this request asked to go on; length: what this answer says it has */
-    volatile int64_t *got;
+    atom_i64 *got;
     char next[2048], tag[160];   /* a redirect; what If-Range sends */
     int result, status;          /* result: DL_RUN while nothing is decided */
 } get_t;
@@ -68,7 +68,7 @@ static int on_data(void *u, const void *d, size_t n) {
     *g->got = g->have;
     return 0;
 }
-int net_get(const net_want_t *w, net_fetch_fn fetch, const volatile int *stop, volatile int64_t *got, uint8_t **out, size_t *len) {
+int net_get(const net_want_t *w, net_fetch_fn fetch, const atom_int *stop, atom_i64 *got, uint8_t **out, size_t *len) {
     get_t g = {.w = w, .got = got};
     char url[2048];
     int lost = 0, hops = 0;

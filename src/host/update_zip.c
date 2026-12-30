@@ -75,7 +75,7 @@ static const ent_t *find(const ent_t *e, int n, const char *version, const char 
     return NULL;
 }
 static update_why_t why_of(DWORD e) { return e == ERROR_DISK_FULL || e == ERROR_HANDLE_DISK_FULL ? UPDATE_NO_ROOM : e == ERROR_ACCESS_DENIED || e == ERROR_WRITE_PROTECT ? UPDATE_NO_RIGHTS : UPDATE_DISK; }
-static update_why_t put(const wchar_t *dir, const char *name, const uint8_t *d, size_t n, const volatile int *stop, volatile int64_t *done, double share) {
+static update_why_t put(const wchar_t *dir, const char *name, const uint8_t *d, size_t n, const atom_int *stop, atom_i64 *done, double share) {
     wchar_t p[1400];
     if (swprintf(p, 1400, L"%ls\\%hs", dir, name) < 0) return UPDATE_DISK;
     const size_t root = wcslen(dir) + 1;
@@ -98,7 +98,7 @@ static update_why_t put(const wchar_t *dir, const char *name, const uint8_t *d, 
     if (!CloseHandle(f) && r == UPDATE_FINE) r = UPDATE_DISK;
     return r;
 }
-update_why_t update_zip_unpack(const uint8_t *zip, size_t len, const char *version, const wchar_t *dir, const volatile int *stop, volatile int64_t *done) {
+update_why_t update_zip_unpack(const uint8_t *zip, size_t len, const char *version, const wchar_t *dir, const atom_int *stop, atom_i64 *done) {
     ent_t *e = calloc(UPDATE_ZIP_FILES, sizeof *e);
     char *list = e ? malloc(UPDATE_ZIP_FILES * 210 + 40) : NULL, own[60];
     update_why_t r = UPDATE_WRONG_FILE;

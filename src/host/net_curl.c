@@ -50,7 +50,7 @@ static int load(void) {
     }
     return C.ready;
 }
-typedef struct { net_head_t h; const net_sink_t *s; const volatile int *stop; int told, ended; } req_t;
+typedef struct { net_head_t h; const net_sink_t *s; const atom_int *stop; int told, ended; } req_t;
 static size_t on_header(char *p, size_t a, size_t b, void *u) {
     req_t *r = u;
     size_t n = a * b;
@@ -74,7 +74,7 @@ static size_t on_body(char *p, size_t a, size_t b, void *u) {
 }
 static int on_tick(void *u, int64_t a, int64_t b, int64_t c, int64_t d) { (void)a; (void)b; (void)c; (void)d; return *((req_t *)u)->stop; }
 
-int net_sys_fetch(const char *url, int64_t from, const char *if_range, const volatile int *stop, const net_sink_t *sink) {
+int net_sys_fetch(const char *url, int64_t from, const char *if_range, const atom_int *stop, const net_sink_t *sink) {
     /* With NOSIGNAL libcurl before 7.87 with OpenSSL does not hold back SIGPIPE: one more write to a broken connection would end the game (Fable 12-22,
      * M1). The signal goes to the thread that writes, so it is blocked on this one, the download's own, for good; the game's threads and the programs it
      * starts keep theirs */

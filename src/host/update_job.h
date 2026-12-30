@@ -1,6 +1,7 @@
 /* What the update's thread does, without a thread, a page or a setting: look on GitHub, fetch, check, unpack, try. Every rule about what may be asked for and
  * what is believed is here; the unit test runs it with a made-up network (tools/ci/update-job-test.c) */
 #pragma once
+#include "atom.h"
 #include "net_get.h"
 #include "update.h"
 #include "update_list.h"
@@ -19,10 +20,10 @@ typedef struct {
 /* the version found at an earlier start, from the data folder: the signed list, its signature and the notes, checked exactly as fresh ones. No network.
  * 1 = right, and newer than `own` (state FOUND); 0 = nothing for this start */
 int update_job_kept(const uint8_t *b, size_t n, const char *own, update_found_t *out);
-void update_job_look(net_fetch_fn fetch, const char *own, const volatile int *stop, update_found_t *out);
+void update_job_look(net_fetch_fn fetch, const char *own, const atom_int *stop, update_found_t *out);
 /* the package of `f`: into memory, its SHA-256 as signed, unpacked, tried. *phase: 0 loading (done of f->r.size), 1 checking (done of any). UPDATE_FINE = ready for the
  * swap; else why, and nothing is left behind. Stopped: UPDATE_BROKEN_OFF */
-update_why_t update_job_load(net_fetch_fn fetch, const update_found_t *f, const volatile int *stop, volatile int *phase, volatile int64_t *done);
+update_why_t update_job_load(net_fetch_fn fetch, const update_found_t *f, const atom_int *stop, atom_int *phase, atom_i64 *done);
 const char *update_job_page(const char *version, char *out, size_t n);   /* the release's page; "" or NULL = the list of all */
 int update_job_address_ok(const char *url);
 int update_job_test_server(void);                                        /* 1 = a test build with FFD_UPDATE_TEST_URL=http://127.0.0.1:PORT: asks there and nowhere else */

@@ -1,5 +1,6 @@
 /* See launcher.h. */
 #include "launcher.h"
+#include "engine113.h"
 #if defined(_WIN32) && defined(FFD_WITH_V113)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h> /* LoadLibrary (engine_load); before runtime.h and its short macros */
@@ -65,9 +66,9 @@ static int engine_load(void) {
     const DWORD err = GetLastError();
     SetThreadErrorMode(mode, NULL);
     if (!h) { rt_log("launcher: cannot load %s (error %lu)\n", path, (unsigned long)err); return -1; }
-    p_main = (int (*)(int, char **))(void *)GetProcAddress(h, "ffd113_main");
+    p_main = (int (*)(int, char **))(void *)GetProcAddress(h, ENGINE113_MAIN);
     p_proto_main = (int (*)(int, char **))(void *)GetProcAddress(h, "ffd113_proto_main");
-    p_set_import = (void (*)(void (*)(int)))(void *)GetProcAddress(h, "ffd113_set_import");
+    p_set_import = (void (*)(void (*)(int)))(void *)GetProcAddress(h, ENGINE113_SET_IMPORT);
     p_set_saveio = (void (*)(int (*)(char *, size_t), int (*)(char *, size_t)))(void *)GetProcAddress(h, "ffd113_set_saveio");
     p_set_runio = (void (*)(int (*)(int, const char *, unsigned char *, size_t *, char *, size_t)))(void *)GetProcAddress(h, "ffd113_set_runio");
     p_set_opening = (void (*)(void *, void (*)(void)))(void *)GetProcAddress(h, "ffd113_set_opening");
@@ -92,9 +93,9 @@ static int engine_load(void) {
 #endif
     void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!h) { rt_log("launcher: cannot load %s: %s\n", path, dlerror()); return -1; }
-    p_main = (int (*)(int, char **))dlsym(h, "ffd113_main");
+    p_main = (int (*)(int, char **))dlsym(h, ENGINE113_MAIN);
     p_proto_main = (int (*)(int, char **))dlsym(h, "ffd113_proto_main");
-    p_set_import = (void (*)(void (*)(int)))dlsym(h, "ffd113_set_import");
+    p_set_import = (void (*)(void (*)(int)))dlsym(h, ENGINE113_SET_IMPORT);
     p_set_saveio = (void (*)(int (*)(char *, size_t), int (*)(char *, size_t)))dlsym(h, "ffd113_set_saveio");
     p_set_runio = (void (*)(int (*)(int, const char *, unsigned char *, size_t *, char *, size_t)))dlsym(h, "ffd113_set_runio");
     p_set_opening = (void (*)(void *, void (*)(void)))dlsym(h, "ffd113_set_opening");

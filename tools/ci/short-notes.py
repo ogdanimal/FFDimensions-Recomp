@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """short-notes.py FILE [OUT]: the few lines the game itself shows about a new version (release-notes/<tag>.short.txt -> NOTES.txt in the release).
 Stops when the file is missing, empty, over 4 KB, not UTF-8, or holds a character the game would drop (src/host/update_job.c, plain): what is checked and signed
-is what the player reads. The game shows the first four lines that aren't blank, a longer list ends with "More on the GitHub page." """
+is what the player reads. The game shows the first four lines that aren't blank, a longer list ends with the line "What's new" (X), which opens all of it. """
 import sys
 path = sys.argv[1]
 def no(why): sys.exit(f"::error::{path}: {why}")
@@ -16,5 +16,5 @@ if bad: no("characters the game doesn't show: " + ' '.join(f"U+{ord(c):04X}" for
 lines = [l for l in text.split('\n') if l.strip()]
 print(f"{path}: {len(raw)} bytes, {len(lines)} lines")
 for l in lines[:4]: print("  " + l)
-if len(lines) > 4: print(f"  (the game shows these four; {len(lines) - 4} more only on the release's page)")
+if len(lines) > 4: print(f"  (the game shows these four; {len(lines) - 4} more under What's new)")
 if len(sys.argv) > 2: open(sys.argv[2], 'wb').write(raw)

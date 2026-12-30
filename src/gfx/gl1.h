@@ -107,7 +107,8 @@ void gl1_hidden_next(void);  /* the next gl1_gpu_end_frame renders (and copies, 
 void gl1_overlay_rgba_keep(const uint8_t *rgba, int w, int h, int x, int y, int slot, int upload);  /* W 12-20: a kept overlay; upload 0 = last time's pixels */
 /* W 12-23: pictures the settings menu keeps on the graphics card (slot 0 .. GL1_LAYERS - 1) and places anew every frame. _put uploads one, _draw shows the part
  * u0..u1, v0..v1 of it at a rectangle of the window, alpha 0..1; _has: it is there in this size */
-#define GL1_LAYERS 256
+#define GL1_LAYERS 277
+#define GL1_LAYER_NEWS 256    /* the rows of "What's new" and its bar's handle (newspage.c): 21; the menu's own are counted from 0 (settings_menu.inc) */
 int gl1_overlay_layer_has(int slot, int w, int h);
 void gl1_overlay_layer_put(int slot, const uint8_t *rgba, int w, int h);
 void gl1_overlay_layer_draw(int slot, float x, float y, float w, float h, float u0, float v0, float u1, float v1, float alpha);

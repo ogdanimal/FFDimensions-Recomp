@@ -19,6 +19,7 @@ int SDL_AddAtomicInt(SDL_AtomicInt *a, int v);
 SDL_Thread *SDL_CreateThread(int (*f)(void *), const char *name, void *u);
 void SDL_DetachThread(SDL_Thread *t);
 void SDL_Delay(unsigned ms);
+unsigned long SDL_GetTicks(void);
 H
 "${CC:-cc}" -std=gnu11 -g -O1 -Wall ${SAN:+-fsanitize=$SAN} -I"$W/in" -I"$W/src/runtime" -I"$W/src" -o "$W/update-core" "$R/tools/ci/update-core-test.c" "$W"/src/host/{update_job,update_list,update_sig,net_get}.c "$W/src/runtime/sha256.c" "$W"/src/third_party/monocypher/{monocypher,monocypher-ed25519}.c -lpthread
 exec "$W/update-core" "$W/data" ${2:+"$2"}

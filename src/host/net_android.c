@@ -11,12 +11,12 @@
 
 /* the requests under way: after a cancel the old one may still be ending while the next one runs. Each stands in the list with its own *stop, and
  * net_cancel ends exactly those whose *stop is set. An entry lives on its net_fetch's stack: it is taken out under the lock before that returns */
-typedef struct req { jobject o; const volatile int *stop; struct req *next; } req_t;
+typedef struct req { jobject o; const atom_int *stop; struct req *next; } req_t;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static req_t *g_reqs;
 static int bad(JNIEnv *e) { if (!(*e)->ExceptionCheck(e)) return 0; (*e)->ExceptionClear(e); return 1; }
 
-int net_sys_fetch(const char *url, int64_t from, const char *if_range, const volatile int *stop, const net_sink_t *sink) {
+int net_sys_fetch(const char *url, int64_t from, const char *if_range, const atom_int *stop, const net_sink_t *sink) {
     JNIEnv *e = (JNIEnv *)SDL_GetAndroidJNIEnv();
     int local = 0, rc = NET_NONE;
     if (!e) return NET_NONE;

@@ -81,9 +81,11 @@ int update_main_end(int rc) {
 }
 void update_closing(void) { update_sys_closing(); }
 void update_alive(void) {
+    static const int pause[] = {0, 1, 2, 4, 8, 16};  /* seconds after the one before: the note may not have been written the first time (a full disk, a virus scanner). After a success the call does nothing */
     static int said;
-    if (said || launched()) return;  /* (not from g_left: the 1.1.3 library has its own copy) */
-    said = 1;
+    static uint64_t last;
+    if (said == (int)(sizeof pause / sizeof *pause) || (said && SDL_GetTicks() - last < (uint64_t)pause[said] * 1000) || launched()) return;  /* (not from g_left: the 1.1.3 library has its own copy) */
+    said++; last = SDL_GetTicks();
     update_sys_lives();
 }
 
@@ -92,10 +94,10 @@ void update_alive(void) {
 enum { LOOK, LOAD, KEPT };  /* KEPT: the version found at an earlier start, from the data folder */
 typedef struct {
     int kind, pressed;           /* pressed: the player asked for it, so a failure is said */
-    volatile int stop, phase;
+    atom_int stop, phase;
     SDL_AtomicInt line;          /* it holds the line: only then the request under way is ours to end (noted, then stop is looked at; the other side the other way round) */
-    volatile int64_t done;
-    volatile int64_t size;       /* LOAD: of what is loaded, once it is known */
+    atom_i64 done;
+    atom_i64 size;       /* LOAD: of what is loaded, once it is known */
     int other;                   /* LOAD: the look before it gave something else: f is a look's answer now */
     update_found_t f;            /* LOOK, KEPT: the answer; LOAD: what to load */
     update_why_t why;
@@ -188,7 +190,7 @@ static int job_start(int kind, int pressed) {
 static void show_found(void) {
     g.state = UPDATE_FOUND; g.can = g_f.can; g.why = g_f.why; g.left = g.why == UPDATE_LEFTOVERS ? g_left_names : ""; g.need = missing(g.why); g.done = 0; g.size = g_f.r.size; g.notes = g_f.notes;
     snprintf(g.version, sizeof g.version, "%s", g_f.r.version);
-    g.quiet = g_later || g.why == UPDATE_UNSIGNED || !strcmp(g_settings.update_skip, g.version) || !strcmp(g_settings.update_failed, g.version);
+    g.quiet = g_later || g.why == UPDATE_UNSIGNED || g.why == UPDATE_NOT_OURS || !strcmp(g_settings.update_skip, g.version) || !strcmp(g_settings.update_failed, g.version);
 }
 static void rest(void) { g.state = g.yes ? UPDATE_IDLE : UPDATE_OFF; g.why = UPDATE_FINE; }
 static void poll(void) {

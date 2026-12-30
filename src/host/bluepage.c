@@ -19,8 +19,13 @@ static ov_canvas *V;        /* the view being drawn */
 static float K = 1, OX, OY; /* page -> canvas pixels */
 static struct { float x0, y0, x1, y1; } g_hit[sizeof((bp_page_t *)0)->btn / sizeof(char *)];  /* a button each */
 static int g_nhit;
+/* the view they were drawn in: a page that is kept as a picture (the update's) is still asked after another one has set its own view ("What's new") */
+static float HK = 1, HX, HY;
+static struct { float x0, y0, x1, y1; } g_more;  /* the BP_MORE line; x1 0 = none */
+int bp_more_style;
 
 void bp_view(ov_canvas *c, float k, float ox, float oy) { V = c; K = k; OX = ox; OY = oy; }
+static void hits(int n) { g_nhit = n; HK = K; HX = OX; HY = OY; }
 void bp_view_keep(int back) {
     static ov_canvas *v;
     static float k = 1, x, y;
@@ -452,10 +457,15 @@ float bp_keys_width(float k, int style, const int *btn, const char *const *label
     }
     return x;
 }
+static const bp_page_t *fitted(const bp_page_t *p);
 void bp_page_keys(ov_canvas *c, float k, int style, const bp_page_t *p) {
-    static const int B[2] = {OVG_A, OVG_B};
-    const char *const L[2] = {"Select", p->esc};
-    bp_keys(c, k, style, B, L, p->esc ? 2 : 1);
+    int b[3] = {OVG_A}, n = 1;
+    const char *l[3] = {"Select"};
+    const float was = K;
+    K = k; p = fitted(p); K = was;  /* (as the page itself is drawn) */
+    for (int i = 0; i < p->n; i++) if (p->line[i].kind == BP_MORE) { b[n] = OVG_X; l[n++] = p->line[i].left; }
+    if (p->esc) { b[n] = OVG_B; l[n++] = p->esc; }
+    bp_keys(c, k, style, b, l, n);
 }
 
 static void ellipsis(char *out, size_t n, const char *s, float z, float maxw) {  /* "D:\Games\...\files": cut out of the middle until it fits */
@@ -488,7 +498,7 @@ const char *bp_words(const char *s) {
     }
     return out;
 }
-static const struct { float size, gap, first; } k_kind[] = {{36, 58, 80}, {26, 68, 80}, {32, 54, 70}, {26, 86, 70}, {32, 54, 70}, {32, 54, 70}, {36, 58, 80}, {32, 54, 80}, {26, 40, 80}, {32, 48, 80}, {30, 66, 80}, {32, 48, 80}};  /* baseline distances */
+static const struct { float size, gap, first; } k_kind[] = {{36, 58, 80}, {26, 68, 80}, {32, 54, 70}, {26, 86, 70}, {32, 54, 70}, {32, 54, 70}, {36, 58, 80}, {32, 54, 80}, {26, 40, 80}, {32, 48, 80}, {30, 66, 80}, {32, 48, 80}, {34, 66, 80}};  /* baseline distances */
 
 static int lines_at(const char *s, float z, float mw) {  /* how many lines s takes, cut at spaces */
     char t[640];
@@ -533,6 +543,11 @@ static float tip_size(const bp_page_t *p, const char *s, float max) {  /* BP_TIP
     }
 }
 typedef struct { int kind; char t[640]; const char *right, *after; int glyph; float y, z; } row_t;
+static float clear_of(float above, float z) {  /* how far below a line of size `above` one of size z must stand to stay clear of it: by the letters as this font has them */
+    int x0, y0, x1, y1, top, w;
+    if (!ov_text_ink(above * K, "Hgj", &x0, &y0, &x1, &y1) || !ov_text_ink(z * K, "Hd", &x0, &top, &w, &w)) return 0;
+    return ((float)(y1 - top) + 1 + fmaxf(1, K * 2)) / K - .927734f * (above - z);
+}
 /* wraps the page's lines for a window `w` wide; returns its height, *by = the buttons' baseline (both from the window's top) */
 static float layout(const bp_page_t *p, float w, row_t *r, int *nr, int max, float *by, float tight) {  /* tight: the lines' distances times this */
     float y = 134, inner = w - 200;
@@ -577,8 +592,9 @@ static float layout(const bp_page_t *p, float w, row_t *r, int *nr, int max, flo
             }
             int row = k == BP_FOUND || k == BP_BAD, prow = *nr && (r[*nr - 1].kind == BP_FOUND || r[*nr - 1].kind == BP_BAD);
             const int after = *nr ? (int)r[*nr - 1].kind : -1;
-            y += !*nr ? k_kind[k].first : tight * (again ? z * 1.45f : k == BP_MID && r[*nr - 1].kind != BP_MID ? 78 : row && !prow ? 66 : k == BP_NOTE && r[*nr - 1].kind != BP_NOTE ? 64 : (k == BP_FACT || k == BP_KEY) && after != k ? 70 :
+            y += !*nr ? k_kind[k].first : tight * (again ? z * 1.45f : k == BP_MID && r[*nr - 1].kind != BP_MID ? 78 : row && !prow ? 66 : k == BP_NOTE && after == BP_MORE ? 84 : k == BP_NOTE && after != BP_NOTE ? 64 : (k == BP_FACT || k == BP_KEY) && after != k ? 70 :
                  (after == BP_FACT || after == BP_KEY) && k != after ? k == BP_NEAR ? 52 : 76 : k_kind[k].gap);
+            if (p->spare && *nr) y = fmaxf(y, r[*nr - 1].y + clear_of(r[*nr - 1].z, z));
             q->y = y;
             again = 1;
             (*nr)++;
@@ -615,13 +631,45 @@ static void keys_draw(const row_t *r, int nr, int style, float y) {
         text(gx + b + 60, at, r[i].right, KEY_Z, C_WHITE, 0);
     }
 }
+/* BP_MORE: X's sign, the words, a softer word: together in the middle, as the lines below it (owner 12-30) */
+static void more_draw(const row_t *q, float at) {
+    const float H = 44, sign = (float)ov_glyph_width((int)(H * K + .5f), bp_more_style, OVG_X) / K + 14, w = (float)t_width(q->t, q->z) / K, soft = q->right ? 14 + (float)t_width(q->right, q->z * SOFT) / K : 0;
+    const float x = 960 - (sign + w + soft) / 2, t = x + sign;
+    const char *const key = bp_more_style == CTRLUI_KEYBOARD ? remap_glyph_key(OVG_X) : NULL;
+    if (!SIG('g', key, (uint32_t)bp_more_style, (uint32_t)(key ? 0 : remap_glyph_pad(OVG_X)), x, at, H))
+        ov_glyph(V, (int)(OX + x * K + .5f), (int)(OY + (at - 12 - H / 2.f) * K + .5f), (int)(H * K + .5f), bp_more_style, OVG_X);
+    text(t, at, q->t, q->z, C_WHITE, 0);
+    if (q->right) text(t + w + 14, at, q->right, q->z * SOFT, C_DIM, 0);
+    g_more.x0 = x - 20; g_more.x1 = t + w + soft + 20; g_more.y0 = at - 46; g_more.y1 = at + 20;
+}
+/* a page with `spare`: as many of its BP_TEXT lines as have room (bluepage.h). Any other page: itself */
+#define PAGE_H 980  /* higher: it would touch the key line */
+static const bp_page_t *fitted(const bp_page_t *p) {
+    static bp_page_t q;
+    static row_t r[24];
+    int nr;
+    float by;
+    if (!p->spare) return p;
+    q = *p;
+    while (layout(&q, 1140, r, &nr, 24, &by, .8f) > PAGE_H) {
+        int texts = 0, last = 0, more = 0;
+        for (int i = 0; i < q.n; i++) { if (q.line[i].kind == BP_TEXT) { texts++; last = i; } more |= q.line[i].kind == BP_MORE; }
+        if (texts <= 2) { static int said; if (!said++) rt_log("FAULT: page \"%s\" is too high for this window\n", p->title); break; }
+        if (more) { memmove(&q.line[last], &q.line[last + 1], (size_t)(q.n - last - 1) * sizeof *q.line); q.n--; }
+        else { q.line[last].kind = BP_MORE; snprintf(q.line[last].left, sizeof q.line[last].left, "%s", p->spare); q.line[last].right = p->spare_soft; }
+    }
+    return &q;
+}
+int bp_more_there(void) { return g_more.x1 > 0; }
 float bp_draw(const bp_page_t *p, float minh, int focus) {  /* the window with title and text; returns its top, g_hit = the buttons */
     row_t r[24];
     int nr;
+    p = fitted(p);
     float w = p->title_size ? 1240 : 1140, by, h = layout(p, w, r, &nr, 24, &by, 1), y, x = 960 - w / 2;
-    for (float t = .98f; h > 980 && t > .8f; t -= .02f) h = layout(p, w, r, &nr, 24, &by, t);  /* a full page: its lines closer, so that it stays clear of the key line */
+    for (float t = .98f; h > PAGE_H && t > .79f; t -= .02f) h = layout(p, w, r, &nr, 24, &by, t);  /* a full page: its lines closer, so that it stays clear of the key line */
     if (h < minh) h = minh;
     y = 532 - h / 2;
+    g_more.x1 = 0;
     blue_window(x, y, w, h);
     float tz = p->title_size ? (float)p->title_size : 50;
     while (tz > 30 && t_width(p->title, tz) > (w - 140) * K) tz--;  /* a long title */
@@ -635,6 +683,7 @@ float bp_draw(const bp_page_t *p, float minh, int focus) {  /* the window with t
     for (int i = 0; i < nr; i++) {
         int k = r[i].kind;
         if (k == BP_KEY) continue;
+        if (k == BP_MORE) { more_draw(&r[i], y + r[i].y); continue; }
         if (k == BP_TIP) text(960, y + r[i].y, focus >= 0 && focus < p->nbtn && p->tip[focus] ? p->tip[focus] : r[i].t, r[i].z, C_TIP, 1);
         else if (k == BP_PAIR) {  /* "Pixel mode: On" */
             float a = (float)t_width(r[i].t, 36) / K, b = (float)t_width(r[i].right, 36) / K;
@@ -656,7 +705,7 @@ float bp_draw(const bp_page_t *p, float minh, int focus) {  /* the window with t
     const float bz = p->column ? btn_size(p, w - 210, &brief) : 40;  /* (the hand on the left, a margin on the right) */
     for (int i = 0; i < p->nbtn; i++) { float q = btn_width(p, i, bz, brief); tw = p->column ? fmaxf(tw, q) : tw + q; }
     bx = 960 + (p->column ? 50 : p->nbtn > 1 ? 30 : 45) - tw / 2;
-    g_nhit = p->nbtn;
+    hits(p->nbtn);
     for (int i = 0; i < p->nbtn; i++) {
         float bw = btn_width(p, i, bz, brief), b = y + by + (p->column ? 66 * (float)i : 0);
         text(bx, b, btn_word(p, i, brief), bz, i == focus ? C_WHITE : C_SOFT, 0);
@@ -693,7 +742,7 @@ static float progress_button(const char *title, const char *phase, const char *n
     float y = progress(title, phase, note, tell, 520), w = (float)t_width(btn, 40) / K, bx = 960 + 45 - w / 2, b = y + 450;
     text(bx, b, btn, 40, C_WHITE, 0);
     hand(bx - 14, b - 14, .92f);
-    g_nhit = 1;
+    hits(1);
     g_hit[0].x0 = bx - 120; g_hit[0].x1 = bx + w + 40; g_hit[0].y0 = b - 56; g_hit[0].y1 = b + 30;
     return y;
 }
@@ -701,8 +750,9 @@ float bp_progress(const char *title, const char *phase, const char *note) { retu
 float bp_progress_cancel(const char *title, const char *phase, const char *note, const char *btn) { return progress_button(title, phase, note, 0, btn); }
 float bp_progress_tell(const char *title, const char *phase, const char *note, const char *btn) { return btn ? progress_button(title, phase, note, 1, btn) : progress(title, phase, note, 1, 430); }
 int bp_at(float x, float y) {  /* canvas pixels -> the button there, -1 = none */
-    x = (x - OX) / K; y = (y - OY) / K;
+    x = (x - HX) / HK; y = (y - HY) / HK;
     for (int i = 0; i < g_nhit; i++) if (x >= g_hit[i].x0 && x < g_hit[i].x1 && y >= g_hit[i].y0 && y < g_hit[i].y1) return i;
+    if (g_more.x1 > 0 && x >= g_more.x0 && x < g_more.x1 && y >= g_more.y0 && y < g_more.y1) return BP_AT_MORE;
     return -1;
 }
 void bp_line(bp_page_t *p, int kind, const char *left, const char *right) {

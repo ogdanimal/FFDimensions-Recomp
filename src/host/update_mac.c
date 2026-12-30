@@ -83,7 +83,7 @@ static int away(const char *p) {  /* a file or a whole folder; a link goes itsel
     struct stat s;
     char q[P];
     if (lstat(p, &s)) return errno == ENOENT;
-    if (!S_ISDIR(s.st_mode)) return !unlink(p);
+    if (!S_ISDIR(s.st_mode)) { const int gone = !unlink(p); step(15); return gone; }
     for (int again = 0; again < 3; again++) {  /* (a folder read while it empties may leave one out) */
         DIR *d = opendir(p);
         if (!d) return 0;
@@ -379,7 +379,7 @@ static int read_list(const uint8_t *z, size_t len, ent_t *e) {
     }
     return p == end ? k : -1;
 }
-static update_why_t put(const char *name, const uint8_t *d, size_t n, int runs, const volatile int *stop, volatile int64_t *done, double share) {
+static update_why_t put(const char *name, const uint8_t *d, size_t n, int runs, const atom_int *stop, atom_i64 *done, double share) {
     char p[P + 220];
     snprintf(p, sizeof p, "%s/%s", g_other, name);
     for (char *s = p + strlen(g_other); (s = strchr(s + 1, '/'));) { *s = 0; if (mkdir(p, 0755) && errno != EEXIST) return why_of(errno); *s = '/'; }
@@ -397,7 +397,7 @@ static update_why_t put(const char *name, const uint8_t *d, size_t n, int runs, 
     if (close(f) && r == UPDATE_FINE) r = why_of(errno);
     return r;
 }
-static update_why_t unpack(const uint8_t *file, size_t len, const volatile int *stop, volatile int64_t *done) {
+static update_why_t unpack(const uint8_t *file, size_t len, const atom_int *stop, atom_i64 *done) {
     ent_t *e = calloc(ZIP_FILES, sizeof *e);
     int64_t all = 1;
     int main_there = 0;
@@ -430,7 +430,7 @@ void update_sys_drop(void) {
     if (side(&n) && n.step == UNPACK && clear_other(&n)) side_away();  /* past unpacking: the swap's own business */
     unlock();
 }
-update_why_t update_sys_unpack(const uint8_t *file, size_t len, const char *version, const volatile int *stop, volatile int64_t *done) {
+update_why_t update_sys_unpack(const uint8_t *file, size_t len, const char *version, const atom_int *stop, atom_i64 *done) {
     note_t n;
     *done = 0;
     if (!init() || g_hidden) return UPDATE_NO_RIGHTS;
@@ -489,7 +489,7 @@ static pid_t start(const char *exe, char *const argv[], const char *extra, int k
     if (e) { say("%s can't be started: %s", exe, strerror(e)); return 0; }
     return pid;
 }
-update_why_t update_sys_try(const volatile int *stop) {
+update_why_t update_sys_try(const atom_int *stop) {
     note_t n;
     int st = 0;
     char exe[P + 200] = "";
@@ -647,12 +647,23 @@ static void word(char c) {
     const int fd = words(&pid);
     if (fd >= 0) while (write(fd, &c, 1) < 0 && errno == EINTR) {}
 }
-static void *clear_old(void *none) {  /* on its own thread: the title goes on meanwhile. Stopped half-way: the next start goes on */
+/* 1 = the note on the disk says that this version lives: only then the old one may go */
+static int note_lives(void) {
     note_t n;
-    int pid, st;
+    if (!side(&n) || strcmp(n.to, update_ver_own()) || (n.step != SWAP && n.step != LIVES)) return 0;
+    if (n.step == LIVES) return 1;
+    n.step = LIVES;
+    if (note_write(&n)) { say("%s lives", n.to); return 1; }
+    say("%s lives, but the note can't be written (%s): the old version stays", n.to, strerror(errno));
+    return 0;
+}
+static void *clear_old(void *noted) {  /* on its own thread: the title goes on meanwhile. Stopped half-way: the next start goes on. NULL: the note couldn't be written yet */
+    note_t n;
+    int pid, st, ok = noted != NULL;
     if (words(&pid) >= 0) waitpid(pid, &st, 0);  /* the guard has read its L and goes; it is our child */
-    if (lock()) { if (side(&n) && n.step == LIVES && clear_other(&n)) { step(8); side_away(); } unlock(); }
-    return none;
+    for (int i = 0; i < 5 && !ok; i++) { sleep(1u << i); if (lock()) { ok = note_lives(); unlock(); } }  /* (1, 2, 4, 8, 16 seconds; after that the next start) */
+    if (ok && lock()) { if (side(&n) && n.step == LIVES && clear_other(&n)) { step(8); side_away(); } unlock(); }
+    return NULL;
 }
 void update_sys_lives(void) {
     static int once;
@@ -660,10 +671,10 @@ void update_sys_lives(void) {
     pthread_t t;
     if (once++ || !init() || g_hidden) return;
     const int it = side(&n) && n.step == SWAP && !strcmp(n.to, update_ver_own());
-    if (it) { n.step = LIVES; if (note_write(&n)) say("%s lives", n.to); }  /* before the word: with the guard gone the note must know it */
+    const int noted = it && note_lives();  /* before the word: with the guard gone the note must know it */
     word('L');
     if (it) step(7);
-    if (it && !pthread_create(&t, NULL, clear_old, NULL)) pthread_detach(t);
+    if (it && !pthread_create(&t, NULL, clear_old, noted ? &once : NULL)) pthread_detach(t);
 }
 void update_sys_closing(void) {
     note_t n;

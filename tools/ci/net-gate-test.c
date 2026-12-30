@@ -10,7 +10,7 @@
 static char g_log[4000];
 static int g_sent, g_n, g_bad;
 void rt_log(const char *f, ...) { va_list a; va_start(a, f); vsnprintf(g_log, sizeof g_log, f, a); va_end(a); }
-int net_sys_fetch(const char *url, int64_t from, const char *if_range, const volatile int *stop, const net_sink_t *sink) { (void)url; (void)from; (void)if_range; (void)stop; (void)sink; g_sent++; return NET_OK; }
+int net_sys_fetch(const char *url, int64_t from, const char *if_range, const atom_int *stop, const net_sink_t *sink) { (void)url; (void)from; (void)if_range; (void)stop; (void)sink; g_sent++; return NET_OK; }
 static void is(int ok, const char *what, const char *url) { g_n++; if (!ok) { g_bad++; printf("FAILED: %s: %s\n", what, url ? url : "NULL"); } }
 
 int main(int c, char **v) {

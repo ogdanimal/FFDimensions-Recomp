@@ -1,7 +1,20 @@
 /* A stand-in for the game, for tools/mac/updmac-test.py: the real update_mac.c, and a "game" that does what Contents/Resources/behave.txt says.
- * Built with FFD_APP_VERSION "0.9.5" to "0.9.8". FAKE_ZIP: update from that file (only the older one, only when it isn't just back). FAKE_LOG: what
+ * Built with FFD_APP_VERSION "0.9.5" to "0.9.8". FAKE_ZIP: update from that file, FAKE_FROM (0.9.6) to FAKE_TO (0.9.7), only when it isn't just back. FAKE_LOG: what
  * happened. In place of reopen_mac.c only its last step: this process becomes the program that lies there now. Nothing here opens a window. */
+#include <errno.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+static int no_note(const char *p) {  /* FAKE_NO_NOTE=0.9.7[:2]: that version can't write the update's note (as on a full disk), or not the first two times; everything else goes on */
+    static int k;
+    const char *e = getenv("FAKE_NO_NOTE"); const size_t n = strlen(p), v = strlen(FFD_APP_VERSION);
+    if (!e || strncmp(e, FFD_APP_VERSION, v) || (e[v] && e[v] != ':') || n < 10 || strcmp(p + n - 9, "/note.tmp") || (e[v] && ++k > atoi(e + v + 1))) return 0;
+    errno = ENOSPC;
+    return 1;
+}
+#define open(p, ...) (no_note(p) ? -1 : open(p, __VA_ARGS__))
 #include "../../src/host/update_mac.c"
+#undef open
 #include "../../src/host/update_name.c"
 #include "../../src/host/update_ver.c"
 #include <sys/statvfs.h>
@@ -52,7 +65,7 @@ static void behave(char how[40]) {
     if (b) sscanf(b, "%39s", how);
     free(b);
 }
-static void *canceller(void *s) { usleep(1000); *(volatile int *)s = 1; return NULL; }
+static void *canceller(void *s) { usleep(1000); *(atom_int *)s = 1; return NULL; }
 int main(int argc, char **argv) {
     char how[40] = "lives";
     char went[24] = "";
@@ -70,16 +83,17 @@ int main(int argc, char **argv) {
     if (getenv("FAKE_HOW")) snprintf(how, sizeof how, "%s", getenv("FAKE_HOW"));
     if (getenv("FAKE_LATE")) usleep((useconds_t)atoi(getenv("FAKE_LATE")) * 1000);  /* it has been running for a while */
     const char *zip = getenv("FAKE_ZIP");
-    if (zip && !launched && !went[0] && !strcmp(update_ver_own(), "0.9.6")) {
+    const char *from = getenv("FAKE_FROM"), *to = getenv("FAKE_TO");
+    if (zip && !launched && !went[0] && !strcmp(update_ver_own(), from ? from : "0.9.6")) {
         size_t n = 0;
-        volatile int stop = 0;
-        volatile int64_t done = 0;
+        atom_int stop = 0;
+        atom_i64 done = 0;
         pthread_t t;
         uint8_t *d = whole(zip, &n);
         update_why_t w = getenv("FAKE_NOCAN") ? UPDATE_FINE : update_sys_can((int64_t)n);
         if (w != UPDATE_FINE) { if (w == UPDATE_NO_ROOM) tell("needs %s", getenv("FAKE_NEED")); if (w == UPDATE_LEFTOVERS) tell("left %s", getenv("FAKE_LEFT")); tell("can %d", (int)w); return 40; }
         if (getenv("FAKE_CANCEL")) pthread_create(&t, NULL, canceller, (void *)&stop);
-        w = update_sys_unpack(d, n, "0.9.7", &stop, &done);
+        w = update_sys_unpack(d, n, to ? to : "0.9.7", &stop, &done);
         if (w != UPDATE_FINE) { tell("unpack %d", (int)w); return 41; }
         if (done != (int64_t)n) { tell("progress ends at %lld of %lld", (long long)done, (long long)n); return 44; }
         w = getenv("FAKE_NOTRY") ? UPDATE_FINE : update_sys_try(&stop);
@@ -96,6 +110,7 @@ int main(int argc, char **argv) {
     if (!strcmp(how, "crash")) kill(getpid(), SIGKILL);  /* (abort() would write a crash report on the tester's Mac) */
     if (!strcmp(how, "exit3")) return 3;
     if (!strcmp(how, "closing")) { update_sys_closing(); return 0; }
+    if (!strcmp(how, "hang")) for (;;) sleep(60);  /* no word, and it doesn't end by itself */
     if (!strcmp(how, "wait")) { sleep(3); return 0; }  /* no word yet */
     if (!launched) update_sys_lives();
     for (int i = 0; !launched && i < 300 && there(g_side); i++) usleep(10000);  /* the thread that clears up */

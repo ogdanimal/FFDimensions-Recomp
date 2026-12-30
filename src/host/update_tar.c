@@ -129,7 +129,7 @@ static update_why_t gunzip(const uint8_t *gz, size_t len, uint8_t **out, size_t 
     if (stbi_zlib_decode_noheader_buffer((char *)*out, (int)*n, (const char *)gz + at, (int)(len - 8 - at)) != (int)*n || crc32_of(*out, *n) != le32(gz + len - 8)) { free(*out); *out = NULL; return UPDATE_WRONG_FILE; }
     return UPDATE_FINE;
 }
-update_why_t update_tar_unpack(const uint8_t *gz, size_t len, const char *top, const char *dir, const volatile int *stop, volatile int64_t *done) {
+update_why_t update_tar_unpack(const uint8_t *gz, size_t len, const char *top, const char *dir, const atom_int *stop, atom_i64 *done) {
     tar_t *t = calloc(1, sizeof *t);
     uint8_t *tar = NULL;
     size_t n = 0;

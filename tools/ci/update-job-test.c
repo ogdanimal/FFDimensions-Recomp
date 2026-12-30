@@ -14,10 +14,10 @@ void rt_log(const char *f, ...) { va_list a; va_start(a, f); const size_t k = st
 const char k_update_package[] = "FFDimensions-linux-x64-v%s.tar.gz";
 
 /* ---- the made-up system part ---- */
-static int g_can, g_unpack, g_try, g_unpacked, g_tried, g_dropped; static char g_ver[30]; static volatile int g_stop; static int g_stop_in;
+static int g_can, g_unpack, g_try, g_unpacked, g_tried, g_dropped; static char g_ver[30]; static atom_int g_stop; static int g_stop_in;
 update_why_t update_sys_can(int64_t s) { (void)s; return (update_why_t)g_can; }
-update_why_t update_sys_unpack(const uint8_t *f, size_t len, const char *v, const volatile int *stop, volatile int64_t *done) { (void)f; (void)stop; g_unpacked++; snprintf(g_ver, sizeof g_ver, "%s", v); *done = (int64_t)len * 2; if (g_stop_in == 2) g_stop = 1; return (update_why_t)g_unpack; }
-update_why_t update_sys_try(const volatile int *stop) { g_tried++; const int s = *stop; if (g_stop_in == 3) g_stop = 1; return s ? UPDATE_BROKEN_OFF : (update_why_t)g_try; }
+update_why_t update_sys_unpack(const uint8_t *f, size_t len, const char *v, const atom_int *stop, atom_i64 *done) { (void)f; (void)stop; g_unpacked++; snprintf(g_ver, sizeof g_ver, "%s", v); *done = (int64_t)len * 2; if (g_stop_in == 2) g_stop = 1; return (update_why_t)g_unpack; }
+update_why_t update_sys_try(const atom_int *stop) { g_tried++; const int s = *stop; if (g_stop_in == 3) g_stop = 1; return s ? UPDATE_BROKEN_OFF : (update_why_t)g_try; }
 void update_sys_drop(void) { g_dropped++; }
 
 /* ---- the made-up GitHub ---- */
@@ -27,7 +27,7 @@ typedef struct { const char *url; int status; const void *body; size_t len; int 
 static page_t g_pages[12]; static int g_npages; static char g_asked[2000];
 static void page(const char *url, const void *body, size_t len) { g_pages[g_npages++] = (page_t){.url = url, .status = 200, .body = body, .len = len}; }
 static page_t *of(const char *url) { for (int i = 0; i < g_npages; i++) if (!strcmp(g_pages[i].url, url)) return &g_pages[i]; return NULL; }
-static int fake(const char *url, int64_t from, const char *ifr, const volatile int *stop, const net_sink_t *k) {
+static int fake(const char *url, int64_t from, const char *ifr, const atom_int *stop, const net_sink_t *k) {
     (void)from; (void)ifr;
     snprintf(g_asked + strlen(g_asked), sizeof g_asked - strlen(g_asked), "%s\n", url);
     const page_t *p = of(url);
@@ -69,6 +69,7 @@ static void github(void) {  /* a right release g_v; SHA256SUMS names version g_s
 }
 static void right(void) { g_v = g_sv = "0.9.7"; g_files = 7; strcpy(g_notes, "- Battles start faster.\n- M\xc3\xbcll\n"); github(); }
 static update_found_t F;
+static char g_long[5000];
 static void look(const char *what, update_state_t st, update_why_t why, int can) {
     char t[300]; update_job_look(fake, "0.9.6", &g_stop, &F);
     snprintf(t, sizeof t, "%s: state %d why %d can %d, expected %d %d %d", what, F.state, F.why, F.can, st, why, can); is(F.state == st && (st == UPDATE_NEWEST || st == UPDATE_IDLE || F.why == why) && F.can == can, t, NULL);
@@ -82,7 +83,7 @@ static int kept(const uint8_t *b, size_t n_, const char *own) {  /* in a block o
 }
 static void keep_one(void) { free(F.keep); right(); look("again", UPDATE_FOUND, UPDATE_FINE, 1); is(F.keep != NULL && F.keep_n < sizeof g_keep, "it can be kept", NULL); g_keep_n = F.keep_n; memcpy(g_keep, F.keep, g_keep_n); free(F.keep); F.keep = NULL; }
 static void load(const char *what, update_why_t want) {
-    char t[200]; volatile int phase = 9; volatile int64_t done = 9; const update_why_t w = update_job_load(fake, &F, &g_stop, &phase, &done);
+    char t[200]; atom_int phase = 9; atom_i64 done = 9; const update_why_t w = update_job_load(fake, &F, &g_stop, &phase, &done);
     snprintf(t, sizeof t, "%s: %d, expected %d", what, w, want); is(w == want, t, NULL);
     is(w == UPDATE_FINE ? g_unpacked == 1 && g_tried == 1 && !g_dropped && phase == 1 && !strcmp(g_ver, F.r.version) : !g_tried || g_dropped, what, "what the system's part was asked for");
 }
@@ -96,9 +97,10 @@ int main(void) {
     right(); g_v = g_sv = "0.9.6"; github(); look("ours is the newest", UPDATE_NEWEST, 0, 0); is(F.asked && !strstr(g_asked, "download"), "nothing else is asked for", g_asked);
     right(); g_files = 0; github(); look("no list of sums", UPDATE_FOUND, UPDATE_UNSIGNED, 0); is(!strstr(g_asked, "download"), "nothing else is asked for", g_asked); load("which is not loaded", UPDATE_NO_SIGNATURE);
     right(); g_files = 1; github(); look("no signature", UPDATE_FOUND, UPDATE_UNSIGNED, 0); right(); g_files = 3; github(); look("no notes", UPDATE_FOUND, UPDATE_FINE, 1); is(!F.notes[0] && !strstr(g_asked, "NOTES"), "none are asked for", F.notes);
-    right(); sign(8, g_sums, g_sig, sizeof g_sig, NULL); of(g_url[1])->len = strlen(g_sig); look("signed with another key", UPDATE_FOUND, UPDATE_UNSIGNED, 0); load("which is not loaded", UPDATE_NO_SIGNATURE);
-    right(); g_sums[0] ^= 1; look("the list changed after it was signed", UPDATE_FOUND, UPDATE_UNSIGNED, 0);
-    right(); g_sv = "0.9.5"; github(); look("an old signed list under a new tag", UPDATE_FOUND, UPDATE_UNSIGNED, 0); is(!F.sha[0] && !F.notes[0], "nothing of it is kept", NULL);
+    right(); sign(8, g_sums, g_sig, sizeof g_sig, NULL); of(g_url[1])->len = strlen(g_sig); look("signed with another key", UPDATE_FOUND, UPDATE_NOT_OURS, 0); is(strstr(g_log, "does not fit version 0.9.7") != NULL, "the log says so", g_log); load("which is not loaded", UPDATE_NO_SIGNATURE);
+    right(); g_sums[0] ^= 1; look("the list changed after it was signed", UPDATE_FOUND, UPDATE_NOT_OURS, 0);
+    right(); of(g_url[1])->len = 5000; of(g_url[1])->body = g_long; look("a signature larger than any of ours", UPDATE_FOUND, UPDATE_NOT_OURS, 0);
+    right(); g_sv = "0.9.5"; github(); look("an old signed list under a new tag", UPDATE_FOUND, UPDATE_NOT_OURS, 0); is(strstr(g_log, "the signed list has no FFDimensions-linux-x64-v0.9.7.tar.gz") != NULL, "a line of its own in the log", g_log); is(!F.sha[0] && !F.notes[0], "nothing of it is kept", NULL);
     right(); g_notes[3] ^= 1; look("the notes changed", UPDATE_FOUND, UPDATE_FINE, 1); is(!F.notes[0], "they are not shown", F.notes);
     right(); of(g_url[2])->status = 404; look("the notes are missing", UPDATE_FOUND, UPDATE_FINE, 1); right(); of(g_url[0])->status = 404; look("the sums are missing", UPDATE_FOUND, UPDATE_UNSIGNED, 0); right(); of(g_url[1])->status = 404; look("the signature is missing", UPDATE_FOUND, UPDATE_UNSIGNED, 0);
     right(); of(g_url[1])->rc = NET_OFFLINE; look("the internet goes in the middle", UPDATE_FAILED, UPDATE_OFFLINE, 0); right(); of(API)->rc = NET_OFFLINE; look("no internet", UPDATE_FAILED, UPDATE_OFFLINE, 0); is(!F.asked, "the day's look is not used up", NULL);

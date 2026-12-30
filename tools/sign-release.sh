@@ -3,6 +3,8 @@
 #   tools/sign-release.sh check TAG         is this release whole, and would the game take it? Changes nothing. Run it right before the draft goes public
 #   tools/sign-release.sh sign TAG KEYFILE  the owner, on their own PC: check all files, sign SHA256SUMS (minisign asks for the password), upload the .minisig
 # Without a signature that fits, the game only shows the release's page and offers no update.
+# Beside check, on the signed draft: tools/old-updaters-check.sh TAG (would the versions that players have take it?).
+# Before a new key: check the release with the verifier of the last public version, too. It only knows the keys it was built with; that script does it.
 # The secret key is never in this repository, on GitHub or on a build machine. KEYFILE is only handed to minisign.
 # TESTED=FOLDER in front: the packages that were tested; they must be the very same files. sign needs it (UNTESTED=1 instead: you know that nobody compared them).
 # The source here must be the tag's: the keys and the check are taken from it.

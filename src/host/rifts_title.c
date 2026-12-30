@@ -18,6 +18,8 @@
 static int on_title(void) {
     padui_prompt_t p[16];
     if (settings_ui_active() || textbox_active() || padui_modal || !datadir_root()[0] || padui_scene() != 1) return 0;
+    const int step = padui_title_step();
+    if (step < 0 || step > 3) return 0;  /* it darkens under what we draw over it, ends, or shows a box of its own */
     const int n = padui_prompts(p, 16);
     return n == 1 && p[0].button == PB_A && !p[0].sysmsg && !p[0].text;
 }

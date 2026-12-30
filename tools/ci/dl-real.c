@@ -18,7 +18,7 @@ static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t);
 static void nap(int ms) { usleep((useconds_t)ms * 1000); }
 #endif
 void rt_log(const char *f, ...) { va_list a; va_start(a, f); vfprintf(stderr, f, a); va_end(a); }
-static volatile int g_stop;
+static atom_int g_stop;
 static int g_ms;
 #ifdef _WIN32
 static unsigned __stdcall canceller(void *u) { (void)u; nap(g_ms); g_stop = 1; net_cancel(); return 0; }
@@ -28,7 +28,7 @@ static void *canceller(void *u) { (void)u; nap(g_ms); g_stop = 1; net_cancel(); 
 int main(int c, char **v) {
     if (c < 4) return 2;
     pack_source_t s = {.drive = v[3], .page = "", .sha256 = v[1], .size = atoll(v[2])};
-    volatile int64_t got = 0; uint8_t *out = NULL;
+    atom_i64 got = 0; uint8_t *out = NULL;
     if (c > 4) {
         g_ms = atoi(v[4]);
 #ifdef _WIN32

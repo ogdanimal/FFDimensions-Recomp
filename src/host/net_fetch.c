@@ -44,7 +44,7 @@ int net_gate_keeps_browser(net_gate_t g, const char *url) {
     return 1;
 }
 #if FFD_NET
-int net_fetch(const char *url, int64_t from, const char *if_range, const volatile int *stop, const net_sink_t *sink) {
+int net_fetch(const char *url, int64_t from, const char *if_range, const atom_int *stop, const net_sink_t *sink) {
     const net_gate_t g = net_gate();
     if (!net_gate_lets(g, url)) {
         const char *h = url ? url + scheme(url) : "";

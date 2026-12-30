@@ -1,17 +1,26 @@
 #!/usr/bin/env python3
 """The update on macOS (src/host/update_mac.c), with a stand-in for the game (updmac-fake.c): the way there, the way back, and a stop after EVERY step.
-   updmac-test.py WORKFOLDER SDL_INCLUDE [NAME ...]     WORKFOLDER is new. Builds the stand-in itself. No window, no network, nothing outside WORKFOLDER
+   updmac-test.py [--old FOLDER] WORKFOLDER SDL_INCLUDE [NAME ...]     WORKFOLDER is new. Builds the stand-in itself. No window, no network, nothing outside WORKFOLDER
+   --package ZIP VERSION: a real package of ours, before it goes out: that updater unpacks it once and lets it check itself. Nothing is swapped, the game isn't started
+   --old FOLDER: a checkout of a release that is out. "0.9.6" then has THAT updater, as a player's game has: it does the update to the new one, and the way back ends in it
 After each case: what a player starts is ONE whole version, the hidden folder is gone in the end, and the player's own files are untouched."""
 import fcntl, os, plistlib, re, shutil, struct, subprocess, sys, time, zipfile
 from concurrent.futures import ThreadPoolExecutor
+OLD = os.path.abspath(sys.argv[2]) if sys.argv[1] == '--old' else None
+if OLD: del sys.argv[1:3]
+PACKAGE = sys.argv[2:4] if sys.argv[1] == '--package' else None
+if PACKAGE: del sys.argv[1:4]
 WORK, SDL = map(os.path.abspath, sys.argv[1:3]); ONLY = sys.argv[3:]
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../..'))
 WHY = {n: i for i, n in enumerate(re.findall(r'UPDATE_\w+', re.sub(r'/\*.*?\*/', '', re.search(r'UPDATE_FINE,.*?\} update_why_t', open(ROOT + '/src/host/update.h').read(), re.S)[0], flags=re.S)))}
 os.makedirs(WORK + '/inc'); open(WORK + '/inc/ffd_testhooks.h', 'w').write('#define FFD_TEST_HOOKS 1\n')
 def program(v):
-    o = f'{WORK}/ffd-{v}'
-    subprocess.run(['clang', '-O1', '-std=gnu11', '-arch', 'arm64', '-mmacosx-version-min=13.0', '-w', f'-DFFD_APP_VERSION="{v}"', '-I' + WORK + '/inc', '-I' + SDL, '-I' + ROOT + '/src/runtime', '-o', o,
-                    ROOT + '/tools/mac/updmac-fake.c', '-framework', 'CoreFoundation', '-framework', 'Security'], check=True)
+    o = f'{WORK}/ffd-{v}'; root = ROOT; new = []
+    if OLD and v == '0.9.6':  # its sources, with today's stand-in around them
+        root = WORK + '/old'; shutil.copytree(OLD + '/src', root + '/src'); os.makedirs(root + '/tools/mac'); shutil.copy(ROOT + '/tools/mac/updmac-fake.c', root + '/tools/mac/')
+        if not os.path.exists(root + '/src/host/atom.h'): new = ['-include', ROOT + '/src/host/atom.h']  # (its numbers between threads were plain ones; the stand-in names today's types)
+    subprocess.run(['clang', '-O1', '-std=gnu11', '-arch', 'arm64', '-mmacosx-version-min=13.0', '-w', f'-DFFD_APP_VERSION="{v}"', '-I' + WORK + '/inc', '-I' + SDL, '-I' + root + '/src/runtime', *new, '-o', o,
+                    root + '/tools/mac/updmac-fake.c', '-framework', 'CoreFoundation', '-framework', 'Security'], check=True)
     return o
 EXE = {v: program(v) for v in ('0.9.5', '0.9.6', '0.9.7', '0.9.8')}
 
@@ -135,6 +144,33 @@ def killed_twice_with_its_guard(n):  # a power cut in the first start, and in th
         for q in g: os.kill(int(q), 9)
         p.kill(); c.wait(p); c.check(c.whole(f'cut {i}') == '0.9.7', f'cut {i}')
     c.run(); c.check(c.whole('third') == '0.9.6', 'twice in a row: back'); c.check(c.said().count('0.9.7 runs') == 2, f'started once more: {c.said()}'); c.check('0.9.6 runs, went back' in c.said(), 'no word'); c.end('0.9.6'); return c
+@case
+def the_note_cannot_say_that_it_lives(n):  # a full disk just then: the old version stays whole beside it, and a later start clears up. That one is cut off after its first deletion, too
+    c = Case(n); c.run(True, FAKE_NO_NOTE='0.9.7'); old = f'{c.side}/{os.path.basename(c.app)}'; note = lambda: open(c.side + '/note.txt').read() if os.path.exists(c.side + '/note.txt') else 'no note'
+    c.check(c.whole('after') == '0.9.7' and c.said()[-1] == '0.9.7 lived', f'after: {c.said()}'); c.check(os.path.isdir(old) and files(old) == c.old, 'the old version is not whole any more'); c.check('step=swap' in note(), note())
+    c.check("the old version stays" in c.err(), 'nothing said about it')
+    c.run(FAKE_NO_NOTE='0.9.7'); c.check(os.path.isdir(old) and files(old) == c.old and c.whole('again') == '0.9.7', 'the second time')
+    c.run(FFD_TEST_UPDATE_STOP=15); c.check('after step 15' in c.err(), 'the stop never came'); c.check('step=lives' in note(), note()); c.check(os.path.isdir(c.side + '/going') and files(c.side + '/going') != c.old, 'nothing was deleted yet')
+    c.whole('cut off'); c.run(); c.check(not os.path.exists(c.side), 'cleared later'); c.end('0.9.7'); c.check(not any('went back' in l for l in c.said()), 'went back'); return c
+@case
+def the_note_works_the_second_time(n):  # the same run tries again, and only then the old one goes
+    c = Case(n); t = time.time(); c.run(True, FAKE_NO_NOTE='0.9.7:1'); c.check(time.time() - t > 1, 'too early'); e = c.err(); c.check('the old version stays' in e and '0.9.7 lives\n' in e.split('the old version stays')[1], e[-300:])
+    c.check(not os.path.exists(c.side) and c.said()[-1] == '0.9.7 lived', f'cleared in the same run: {c.said()}'); c.end('0.9.7'); return c
+def on_to_the_next(n, behave, end):  # what came in by an update does the next one: 0.9.6 -> 0.9.7 -> 0.9.8
+    c = Case(n); c.run(True); c.check(c.whole('first') == '0.9.7', 'first'); p = f'{os.path.dirname(c.dir)}/next/FFDimensions.app'; app(p, '0.9.8', behave); c.more['0.9.8'] = files(p); z = f'{os.path.dirname(c.dir)}/next.zip'
+    zipped(z, {'FFDimensions.app/' + k: b for k, b in files(p).items()}, 'FFDimensions-macos-arm64-v0.9.8'); c.run(FAKE_ZIP=z, FAKE_FROM='0.9.7', FAKE_TO='0.9.8', FAKE_NOTRY=1); v = c.whole('second'); c.check(v == end, f'second: {v}, {c.said()}')
+    c.check(any('went back' in l for l in c.said()) == (end == '0.9.7'), str(c.said())); c.end(end); return c
+cases['on to the next version'] = lambda n: on_to_the_next(n, 'lives', '0.9.8')
+cases['on to the next version, which crashes'] = lambda n: on_to_the_next(n, 'crash', '0.9.7')
+def hangs(n, sig):  # it never says a word and never ends. Nobody may end it but the player: until then nothing changes, and then the old one is back
+    c = Case(n, behave='hang'); p = c.run(True, wait=False); t = time.time()
+    while '0.9.7 runs' not in c.said() and time.time() < t + 20: time.sleep(.02)
+    guard = lambda: subprocess.run(['pgrep', '-f', re.escape(c.side) + '/.*--update-guard'], capture_output=True, text=True).stdout.split()
+    time.sleep(6); c.check(p.poll() is None and len(guard()) == 1 and c.whole('while it hangs') == '0.9.7' and c.said() == ['0.9.6 runs', '0.9.7 runs'], f'while it hangs: guards {guard()}, {c.said()}')
+    t = time.time(); p.send_signal(sig); c.wait(p); c.check(time.time() - t < 10, f'{time.time() - t:.0f} s'); v = c.whole('after'); c.check(v == '0.9.6' and c.said()[2:] == ['0.9.6 runs, went back', '0.9.6 lived'], f'after: {v}, {c.said()}')
+    c.check(not guard(), 'a guard is left'); c.end('0.9.6'); return c
+cases['new one hangs, force quit'] = lambda n: hangs(n, 9)
+cases['new one hangs, asked to end'] = lambda n: hangs(n, 15)
 def refused(n, want, env={}, before=None, **k):
     c = Case(n, **k)
     if before: before(c)
@@ -337,6 +373,14 @@ def leftover(n, v):  # Quiver again: a file only an earlier version had stays in
     return c
 for _v in ('0.9.6', '0.9.7', '0.9.8'): cases[f'Quiver leaves a file of an older version, {_v}'] = lambda n, v=_v: leftover(n, v)
 
+if PACKAGE:
+    def real_package(n):
+        c = Case(n, ident='com.ffdimensions.recomp'); z, v = PACKAGE; b = os.path.dirname(c.dir); shutil.rmtree(c.app); app(c.app, '0.9.6', 'lives', subprocess.run(['plutil', '-extract', 'CFBundleIdentifier', 'raw', '-', '-o', '-'], capture_output=True, text=True,
+            input=zipfile.ZipFile(z).read(next(m for m in zipfile.ZipFile(z).namelist() if m.endswith('.app/Contents/Info.plist'))).decode()).stdout.strip()); c.old = files(c.app)
+        c.run(FAKE_ZIP=os.path.abspath(z), FAKE_TO=v, FFD_TEST_UPDATE_STOP=4); c.check('after step 4' in c.err(), f'{c.said()} {c.err()[-300:]}'); subprocess.run(['ditto', '-x', '-k', z, b + '/ditto'], check=True)
+        top = next(d for d, s, _ in os.walk(b + '/ditto') if d.endswith('.app')); new = f'{c.side}/{os.path.basename(c.app)}'
+        c.check(os.path.isdir(new) and files(new) == files(top), "not what macOS' own unpacker makes of it"); c.check(subprocess.run(['codesign', '--verify', '--deep', '--strict', new], capture_output=True).returncode == 0, 'its signature'); c.whole('the old app'); return c
+    cases = {'the real package': real_package}
 def one(n):
     try: return n, cases[n](n).bad
     except Exception as e: return n, [repr(e)]

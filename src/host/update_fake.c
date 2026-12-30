@@ -65,7 +65,7 @@ void update_fake_do(int what) {
     case FAKE_START: if (g.state == UPDATE_FOUND && g.can) { g.state = UPDATE_LOADING; g.done = 0; } break;
     case FAKE_CANCEL: if (g.state == UPDATE_LOADING || g.state == UPDATE_CHECKING) found(); break;
     case FAKE_QUIET: g.quiet = 1; break;
-    case FAKE_FINISH: rt_log("update (made up): here the game would save, close and open the new version\n"); g.state = UPDATE_IDLE; break;
+    case FAKE_FINISH: rt_log("update (made up): here the game would save, close and open the new version\n"); break;  /* (it stays READY, as the real one) */
     }
 }
 #endif

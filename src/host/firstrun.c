@@ -52,13 +52,12 @@ static void frame_begin(void) {
     bp_view(&g_cv, K, OX, OY);
 }
 static void present(void) {
-    update_alive();  /* (a new version whose player has no data folder, or no game yet: it lives) */
     SDL_Surface *s = SDL_GetWindowSurface(g_w), *c = s ? SDL_CreateSurfaceFrom(g_cv.w, g_cv.h, SDL_PIXELFORMAT_RGBA32, g_cv.px, g_cv.w * 4) : NULL;
     if (!c) return;
     SDL_SetSurfaceBlendMode(c, SDL_BLENDMODE_NONE);
     SDL_BlitSurface(c, NULL, s, NULL);
     SDL_DestroySurface(c);
-    SDL_UpdateWindowSurface(g_w);
+    if (SDL_UpdateWindowSurface(g_w)) update_alive();  /* (a new version whose player has no data folder, or no game yet: it lives, now that a page is on the screen) */
 }
 
 static int key_style(void) { return g_pad_look ? g_pad_style : CTRLUI_KEYBOARD; }

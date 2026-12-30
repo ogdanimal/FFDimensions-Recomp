@@ -9,7 +9,7 @@
 @interface FFDNetFetch : NSObject <NSURLSessionDataDelegate> {
 @public
     const net_sink_t *sink;
-    const volatile int *stop;
+    const atom_int *stop;
     int64_t want, got;
     int ended, login, rc;
     dispatch_semaphore_t done;
@@ -73,7 +73,7 @@
 }
 @end
 
-int net_sys_fetch(const char *url, int64_t from, const char *if_range, const volatile int *stop, const net_sink_t *sink) {
+int net_sys_fetch(const char *url, int64_t from, const char *if_range, const atom_int *stop, const net_sink_t *sink) {
     const int local = FFD_TEST_HOOKS && !strncmp(url, "http://127.0.0.1:", 17);  /* TEST: this machine only, and never by way of a proxy: that could be another one */
     if (!local && strncmp(url, "https://", 8)) return NET_LOST;
     @autoreleasepool {

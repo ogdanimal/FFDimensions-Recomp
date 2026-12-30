@@ -1201,6 +1201,12 @@ static int title_menu(uint64_t *widget, int shown) {
     if (widget) *widget = w;
     return w != 0;
 }
+/* TitleScene's step: 0 start, 1 touch to start, 2 the slide to the menu, 3 the menu. After those: 4 it ends, 10 / 11 the fade to the save list and back, 0x3e9 a save that
+ * can't be read, 0x7d0 a page of the web. -1 = another scene */
+int padui_title_step(void) {
+    const uint64_t g = game_ptr();
+    return !g || cui_rd32(g + cui_off(CUI_GAME_175F8)) != 1 ? -1 : (int)cui_rd32(g + cui_off(CUI_GAME_17634));
+}
 static int title_menu_up(uint64_t *widget) { return title_menu(widget, 0); }
 static int title_menu_shown(uint64_t *widget) { return title_menu(widget, 1); }
 static int title_item_of(const target_t *t, int shown) {

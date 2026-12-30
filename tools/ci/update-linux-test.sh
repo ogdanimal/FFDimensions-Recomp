@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
 # The update's swap, guard and way back on Linux (src/host/update_linux.c) with a stand-in for the game (update-linux-toy.c): every kind of end of the new version, a
 # stop (as by a power cut) after every step, a second game, the player's own files. No network, no game.   update-linux-test.sh WORKDIR   (on a disk that can swap two folders)
+# OLD=FOLDER: the source tree of a public version. The old stand-in is then built from it, so its updater and its guard meet the new version of this tree: that is what players do
 set -u; exec 2> >(grep -vE "Segmentation fault|Aborted|Killed|Terminated" >&2); R=$(cd "$(dirname "$0")/../.." && pwd); W=${1:?WORKDIR}; CC=${CC:-cc}; bad=0 n=0; mkdir -p "$W"; W=$(cd "$W" && pwd); rm -rf "$W/b" "$W/t"; mkdir -p "$W/b/cfg" "$W/t"
 echo '#define FFD_TEST_HOOKS 1' > "$W/b/cfg/ffd_testhooks.h"
-C() { "$CC" -std=gnu11 -O1 -g -Wall -I"$W/b/cfg" "$@" "$R/tools/ci/update-linux-toy.c" "$R/src/host/update_linux.c" "$R/src/host/update_tar.c" "$R/src/host/update_name.c" "$R/src/host/update_ver.c" -lm; }
-C -DFFD_APP_VERSION='"0.9.6"' -o "$W/b/old" && C -DFFD_APP_VERSION='"0.9.7"' -o "$W/b/new" || { echo "FAIL it does not build"; exit 1; }
+OLD=${OLD:-$R}; [ -f "$OLD/src/host/update_linux.c" ] || { echo "FAIL no source in $OLD"; exit 1; }; echo "the old version's updater: $(cd "$OLD" && cat src/host/update_linux.c src/host/update_tar.c src/host/update_ver.c | cksum), the new one's: $(cd "$R" && cat src/host/update_linux.c src/host/update_tar.c src/host/update_ver.c | cksum)"
+C() { local s=${S:-$R}; "$CC" -std=gnu11 -O1 -g -Wall -I"$W/b/cfg" "$@" "$s/tools/ci/update-linux-toy.c" "$s/src/host/update_linux.c" "$s/src/host/update_tar.c" "$s/src/host/update_name.c" "$s/src/host/update_ver.c" -lm; }
+CO() { S=$OLD C "$@"; }
+CO -DFFD_APP_VERSION='"0.9.6"' -o "$W/b/old" && C -DFFD_APP_VERSION='"0.9.7"' -o "$W/b/new" || { echo "FAIL it does not build"; exit 1; }
 echo 'int needed(void) { return 1; }' > "$W/b/n.c"; "$CC" -shared -fPIC -o "$W/b/libneeded.so" "$W/b/n.c" && C -DTOY_NEEDS -DFFD_APP_VERSION='"0.9.7"' -o "$W/b/needs" -L"$W/b" -Wl,--no-as-needed -lneeded || exit 1
 pack() { # PROGRAM VERSION OUT: a package with its files.txt; each version has a file of its own
-  local t=FFDimensions-linux-x64-v$2 s=$W/b/$3; mkdir -p "$s/$t/deps/fonts" "$s/$t/only-$2"; cp "$W/b/$1" "$s/$t/ffd"; chmod 755 "$s/$t/ffd"; echo "readme $2" > "$s/$t/README.txt"; echo "font $2" > "$s/$t/deps/fonts/a.ttf"; echo x > "$s/$t/only-$2/x"; [ -z "${LIB:-}" ] || echo "no library" > "$s/$t/libffd113.so"
+  local t=FFDimensions-linux-x64-v$2 s=$W/b/$3; mkdir -p "$s/$t/deps/fonts" "$s/$t/only-$2"; cp "$W/b/$1" "$s/$t/ffd"; chmod 755 "$s/$t/ffd"; echo "readme $2" > "$s/$t/README.txt"; echo "font $2" > "$s/$t/deps/fonts/a.ttf"; echo x > "$s/$t/only-$2/x"; [ -z "${LIB:-}" ] || cp "$W/b/$LIB" "$s/$t/libffd113.so"
   (cd "$s/$t" && { find . -type f | sed 's,^\./,,'; echo files.txt; } | sort > "$W/b/list" && mv "$W/b/list" files.txt); (cd "$s/$t" && find . -type f -exec cksum {} + | sort) > "$W/b/$3.sum"; tar -C "$s" --owner=0 --group=0 -czf "$W/b/$3.tar.gz" "$t"; }
 pack old 0.9.6 p6; pack new 0.9.7 p7; pack needs 0.9.7 p7needs; cp "$W/b/new" "$W/b/junk"; head -c 3000 /dev/urandom > "$W/b/junk"; pack junk 0.9.7 p7junk; pack old 0.9.7 p7old
-LIB=1 pack new 0.9.7 p7lib
+echo "no library" > "$W/b/bad.so"; LIB=bad.so pack new 0.9.7 p7lib
+echo 'int ffd113_main(void) { return 0; }' > "$W/b/n.c"; "$CC" -shared -fPIC -o "$W/b/less.so" "$W/b/n.c" && LIB=less.so pack new 0.9.7 p7less || exit 1
+CO -DFFD_APP_VERSION='"0.9.6.1"' -o "$W/b/old61" && pack old61 0.9.6.1 p61 || exit 1
 C -DFFD_APP_VERSION='"0.9.8"' -o "$W/b/new8" && pack new8 0.9.8 p8 || exit 1
 export FFD_UPDATE_TEST_WAIT=3
 no() {  # what is wrong, and all that tells why: on GitHub's machine nobody can look afterwards
@@ -18,7 +23,7 @@ no() {  # what is wrong, and all that tells why: on GitHub's machine nobody can 
   echo "FAIL $T: $1"; bad=$((bad + 1)); [ -f "$D/log" ] && sed 's/^/     /' "$D/log" | tail -20
   echo "     beside the game: $(cd "$D" 2>/dev/null && ls -d game* | tr '\n' ' ') note: $(tr '\n' ' ' < "$D/game.update.txt" 2>/dev/null) running: $(procs | tr '\n' ' ')"; }
 fresh() { # NAME: the old version in its folder, with files of the player's in it
-  T=$1; n=$((n + 1)); D=$W/t/$n; mkdir -p "$D"; cp -a "$W/b/p6/FFDimensions-linux-x64-v0.9.6" "$D/game"; mkdir -p "$D/game/my data/files" "$D/game/deps/mine"; echo save > "$D/game/my data/files/save.bin"; echo note > "$D/game/notes.txt"; echo own > "$D/game/deps/fonts/own.ttf"; echo m > "$D/game/deps/mine/m"; ln -s /nowhere "$D/game/link"; echo live > "$D/mode"; echo good > "$D/check"; export TOY=$D; }
+  T=$1; n=$((n + 1)); D=$W/t/$n; mkdir -p "$D"; cp -a "$W/b/${FROM:-p6}"/* "$D/game"; mkdir -p "$D/game/my data/files" "$D/game/deps/mine"; echo save > "$D/game/my data/files/save.bin"; echo note > "$D/game/notes.txt"; echo own > "$D/game/deps/fonts/own.ttf"; echo m > "$D/game/deps/mine/m"; ln -s /nowhere "$D/game/link"; echo live > "$D/mode"; echo good > "$D/check"; export TOY=$D; }
 # a start, and then until all of it is gone: the guard and the old version it opens run on after the program itself has ended (GitHub's machine, 12-30: two starts in a
 # row met there, and the folder was tidied one start later than the test looked). BESIDE=1: another one is meant to run at the same time
 go() { (cd "${CWD:-$D}" && exec "$D/game/ffd" "$@") > "$W/out" 2>&1; rc=$?; [ -n "${BESIDE:-}" ] || quiet; }
@@ -46,13 +51,14 @@ fresh "a library is missing"; PKG=p7needs up; PKG=p7needs is 6 gone; has "try: "
 fresh "its own check says no"; echo bad > "$D/check"; up; is 6 gone; [ $rc = 12 ] || no "exit code $rc"; hasnt "0.9.7. start"
 fresh "its own check ends with 0, as a program that does not know it"; echo zero > "$D/check"; up; is 6 gone; [ $rc = 12 ] || no "exit code $rc"
 fresh "a library in it is damaged"; PKG=p7lib up; is 6 gone; [ $rc = 12 ] || no "exit code $rc"; has "libffd113.so"
+fresh "the library in it lacks what the launcher needs"; PKG=p7less up; is 6 gone; [ $rc = 12 ] || no "exit code $rc"; has "libffd113.so lacks its entries"
 fresh "the package holds another version than its name says"; PKG=p7old up; is 6 gone; [ $rc = 12 ] || no "exit code $rc"
 fresh "its own check crashes"; echo crash > "$D/check"; up; is 6 gone; [ $rc = 12 ] || no "exit code $rc"
 fresh "stopped during its own check"; echo hang > "$D/check"; TOY_STOP=1 up; is 6 gone; [ $rc = 12 ] || no "exit code $rc"
 fresh "a program that is none"; PKG=p7junk up; PKG=p7junk is 6 gone; [ $rc = 12 ] || no "exit code $rc"
 fresh "closed before it lived, then it lives"; echo close > "$D/mode"; up; is 7 stays; hasnt "back=1"; go; go; go; is 7 stays; echo live > "$D/mode"; go; is 7 gone
 fresh "closed before it lived, then it crashes"; echo close > "$D/mode"; up; echo segv > "$D/mode"; go; is 6 gone; has "back=1"
-bg() { echo wait > "$D/mode"; (cd "$D" && exec "$D/game/ffd" update "$W/b/p7.tar.gz" 0.9.7 last) > "$W/out" 2>&1 & for i in $(seq 600); do grep -q "0.9.7. start" "$D/log" 2>/dev/null && break; sleep 0.1; done; g=$(pgrep -f -- "--update-guard $D/game"); p=$!; [ -n "$g" ] || no "no guard"; }
+bg() { echo ${1:-wait} > "$D/mode"; (cd "$D" && exec "$D/game/ffd" update "$W/b/p7.tar.gz" 0.9.7 last) > "$W/out" 2>&1 & for i in $(seq 600); do grep -q "0.9.7. start" "$D/log" 2>/dev/null && break; sleep 0.1; done; g=$(pgrep -f -- "--update-guard $D/game"); p=$!; [ -n "$g" ] || no "no guard"; }
 fresh "ended by SIGTERM (Steam's Exit game), all at once"; bg; kill $p $g; is 7 stays; echo live > "$D/mode"; go; is 7 gone
 fresh "killed by hand because it hangs, with the real 2 seconds"; unset FFD_UPDATE_TEST_WAIT; bg; export FFD_UPDATE_TEST_WAIT=3; kill -9 $p; is 6 gone; has "back=1"
 fresh "power cut while it starts, then it lives"; bg; kill -9 $g $p; is 7 stays; echo live > "$D/mode"; go; is 7 gone
@@ -101,7 +107,7 @@ for v in 7 8 6; do
   for c in 2 3 8; do fresh "power cut at step $c, then Quiver brings 0.9.$v"; echo p6 > "$D/game/.quiver-version"; FFD_UPDATE_TEST_CUT=$c up; quiet; quiver p$v; go; go; qwhole p$v; quivers p$v; up9; qwhole p9; quivers p$v; done
 done
 # a launcher cut off in the middle: the program and the 1.1.3 library are of two versions, and files.txt is one of the two
-for v in 6 8 9; do C -shared -fPIC -DFFD_APP_VERSION="\"0.9.$v\"" -o "$W/b/lib$v.so" || exit 1; done
+for v in 6 8 9; do c=C; [ $v = 6 ] && c=CO; $c -shared -fPIC -DFFD_APP_VERSION="\"0.9.$v\"" -o "$W/b/lib$v.so" || exit 1; done
 withlib() { local s; s=$(echo "$W/b/$1"/*); cp "$W/b/lib$2.so" "$s/libffd113.so"; (cd "$s" && { cat files.txt; echo libffd113.so; } | sort -u > "$W/b/list" && mv "$W/b/list" files.txt && find . -type f -exec cksum {} + | sort) > "$W/b/$1.sum"; tar -C "$W/b/$1" --owner=0 --group=0 -czf "$W/b/$1.tar.gz" "${s##*/}"; }
 withlib p6 6; withlib p8 8; withlib p9 9
 mix() { local s f; s=$(echo "$W/b/p8"/*); echo p6 > "$D/game/.quiver-version"; for f in $1; do cp "$s/$f" "$D/new.part"; mv -f "$D/new.part" "$D/game/$f"; done; }  # FILES of 0.9.8 that are in already, over 0.9.6
@@ -149,4 +155,33 @@ fresh "the crashed one still runs when the old one starts"; echo linger > "$D/mo
 for z in 1 2 3; do half "two starts at once after a crash, and one more ($z)"; BESIDE=1 go; BESIDE=1 go; quiet; go; is 6 gone; done
 fresh "empty folders left by a stop in the wrong moment"; mkdir "$D/game.update" "$D/game.update.try1" "$D/game.update.try2"; up; is 7 gone
 fresh "a folder 300 levels deep on both sides"; q=deep; for i in $(seq 299); do q=$q/a; done; echo close > "$D/mode"; mkdir -p "$D/game/$q"; up; mkdir -p "$D/game.update/$q"; echo x > "$D/game.update/$q/x"; echo live > "$D/mode"; go; go; quiet; has "0.9.7. lives"; [ "$(find "$D" -name x -path '*deep*' | wc -l)" = 1 ] || no "the file in it is gone"
+# from here on: the review of 0.9.6 (12-30). It hangs: closing it by force brings the old version back
+back() { local f; (cd "$D/game.update" 2>/dev/null && while read -r f; do cksum "./$f"; done < files.txt | sort) 2>/dev/null | cmp -s - "$W/b/p6.sum" || no "the way back is not whole"; }
+fresh "it hangs and doesn't listen to SIGTERM, then it is killed"; bg hang; kill $p; sleep 1; kill -0 $p 2>/dev/null || no "SIGTERM was enough"; hasnt "back=1"; kill -9 $p; is 6 gone; has "back=1"
+fresh "it hangs, and a launcher ends the guard with it: the old one is back at the third start"; bg hang; kill $p $g; sleep 0.5; kill -9 $p; is 7 stays; : > "$D/log"
+(cd "$D" && exec "$D/game/ffd") > /dev/null 2>&1 & p=$!; for i in $(seq 600); do grep -q "0.9.7. start" "$D/log" && break; sleep 0.1; done; kill $p $(pgrep -f -- "--update-guard $D/game"); sleep 0.5; kill -9 $p; is 7 stays; hasnt "back=1"; go; is 6 gone; has "back=1"
+# nothing of the old version is deleted before the note says DONE, safe on the disk
+fresh "it lives, the note can't be written, stopped after the first deletion; then it crashes"; echo nonote > "$D/mode"; FFD_UPDATE_TEST_CUT=9 up; quiet; rm -r "$D/game.update.txt.new"; echo exit3 > "$D/mode"; go; go; is 6 gone; has "going back to 0.9.6"
+block() { mkdir -p "$D/game.update.txt.new/x"; }; free() { quiet; rm -r "$D/game.update.txt.new"; }  # in the way of every note
+fresh "it lives, and no note can be written for three starts: all stays, then it is tidied up"; echo nonote > "$D/mode"; up; has "lives"; for z in 1 2 3; do free; is 7 stays; back; block; go; done; free; is 7 stays; back; hasnt "back=1"; echo live > "$D/mode"; go; is 7 gone; hasnt "back=1"
+fresh "it lives, the note fails each time, but the game is closed properly"; echo nonote1 > "$D/mode"; up; for z in 1 2 3 4; do is 7 stays; back; go; done; is 7 stays; back; hasnt "back=1"; echo live > "$D/mode"; go; is 7 gone; hasnt "back=1"
+# the one way that is left: it lives twice, just that note fails both times, and both times it ends without a word. Then the old version comes back, but a whole one
+fresh "it lives, the note fails twice, and twice it is killed later"; echo nonote > "$D/mode"; up; free; go; free; echo live > "$D/mode"; go; is 6 gone; has "back=1"
+cat > "$W/b/f.c" <<'X'
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+int fsync(int fd) { char p[600]; struct stat s; snprintf(p, sizeof p, "%s/nosync", getenv("TOY")); if (!fstat(fd, &s) && S_ISDIR(s.st_mode) && !access(p, F_OK)) { errno = EIO; return -1; } return (int)syscall(SYS_fsync, fd); }
+X
+"$CC" -shared -fPIC -o "$W/b/fsync.so" "$W/b/f.c" || exit 1
+fresh "it lives, but the disk doesn't say that the note is safe"; echo nosync > "$D/mode"; LD_PRELOAD=$W/b/fsync.so up; is 7 stays; back; echo live > "$D/mode"; LD_PRELOAD=$W/b/fsync.so go; is 7 stays; back; rm -r "$D/nosync"; LD_PRELOAD=$W/b/fsync.so go; is 7 gone; hasnt "back=1"
+fresh "a launcher brings another version, and the note can't be written"; record p6; echo close > "$D/mode"; up; is 7 stays; launcher p8; block; echo live > "$D/mode"; go; free; back; go; whole 8; its p8
+fresh "stopped after the note, before the guard has its word: it has lived"; FFD_UPDATE_TEST_CUT=10 up; is 7 stays; hasnt "going back"; hasnt "back=1"; go; is 7 gone; hasnt "back=1"
+fresh "updated, and then the next version with the new updater"; up; is 7 gone; up9 p8 8; qwhole p8; up9; qwhole p9; nothing
+fresh "the same, and the next version crashes"; up; is 7 gone; echo exit3 > "$D/mode"; up9; quiet; is 7 gone; has "back=1"
+for m in live exit3; do FROM=p61 fresh "from 0.9.6.1 by its number: $m"; echo $m > "$D/mode"; up; quiet; if [ $m = live ]; then is 7 gone; [ -e "$D/game/only-0.9.6.1" ] && no "a folder of the old version is left"; else grep -q "^readme 0.9.6.1$" "$D/game/README.txt" || no "not 0.9.6.1 again"; has "going back to 0.9.6.1"; nothing; fi; done
 unset TOY; echo "$n cases, $bad wrong"; [ $bad = 0 ]

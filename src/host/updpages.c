@@ -23,7 +23,8 @@
 #define T_ASK3      "You can change this in the settings."
 #define T_FOUND     "Version %s is here"
 #define T_NONOTES   "There is a new version."
-#define T_MORE      "More on the GitHub page."
+#define T_MORE      "What's new"         /* with X: the whole notes (newspage.h); the owner, 12-30 */
+#define T_MORE_SOFT "(the whole list)"
 #define T_HAVE      "You have version %s. Your saves stay as they are."
 #define T_DRIVE     "The game can't update itself on this drive."
 #define T_CANNOT    "The game can't update itself here:"
@@ -35,9 +36,13 @@
 #define T_DOWN      "Downloading"
 #define T_CHECK     "Checking"
 #ifdef __ANDROID__  /* (no app may open itself again there) */
+#define T_NOASK     "Android may install it without asking again."  /* (ReopenActivity: setRequireUserAction) */
 #define T_AGAIN     "When it is done, open the game again."
+#define T_BEFORE    "Then open the game again yourself."
 #else
 #define T_AGAIN     "The game starts again by itself when it is done."
+#define T_BEFORE    "The game will restart by itself."  /* said before the press, too (owner 12-30) */
+#define T_RESTART   "Restarting the game"
 #endif
 #define T_NOLOOK    "Couldn't look for updates"
 #define T_FAILED    "The update didn't work"
@@ -52,6 +57,9 @@
 #define T_UNSIGNED1 "There is a newer version on GitHub,"
 #define T_UNSIGNED2 "but it isn't signed by us yet."
 #define T_UNSIGNED3 "Please try again later."
+#define T_NOTOURS   "Version %s could not be checked"  /* there is a signature, but not ours */
+#define T_NOTOURS1  "It may not be from us, so nothing was installed."
+#define T_NOTOURS2  "Please don't install it by hand."
 #define T_NEED      "It needs %d MB more."
 #define T_ADDR      "Open this page in your browser"
 #define B_UPDATE    "Update"
@@ -94,6 +102,7 @@ enum { A_NONE, A_YES, A_NO, A_UPDATE, A_PAGE, A_SKIP, A_LATER, A_CLOSE, A_LOOK }
 enum { NOTES = 4 };
 static bp_page_t g_p;
 static int g_act[4], g_at, g_loading, g_serial, g_back;  /* g_back: the button that B is. g_loading: Update was pressed: a failure is the update's, not the look's */
+static int g_more;  /* the page has the BP_MORE line */
 static char g_title[80], g_have[96], g_need[64], g_mb[64], g_note[NOTES][160];
 
 static void btn(const char *words, const char *soft, int act) {
@@ -111,12 +120,15 @@ static void notes(void) {  /* the first four lines of the notes; a long one is c
                 while (use && ((unsigned char)s[use] & 0xc0) == 0x80) use--;
             }
             snprintf(g_note[n], sizeof g_note[n], "%.*s%s", (int)use, s, use < len ? "..." : "");
+            more |= use < len;
             bp_line(&g_p, BP_TEXT, g_note[n++], NULL);
         }
         s += len; s += strspn(s, "\r\n");
     }
     if (!n) bp_line(&g_p, BP_BODY, T_NONOTES, NULL);
-    if (more) bp_line(&g_p, BP_TEXT, T_MORE, NULL);
+    else { g_p.spare = T_MORE; g_p.spare_soft = T_MORE_SOFT; }  /* no room for all of them: the painter leaves out the last ones */
+    if (more) bp_line(&g_p, BP_MORE, T_MORE, T_MORE_SOFT);
+    g_more = more;
 }
 static void why_lines(int kind) {
     bp_line(&g_p, kind, why_words(g_i.why), NULL);
@@ -139,6 +151,7 @@ static void address(const char *url) {
 static void make(int at) {
     const char *own = datadir_app_version();
     memset(&g_p, 0, sizeof g_p);
+    g_more = 0;
     g_back = -1; g_at = at; g_p.title = g_title; g_p.note_size = 32; g_serial++;  /* (the usual 26 is too small on a handheld) */
     switch (at) {
     case P_ASK:
@@ -147,16 +160,22 @@ static void make(int at) {
         btn("Yes", NULL, A_YES); btn("No", NULL, A_NO);
         break;
     case P_FOUND:
-        if (g_i.why == UPDATE_UNSIGNED && !g_i.can) {  /* perhaps not from us at all: no way to it as the first choice, and nothing of it is shown */
-            snprintf(g_title, sizeof g_title, T_UNSIGNED, g_i.version);
-            bp_line(&g_p, BP_BODY, T_UNSIGNED1, NULL); bp_line(&g_p, BP_BODY, T_UNSIGNED2, NULL); bp_line(&g_p, BP_NOTE, T_UNSIGNED3, NULL);
+        if ((g_i.why == UPDATE_UNSIGNED || g_i.why == UPDATE_NOT_OURS) && !g_i.can) {  /* perhaps not from us at all: no way to it as the first choice, and nothing of it is shown */
+            const int not_ours = g_i.why == UPDATE_NOT_OURS;
+            snprintf(g_title, sizeof g_title, not_ours ? T_NOTOURS : T_UNSIGNED, g_i.version);
+            bp_line(&g_p, BP_BODY, not_ours ? T_NOTOURS1 : T_UNSIGNED1, NULL); bp_line(&g_p, BP_BODY, not_ours ? T_NOTOURS2 : T_UNSIGNED2, NULL); bp_line(&g_p, BP_NOTE, T_UNSIGNED3, NULL);
             btn("Back", NULL, A_CLOSE); btn(B_PAGE, B_PAGE_SOFT, A_PAGE);
             g_back = 0; g_p.column = 1;
             break;
         }
         snprintf(g_title, sizeof g_title, T_FOUND, g_i.version);
         notes();
-        if (g_i.can) { snprintf(g_have, sizeof g_have, T_HAVE, own); bp_line(&g_p, BP_NOTE, g_have, NULL); }
+        if (g_i.can) { snprintf(g_have, sizeof g_have, T_HAVE, own); bp_line(&g_p, BP_NOTE, g_have, NULL);
+#ifdef __ANDROID__
+            bp_line(&g_p, BP_NEAR, T_NOASK, NULL);
+#endif
+            bp_line(&g_p, BP_NEAR, T_BEFORE, NULL);
+        }
         else if (g_i.why == UPDATE_DRIVE) bp_line(&g_p, BP_NOTE, T_DRIVE, NULL);
         else { bp_line(&g_p, BP_NOTE, T_CANNOT, NULL); why_lines(BP_NEAR); }
         if (g_i.size > 0) snprintf(g_mb, sizeof g_mb, B_UPD_SOFT, (int)((g_i.size + 999999) / 1000000)); else snprintf(g_mb, sizeof g_mb, "%s", B_UPD_SOFT0);
@@ -235,6 +254,9 @@ const bp_page_t *up_page(void) { return g_at == P_RUN ? NULL : &g_p; }
 int up_progress(const char **title, const char **phase, const char **note, const char **cancel) {
     snprintf(g_title, sizeof g_title, T_GET, g_i.version);
     *title = g_title; *phase = g_i.state == UPDATE_LOADING ? T_DOWN : T_CHECK; *note = T_AGAIN; *cancel = g_i.state == UPDATE_READY ? NULL : "Cancel";
+#ifndef __ANDROID__
+    if (g_i.state == UPDATE_READY) *phase = T_RESTART;
+#endif
     const int pct = g_i.size > 0 ? (int)(g_i.done * 100 / g_i.size) : 0;
     return pct < 0 ? 0 : pct > 100 ? 100 : pct;
 }
@@ -261,13 +283,21 @@ int up_do(int button) {
     rt_log("update: \"%s\"\n", g_p.btn[button]);
     return act(g_act[button]);
 }
+int up_news(const char **version, const char **text) { *version = g_i.version; *text = g_i.notes ? g_i.notes : ""; return g_at == P_FOUND && (g_more || bp_more_there()); }
 int up_back(void) { return up_do(g_at == P_RUN ? 0 : g_back); }
 int up_poll(int *anew) {
     const update_info_t was = g_i;
     update_get(&g_i);
     *anew = 0;
     if (g_at == P_ADDRESS) return UP_STAY;
-    if (g_i.state == UPDATE_READY && was.state != UPDATE_READY) { if (update_finish()) return UP_QUIT; update_get(&g_i); }
+#ifdef __ANDROID__
+    const int now = g_i.state == UPDATE_READY && was.state != UPDATE_READY;
+#else  /* one picture later: "Restarting the game" stands on the screen while the game saves and closes */
+    static int shown;
+    const int now = g_i.state == UPDATE_READY && shown;
+    shown = g_i.state == UPDATE_READY && was.state != UPDATE_READY;
+#endif
+    if (now) { if (update_finish()) return UP_QUIT; update_get(&g_i); }
     const int at = page_of(&g_i);
     if (at != g_at || (at != P_RUN && (g_i.state != was.state || g_i.can != was.can || g_i.why != was.why || strcmp(g_i.version, was.version) || g_i.notes != was.notes))) { make(at); *anew = 1; }
     return UP_STAY;
@@ -279,7 +309,7 @@ int up_wants_ask(void) { update_info_t i; update_get(&i); return i.state == UPDA
 
 /* ---- the mark: a small window of ours in the lower right corner of the title. The lower left one is the run's (rifts_title.c), Square's line is in the
  * middle; its letters are about those of the title's menu (owner 12-29) */
-enum { KEEP_SLOT = 16, M_BUTTON = PB_X };
+enum { KEEP_SLOT = 16, VERSION_SLOT = 18, M_BUTTON = PB_X };
 static struct { float x, y, w, h; } g_m;  /* where it stands; w 0 = not there */
 static int g_press;
 static int due(char *words, size_t n) {
@@ -290,7 +320,7 @@ static int due(char *words, size_t n) {
     snprintf(words, n, T_MARK, i.version);
     return 1;
 }
-void upmark_draw(int win_w, int win_h) {
+static void mark_draw(int win_w, int win_h) {
     static ov_canvas cv;
     static char was[128];
     char words[64], key[128];
@@ -323,6 +353,43 @@ void upmark_draw(int win_w, int win_h) {
     g_m.w = w; g_m.h = h; g_m.x = (float)win_w - margin - w; g_m.y = (float)win_h - margin - h;
     gl1_overlay_rgba_keep(cv.px, cv.w, cv.h, (int)(g_m.x - sh), (int)(g_m.y - sh), KEEP_SLOT, anew);
 }
+/* the version, small and quiet in the same corner, right above the mark when that is there (owner 12-30). Only to be read. Made once, then kept */
+static void version_draw(int win_w, int win_h) {
+    static ov_canvas cv;
+    static char was[96];
+    static int w, h;
+    if (win_w < 1 || win_h < 1 || !rifts_on_title()) return;
+    const float m = (float)win_w * 3 / 4 < (float)win_h ? (float)win_w * 3 / 4 : (float)win_h, pic = (float)win_w < (float)win_h * 16 / 9 ? (float)win_w : (float)win_h * 16 / 9;
+    const float margin = m / 45, room = (float)win_w / 2 - pic * .19f - margin * 2;  /* as the mark's: right of Square's line */
+    const float right = (float)win_w - margin, bottom = g_m.w > 0 ? g_m.y - margin * .35f : (float)win_h - margin;
+    char words[48], key[96];
+    int page[4], dark = 0;  /* the touch look's page turns white from the slide to its menu on: dark letters there, light ones on black and on a bar beside the page */
+    if (!ctrlui_active() && padui_title_step() >= 2) { padui_title_page(page); dark = right <= (float)page[2] && bottom <= (float)page[3]; }
+    snprintf(words, sizeof words, "Version %s", datadir_app_version());
+    font_menu = font_custom_on;
+    snprintf(key, sizeof key, "%s|%d|%d|%d|%d|%d", words, win_w, win_h, font_menu, font_gen, dark);
+    const int anew = strcmp(key, was) != 0;
+    if (anew) {
+        float z = m * .0227f > 10 ? m * .0227f : 10;  /* two thirds of the mark's letters */
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        while (z > 7 && (float)ov_text_width(z, words) > room) z *= .96f;
+        snprintf(was, sizeof was, "%s", key);
+        const int e = m > 1000 ? (int)(m / 700 + .5f) : 1;  /* the edge, of the other brightness: readable while the page turns white, too */
+        w = h = 0;
+        if (ov_text_ink(z, words, &x0, &y0, &x1, &y1)) {
+            const int over = ov_over;
+            w = x1 - x0 + 2 * e + 2; h = y1 - y0 + 2 * e + 2;
+            ov_begin(&cv, w, h, 0);
+            ov_over = 1;
+            for (int dy = -e; dy <= e; dy++) for (int dx = -e; dx <= e; dx++) if ((dx || dy) && dx * dx + dy * dy <= e * e + 1) ov_text(&cv, e + 1 - x0 + dx, e + 1 - y0 + dy, z, words, dark ? 0xf0f0f0 : 0x604030);
+            ov_text(&cv, e + 1 - x0, e + 1 - y0, z, words, dark ? 0x606060 : 0xf2e2dc);
+            ov_over = over;
+        }
+    }
+    font_menu = 0;
+    if (w > 0) gl1_overlay_rgba_keep(cv.px, w, h, (int)right - w, (int)bottom - h, VERSION_SLOT, anew);
+}
+void upmark_draw(int win_w, int win_h) { mark_draw(win_w, win_h); version_draw(win_w, win_h); }
 int upmark_button(int pb, int down) { char w[64]; return down && pb == M_BUTTON && due(w, sizeof w); }
 int upmark_pointer(int action, float x, float y) {
     const float near = g_m.h * .3f;

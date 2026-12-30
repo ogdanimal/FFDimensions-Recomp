@@ -7,7 +7,8 @@
 #   2-4. --rl-import (RecompLauncher's prepare step): no folder / an empty folder / three dummy files named like the Google Play files:
 #      exit 1 and the one-line "wrong-input game ..." the launcher shows
 #   5. the package's recomplauncher.json is the repository's (the launcher-json job checks that one against the schema)
-#   6. unit tests (Linux only: pure C, the same on every platform): tools/win/obbfile-test.c, artkeep-test.c, winfit-test.c, ratelist-test.c, remap-test.c, tools/win/remap-places-test.c, padstate-test.c, fourjob-test.c, savelimit-test.c, rando-test.c, overlay-test.c, runfile-test.c, runcount-test.c, textsafe-test.c, savecheck-test.c, titleword-test.c, tilehole-test.c, mapsave-test.c, sheetahead-test.c,
+#   5b. "What's new in this version": the lines of release-notes/v<version>.short.txt are in the program
+#   6. unit tests (Linux only: pure C, the same on every platform): tools/win/obbfile-test.c, artkeep-test.c, newstext-test.c, winfit-test.c, ratelist-test.c, remap-test.c, tools/win/remap-places-test.c, padstate-test.c, fourjob-test.c, savelimit-test.c, rando-test.c, overlay-test.c, runfile-test.c, runcount-test.c, textsafe-test.c, savecheck-test.c, titleword-test.c, tilehole-test.c, mapsave-test.c, sheetahead-test.c,
 #      tools/ci/hidewin-check.sh (no window past the guard of hidden runs),
 #      tools/ci/dl-rules.c (the download's rules), curl's numbers, tools/pack/test-pack-source.sh (wrong address files stop the build)
 #   7. ARCHIVE given: refuse-game + pathcheck on it (as release.yml does on the draft)
@@ -82,9 +83,22 @@ fi
 if cmp -s "$PKG/recomplauncher.json" "$R/recomplauncher.json"; then ok "recomplauncher.json = the repository's"
 else no "recomplauncher.json" "missing or not the repository's"; fi
 
+# "What's new in this version" (src/host/newspage.c): the notes are built into each program with our code in it. Without their file a test build just has no such row and
+# says nothing, so look here: every line of release-notes/v<version>.short.txt must stand in the program
+n=$(sed -nE 's/^ *set\(FFD_RELEASE_VERSION "([0-9.]+)"\).*/\1/p' "$R/CMakeLists.txt" | head -1); s=$R/release-notes/v$n.short.txt
+if [ -z "$n" ]; then no "What's new" "no version number in CMakeLists.txt"
+elif [ ! -f "$s" ]; then echo "SKIP What's new (no release-notes/v$n.short.txt yet)"
+else
+    b=; k=0; for f in "$EXE" "$PKG/libffd113.so" "$PKG/ffd-$n/ffd113.dll"; do
+        [ -f "$f" ] || continue
+        k=$((k + 1)); while IFS= read -r l || [ -n "$l" ]; do l=${l%$'\r'}; [ -z "$l" ] || LC_ALL=C grep -aqF -- "$l" "$f" || { b="$b $(basename "$f"): \"$l\";"; break; }; done < "$s"
+    done
+    if [ -z "$b" ]; then ok "What's new: the notes of $n are in the program ($k files, $(grep -c . "$s") lines)"; else no "What's new: the notes of $n" "not in$b was release-notes there when it was built?"; fi
+fi
+
 if [ "$EXE" = "$PKG/ffd" ]; then
     CC=${CC:-cc}
-    for t in obbfile-test artkeep-test winfit-test padstate-test fourjob-test savelimit-test rando-test overlay-test runfile-test runcount-test textsafe-test savecheck-test titleword-test tilehole-test ratelist-test mapsave-test sheetahead-test mapdata-test bstdata-test bstseen-test mapplace-test mapseen-test mapview-test twofinger-test; do
+    for t in newstext-test obbfile-test artkeep-test winfit-test padstate-test fourjob-test savelimit-test rando-test overlay-test runfile-test runcount-test textsafe-test savecheck-test titleword-test tilehole-test ratelist-test mapsave-test sheetahead-test mapdata-test bstdata-test bstseen-test mapplace-test mapseen-test mapview-test twofinger-test; do
         if "$CC" -O1 -Wall -Werror -o "$T/$t" "$R/tools/win/$t.c" -lm && "$T/$t" > "$T/$t.txt"; then ok "unit $t ($(grep -c '^PASS ' "$T/$t.txt") cases)"
         else no "unit $t" "$(grep FAIL "$T/$t.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
     done
@@ -96,6 +110,10 @@ if [ "$EXE" = "$PKG/ffd" ]; then
     if "$CC" -O1 -Wall -Werror -Wno-enum-compare -I"$R/build/deps/sdl-src/include" -I"$R/build/gen" -I"$R/src/runtime" -o "$T/updpages-test" "$R/tools/win/updpages-test.c" -lm && "$T/updpages-test" > "$T/updpages-test.txt"
     then ok "unit updpages-test ($(grep -c '^PASS ' "$T/updpages-test.txt") cases)"
     else no "unit updpages-test" "$(grep FAIL "$T/updpages-test.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
+    # the pages' painter (bluepage.c): a click counts where the words stand, whatever was drawn since
+    if "$CC" -O1 -Wall -Werror -Wno-enum-compare -I"$R/build/deps/sdl-src/include" -I"$R/build/gen" -I"$R/src/runtime" -o "$T/bluepage-test" "$R/tools/win/bluepage-test.c" -lm && "$T/bluepage-test" > "$T/bluepage-test.txt"
+    then ok "unit bluepage-test ($(grep -c '^PASS ' "$T/bluepage-test.txt") cases)"
+    else no "unit bluepage-test" "$(grep FAIL "$T/bluepage-test.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
     if python3 "$R/tools/ci/pathcheck-test.py" > "$T/pathcheck-test.txt" 2>&1
     then ok "pathcheck-test ($(grep -c '^PASS ' "$T/pathcheck-test.txt") cases)"
     else no "pathcheck-test" "$(grep -v '^PASS' "$T/pathcheck-test.txt" | head -3 | tr '\n' ' ')"; fi
@@ -116,6 +134,8 @@ if [ "$EXE" = "$PKG/ffd" ]; then
     if mkdir -p "$T/hkl" && { echo '#define FFD_TEST_HOOKS 1' > "$T/hkl/ffd_testhooks.h"; printf '#define FFD_PACK_ON 1\n#define FFD_PACK_SIZE 0\n' > "$T/hkl/ffd_packsrc.h"; } &&
         "$CC" -std=gnu11 -O1 -Wall -I"$T/hkl" -I"$R/src/runtime" -o "$T/net-local" "$R/tools/ci/net-local-test.c" "$R/src/host/net_curl.c" -ldl -lpthread && "$T/net-local" > "$T/nl.txt"; then ok "unit net-local ($(tail -n 1 "$T/nl.txt"))"
     else no "unit net-local" "$(grep FAILED "$T/nl.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
+    # the first start's pages: a new version "lives" only once a page is on the screen
+    if CC="$CC" "$R/tools/ci/firstrun-present-test.sh" "$T/fp" > "$T/fp.txt" 2>&1; then ok "unit firstrun-present ($(tail -n 1 "$T/fp.txt"))"; else no "unit firstrun-present" "$(grep -E 'FAILED|error' "$T/fp.txt" | head -3 | tr '\n' ' ')"; fi
     # the update's version numbers: never an older one, never one with a suffix
     if "$CC" -std=gnu11 -O1 -Wall -DFFD_APP_VERSION='"0.9.6"' -o "$T/update-ver" "$R/tools/ci/update-ver-test.c" "$R/src/host/update_ver.c" && "$T/update-ver" > "$T/uv.txt"; then ok "unit update-ver ($(tail -n 1 "$T/uv.txt"))"
     else no "unit update-ver" "$(grep FAILED "$T/uv.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
@@ -136,6 +156,15 @@ if [ "$EXE" = "$PKG/ffd" ]; then
         else no "unit update-tar" "$(grep FAILED "$T/ut.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
         # the swap, the guard and the way back, with a stand-in for the game
         if CC="$CC" bash "$R/tools/ci/update-linux-test.sh" "$T/swap" > "$T/ulx.txt" 2>&1; then ok "update's swap on Linux ($(tail -n 1 "$T/ulx.txt"))"; else no "update's swap on Linux" "$(grep FAIL "$T/ulx.txt" | head -3 | tr '\n' ' ')"; echo "--- all it said:"; tail -n 150 "$T/ulx.txt" | cut -c1-300; echo "---"; fi
+        # the same with the updater that players have: the public versions' own source, from their tags (one run for versions whose updater is the same)
+        old=$(git -C "$R" tag -l 'v[0-9]*' 2> /dev/null | grep -E '^v[0-9]+(\.[0-9]+){2,3}$' | sort -V | awk '$0 == "v0.9.6" { on = 1 } on'); seen=" "
+        [ -n "$old" ] || echo "SKIP update from the public versions (no tag v0.9.6 or later in this checkout: git fetch --tags)"
+        for o in $old; do
+            mkdir -p "$T/old-$o" && git -C "$R" archive "$o" src tools/ci | tar -x -C "$T/old-$o" || { no "update from $o" "its source can't be read"; continue; }
+            sum=$(cd "$T/old-$o" && cat src/host/update_{linux,tar,name,ver}.c src/host/update{,_linux,_tar,_ver}.h tools/ci/update-linux-toy.c | cksum | tr ' ' -); case $seen in *" $sum "*) echo "     update from $o: the same updater as the one before"; continue;; esac; seen="$seen$sum "
+            if CC="$CC" OLD="$T/old-$o" bash "$R/tools/ci/update-linux-test.sh" "$T/swap-$o" > "$T/ulo.txt" 2>&1; then ok "update from $o on Linux ($(tail -n 1 "$T/ulo.txt"))"; else no "update from $o on Linux" "$(grep FAIL "$T/ulo.txt" | head -3 | tr '\n' ' ')"; tail -n 60 "$T/ulo.txt" | cut -c1-300; fi
+            rm -rf "$T/swap-$o"
+        done
         if CC="$CC" bash "$R/tools/ci/sign-release-test.sh" > "$T/srt.txt" 2>&1; then ok "sign-release.sh ($(grep -c "^PASS" "$T/srt.txt") cases)"; else no "sign-release.sh" "$(grep -E "^FAILED|error:" "$T/srt.txt" | head -3 | tr "\n" " ")"; fi
     fi
     # the update's signature: Monocypher's values, a .minisig file right and wrong in every way; the test key works only with test hooks

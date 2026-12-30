@@ -57,7 +57,7 @@ static int ask(const char *name, const char *a, const char *b) {
 }
 
 /* ---- files ---- */
-static int store(const char *p, const uint8_t *d, size_t n, const volatile int *stop, volatile int64_t *done) {  /* whole and on the disk, or not there. 0, else errno (-1: stopped) */
+static int store(const char *p, const uint8_t *d, size_t n, const atom_int *stop, atom_i64 *done) {  /* whole and on the disk, or not there. 0, else errno (-1: stopped) */
     char t[P + 60];
     snprintf(t, sizeof t, "%s.tmp", p);
     const int f = open(t, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
@@ -99,10 +99,19 @@ static void clear(void) {
 enum { COPY_MOST = 4 << 20 };
 static int g_count;       /* 1 = only add up what the copy will need, write nothing */
 static int64_t g_needed;
+/* "there is none" (ENOENT) is fine where something may be missing. Whatever else can't be read is NOT nothing: then there is no whole copy, so no update, and the last one stays */
+static int no(const char *p) { const int e = errno; rt_log("update: %s: %s\n", p, strerror(e)); return 0; }
+static struct dirent *next(DIR *r, const char *p, int *ok) {  /* NULL = the end; broken off before it: *ok = 0 */
+    errno = 0;
+    struct dirent *e = readdir(r);
+    if (!e && errno) *ok = no(p);
+    return e;
+}
+static int folder(const char *p) { return g_count || mkdir(p, 0700) == 0 || errno == EEXIST || no(p); }
 static int copy(const char *from, const char *to) {  /* 1 = copied, or there is none */
     FILE *f = fopen(from, "rb");
-    if (!f) return errno == ENOENT;
-    if (g_count) { struct stat s; if (!fstat(fileno(f), &s)) g_needed += s.st_size + 8192; fclose(f); return 1; }
+    if (!f) return errno == ENOENT || no(from);
+    if (g_count) { struct stat s; const int ok = fstat(fileno(f), &s) == 0 || no(from); if (ok) g_needed += s.st_size + 8192; fclose(f); return ok; }
     uint8_t *b = malloc(COPY_MOST + 1);
     const size_t n = b ? fread(b, 1, COPY_MOST + 1, f) : 0;
     const int ok = b && !ferror(f) && n <= COPY_MOST && store(to, b, n, NULL, NULL) == 0;
@@ -116,12 +125,13 @@ static int copy_files(const char *from, const char *to) {
     char a[P + 400], b[P + 400];
     struct stat st;
     int ok = 1;
-    if (!g_count && mkdir(to, 0700) && errno != EEXIST) return 0;
+    if (!folder(to)) return 0;
     DIR *r = opendir(from);
-    if (!r) return errno == ENOENT;  /* (never saved yet) */
-    for (struct dirent *e; ok && (e = readdir(r));) {
+    if (!r) return errno == ENOENT || no(from);  /* (never saved yet) */
+    for (struct dirent *e; ok && (e = next(r, from, &ok));) {
         if (e->d_name[0] == '.' || (size_t)snprintf(a, sizeof a, "%s/%s", from, e->d_name) >= sizeof a || (size_t)snprintf(b, sizeof b, "%s/%s", to, e->d_name) >= sizeof b) continue;
-        if (stat(a, &st) || !S_ISREG(st.st_mode)) continue;
+        if (stat(a, &st)) { ok = no(a); break; }
+        if (!S_ISREG(st.st_mode)) continue;
         if (st.st_size > COPY_MOST && strcmp(e->d_name, "save.bin")) { rt_log("update: %s is too large to be a save, not copied\n", a); continue; }  /* (nothing of ours: it must not stand in the way of every update) */
         ok = copy(a, b);
     }
@@ -133,7 +143,7 @@ static int copy_all(const char *d) {
     const char *root = datadir_root();
     ffd_paths_t v120, v113;
     int ok = 1;
-    if (!g_count && mkdir(d, 0700) && errno != EEXIST) return 0;
+    if (!folder(d)) return 0;
     datadir_paths(FFD_V120, &v120); datadir_paths(FFD_V113, &v113);
     snprintf(b, sizeof b, "%s/settings.ini", d); ok &= copy(datadir_settings_path(), b);
     snprintf(b, sizeof b, "%s/config.txt", d); snprintf(a, sizeof a, "%s/config.txt", root); ok &= copy(a, b);
@@ -147,15 +157,17 @@ static int copy_all(const char *d) {
         char f[P + 400];
         snprintf(f, sizeof f, "%s/files", old[i]); snprintf(b, sizeof b, "%s/%s", d, nm[i]); ok &= copy_files(f, b);
     }
-    snprintf(b, sizeof b, "%s/runs", d); if (!g_count) mkdir(b, 0700);
+    snprintf(b, sizeof b, "%s/runs", d); ok &= folder(b);
     snprintf(a, sizeof a, "%s/runs", root);
     DIR *r = opendir(a);
-    for (struct dirent *e; r && ok && (e = readdir(r));) {
+    if (!r && errno != ENOENT) ok = no(a);  /* (no run was ever made) */
+    for (struct dirent *e; r && ok && (e = next(r, "runs", &ok));) {
         struct stat st;
         if (e->d_name[0] == '.' || strlen(e->d_name) > 120) continue;
         snprintf(b, sizeof b, "%s/runs/%s", root, e->d_name);
-        if (stat(b, &st) || !S_ISDIR(st.st_mode)) continue;  /* (no run) */
-        snprintf(b, sizeof b, "%s/runs/%s", d, e->d_name); if (!g_count) mkdir(b, 0700);
+        if (stat(b, &st)) { ok = no(b); break; }
+        if (!S_ISDIR(st.st_mode)) continue;  /* (no run) */
+        snprintf(b, sizeof b, "%s/runs/%s", d, e->d_name); ok &= folder(b);
         snprintf(b, sizeof b, "%s/runs/%s/run.txt", d, e->d_name); snprintf(a, sizeof a, "%s/runs/%s/run.txt", root, e->d_name); ok &= copy(a, b);
         snprintf(b, sizeof b, "%s/runs/%s/saves", d, e->d_name); snprintf(a, sizeof a, "%s/runs/%s/saves/files", root, e->d_name); ok &= copy_files(a, b);
     }
@@ -175,9 +187,13 @@ static int copy_aside(void) {
     struct stat st;
     const char *root = datadir_root();
     snprintf(d, sizeof d, "%s/before-update", root); snprintf(nw, sizeof nw, "%s.new", d); snprintf(old, sizeof old, "%s.old", d);
-    if (lstat(d, &st)) rename(old, d);  /* (cut off between the two renames below) */
+    update_need(0);
+    if (lstat(d, &st) && (errno != ENOENT || (rename(old, d) && errno != ENOENT))) return no(d);  /* (cut off between the two renames below: the last copy is the one aside, and it goes back before anything is dropped) */
     drop_tree(old); drop_tree(nw);
-    g_count = 1; g_needed = 0; copy_all(nw); g_count = 0;
+    g_count = 1; g_needed = 0;
+    const int all = copy_all(nw);
+    g_count = 0;
+    if (!all) return 0;
     const long long room = datadir_free_bytes(root);
     if (room >= 0 && room < g_needed) { rt_log("update: no room for the copy of the saves: %lld of %lld bytes\n", room, (long long)g_needed); update_need(g_needed - room); return 0; }
     if (!copy_all(nw)) { drop_tree(nw); return 0; }
@@ -199,7 +215,7 @@ update_why_t update_sys_can(int64_t package_size) {
     update_need(want - room);
     return UPDATE_NO_ROOM;
 }
-update_why_t update_sys_unpack(const uint8_t *file, size_t len, const char *version, const volatile int *stop, volatile int64_t *done) {
+update_why_t update_sys_unpack(const uint8_t *file, size_t len, const char *version, const atom_int *stop, atom_i64 *done) {
     char p[P + 20];
     *done = 0;
     if (!init() || !update_ver_newer(version, update_ver_own())) return UPDATE_WRONG_FILE;
@@ -210,7 +226,7 @@ update_why_t update_sys_unpack(const uint8_t *file, size_t len, const char *vers
     if (e) clear();
     return !e ? UPDATE_FINE : e < 0 ? UPDATE_BROKEN_OFF : why_of(e);
 }
-update_why_t update_sys_try(const volatile int *stop) {
+update_why_t update_sys_try(const atom_int *stop) {
     char p[P + 20];
     note_t n;
     if (!note_read(&n)) return UPDATE_REFUSED;
@@ -226,7 +242,8 @@ int update_sys_swap(void) {
     if (!note_read(&n) || strcmp(n.step, "ready")) { rt_log("update: nothing to install\n"); return -1; }
     if (test_getenv("FFD_TEST_UPDATE_REFUSE")) return -1;
     if (!copy_aside()) { rt_log("update: no copy of the saves, so no update\n"); return UPDATE_STAYS(UPDATE_SAVES); }
-    note_write(n.to, "install");  /* found by the old version again = it wasn't installed */
+    const int e = note_write(n.to, "install");  /* found by the old version again = it wasn't installed. Without that note nobody could tell the player: no installer */
+    if (e) { rt_log("update: the note can't be written (%s), so no update\n", strerror(e)); return UPDATE_STAYS(why_of(e)); }
     rt_log("update: %s -> %s, over to Android's installer\n", n.from, n.to);
     ask("update", at(p, "new.apk"), NULL);  /* the black page ends this process: whoever comes back from here is still the old game, and opens again */
     rt_log("update: the page for the installer did not come\n");

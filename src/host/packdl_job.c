@@ -7,13 +7,13 @@
 #include <string.h>
 
 #if FFD_NET
-typedef struct { volatile int stop; volatile int64_t got; uint8_t *zip; SDL_AtomicInt state, left; } job_t;  /* left: whoever comes second frees it */
+typedef struct { atom_int stop; atom_i64 got; uint8_t *zip; SDL_AtomicInt state, left; } job_t;  /* left: whoever comes second frees it */
 static job_t *g_j;
 static int g_last = DL_NONE;
 static SDL_AtomicInt g_busy;  /* one request at a time: a cancelled download may still be ending (net_win.c and net_android.c keep "the request" in one place) */
 static int g_scripted;
 static void drop(job_t *j) { if (SDL_AddAtomicInt(&j->left, 1) == 1) { free(j->zip); free(j); } }
-int dl_line_take(const volatile int *stop) { while (!SDL_CompareAndSwapAtomicInt(&g_busy, 0, 1)) { if (*stop) return 0; SDL_Delay(20); } return 1; }
+int dl_line_take(const atom_int *stop) { while (!SDL_CompareAndSwapAtomicInt(&g_busy, 0, 1)) { if (*stop) return 0; SDL_Delay(20); } return 1; }
 void dl_line_free(void) { SDL_SetAtomicInt(&g_busy, 0); }
 static int SDLCALL dl_main(void *u) {
     job_t *j = u;
@@ -67,7 +67,7 @@ void dl_cancel(void) {
     drop(j);
 }
 #else
-int dl_line_take(const volatile int *stop) { (void)stop; return 0; }
+int dl_line_take(const atom_int *stop) { (void)stop; return 0; }
 void dl_line_free(void) {}
 void dl_args(int n, char **a) { (void)n; (void)a; }
 int dl_scripted(void) { return 0; }

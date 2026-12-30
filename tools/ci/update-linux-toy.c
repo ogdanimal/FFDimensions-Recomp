@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 void rt_log(const char *f, ...);
 #include <unistd.h>
@@ -20,6 +21,7 @@ void rt_log(const char *f, ...);
 #ifdef TOY_NEEDS
 int needed(void);
 #endif
+int ffd113_main(void) { return 0; } void ffd113_set_import(void) {}  /* built as the library: what the new version's own check asks for (engine113.h) */
 static void say(const char *f, va_list a) {
     char t[1024], p[600]; const char *d = getenv("TOY"); if (!d) return;
     int n = snprintf(t, sizeof t, "[%s] ", update_ver_own()); n += vsnprintf(t + n, sizeof t - (size_t)n - 1, f, a); if (t[n - 1] != '\n') t[n++] = '\n';
@@ -31,7 +33,7 @@ void rt_log(const char *f, ...) { va_list a; va_start(a, f); say(f, a); va_end(a
 /* TOY_113: as in version 1.1.3, the library beside the program (a second build of this file, perhaps of another version) looks, unpacks and says that it lives; the
  * program itself does the start, the swap and the end */
 static const char *(*e_own)(void) = update_ver_own; static update_why_t (*e_can)(int64_t) = update_sys_can; static void (*e_drop)(void) = update_sys_drop, (*e_lives)(void) = update_sys_lives;
-static update_why_t (*e_unpack)(const uint8_t *, size_t, const char *, const volatile int *, volatile int64_t *) = update_sys_unpack; static update_why_t (*e_try)(const volatile int *) = update_sys_try;
+static update_why_t (*e_unpack)(const uint8_t *, size_t, const char *, const atom_int *, atom_i64 *) = update_sys_unpack; static update_why_t (*e_try)(const atom_int *) = update_sys_try;
 static void engine(void) {
     char p[600]; const ssize_t n = readlink("/proc/self/exe", p, sizeof p - 20); if (n <= 0 || !getenv("TOY_113")) return;
     p[n] = 0; strcpy(strrchr(p, '/') + 1, "libffd113.so"); void *h = dlopen(p, RTLD_NOW | RTLD_LOCAL); if (!h) { rt_log("no engine: %s", dlerror()); exit(9); }
@@ -58,7 +60,7 @@ int main(int argc, char **argv) {
     int fds = 0; for (int i = 3; i < 64; i++) fds += fcntl(i, F_GETFD) >= 0;
     rt_log("start: back=%d pipe=%d fds=%d reopened=%s args=%s,%s cwd=%s", back, getenv("FFD_UPDATE_PIPE") != NULL, fds, getenv("FFD_REOPENED") ? "1" : "0", argc > 1 ? argv[1] : "", argc > 2 ? argv[argc - 1] : "", strrchr(cwd, '/') + 1);
     if (argc > 3 && !strcmp(argv[1], "update") && update_ver_newer(argv[3], e_own()) && !back) {
-        static volatile int stop; static volatile int64_t done; f = fopen(argv[2], "rb"); fseek(f, 0, SEEK_END); const size_t n = (size_t)ftell(f); rewind(f); uint8_t *b = malloc(n); if (fread(b, 1, n, f) != n) return 2; fclose(f);
+        static atom_int stop; static atom_i64 done; f = fopen(argv[2], "rb"); fseek(f, 0, SEEK_END); const size_t n = (size_t)ftell(f); rewind(f); uint8_t *b = malloc(n); if (fread(b, 1, n, f) != n) return 2; fclose(f);
         if (open("/dev/null", O_RDONLY) < 0) {}  /* a file left open, as a driver does it */
         setenv("FFD_REOPEN_WIN", "10 20 800 600 0", 1);
         int w = e_can((int64_t)n); rt_log("can: %d", w); if (w) return 10;
@@ -69,6 +71,11 @@ int main(int argc, char **argv) {
     if (!strcmp(update_ver_own(), "0.9.6")) { nap(!strcmp(mode, "hold") ? 3000 : 50); rt_log("plays"); return 0; }  /* the old one just plays */
     if (!strcmp(mode, "slow")) { nap(4000); strcpy(mode, "live"); }
     if (!strcmp(mode, "live")) { e_lives(); rt_log("lives"); nap(100); return 0; }
+    if (!strcmp(mode, "nonote") || !strcmp(mode, "nosync") || !strcmp(mode, "nonote1")) {  /* it lives, but the note can't be written: something lies in its way, or the disk says no (the test's own fsync) */
+        snprintf(p, sizeof p, "%s/%s", d, strcmp(mode, "nosync") ? "game.update.txt.new" : "nosync"); mkdir(p, 0755); strcat(p, "/x"); mkdir(p, 0755); e_lives(); rt_log("lives");
+        if (!strcmp(mode, "nonote1")) { rmdir(p); *strrchr(p, '/') = 0; rmdir(p); update_sys_closing(); }  /* only that one time; then the player closes the game */
+        return 0;
+    }
     if (!strcmp(mode, "exit3")) return 3;
     if (!strcmp(mode, "segv")) { *(volatile int *)0 = 1; }
     if (!strcmp(mode, "abort")) abort();
@@ -78,6 +85,7 @@ int main(int argc, char **argv) {
     }
     if (!strcmp(mode, "close")) { update_sys_closing(); return 0; }
     if (!strcmp(mode, "child")) { if (!fork()) { execl("/bin/sleep", "sleep", "20", (char *)NULL); _exit(1); } nap(100); raise(SIGKILL); }  /* a browser that stays open */
+    if (!strcmp(mode, "hang")) for (;;) nap(1000);  /* (SIGTERM is only noted, as SDL does it) */
     while (!g_quit) nap(50);  /* wait */
     update_sys_closing(); return 0;
 }

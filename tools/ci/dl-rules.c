@@ -17,10 +17,10 @@ static char g_sha[65];
 static pack_source_t g_src = {.drive = "https://drive.google.com/start", .page = "", .size = SIZE};
 /* one step = the answer to one request */
 typedef struct { int status; const char *loc, *type, *etag, *mod, *range; long long len; long long send; int rc; int junk; long long want_from; const char *want_if; } step_t;
-static const step_t *g_s; static int g_steps, g_at; static int *g_stop_at; static volatile int g_stop; static const char *g_order; static char g_urls[4096];
+static const step_t *g_s; static int g_steps, g_at; static int *g_stop_at; static atom_int g_stop; static const char *g_order; static char g_urls[4096];
 #define NOLEN -1
 #define FULL -9  /* from the asked place to the end */
-static int fake(const char *url, int64_t from, const char *ifr, const volatile int *stop, const net_sink_t *k) {
+static int fake(const char *url, int64_t from, const char *ifr, const atom_int *stop, const net_sink_t *k) {
     snprintf(g_urls + strlen(g_urls), sizeof g_urls - strlen(g_urls), "%s|", url);
     if (g_at >= g_steps) { g_order = "more requests than expected"; return NET_OFFLINE; }
     const step_t *s = &g_s[g_at++];
@@ -45,7 +45,7 @@ static int fake(const char *url, int64_t from, const char *ifr, const volatile i
     return s->rc;
 }
 static void run(const char *name, int want, int used, const step_t *s, int n) {
-    uint8_t *out = NULL; volatile int64_t got = 0; char t[300];
+    uint8_t *out = NULL; atom_i64 got = 0; char t[300];
     g_s = s; g_steps = n; g_at = 0; g_order = NULL; g_stop = 0; g_urls[0] = 0;
     int r = dl_get(&g_src, fake, &g_stop, &got, &out);
     snprintf(t, sizeof t, "%s: result %d, expected %d", name, r, want); check(r == want, t);

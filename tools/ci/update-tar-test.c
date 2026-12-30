@@ -34,7 +34,7 @@ static uint8_t *pack(size_t *out) {
 }
 static int exists(const char *p) { struct stat s; return !lstat(p, &s); }
 static int count(const char *p) { DIR *d = opendir(p); int k = 0; if (!d) return -1; for (struct dirent *e; (e = readdir(d));) k += strcmp(e->d_name, ".") && strcmp(e->d_name, ".."); closedir(d); return k; }
-static volatile int g_stop; static volatile int64_t g_done;
+static atom_int g_stop; static atom_i64 g_done;
 static int run_raw(const char *what, const uint8_t *gz, size_t len, int want) {
     char t[300]; const int before = count(g_dir);
     const int r = update_tar_unpack(gz, len, "T", g_new, &g_stop, &g_done);

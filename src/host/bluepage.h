@@ -4,13 +4,16 @@
 #pragma once
 #include "overlay.h"
 
-enum { BP_BODY, BP_NOTE, BP_TEXT, BP_PATH, BP_FOUND, BP_BAD, BP_PAIR, BP_MID, BP_NEAR, BP_FACT, BP_TIP, BP_KEY };  /* big centred / small centred / left / small left, shortened in the middle /
+enum { BP_BODY, BP_NOTE, BP_TEXT, BP_PATH, BP_FOUND, BP_BAD, BP_PAIR, BP_MID, BP_NEAR, BP_FACT, BP_TIP, BP_KEY, BP_MORE };  /* big centred / small centred / left / small left, shortened in the middle /
                                                                  * a file row: name left, state right (green), the same in orange / centred, right part green /
                                                                  * BP_TEXT centred, over lines of about one length (a BP_PATH on the same page is centred too) /
                                                                  * BP_NEAR: a BP_NOTE close below the line before it /
                                                                  * BP_FACT: two columns, "What stays" | "The story ..": one size and one second column for all of the page's /
                                                                  * BP_TIP: centred and yellow, what to do now: close above the buttons, always one line /
-                                                                 * BP_KEY: three columns, "Walking" | a button's sign and a word | "Map" (bp_key) */
+                                                                 * BP_KEY: three columns, "Walking" | a button's sign and a word | "Map" (bp_key) /
+                                                                 * BP_MORE: centred, below BP_TEXT lines: X's sign, what it opens (left) and a softer word (right); a click on it is bp_at's BP_AT_MORE */
+enum { BP_AT_MORE = 100 };
+extern int bp_more_style;    /* whose sign, CTRLUI_*: the host sets it before it draws */
 #define BP_LINES 10
 typedef struct {
     const char *title;
@@ -25,6 +28,8 @@ typedef struct {
     const char *brief[4];        /* column: shorter words, used when the button's line does not fit */
     const char *tip[4];          /* column: said in the BP_TIP line while the hand is on this button; NULL = the line's own words. Nothing moves with it */
     const char *foot;            /* column: one small line below the buttons */
+    const char *spare, *spare_soft;  /* not NULL: no line of this page may touch the next one (a pixel font on a small screen). When it gets too high for that, its last BP_TEXT
+                                  * lines are left out, down to two, and the page has a BP_MORE line with these words (if it has none) */
     const char *esc;             /* Esc / the pad's B = the last button, with this word in the key line; NULL = they do nothing */
 } bp_page_t;
 
@@ -46,6 +51,7 @@ float bp_progress(const char *title, const char *phase, const char *note);  /* t
 float bp_progress_cancel(const char *title, const char *phase, const char *note, const char *btn);  /* the same with a button (bp_at 0) */
 float bp_progress_tell(const char *title, const char *phase, const char *note, const char *btn);  /* the same, btn NULL = none, with a note the player has to read: white, as large as a page's text, right under the bar */
 void bp_bar(float top, int pct);
+int bp_more_there(void);   /* the page drawn last has a BP_MORE line */
 int bp_at(float x, float y);                                      /* the button of the page drawn last at a canvas pixel, -1 = none */
 void bp_keys(ov_canvas *c, float k, int style, const int *btn, const char *const *label, int n);
 extern int g_bp_keys_lift, g_bp_keys_right;  /* pixels the key line sits above the canvas bottom / its words left of the right edge (safe-area insets) */

@@ -2,6 +2,7 @@
 #if defined(__linux__) && !defined(__ANDROID__)
 #define _GNU_SOURCE
 #include "update_linux.h"
+#include "engine113.h"
 #include "update_tar.h"
 #include "update_ver.h"
 #include "../runtime/testhooks.h"
@@ -252,6 +253,14 @@ static void clear_side(note_t *n) {  /* GAME stays as it is: what is the player'
     else if (n->step) { n->step = DONE; note_write(n); }
 }
 
+/* only when this has worked may anything of the old version be deleted: a note that still says SWAP takes what is left of it for a way back. Else all stays, and the next start tries again */
+static int done_write(note_t *n) {
+    n->step = DONE;
+    const int ok = note_write(n);
+    if (!ok) rt_log("update: the note could not be written: the old version stays for now\n");
+    return ok;
+}
+
 /* ---- the way back, and the guard ---- */
 static int go_back(const note_t *from) {  /* 1 = GAME is the old version again */
     note_t n = *from;
@@ -433,7 +442,7 @@ update_why_t update_sys_can(int64_t package) {
     if (want > 0) { update_need(want); return UPDATE_NO_ROOM; }
     return UPDATE_FINE;
 }
-update_why_t update_sys_unpack(const uint8_t *file, size_t len, const char *version, const volatile int *stop, volatile int64_t *done) {
+update_why_t update_sys_unpack(const uint8_t *file, size_t len, const char *version, const atom_int *stop, atom_i64 *done) {
     char top[80];
     struct stat s;
     note_t n = {.step = UNPACK};
@@ -464,7 +473,7 @@ void update_sys_drop(void) {
     if (!places() || note_read(&n) != 1 || n.step != UNPACK || bound(&n) != OLD) return;
     drop_new(); note_gone();
 }
-update_why_t update_sys_try(const volatile int *stop) {
+update_why_t update_sys_try(const atom_int *stop) {
     char p[P + 32];
     int st = 0;
     note_t n;
@@ -495,7 +504,11 @@ int update_sys_check(void) {
         e = strchr(a, '\n'); *e = 0;
         snprintf(p, sizeof p, "%s/%s", g_game, a);
         if (lstat(p, &s) || !S_ISREG(s.st_mode)) { rt_log("update: missing: %s\n", a); ok = 0; }
-        if (ok && !strcmp(a, "libffd113.so") && !dlopen(p, RTLD_NOW | RTLD_LOCAL)) { rt_log("update: %s\n", dlerror()); ok = 0; }
+        if (ok && !strcmp(a, "libffd113.so")) {  /* as the launcher will load it */
+            void *h = dlopen(p, RTLD_NOW | RTLD_LOCAL);
+            if (!h) { rt_log("update: %s\n", dlerror()); ok = 0; }
+            else if (!dlsym(h, ENGINE113_MAIN) || !dlsym(h, ENGINE113_SET_IMPORT)) { rt_log("update: %s lacks its entries\n", a); ok = 0; }
+        }
         *e = '\n';
     }
     free(l);
@@ -540,10 +553,10 @@ int update_sys_boot(char went_back[24]) {
     }
     if (strcmp(own, n.to)) {  /* a launcher or the player has put another version over ours: nothing to go back to */
         rt_log("update: version %s was put here by somebody else\n", own);
-        clear_side(&n);
+        if (done_write(&n)) clear_side(&n);
         return -1;
     }
-    if (n.step == DONE) { clear_side(&n); return -1; }  /* cut off while the old one was taken away */
+    if (n.step == DONE) { if (done_write(&n)) clear_side(&n); return -1; }  /* cut off while the old one was taken away. Once more: what can be read is not always safe on the disk */
     carry_all();
     if (pipe_now() >= 0) return -1;  /* a guard stands behind this start */
     /* an unproven version, started by the player: the last start ended without a word and its guard with it (power, shutdown), or it was closed properly */
@@ -558,12 +571,12 @@ int update_sys_boot(char went_back[24]) {
 void update_sys_lives(void) {
     note_t n;
     if (!places() || note_read(&n) != 1 || strcmp(update_ver_own(), n.to) || n.step == UNPACK || bound(&n) != NEW) return;
-    const int fd = pipe_now();
-    update_linux_word('L');
+    const int fd = pipe_now(), safe = done_write(&n);  /* first: from here on nobody goes back, also when this start ends before the guard has its word */
+    if (safe) cut(10);
+    update_linux_word('L');  /* also without the note: it lives, and a crash hours from now is no failed start */
     unsetenv("FFD_UPDATE_PIPE");
     if (fd >= 0) close(fd);
-    n.step = DONE;
-    note_write(&n);  /* first: from here on nobody goes back */
+    if (!safe) return;
     cut(7);
     if (drop_old()) note_gone();
 }

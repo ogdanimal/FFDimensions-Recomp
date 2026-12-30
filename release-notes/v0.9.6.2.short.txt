@@ -1,0 +1,22 @@
+- Gets you ready for the next big update, coming soon.
+- You can now read what's new right in the game.
+- Updating is more reliable.
+- The title screen shows which version you have.
+- Your saves, runs and settings stay as they are.
+
+Coming soon: the big update
+- With much improved bestiary and map features.
+- When it's out, a sign on the title screen tells you.
+  - Open the sign, read what's new, and choose Update.
+  - No sign? Go to Settings > Game > Updates > Look now.
+
+Where to find this page
+- Settings > Game > Updates > What's new in this version.
+- From the next version on, you can also open it before you update.
+
+More reliable updates
+- Before an update, the game tells you that it will restart.
+- Windows, Mac, Linux: if a new version crashes at the start, the old one comes back.
+- Windows, Mac, Linux: if it hangs, close it and start the game again.
+- Android: the update only starts once your saves have been copied.
+- Android: open the game again yourself after the update.

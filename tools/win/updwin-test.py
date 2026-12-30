@@ -19,7 +19,7 @@ def parts(v, behave):  # a version's folder, as package.sh makes it
     d['files.txt'] = (f'ffd-{v}\n' + ''.join(n + '\n' for n in sorted(d))).encode()
     return d
 def package(v, behave='lives', program=None):
-    d = {'ffd.exe': program or exe[v], 'README.txt': b'readme ' + v.encode(), 'THIRD-PARTY.txt': b'third ' + v.encode(), 'recomplauncher.json': b'{}'}
+    d = {'ffd.exe': program or exe[v], 'README.txt': b'readme ' + v.encode(), 'THIRD-PARTY.txt': b'third ' + v.encode(), 'recomplauncher.json': b'{"version": "' + v.encode() + b'"}'}
     d.update({f'ffd-{v}/{n}': b for n, b in parts(v, behave).items()})
     return d
 def zipped(path, files, top='FFDimensions-windows-x64-v0.9.7', after=None):
@@ -60,6 +60,9 @@ class Case:
         s.check(not lost, f'{when}: {v[0]} lacks {lost}')
         s.check(all(s.have(n, b) for n, b in s.mine.items()), f"{when}: a player's file is gone")
         return v[0]
+    def texts(s, version, when):  # what tells the player, or a launcher, which version this is
+        wrong = [n for n in ('README.txt', 'THIRD-PARTY.txt', 'recomplauncher.json') if not s.have(n, s.known[version][n])]
+        s.check(not wrong, f'{when}: {wrong} not of {version}')
     def end(s, version, runs=2, stays=()):  # some ordinary starts later: one version, nothing left over
         for _ in range(runs): s.run()
         v = s.whole('end'); s.check(v == version, f'end: {v} instead of {version}')
@@ -68,13 +71,14 @@ class Case:
         got = {os.path.relpath(os.path.join(d, x), s.dir).replace(os.sep, '/') for d, _, fs in os.walk(s.dir) for x in fs} - {'README.txt', 'THIRD-PARTY.txt', 'recomplauncher.json'}
         s.check(got == want, f'end: too much {sorted(got - want)}, missing {sorted(want - got)}')
         empty = [d for d, ds, fs in os.walk(s.dir) if not ds and not fs]; s.check(not empty, f'end: empty folders {empty}')
+        s.texts(version, 'end')
         s.check(s.said()[-1:] in ([f'{version} lived'], [f'{version} runs']), f'end: last words {s.said()[-3:]}')
 
 cases = {}
 def case(f): cases[f.__name__.replace('_', ' ')] = f; return f
 @case
 def good(n): c = Case(n, mine=True); r = c.run(True); c.check(r == 0 and c.whole('after') == '0.9.7', f'code {r}'); c.check(c.said() == ['0.9.6 runs', '0.9.7 runs', '0.9.7 lived'][:0] or '0.9.7 lived' in c.said(), 'said'); c.end('0.9.7'); return c
-for _i in range(1, 14):
+for _i in range(1, 16):
     def stop(n, i=_i):
         c = Case(n, behave='crash' if i in (10, 11, 12) else 'lives', mine=True); c.run(True, FFD_TEST_UPDATE_STOP=i)
         v = c.whole('after the stop'); c.check(v == ('0.9.6' if i < 7 or i in (11, 12) else '0.9.7'), f'after the stop: {v}')
@@ -94,6 +98,38 @@ cases['new one lacks a DLL'] = lambda n: goes_back(n, program=exe['0.9.7'].repla
 def the_one_step_refused(n):  # nothing has changed: no way back, a reason for the next start
     c = Case(n, mine=True); c.run(True, FFD_TEST_UPDATE_REFUSE=1); c.check(c.whole('after') == '0.9.6' and f"0.9.6 stays {WHY['UPDATE_NOT_SWAPPED']}" in c.said(), str(c.said()))
     c.end('0.9.6'); c.check(not any('went back' in l for l in c.said()), str(c.said())); return c
+@case
+def the_texts_wait_for_the_new_one(n):  # until it lives they are the old version's: whoever goes back has them still
+    c = Case(n, behave='closing'); c.run(True); c.check(c.whole('closed') == '0.9.7', 'closed'); c.texts('0.9.6', 'not proven yet'); c.run(FAKE_HOW='lives'); c.texts('0.9.7', 'proven'); c.check(not os.path.exists(c.dir + '/update-new'), 'update-new stays')
+    for _ in range(2): c.run(FAKE_HOW='lives')
+    c.end('0.9.7', runs=0); return c
+@case
+def a_text_is_held(n):  # README.txt is open somewhere when the new version lives: the next start brings it in
+    c = Case(n); p = subprocess.Popen(['powershell.exe', '-NoProfile', '-Command', f"$f=[IO.File]::Open('{win(c.dir)}\\README.txt','Open','Read','Read'); 'open'; Start-Sleep 4"], stdout=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    p.stdout.readline(); c.run(True); c.check(c.whole('after') == '0.9.7', 'after'); c.check(c.have('README.txt', c.old['README.txt']), 'it was not held'); p.wait(60); c.end('0.9.7'); return c
+@case
+def the_note_that_it_lives_fails_once(n):  # the disk is full for a moment: asked again in the same run
+    c = Case(n); c.run(True, FAKE_BLOCK=1); note = open(c.dir + '/ffd-update.txt').read(); c.check('step=lives' in note, note); c.check('0.9.7 block works' in c.said(), 'never blocked'); c.end('0.9.7'); return c
+@case
+def names_like_our_tries(n):  # only what this very try has made is taken away again
+    c = Case(n); c.mine = {f: b'mine' for f in ('ffd-update.try1', 'ffd-update.try2')}
+    for f, b in c.mine.items(): c.put(f, b)
+    c.run(True); c.check(c.whole('after') == '0.9.7', 'after'); c.end('0.9.7'); return c
+def strange(n, files):  # a folder with exactly the new version's name, but not ours: all of it stays, its program too
+    c = Case(n)
+    for f, b in files.items(): c.put('ffd-0.9.7/' + f, b)
+    c.run(True); c.check(c.whole('after') == '0.9.7', f'after: {c.said()}'); c.mine = {'ffd-0.9.7.kept1/' + f: b for f, b in files.items()}; c.end('0.9.7'); return c
+cases['strange folder, its own manifest'] = lambda n: strange(n, {'ffd.exe': b'somebody else', 'ffd-0.9.7.manifest': b'<assemblyIdentity name="other"/>'})
+cases['strange folder, its own list'] = lambda n: strange(n, {'ffd.exe': b'somebody else', 'files.txt': b'other\na.txt\n'})
+cases['strange folder, neither'] = lambda n: strange(n, {'ffd.exe': b'somebody else', 'a.txt': b'a'})
+def library(n, dll, good):  # the new version's own check loads the 1.1.3 engine and asks for what the launcher needs
+    b = open(os.path.join(os.path.dirname(E7), dll), 'rb').read(); c = Case(n, change=lambda z: z.update({'ffd-0.9.7/ffd113.dll': b, 'ffd-0.9.7/files.txt': z['ffd-0.9.7/files.txt'] + b'ffd113.dll\n'}))
+    c.new['ffd-0.9.7/ffd113.dll'] = b; c.new['ffd-0.9.7/files.txt'] += b'ffd113.dll\n'; c.run(True)
+    if good: c.check(c.whole('after') == '0.9.7', f'after: {c.said()}'); c.end('0.9.7')
+    else: c.check(c.whole('after') == '0.9.6' and f"0.9.6 try {WHY['UPDATE_NOT_PASSED']}" in c.said(), str(c.said())); c.end('0.9.6')
+    return c
+cases['library with both functions'] = lambda n: library(n, 'both.dll', 1)
+cases['library without set_import'] = lambda n: library(n, 'main.dll', 0)
 BOX = 'a message box'
 def bounded(c, version, env={}, starts=6, boxes=0, **k):  # started again and again: at most one change to the new one and one back, each start ends, at most one box
     was = open(c.dir + '/ffd.exe', 'rb').read(); changes = 0; t = len([l for l in c.said() if ' runs' in l])
@@ -253,13 +289,15 @@ def launcher(c, v, record=None):
     shutil.rmtree(aside, ignore_errors=True)
     for d in {os.path.dirname(n) for n in gone}:  # (folders it has emptied go, too)
         while d and not os.listdir(os.path.join(c.dir, d)): os.rmdir(os.path.join(c.dir, d)); d = os.path.dirname(d)
-def over_ours(n, v, again, stays):  # a direct start in the launcher's folder has updated 0.9.6 to 0.9.7; the launcher still believes in 0.9.6
-    c = Case(n, mine=True); c.run(True); c.check(c.whole('our update') == '0.9.7', 'our update')
+def over_ours(n, v, again, stays, mine=True):  # a direct start in the launcher's folder has updated 0.9.6 to 0.9.7; the launcher still believes in 0.9.6
+    c = Case(n, mine=mine); c.run(True); c.check(c.whole('our update') == '0.9.7', 'our update')
     if again: c.run()  # (the next start has cleared up: no note any more)
     launcher(c, v); c.check(c.whole('the launcher\'s update') == v, 'the launcher\'s update'); c.run(); c.check(c.whole('started') == v, 'started'); c.check(c.said()[-1] == f'{v} lived', c.said()[-1])
-    c.end(v, stays={k for k in c.new if k.startswith('ffd-')} if stays else ()); return c
+    # (the launcher took the old folder's list and manifest: with a player's file beside it nothing says any more that the program in there is ours, so it stays)
+    c.end(v, stays={k for k in c.new if k.startswith('ffd-')} if stays else {'ffd-0.9.6/ffd.exe'} if mine and not again and v != '0.9.6' else ()); return c
 for _v, _w in (('0.9.7', 'the same'), ('0.9.8', 'a newer'), ('0.9.6', 'an older')):
     for _a in (0, 1): cases[f'launcher puts {_w} version over ours' + (', later' if _a else '')] = lambda n, v=_v, a=_a: over_ours(n, v, a, a and v != '0.9.7')
+    cases[f'launcher puts {_w} version over ours, no file of a player'] = lambda n, v=_v: over_ours(n, v, 0, 0, False)
 def again_after(n, later):  # the launcher put 0.9.6 back over our 0.9.7; the player starts directly and updates once more: nothing of before is in the way
     c = Case(n, mine=True); c.run(True)
     if later: c.run()

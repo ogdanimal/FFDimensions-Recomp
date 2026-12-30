@@ -28,7 +28,7 @@ int update_ver_release(void) { return g_release; }
 #include "runtime/sha256.h"
 #include "third_party/monocypher/monocypher-ed25519.h"
 
-static int n, bad; static const char *g_case = ""; static char g_where[200];
+static atom_int n, bad; static const char *g_case = ""; static char g_where[200];
 static int is_(int ok, const char *what, int line) { n++; if (!ok) { bad++; printf("FAILED: %s%s%s: %s (line %d)\n", g_case, g_where[0] ? ", " : "", g_where, what, line); } return ok; }
 #define is(ok, what) is_(!!(ok), what, __LINE__)
 static pthread_mutex_t g_m = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_c = PTHREAD_COND_INITIALIZER;
@@ -71,7 +71,7 @@ static int g_reopens; void reopen_request(void) { g_reopens++; setenv("FFD_REOPE
 int update_fake(void) { return 0; } void update_fake_get(update_info_t *o) { (void)o; } void update_fake_do(int w) { (void)w; }
 static char g_log[20000]; void rt_log(const char *f, ...) { va_list a; va_start(a, f); LOCKED(const size_t k = strlen(g_log); if (k < sizeof g_log - 300) vsnprintf(g_log + k, 300, f, a)); va_end(a); }
 static int g_line, g_foreign;  /* the line for one request at a time, as in packdl_job.c; foreign: somebody else's download has it */
-int dl_line_take(const volatile int *stop) { at("line"); for (;;) { int got; LOCKED(got = !g_line; if (got) g_line = 1); if (got) return 1; if (*stop) return 0; nap(200); } }
+int dl_line_take(const atom_int *stop) { at("line"); for (;;) { int got; LOCKED(got = !g_line; if (got) g_line = 1); if (got) return 1; if (*stop) return 0; nap(200); } }
 void dl_line_free(void) { at("free"); LOCKED(g_line = 0); }
 
 /* ---- GitHub: one release g_v, or none ---- */
@@ -94,7 +94,7 @@ static void sha(const void *d, size_t len, char hex[65]) { sha256_t s; sha256_in
 static const char k_notes[] = "- Battles start faster.\n";
 const char k_update_package[] = "FFDimensions-linux-x64-v%s.tar.gz";
 void net_cancel(void) { LOCKED(g_cancels++; if (!g_line || g_foreign) g_wrong_cancels++); }  /* wrong: our job hasn't the line, so it could be somebody else's request. With the line and between two requests it does nothing */
-int net_fetch(const char *url, int64_t from, const char *ifr, const volatile int *stop, const net_sink_t *k) {
+int net_fetch(const char *url, int64_t from, const char *ifr, const atom_int *stop, const net_sink_t *k) {
     char body[6000], sums[1000], h[65], hn[65], name[100]; const void *b = body; size_t len;
     const char *f = strrchr(url, '/') + 1, *what = !strncmp(f, "releases?", 9) ? "list" : !strcmp(f, "SHA256SUMS") ? "sums" : !strcmp(f, "NOTES.txt") ? "notes" : strstr(f, ".minisig") ? "sig" : "pack";
     (void)from; (void)ifr;
@@ -122,7 +122,7 @@ int net_fetch(const char *url, int64_t from, const char *ifr, const volatile int
 /* ---- the system's part. g_new: the unpacked version that lies beside the old one ---- */
 static char g_new[24]; static int g_can, g_unpack, g_try, g_swap, g_swaps, g_closings, g_lives, g_unpacking; static char g_back[24];
 update_why_t update_sys_can(int64_t s) { (void)s; at("can"); return (update_why_t)g_can; }
-update_why_t update_sys_unpack(const uint8_t *f, size_t len, const char *v, const volatile int *stop, volatile int64_t *done) {
+update_why_t update_sys_unpack(const uint8_t *f, size_t len, const char *v, const atom_int *stop, atom_i64 *done) {
     is(len == sizeof g_pack && !memcmp(f, g_pack, len), "the package as it was sent");
     LOCKED(is(!g_unpacking, "two unpack at once"); g_unpacking = 1; g_new[0] = 0);
     at("unpack");
@@ -134,11 +134,12 @@ update_why_t update_sys_unpack(const uint8_t *f, size_t len, const char *v, cons
     at("unpacked");
     return r;
 }
-update_why_t update_sys_try(const volatile int *stop) { at("try"); const update_why_t r = *stop ? UPDATE_BROKEN_OFF : (update_why_t)g_try; at("tried"); return r; }
+update_why_t update_sys_try(const atom_int *stop) { at("try"); const update_why_t r = *stop ? UPDATE_BROKEN_OFF : (update_why_t)g_try; at("tried"); return r; }
 void update_sys_drop(void) { LOCKED(is(!g_unpacking, "taken away while it is being unpacked"); g_new[0] = 0); }
 int update_sys_swap(void) { g_swaps++; is(g_new[0], "there is something to swap"); return g_swap; }
 int update_sys_start(int c, char **v) { (void)c; (void)v; return -1; }
 static int g_boots, g_guard = -1; int update_sys_boot(char b[24]) { g_boots++; snprintf(b, 24, "%s", g_back); return g_guard; }
+static uint64_t g_ticks = 5000; unsigned long SDL_GetTicks(void) { return g_ticks; }
 void update_sys_lives(void) { g_lives++; } void update_sys_closing(void) { g_closings++; }
 static int g_check; int update_sys_check(void) { return g_check; }
 
@@ -248,7 +249,7 @@ RUN(cancel) { for (size_t i = 0; i < sizeof k_load / sizeof *k_load; i++) for (i
 RUN(cancel_and_press_again_at_once) {  /* the first job hasn't ended yet when the second begins */
     for (size_t i = 0; i < sizeof k_load / sizeof *k_load; i++) {
         ready_for_update(0); snprintf(g_where, sizeof g_where, "held at %s", k_load[i]); hold(k_load[i]); update_start(); if (!until(k_load[i]) || I.state == UPDATE_READY) { go(); quit(); continue; }
-        update_cancel(); LOCKED(g_hold = ""); update_start(); is(get() == UPDATE_LOADING, "loading again"); go(); settle(); is(I.state == UPDATE_READY && !strcmp(g_new, "0.9.7"), "the second one gets there"); quit();
+        update_cancel(); LOCKED(g_hold = ""); update_start(); { const int st = get(); is(st == UPDATE_LOADING || st == UPDATE_CHECKING || st == UPDATE_READY, "it goes again"); }  /* (nothing holds the second one: on a busy machine it may be there already) */ go(); settle(); is(I.state == UPDATE_READY && !strcmp(g_new, "0.9.7"), "the second one gets there"); quit();
     }
 }
 RUN(update_while_it_looks) {
@@ -337,6 +338,8 @@ RUN(a_launchers_start_touches_nothing) {  /* RecompLauncher: "Never update yours
 RUN(the_new_ones_own_check) {
     fresh(1); char *a[] = {"ffd", "--update-check", "0.9.6", NULL}; g_check = 1; is(update_boot(3, a) == UPDATE_CHECK_GOOD, "good"); g_check = 0; is(update_boot(3, a) == 1, "a file is missing"); g_check = 1; a[2] = "0.9.7"; is(update_boot(3, a) == 1, "another number"); is(update_boot(2, a) == 1, "no number");
     is(g_lives == 0, "not said"); update_alive(); update_alive(); is(g_lives == 1, "it lives, said once");
+    g_ticks += 999; update_alive(); is(g_lives == 1, "not at once again"); g_ticks += 1; update_alive(); update_alive(); is(g_lives == 2, "asked again after a second: the note may not have been written");
+    for (int i = 0; i < 400; i++) { g_ticks += 1000; update_alive(); } is(g_lives == 6, "six times in all, then the next start");
 }
 
 int main(int argc, char **argv) {

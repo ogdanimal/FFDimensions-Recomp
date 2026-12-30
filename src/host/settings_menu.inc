@@ -20,7 +20,7 @@ typedef struct { const char *name, *help; v2_group_t g[V2_NG]; } v2_cat_t;
 static const v2_cat_t k_cats[] = {  /* SETTINGS-REDESIGN-DRAFT.md: every existing row (R_CUSTIMP is gone: one import); owner 12-23: Gameplay is part of Game (8 categories) */
     {"Game", "Version, language, ways to play, challenge and rewards.",
      {{"", {R_TITLE, R_VER, R_LANG, R_FOLLY, R_RUNCODE, -1}}, {"Challenge", {R_DIFF, R_FOLLOW, R_LVCAP, R_ENC, R_BSPEED, R_RUN, -1}},
-      {"Rewards", {R_EXP, R_GIL, R_JP, -1}}, {"Help", {R_INVINCIBLE, R_ANYJOB, R_CHEATS, -1}}, {"Updates", {R_UPD, R_UPDNOW, R_UPDPAGE, -1}}}},
+      {"Rewards", {R_EXP, R_GIL, R_JP, -1}}, {"Help", {R_INVINCIBLE, R_ANYJOB, R_CHEATS, -1}}, {"Updates", {R_UPD, R_UPDNOW, R_UPDPAGE, R_UPDNEWS, -1}}}},
     {"Saves & Data", "Save backups, importing and exporting saves, the game files and the data folder.",
      {{"Saves", {R_RESTORE, R_SAVEIMP, R_SAVEEXP, -1}}, {"Game files", {R_IMPORT, R_REMOVE, -1}}, {"Data", {R_DATADIR, R_SHORTCUT, R_LOGDIR, -1}}}},
     /* owner 12-25: "Pause in background" is a display matter: after Window mode and Window size; on Android the last row of Screen */

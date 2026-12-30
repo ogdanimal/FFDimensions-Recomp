@@ -10,7 +10,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 void rt_log(const char *f, ...) { va_list a; va_start(a, f); vprintf(f, a); va_end(a); }
-typedef struct { int fd, port; volatile int asked; const char *says; } srv_t;
+typedef struct { int fd, port; atom_int asked; const char *says; } srv_t;
 static void *serve(void *u) {
     srv_t *s = u;
     for (;;) {
@@ -37,7 +37,7 @@ int main(void) {
     static srv_t right, proxy;
     char url[60], p[60];
     int status = 0, bad = 0;
-    volatile int stop = 0;
+    atom_int stop = 0;
     up(&right, "right"); up(&proxy, "proxy");
     snprintf(p, sizeof p, "http://127.0.0.1:%d", proxy.port); snprintf(url, sizeof url, "http://127.0.0.1:%d/x", right.port);
     setenv("http_proxy", p, 1); setenv("all_proxy", p, 1); setenv("https_proxy", p, 1); unsetenv("no_proxy"); unsetenv("NO_PROXY");

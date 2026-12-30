@@ -11,6 +11,7 @@ int up_progress(const char **title, const char **phase, const char **note, const
 int up_serial(void);             /* another number = another page or other words on it */
 int up_do(int button);           /* a button of up_page(), or the bar's Cancel */
 int up_back(void);               /* Esc / the pad's B */
+int up_news(const char **version, const char **text);  /* 1 = the page has the line "What's new": X, or a click on it, shows these notes (newspage.h) */
 int up_poll(int *anew);          /* every frame while it is open; anew: another page stands there now */
 int up_wants_ask(void);          /* 1 = the question is due (the host shows it on the title, never in the same start as another offer of ours) */
 /* the first moment of a page that came by itself: presses don't count (updpages.c) */

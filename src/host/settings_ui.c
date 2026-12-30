@@ -7,6 +7,7 @@
 #include "artflow.h"
 #include "update.h"
 #include "updpages.h"
+#include "newspage.h"
 #include "rifts_title.h"
 #include "lookpage.h"
 #include "lookpic.h"
@@ -67,7 +68,7 @@
 enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_VOLUME, R_PAUSE, R_MUSRES, R_SOUNDS, R_RUNCODE, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE, R_PIXEL, R_MSTYLE,
        R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE,  /* battle reward rates, encounter rate (owner 12-11) */
        R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_ANYJOB, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_FFMODE, R_TURNMARK, R_MFACES, R_DFACES, R_MMPLACE, R_MMSIZE, R_MMAREA, R_BSTNOTE, R_WINR, R_WING, R_WINB, R_FONT, R_PXPRESET, R_PXSRC0, R_PXSRC_LAST = R_PXSRC0 + 9, R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS,  /* issue #17 (W 12-20): Pixel mode art source rows */  /* owner 12-18: custom font / art (value rows) */  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
-       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_PXCUST, R_PXRM, R_SHORTCUT, R_LOGDIR, R_UPD, R_UPDNOW, R_UPDPAGE, R_TITLE, R_FOLLY, R_REFILL, R_ADDGIL, R_REMAP, R_BSTRESET, R_WINRESET, R_WINPOP, R_CHEATS, R_BACK, R_TITLE_B, R_QUIT, R_COUNT };  /* R_TITLE_B: Return to title again, between Back and Quit (the owner, 12-23) */  /* R_WINPOP / R_CHEATS: the new menu's pop-ups (settings_menu.inc) */  /* R_IMPORT on: action rows */
+       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_PXCUST, R_PXRM, R_SHORTCUT, R_LOGDIR, R_UPD, R_UPDNOW, R_UPDPAGE, R_UPDNEWS, R_TITLE, R_FOLLY, R_REFILL, R_ADDGIL, R_REMAP, R_BSTRESET, R_WINRESET, R_WINPOP, R_CHEATS, R_BACK, R_TITLE_B, R_QUIT, R_COUNT };  /* R_TITLE_B: Return to title again, between Back and Quit (the owner, 12-23) */  /* R_WINPOP / R_CHEATS: the new menu's pop-ups (settings_menu.inc) */  /* R_IMPORT on: action rows */
 
 static settings_host_t g_host;
 int settings_ui_save_file(const char *name, unsigned char *b, size_t *n, char *msg, size_t mn) { return g_host.run_file ? g_host.run_file(1, name, b, n, msg, mn) : -1; }
@@ -253,12 +254,13 @@ static void moved_path(void) {
     const char *fs = SDL_getenv("FFD_SETTINGS"), *fl = SDL_getenv("FFD_SETTINGS_LAUNCHER");
     if (dd_state() == DM_DONE && (!(fs && *fs) || (fl && *fl == '1'))) settings_set_path(datadir_settings_path());
 }
-static void ex_free(void), map_closed(void), beasts_closed(void);
+static void ex_free(void), map_closed(void), beasts_closed(void), news_closed(void);
 void settings_ui_close(void) {
     if (!g_open) return;
     if (dd_state() == DM_RUNNING) return;  /* the data folder is being moved: the menu stays until it is done */
     cust_keep();
     beasts_closed();
+    news_closed();
     map_closed();                          /* (before pg_busy: it forgets which page is open) */
     if (pg_busy()) return;                 /* so does the page of a running pixel import */
     fp_type_end();
@@ -713,7 +715,7 @@ static void pix_poll(void) {
 }
 /* owner 12-16: the same pages as at the first run (bluepage.h), over the game's picture; while one is up it takes the menu's input. Android too
  * (M 12-22): the pages are artflow.h's, "Choose" is the system picker and its copy (custom_android.c), which takes a while: g_pg_pick */
-enum { PG_NONE, PG_CHOOSE, PG_RUN, PG_DONE, PG_FAILED, PG_FLOW, PG_LOOK, PG_CUST, PG_MAP, PG_BTNS, PG_BEASTS, PG_UPD };  /* PG_FLOW: the pixel art pages (artflow.h); PG_LOOK: "How should your game look?" (settings_look.inc); PG_CUST: "Customize Pixel Mode" (settings_cust.inc); PG_MAP: the map of the place (settings_map.inc) */
+enum { PG_NONE, PG_CHOOSE, PG_RUN, PG_DONE, PG_FAILED, PG_FLOW, PG_LOOK, PG_CUST, PG_MAP, PG_BTNS, PG_BEASTS, PG_UPD, PG_NEWS };  /* PG_FLOW: the pixel art pages (artflow.h); PG_LOOK: "How should your game look?" (settings_look.inc); PG_CUST: "Customize Pixel Mode" (settings_cust.inc); PG_MAP: the map of the place (settings_map.inc) */
 static int g_pg, g_pg_focus, g_pg_keys;  /* g_pg_keys: the last input in the menu was the keyboard or the mouse (as firstrun.c) */
 static bp_page_t g_pgp;
 static float g_pg_x = -1, g_pg_y = -1;
@@ -736,7 +738,7 @@ static int pg_busy(void) {
     if (g_pg == PG_UPD && !up_page()) return 1;
     if (g_pg == PG_RUN && SDL_GetAtomicInt(&g_pix_state) == 1) return 1;
     if (g_pg == PG_FLOW && (g_pg_pick || af_running())) return 1;
-    g_pg = PG_NONE;
+    g_pg = PG_NONE; g_upd_direct = 0;  /* (the menu's own key closed the update's page on the title: the next one has the settings behind it) */
     return 0;
 }
 static void pg_show(int pg, const char *a, int rc) {
@@ -827,12 +829,25 @@ static uint32_t down_now(void) {
 #undef DOWN
     return h;
 }
+/* "What's new" (newspage.h): over the update's page, or from its row in the settings; leaving it goes back there, the hand where it was */
+static int g_news_upd;
+static void news_show(const char *version, const char *text) { g_news_upd = g_pg == PG_UPD; g_pg = PG_NEWS; news_open(version, text); }
+static void news_leave(void) { news_close(); g_pg = g_news_upd ? PG_UPD : PG_NONE; g_pg_x = g_pg_y = -1; }
+static void news_closed(void) { if (g_pg == PG_NEWS) { news_close(); g_pg = PG_NONE; g_upd_direct = 0; } }  /* settings_ui_close, by whatever way */
+static void upd_news(void) { const char *v, *t; if (up_news(&v, &t)) news_show(v, t); }
 static int upd_held(void) { return g_pg == PG_UPD && up_held(SDL_GetTicks()); }
 static void upd_after(int what);
 static void upd_after_poll(int what) { if (what != UP_STAY) upd_after(what); }
 static void upd_after(int what) {
     g_pg_x = g_pg_y = -1;
     if (what == UP_STAY) { upd_focus(); return; }
+#ifndef __ANDROID__
+    if (what == UP_QUIT && !up_page()) {  /* "Restarting the game": the page stays until the window goes; the hosts' settings_ui_close leaves a page that runs alone */
+        settings_ui_flush();
+        SDL_Event e; SDL_zero(e); e.type = SDL_EVENT_QUIT; SDL_PushEvent(&e);
+        return;
+    }
+#endif
     const int direct = g_upd_direct;
     g_pg = PG_NONE; g_upd_direct = 0;
     if (direct || what == UP_QUIT) settings_ui_close();  /* (saves the settings) */
@@ -845,11 +860,13 @@ static void pg_press(int pb) {
     if (g_pg == PG_CUST) { cust_press(pb); return; }
     if (g_pg == PG_MAP) { map_press(pb); return; }
     if (g_pg == PG_BEASTS) { beasts_press(pb); return; }
+    if (g_pg == PG_NEWS) { if (news_press(pb)) news_leave(); return; }
     if (g_pg == PG_BTNS) { btns_press(pb); return; }
     if (g_pg == PG_UPD) {
         const bp_page_t *p = up_page();
         if (pb == PB_UP || pb == PB_LEFT || pb == PB_DOWN || pb == PB_RIGHT) { if (p) g_pg_focus = flow_step(pb, p->nbtn, g_pg_focus); }
         else if (pb == PB_A) upd_after(up_do(g_pg_focus));
+        else if (pb == PB_X) upd_news();
         else if (pb == PB_B || pb == PB_START) upd_after(up_back());
         return;
     }
@@ -923,6 +940,7 @@ static void pg_draw(int w, int h) {
     if (g_pg == PG_CUST) { cust_draw(w, h); return; }
     if (g_pg == PG_MAP) { map_draw(w, h); return; }
     if (g_pg == PG_BEASTS) { beasts_draw(w, h); return; }
+    if (g_pg == PG_NEWS) { news_draw(w, h, v2t_on(), g_pg_keys && !g_settings.button_glyphs ? CTRLUI_KEYBOARD : ctrlui_pad_style()); return; }
     if (g_pg == PG_BTNS) btns_fill();
     static ov_canvas box, keys;
     float k = (float)w / 1920 < (float)h / 1080 ? (float)w / 1920 : (float)h / 1080;
@@ -936,6 +954,7 @@ static void pg_draw(int w, int h) {
     const int X0 = 330, tall = g_pg == PG_FLOW || g_pg == PG_BTNS || g_pg == PG_UPD, Y0 = tall ? 20 : 232, W = 1260, H = tall ? 1024 : 610;  /* the part of the 1920x1080 page the windows and their shadow are in (the custom summary is taller) */
     const int style = g_pg_keys && !g_settings.button_glyphs ? CTRLUI_KEYBOARD : ctrlui_pad_style();
     bp_way_style = v2t_on() ? BP_WAY_TOUCH : style;
+    bp_more_style = style;
     static char was[160];
     static int was_pct, piece_x = -1, piece_y;
     static ov_canvas piece;
@@ -1184,6 +1203,7 @@ static int two_versions(void) {  /* asked for several rows on every menu frame, 
  * do nothing there (VSync off asks Vulkan for the Immediate present mode, which many Android GPUs lack): hidden. */
 static int row_visible(int r) {
     if (r == R_UPD || r == R_UPDNOW || r == R_UPDPAGE) return up_rows();
+    if (r == R_UPDNEWS) return *news_own() != 0;
     if (r == R_VER) return two_versions();
     if (r == R_REMOVE) return two_versions() && g_host.remove_version;
     if (r == R_IMPORT) return g_host.import_files != NULL;
@@ -1426,6 +1446,7 @@ static void change(int d) {
     if (g_sel == R_UPD) { update_answer(!up_looks()); return; }
     if (g_sel == R_UPDNOW) { if (d > 0) upd_open(UP_LOOK); return; }
     if (g_sel == R_UPDPAGE) { if (d > 0 && !up_browser()) upd_open(UP_ADDRESS); return; }
+    if (g_sel == R_UPDNEWS) { if (d > 0) news_show(datadir_app_version(), news_own()); return; }
     switch (g_sel) {
     case R_VER:
         g_version = (g_version + d + FFD_NVER) % FFD_NVER;
@@ -1716,12 +1737,12 @@ static void ui_button(int pb, int down, uint64_t ms, int keyboard) {
 #endif
     if (down) g_fp_keys = keyboard;
     int dir = pb == PB_UP || pb == PB_DOWN || pb == PB_LEFT || pb == PB_RIGHT;
-    if (pb == PB_Y && v2_on() && !g_rm && !g_fp && g_pg != PG_MAP && g_pg != PG_BTNS && g_pg != PG_BEASTS) { v2_peek(down); return; }  /* hold to see the game */
+    if (pb == PB_Y && v2_on() && !g_rm && !g_fp && g_pg != PG_MAP && g_pg != PG_BTNS && g_pg != PG_BEASTS && g_pg != PG_NEWS) { v2_peek(down); return; }  /* hold to see the game */
     if (pb == PB_X && v2_on() && !g_rm && !g_fp && !g_pg) { v2_x(down, ms); return; }   /* More info; hold: the preview larger */
     if (!down) { g_held[pb] = 0; return; }
     if (g_held[pb] || upd_held()) return;
-    if (g_pg && g_pg != PG_CUST && g_pg != PG_MAP && g_pg != PG_BEASTS) { pg_press(pb); return; }
-    if (dir || (g_pg == PG_BEASTS && (pb == PB_L || pb == PB_R))) { g_held[pb] = 1; g_next_repeat[pb] = ms + 400; g_fp_rep_n = 0; }
+    if (g_pg && g_pg != PG_CUST && g_pg != PG_MAP && g_pg != PG_BEASTS && g_pg != PG_NEWS) { pg_press(pb); return; }
+    if (dir || ((g_pg == PG_BEASTS || g_pg == PG_NEWS) && (pb == PB_L || pb == PB_R))) { g_held[pb] = 1; g_next_repeat[pb] = ms + 400; g_fp_rep_n = 0; }
     if (g_fp) { fp_press(pb); return; }
     if (g_pg) { pg_press(pb); return; }
     press(pb);
@@ -1807,6 +1828,7 @@ void settings_ui_pointer_press(float x, float y, int down) {
     if (g_open && down && upd_held()) { g_press.on = 0; return; }
     if (g_open && g_pg == PG_MAP) { g_press.on = 0; if (down) map_touch(0, x, y); return; }
     if (g_open && g_pg == PG_BEASTS) { g_press.on = 0; if (down) beasts_touch(0, x, y); return; }
+    if (g_open && g_pg == PG_NEWS) { g_press.on = 0; if (down) news_touch(0, x, y); return; }
     if (g_open && v2_on() && !g_rm && !g_fp) v2_pointer_press(x, y, down);
     if (g_open && down) { g_press.on = 1; g_press.x = x; g_press.y = y; memset(g_press.at, 0, sizeof g_press.at); g_press.hit = pointer_hit(x, y, g_press.at); press_arrow(x, y); }
 }
@@ -1873,6 +1895,7 @@ static void wheel_step(int d, float x) {
     if (g_fp) { if (!g_fp_type && g_fp_focus + d >= 0 && g_fp_focus + d < g_fp_nb) fp_press(pb); }
     else if (g_pg == PG_LOOK) { if (g_pg_focus + d >= 0 && g_pg_focus + d < LOOK_BUTTONS) g_pg_focus += d; }
     else if (g_pg == PG_BEASTS) beastpage_wheel(d);
+    else if (g_pg == PG_NEWS) news_wheel(d);
     else if (g_pg == PG_CUST) { const int was = g_pg_focus; cust_focus(was + d); if (g_pg_focus != was + d) cust_focus(was); }  /* (no way round with the wheel) */
     else if (g_pg) {
         const bp_page_t *p = g_pg == PG_FLOW || g_pg == PG_UPD ? fl_page() : &g_pgp;
@@ -1915,6 +1938,13 @@ static void ui_pointer(float x, float y, int click) {
     if (!click && !moved) return;
     if (click && upd_held()) { g_press.on = 0; return; }
     if (g_pg == PG_BEASTS) { beasts_touch(click ? 2 : 1, x, y); return; }
+    if (g_pg == PG_NEWS) {
+#ifndef __ANDROID__
+        g_pg_keys = 1;
+#endif
+        if (news_touch(click ? 2 : 1, x, y)) news_leave();
+        return;
+    }
     if (g_pg == PG_MAP) {
 #ifndef __ANDROID__
         g_pg_keys = 1;
@@ -1938,8 +1968,15 @@ static void ui_pointer(float x, float y, int click) {
     if (g_pg == PG_LOOK) { look_pointer(x, y, click); return; }
     if (g_pg == PG_CUST) { cust_pointer(x, y, click); return; }
     if (g_pg) {
-        int b = g_pg == PG_RUN || g_pg_pick || g_pg_x < 0 || ((g_pg == PG_FLOW || g_pg == PG_UPD) && !fl_page()) ? -1 : bp_at(x - g_pg_x, y - g_pg_y);
-        if (b >= 0) { g_pg_focus = b; if (click) pg_press(PB_A); }
+        int b = g_pg == PG_RUN || g_pg_pick || g_pg_x < 0 ? -1 : bp_at(x - g_pg_x, y - g_pg_y);
+        if (click) {  /* a download's Cancel comes where "Update" was: the second half of a double click there is no Cancel */
+            static uint64_t last;
+            const uint64_t now = SDL_GetTicks(), since = now - last;
+            last = now;
+            if ((g_pg == PG_FLOW || g_pg == PG_UPD) && !fl_page() && since < 600) return;
+        }
+        if (b == BP_AT_MORE) { if (click) pg_press(PB_X); }
+        else if (b >= 0) { g_pg_focus = b; if (click) pg_press(PB_A); }
         return;
     }
     if (click && SDL_getenv("FFD_LOG_TOUCH")) rt_log("settings_ui: click %.0f %.0f, panel %d %d %d %d\n", x, y, (int)g_px, (int)g_py, (int)g_pw, (int)g_ph);
@@ -1968,6 +2005,7 @@ static const char *row_label(int r) {
     if (r == R_UPD) return "Look for updates";
     if (r == R_UPDNOW) return "Look now";
     if (r == R_UPDPAGE) return "Open the GitHub page";
+    if (r == R_UPDNEWS) return "What's new in this version";
     if (r >= R_PXSRC0 && r <= R_PXSRC_LAST) return k_pxcat_names[r - R_PXSRC0 + 1];
     if (r == R_PXPRESET) return "Art pack";
     if (r == R_PXMISSING) return "Missing art";
@@ -2239,6 +2277,7 @@ static const char *row_help(int r) {
     if (r == R_UPD) return "Looks on GitHub for a new version once a day, when the game starts.";
     if (r == R_UPDNOW) return up_looks() ? "Looks on GitHub for a new version right now." : "Looks on GitHub for a new version right now, only this one time.";
     if (r == R_UPDPAGE) return "Opens the page with all versions in your browser.";
+    if (r == R_UPDNEWS) { static char t[100]; snprintf(t, sizeof t, "The whole list of what is new in version %s. No internet needed.", datadir_app_version()); return t; }
     { const char *o = row_off(r); if (o) return o; }  /* greyed: why, and what turns it on */
     if (r == R_PXMISSING) return pinv_missing_help(-1);
     if (r == R_PXGRID) return "Sharp: with Motion smoothing, characters move in whole pixel-art pixels, so they never sit half a pixel off the map. Smooth: every in-between step.";
@@ -2952,6 +2991,7 @@ static void ui_log_state(void) {
     else if (g_pg == PG_CUST) snprintf(t, sizeof t, "customize page row '%s' = '%s'", row_label(g_sel), v);
     else if (g_pg == PG_LOOK) snprintf(t, sizeof t, "look page hand %d", g_pg_focus);
     else if (g_pg == PG_BEASTS) beastpage_log(t, sizeof t);
+    else if (g_pg == PG_NEWS) news_log(t, sizeof t);
     else if (g_pg == PG_BTNS) snprintf(t, sizeof t, "new buttons page hand %d", g_pg_focus);
     else if (g_pg) snprintf(t, sizeof t, "import page %d hand %d", g_pg, g_pg_focus);
     else if (g_rm) snprintf(t, sizeof t, "remap row %d col %d %s'%s'", g_rm_sel, g_rm_col, g_rm_wait ? "waits " : "", g_rm_msg);

@@ -220,6 +220,7 @@ const char *padui_target_word(int k);          /* the battle target line: 0 all,
 int padui_title_pre(void *hook, int lay_id, int si, int xi, int yi, int ai);  /* padui.c finding 14: a sub-menu title draw (arg indices: str, x, y, anchor) */
 void padui_title_post(void);
 int padui_title_menu_box(int r[4]);  /* the title's own menu in window pixels, 0 = not open */
+int padui_title_step(void);          /* TitleScene's step, 0..3 = start, touch, slide, menu; more: it fades, ends or shows something else; -1 = not the title */
 int padui_title_page(int r[4]);      /* the touch look's white title page in window pixels; returns where the game's own picture (its 384 units) ends in it */
 int padui_title_box(int r[4]);   /* the title window in window pixels, 0 = none this frame */
 int padui_title_fill(int x, int y, int w, int h);                      /* padui.c: "Character" (the LB / RB pair's word) in the game's language */

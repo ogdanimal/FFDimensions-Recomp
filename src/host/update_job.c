@@ -44,7 +44,7 @@ static update_why_t why_of(int dl) {
     }
     return UPDATE_BUSY;  /* DL_BUSY, DL_GONE */
 }
-static int file_of(net_fetch_fn fetch, const char *version, const char *name, int64_t size, int64_t most, const char *sha, const volatile int *stop, volatile int64_t *got, uint8_t **out, size_t *len) {
+static int file_of(net_fetch_fn fetch, const char *version, const char *name, int64_t size, int64_t most, const char *sha, const atom_int *stop, atom_i64 *got, uint8_t **out, size_t *len) {
     char url[400];
     const char *t = server();
     if (t) snprintf(url, sizeof url, "%s/download/v%s/%s", t, version, name); else snprintf(url, sizeof url, "https://github.com/" REPO "/releases/download/v%s/%s", version, name);
@@ -72,9 +72,10 @@ static int is_signed(update_found_t *o, const uint8_t *b, size_t n, const uint8_
     char name[80];
     snprintf(name, sizeof name, k_update_package, o->r.version);
     notes[0] = 0;
-    if (update_sig_ok(b, n, (const char *)sig, sig_n) && update_list_sum((const char *)b, n, name, o->sha)) { if (!update_list_sum((const char *)b, n, "NOTES.txt", notes)) notes[0] = 0; return 1; }
+    const int fits = update_sig_ok(b, n, (const char *)sig, sig_n);
+    if (fits && update_list_sum((const char *)b, n, name, o->sha)) { if (!update_list_sum((const char *)b, n, "NOTES.txt", notes)) notes[0] = 0; return 1; }
     o->sha[0] = 0;
-    rt_log("update: the signature does not fit version %s\n", o->r.version);
+    if (fits) rt_log("update: the signed list has no %s\n", name); else rt_log("update: the signature does not fit version %s\n", o->r.version);
     return 0;
 }
 static void can(update_found_t *o) {
@@ -93,12 +94,12 @@ static void keep(update_found_t *o, const uint8_t *b, size_t n, const uint8_t *s
     if (notes_n) memcpy(o->keep + k + n + sig_n, notes, notes_n);
     o->keep_n = all;
 }
-void update_job_look(net_fetch_fn fetch, const char *own, const volatile int *stop, update_found_t *o) {
+void update_job_look(net_fetch_fn fetch, const char *own, const atom_int *stop, update_found_t *o) {
     char url[200];
     const char *t = server();
     uint8_t *b = NULL, *sig = NULL;
     size_t n = 0, sig_n = 0;
-    volatile int64_t got = 0;
+    atom_i64 got = 0;
     memset(o, 0, sizeof *o);
     if (t) snprintf(url, sizeof url, "%s/releases", t); else snprintf(url, sizeof url, "https://api.github.com/repos/" REPO "/releases?per_page=20");
     const net_want_t w = {.url = url, .address_ok = update_job_address_ok, .most = 2 << 20};
@@ -111,19 +112,21 @@ void update_job_look(net_fetch_fn fetch, const char *own, const volatile int *st
     if (k < 0) { rt_log("update: the list was not understood\n"); o->state = UPDATE_FAILED; o->why = UPDATE_BUSY; return; }
     if (!k) { o->state = UPDATE_NEWEST; return; }
     rt_log("update: version %s is there\n", o->r.version);
-    o->state = UPDATE_FOUND; o->why = update_sig_ready() ? UPDATE_UNSIGNED : UPDATE_NO_SIGNATURE;  /* until a signature of ours fits (with a key: not signed yet, or not by us) */
+    o->state = UPDATE_FOUND; o->why = update_sig_ready() ? UPDATE_UNSIGNED : UPDATE_NO_SIGNATURE;  /* until a signature of ours fits (with a key: not signed yet) */
     if (!o->r.sums || !o->r.signature || !update_sig_ready()) return;  /* only the page, then */
     st = file_of(fetch, o->r.version, "SHA256SUMS", 0, 65536, NULL, stop, &got, &b, &n);
     if (st == DL_OK) st = file_of(fetch, o->r.version, "SHA256SUMS.minisig", 0, 4096, NULL, stop, &got, &sig, &sig_n);
     if (st != DL_OK) {
         free(b); free(sig);
         if (st == DL_STOPPED) o->state = UPDATE_IDLE;
-        else if (st != DL_GONE && st != DL_WRONG) { o->state = UPDATE_FAILED; o->why = why_of(st); }
+        else if (st == DL_WRONG) o->why = UPDATE_NOT_OURS;  /* (larger than any list or signature of ours) */
+        else if (st != DL_GONE) { o->state = UPDATE_FAILED; o->why = why_of(st); }
         return;
     }
     char notes[65];
     const int right = is_signed(o, b, n, sig, sig_n, notes);
-    if (right) {
+    if (!right) o->why = UPDATE_NOT_OURS;
+    else {
         uint8_t *t_ = NULL;
         size_t t_n = 0;
         if (o->r.notes && notes[0]) {
@@ -161,7 +164,7 @@ int update_job_kept(const uint8_t *b, size_t n, const char *own, update_found_t 
     can(o);
     return 1;
 }
-update_why_t update_job_load(net_fetch_fn fetch, const update_found_t *f, const volatile int *stop, volatile int *phase, volatile int64_t *done) {
+update_why_t update_job_load(net_fetch_fn fetch, const update_found_t *f, const atom_int *stop, atom_int *phase, atom_i64 *done) {
     char name[80];
     uint8_t *b = NULL;
     size_t n = 0;

@@ -2,6 +2,7 @@
  * Each system has its own file for what lies in the program's folder: update_win.c, update_linux.c, update_mac.c, update_android.c.
  * The pages and the hosts call it from the main thread. Nothing blocks, except update_boot. */
 #pragma once
+#include "atom.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -37,7 +38,8 @@ typedef enum {
     UPDATE_UNSIGNED,       /* FOUND, can 0, quiet 1: newer, but without our valid signature, in a build that has a key. NO_SIGNATURE stays for builds without one */
     UPDATE_NOT_SWAPPED,    /* WENT_BACK: all was ready, but the last step was refused. Nothing has changed */
     UPDATE_OTHER_OWNER,    /* FOUND, can 0: the game's folder belongs to another user of this computer (Linux): only they can update it from inside the game */
-    UPDATE_NO_WAY_BACK     /* WENT_BACK, version = this very one, the new: it never came up, and going back was refused. The game IS the new version now */
+    UPDATE_NO_WAY_BACK,    /* WENT_BACK, version = this very one, the new: it never came up, and going back was refused. The game IS the new version now */
+    UPDATE_NOT_OURS        /* FOUND, can 0, quiet 1: there is a signature, but it isn't ours, or what it signs isn't this version. (UNSIGNED: nothing to check yet) */
 } update_why_t;
 typedef struct {
     update_state_t state;
@@ -74,8 +76,8 @@ void update_end(void);                    /* before SDL_Quit: stops the thread *
 extern const char k_update_package[];     /* "FFDimensions-linux-x64-v%s.tar.gz" */
 update_why_t update_sys_can(int64_t package_size);         /* rights, room (about three times the size), a second game. No trace left. May touch the disk: called on the thread */
 /* whole, checked bytes -> the new version, ready beside the old one. *done goes from 0 to len. *stop: give up. Undoes itself when it fails. On the thread */
-update_why_t update_sys_unpack(const uint8_t *file, size_t len, const char *version, const volatile int *stop, volatile int64_t *done);
-update_why_t update_sys_try(const volatile int *stop);     /* starts the new one with --update-check VERSION, two minutes at most: nothing has changed yet. Android: the package's own check */
+update_why_t update_sys_unpack(const uint8_t *file, size_t len, const char *version, const atom_int *stop, atom_i64 *done);
+update_why_t update_sys_try(const atom_int *stop);     /* starts the new one with --update-check VERSION, two minutes at most: nothing has changed yet. Android: the package's own check */
 void update_sys_drop(void);                                /* the unpacked one away again */
 int  update_sys_swap(void);                                /* the last step, after SDL_Quit: swap, open, guard. 0 or more = the exit code for main (Windows: this process was the guard until now); -1 = this version stays: the core opens it again, and that start says NOT_SWAPPED; UPDATE_STAYS(why) = the same with a better reason (SECOND_GAME, SAVES ..). Android: hands over to the installer, before the end */
 #define UPDATE_STAYS(why) (-100 - (int)(why))

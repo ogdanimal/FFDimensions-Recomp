@@ -10,9 +10,9 @@ static void check(int ok, const char *name, const char *what) { g_n++; if (!ok) 
 enum { MOST = 200000 };
 static uint8_t g_file[MOST + 10];
 typedef struct { int status; const char *loc, *type, *etag; long long len, send; int rc; } step_t;  /* len: -1 = the answer names none */
-static const step_t *g_s; static int g_steps, g_at, g_went_on; static volatile int g_stop; static long long g_stop_at;
+static const step_t *g_s; static int g_steps, g_at, g_went_on; static atom_int g_stop; static long long g_stop_at;
 static int ours(const char *u) { return !strncmp(u, "https://a.example/", 18); }
-static int fake(const char *url, int64_t from, const char *ifr, const volatile int *stop, const net_sink_t *k) {
+static int fake(const char *url, int64_t from, const char *ifr, const atom_int *stop, const net_sink_t *k) {
     (void)url; if (from || ifr) g_went_on = 1;
     if (g_at >= g_steps) { g_at++; return NET_OFFLINE; }
     const step_t *s = &g_s[g_at++];
@@ -32,7 +32,7 @@ static int fake(const char *url, int64_t from, const char *ifr, const volatile i
     return s->rc;
 }
 static void run(const char *name, const net_want_t *w, int want, int used, long long bytes, const step_t *s, int n) {
-    uint8_t *out = (uint8_t *)1; size_t len = 99; volatile int64_t got = 99;
+    uint8_t *out = (uint8_t *)1; size_t len = 99; atom_i64 got = 99;
     g_s = s; g_steps = n; g_at = 0; g_stop = 0; g_went_on = 0;
     int r = net_get(w, fake, &g_stop, &got, &out, &len);
     char t[80]; snprintf(t, sizeof t, "result %d, expected %d", r, want); check(r == want, name, t);

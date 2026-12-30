@@ -1,7 +1,7 @@
 /* The update on Windows (update.h's last part). Test: tools/win/updwin-test.py, which stops the program after every single step.
  *
  * The program's folder:  ffd.exe  ffd-<version>\ (everything it needs: tools/win/ffd.exe.manifest)  and a few texts.
- *   update-new\          the new version, unpacked and checked, with list.txt = every name we put there
+ *   update-new\          the new version, unpacked and checked, with list.txt = every name we put there; after the swap the few texts, until the new version lives
  *   ffd-<old>\ffd.exe    the old program, whole, for the way back: a second name (hard link) for the file ffd.exe was
  *   ffd-update.txt       the note: from, to, step, how often the new one was started without a sign of life
  *   ffd-update.lock      held by the process that is at it; gone with it
@@ -21,6 +21,7 @@
 #include "update_ver.h"
 #include "update_zip.h"
 #include "datadir.h"
+#include "engine113.h"
 #include "hidewin.h"
 #include "winlog.h"
 #include "../runtime/testhooks.h"
@@ -101,6 +102,19 @@ static int store(const wchar_t *p, const char *t) {
     const DWORD n = (DWORD)strlen(t);
     const int ok = WriteFile(f, t, n, &w, NULL) && w == n && FlushFileBuffers(f);
     return CloseHandle(f) && ok;
+}
+
+static int store_new(const wchar_t *p, const char *t, DWORD *e) {  /* only where nothing is; what could not be written whole goes again */
+    HANDLE f = CreateFileW(p, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    *e = GetLastError();
+    if (f == INVALID_HANDLE_VALUE) return 0;
+    DWORD w = 0;
+    const DWORD n = (DWORD)strlen(t);
+    int ok = WriteFile(f, t, n, &w, NULL) && w == n && FlushFileBuffers(f);
+    if (!ok) *e = GetLastError();
+    if (!CloseHandle(f) && ok) { ok = 0; *e = GetLastError(); }
+    if (!ok) gone(p);
+    return ok;
 }
 
 /* ---- the note ---- */
@@ -199,21 +213,45 @@ static int clear(const wchar_t *dir, const wchar_t *list, const char *head) {
     if (!RemoveDirectoryW(dir)) say("%ls: what is left in it isn't ours, it stays", dir);
     return 1;
 }
+/* what lies beside the program and tells the player, or a launcher, which version this is. It waits in update-new until the new version lives: whoever goes back has the old
+ * one's still. `patient`: at a start. Else it is a frame of the game, where a file somebody holds waits for the next start. 1 = all are in */
+static int texts(int patient) {
+    static const wchar_t *const t[] = {L"README.txt", L"THIRD-PARTY.txt", L"recomplauncher.json"};
+    wchar_t a[P], b[P];
+    int all = 1;
+    for (int i = 0; i < 3; i++) if (there(at(a, L"update-new\\%ls", t[i])))
+        all &= patient ? move(a, at(b, L"%ls", t[i]), 1) : MoveFileExW(a, at(b, L"%ls", t[i]), MOVEFILE_WRITE_THROUGH | MOVEFILE_REPLACE_EXISTING) != 0;
+    return all;
+}
 static int drop_new(void) { wchar_t p[P]; return clear(at(p, L"update-new"), L"list.txt", "update-new"); }
+static int only_program(const wchar_t *dir) {  /* nothing in it but an ffd.exe, or nothing at all */
+    wchar_t p[P];
+    WIN32_FIND_DATAW f;
+    int only = 1;
+    if (swprintf(p, P, L"%ls\\*", dir) < 0) return 0;
+    HANDLE h = FindFirstFileW(p, &f);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    do only &= !wcscmp(f.cFileName, L".") || !wcscmp(f.cFileName, L"..") || (!_wcsicmp(f.cFileName, L"ffd.exe") && !(f.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY));
+    while (FindNextFileW(h, &f));
+    FindClose(h);
+    return only;
+}
 /* another version's folder. Ours by its name, its manifest and its list; never the running one's */
 static int clear_version(const char *v) {
     wchar_t p[P], q[P];
     char want[60], head[40];
     if (!strcmp(v, update_ver_own())) return 0;
     if (!plain_dir(at(p, L"ffd-%hs", v))) return 1;
+    /* is it ours at all? Its manifest says so; without one (stopped while clearing) its list; without both only when our second name for the program is all there is */
+    snprintf(want, sizeof want, "name=\"ffd-%s\"", v);
+    const int k = snprintf(head, sizeof head, "ffd-%s", v);
+    char *m = slurp(at(q, L"ffd-%hs\\ffd-%hs.manifest", v, v)), *l = m ? NULL : slurp(at(q, L"ffd-%hs\\files.txt", v));
+    const int ours = m ? strstr(m, want) != NULL : l ? !strncmp(l, head, (size_t)k) && (l[k] == '\n' || l[k] == '\r') : only_program(p);
+    free(m); free(l);
+    if (!ours) return 1;
     /* its program first: when that one still runs (a guard, a second game), everything it may need stays */
     if (!gone(at(q, L"ffd-%hs\\ffd.exe", v))) return 0;
-    char *m = slurp(at(q, L"ffd-%hs\\ffd-%hs.manifest", v, v));
-    snprintf(want, sizeof want, "name=\"ffd-%s\"", v);
-    const int ours = !m || strstr(m, want);  /* (none: stopped while clearing, or not ours; then the list decides) */
-    free(m);
-    snprintf(head, sizeof head, "ffd-%s", v);
-    return !ours || clear(p, L"files.txt", head);
+    return clear(p, L"files.txt", head);
 }
 static void aside(const char *v) {  /* a folder of that name is still there: something in it isn't ours. It keeps all it has, under another name */
     wchar_t p[P], q[P];
@@ -234,12 +272,20 @@ update_why_t update_sys_can(int64_t package_size) {
         return e == ERROR_SHARING_VIOLATION || e == ERROR_DELETE_PENDING ? UPDATE_SECOND_GAME : UPDATE_NO_RIGHTS;
     }
     update_why_t r = UPDATE_FINE;
-    at(a, L"ffd-update.try1"); at(b, L"ffd-update.try2");
-    gone(a); gone(b);
-    if (!store(a, "x")) r = GetLastError() == ERROR_DISK_FULL ? UPDATE_NO_ROOM : UPDATE_NO_RIGHTS;
-    else if (!CreateHardLinkW(b, a, NULL) || test_getenv("FFD_TEST_UPDATE_NOLINK")) r = UPDATE_DRIVE;
-    else if (!gone(b) || !gone(a)) r = UPDATE_NO_RIGHTS;  /* (writing allowed, taking away not) */
-    gone(b); gone(a);
+    int made = 0, linked = 0;  /* two files of this try alone, made only where nothing is: whatever else lies here stays, whoever made it */
+    DWORD e = 0;
+    for (int i = 1; i < 100 && !linked && (!made || e == ERROR_ALREADY_EXISTS); i++) {
+        if (made) made = !gone(a);
+        if (made) break;
+        at(a, L"ffd-update.try%lu-%da", GetCurrentProcessId(), i); at(b, L"ffd-update.try%lu-%db", GetCurrentProcessId(), i);
+        if (!(made = store_new(a, "x", &e))) { if (e == ERROR_FILE_EXISTS || e == ERROR_ALREADY_EXISTS) continue; break; }
+        linked = CreateHardLinkW(b, a, NULL);
+        e = linked ? 0 : GetLastError();
+    }
+    if (!made) r = e == ERROR_DISK_FULL ? UPDATE_NO_ROOM : UPDATE_NO_RIGHTS;
+    else if (!linked || test_getenv("FFD_TEST_UPDATE_NOLINK")) r = UPDATE_DRIVE;
+    if (linked && !gone(b)) r = UPDATE_NO_RIGHTS;  /* (writing allowed, taking away not) */
+    if (made && !gone(a)) r = UPDATE_NO_RIGHTS;
     const ULONGLONG want = (ULONGLONG)package_size * 3 + 50000000;
     if (r == UPDATE_FINE && GetDiskFreeSpaceExW(g_dir, &room, NULL, NULL) && room.QuadPart < want) { update_need((int64_t)(want - room.QuadPart)); r = UPDATE_NO_ROOM; }
     note_t n;
@@ -255,7 +301,7 @@ void update_sys_drop(void) {
     if ((!note_read(&n) || n.step == UNPACK) && drop_new()) note_away();  /* past unpacking: the swap's own business */
     unlock();
 }
-update_why_t update_sys_unpack(const uint8_t *file, size_t len, const char *version, const volatile int *stop, volatile int64_t *done) {
+update_why_t update_sys_unpack(const uint8_t *file, size_t len, const char *version, const atom_int *stop, atom_i64 *done) {
     wchar_t p[P];
     note_t n;
     if (!init() || !update_ver_newer(version, update_ver_own())) return UPDATE_WRONG_FILE;
@@ -306,7 +352,7 @@ static HANDLE start(const wchar_t *exe, wchar_t *cmd, const wchar_t *cwd, HANDLE
     CloseHandle(pi.hThread);
     return pi.hProcess;
 }
-update_why_t update_sys_try(const volatile int *stop) {
+update_why_t update_sys_try(const atom_int *stop) {
     wchar_t exe[P], dir[P], cmd[P + 60];
     note_t n;
     DWORD why, code = 0;
@@ -333,7 +379,7 @@ int update_sys_check(void) {  /* --update-check, in the new version: SDL and Daw
     if (!init()) return 0;
     if (!there(at(p, L"ffd-%hs\\deps\\fonts\\NotoSans-Regular.ttf", update_ver_own()))) return 0;
     HMODULE m = LoadLibraryExW(at(p, L"ffd-%hs\\ffd113.dll", update_ver_own()), NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
-    return m && GetProcAddress(m, "ffd113_main");
+    return m && GetProcAddress(m, ENGINE113_MAIN) && GetProcAddress(m, ENGINE113_SET_IMPORT);  /* (without the second one the launcher would not take it) */
 }
 
 /* ---- the swap, the guard, the way back ---- */
@@ -428,7 +474,6 @@ static int guard(note_t *n, HANDLE out, const wchar_t *cwd) {  /* starts the new
     return back(n, out, cwd);
 }
 int update_sys_swap(void) {
-    static const wchar_t *const texts[] = {L"README.txt", L"THIRD-PARTY.txt", L"recomplauncher.json"};
     wchar_t a[P], b[P], cwd[1024];
     note_t n;
     void *std[2] = {NULL, NULL};
@@ -455,9 +500,7 @@ int update_sys_swap(void) {
         return UPDATE_STAYS(UPDATE_NOT_SWAPPED);  /* (the core opens it again) */
     }
     step(7);
-    for (int i = 0; i < 3; i++) if (there(at(a, L"update-new\\%ls", texts[i]))) move(a, at(b, L"%ls", texts[i]), 1);
-    drop_new();
-    step(8);
+    step(8);  /* (update-new still holds the three texts: they come in when the new version lives) */
     say("%s -> %s", n.from, n.to);
     return guard(&n, std[0], cwd);
 }
@@ -473,14 +516,19 @@ static void word(int k) {
     UnmapViewOfFile(w);
 }
 void update_sys_lives(void) {
-    static int once;
+    static int done;
     note_t n;
-    if (once++ || !init()) return;
-    if (note_read(&n) && n.step == SWAP && !strcmp(n.to, update_ver_own())) {  /* the old version goes with the next start: its program is the guard and still runs */
-        n.step = LIVES;
-        if (note_write(&n)) say("%s lives", n.to);
-    }
+    if (done || !init()) return;
+    const int wait = note_read(&n) && n.step == SWAP && !strcmp(n.to, update_ver_own());
+    if (wait) n.step = LIVES;
+    done = !wait || note_write(&n);  /* (not written: update_alive asks again a few times, then the next start) */
     word(ALIVE);
+    if (!wait || !done) return;
+    say("%s lives", n.to);
+    step(14);
+    const int in = texts(0);
+    step(15);
+    if (in) drop_new();  /* the old version's folder goes with the next start: its program is the guard and still runs */
 }
 void update_sys_closing(void) {
     note_t n;
@@ -523,6 +571,7 @@ int update_sys_boot(char went_back[24]) {
         const int a = drop_new(), b = n.step == UNPACK || clear_version(n.to), c = gone(at(p, L"ffd-%hs\\ffd.exe", n.from));
         if (a && b && c) note_away();
     } else if (n.step == LIVES || n.step == UNPACK) {
+        if (n.step == LIVES) texts(1);
         const int a = drop_new(), b = clear_version(n.from);
         step(13);
         if (a && b) note_away();
@@ -530,7 +579,6 @@ int update_sys_boot(char went_back[24]) {
         g_err = GetStdHandle(STD_ERROR_HANDLE);
         HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
         GetCurrentDirectoryW(1024, cwd);
-        drop_new();
         if (n.step != SWAP || n.starts >= 2) {
             if (n.backs < BACKS && whole_version(n.from)) return back(&n, out, cwd);
             if (n.backs < BACKS) {  /* no way back: this one is all there is. It is watched one last time: when it dies, the player is told */

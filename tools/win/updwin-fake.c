@@ -67,7 +67,7 @@ static int merge(const wchar_t *from, const wchar_t *to) {
     FindClose(h);
     return ok;
 }
-static volatile int64_t g_done;
+static atom_i64 g_done;
 int main(int argc, char **argv) {
     char how[40] = "lives";
     wchar_t p[P];
@@ -77,6 +77,7 @@ int main(int argc, char **argv) {
         char *b = slurp(at(p, L"ffd-%hs\\behave.txt", update_ver_own()));
         if (b && !strncmp(b, "badcheck", 8)) return 5;
         if (b && !strncmp(b, "hangcheck", 9)) Sleep(60000);
+        if (there(at(p, L"ffd-%hs\\ffd113.dll", update_ver_own())) && !update_sys_check()) return 1;
         return argc > 2 && !strcmp(argv[2], update_ver_own()) ? UPDATE_CHECK_GOOD : 1;
     }
     if (argc > 4 && !strcmp(argv[1], "--merge")) {
@@ -95,12 +96,12 @@ int main(int argc, char **argv) {
     if (getenv("FAKE_LATE")) Sleep((DWORD)atoi(getenv("FAKE_LATE")));  /* it has been running for a while */
     if (zip && !went[0] && !strcmp(update_ver_own(), "0.9.6")) {
         size_t n = 0;
-        volatile int stop = 0;
+        atom_int stop = 0;
         uint8_t *d = whole(zip, &n);
         update_why_t w = getenv("FAKE_NOCAN") ? UPDATE_FINE : update_sys_can((int64_t)n);
         if (w != UPDATE_FINE) { tell("can %d", (int)w); return 40; }
         /* a Cancel in the middle of the unpacking: the count of the written bytes itself is the stop, so it comes with the first piece, however busy the PC is */
-        w = update_sys_unpack(d, n, "0.9.7", getenv("FAKE_CANCEL") ? (const volatile int *)&g_done : &stop, &g_done);
+        w = update_sys_unpack(d, n, "0.9.7", getenv("FAKE_CANCEL") ? (const atom_int *)&g_done : &stop, &g_done);
         if (w != UPDATE_FINE) { tell("unpack %d", (int)w); return 41; }
         if (g_done != (int64_t)n) { tell("progress ends at %lld of %lld", (long long)g_done, (long long)n); return 44; }
         w = getenv("FAKE_NOTRY") ? UPDATE_FINE : update_sys_try(&stop);
@@ -117,6 +118,13 @@ int main(int argc, char **argv) {
     if (!strcmp(how, "exit3")) return 3;
     if (!strcmp(how, "closing")) { update_sys_closing(); return 0; }
     if (!strcmp(how, "wait")) { Sleep(3000); return 0; }  /* no word yet: the test ends it */
+    if (getenv("FAKE_BLOCK") && !strcmp(update_ver_own(), "0.9.7")) {  /* the note can't be written at the first word */
+        note_t a;
+        CreateDirectoryW(at(p, L"ffd-update.tmp"), NULL);
+        update_sys_lives();
+        if (note_read(&a) && a.step == SWAP) tell("block works");
+        RemoveDirectoryW(at(p, L"ffd-update.tmp"));
+    }
     update_sys_lives();
     if (!strcmp(how, "later")) { tell("lived"); TerminateProcess(GetCurrentProcess(), 0xC0000005); }  /* a crash hours later is no failed update */
     if (getenv("FAKE_HOLDS")) { swprintf(p, P, L"%ls%hs", g_dir, getenv("FAKE_HOLDS")); CreateFileW(p, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL); }  /* as a loaded DLL is held */

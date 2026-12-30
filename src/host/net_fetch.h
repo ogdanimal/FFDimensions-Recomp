@@ -1,6 +1,7 @@
 /* One HTTPS request by the system's own network library (docs/orch/DOWNLOAD.md section 8): net_win.c (WinHTTP), net_curl.c (Linux), and the Mac's and
  * Android's. It only fetches: no file, no redirect, no second try, no rule. Every rule is in packdl.c, which a made-up transport tests */
 #pragma once
+#include "atom.h"
 #include <stddef.h>
 #include <stdint.h>
 typedef struct {
@@ -18,7 +19,7 @@ enum { NET_OK, NET_STOPPED, NET_OFFLINE, NET_TIMEOUT, NET_CERTIFICATE, NET_LOGIN
  * Any status is NET_OK (a 404 too). NET_LOGIN: a proxy or server that asks for a name and password; never answered. NET_LOST: the connection ended
  * too early. NET_NONE: this system has no network library.
  * One request at a time in the whole program: who asks holds the line (packdl.h dl_line_take). Loading the library and net_cancel count on it */
-typedef int (*net_fetch_fn)(const char *url, int64_t from, const char *if_range, const volatile int *stop, const net_sink_t *sink);
-int net_fetch(const char *url, int64_t from, const char *if_range, const volatile int *stop, const net_sink_t *sink);      /* net_fetch.c: the tests' gate (net_gate.h), then the system's. Refused = NET_OFFLINE */
-int net_sys_fetch(const char *url, int64_t from, const char *if_range, const volatile int *stop, const net_sink_t *sink);  /* the system's own; only net_fetch.c calls it */
+typedef int (*net_fetch_fn)(const char *url, int64_t from, const char *if_range, const atom_int *stop, const net_sink_t *sink);
+int net_fetch(const char *url, int64_t from, const char *if_range, const atom_int *stop, const net_sink_t *sink);      /* net_fetch.c: the tests' gate (net_gate.h), then the system's. Refused = NET_OFFLINE */
+int net_sys_fetch(const char *url, int64_t from, const char *if_range, const atom_int *stop, const net_sink_t *sink);  /* the system's own; only net_fetch.c calls it */
 void net_cancel(void);  /* from another thread, after *stop was set: ends a request that is waiting; may do nothing */

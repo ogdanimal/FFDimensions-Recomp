@@ -37,7 +37,7 @@ int dl_address_ok(const char *u) {
 #endif
     return 0;
 }
-int dl_get(const pack_source_t *src, net_fetch_fn fetch, const volatile int *stop, volatile int64_t *got, uint8_t **out) {
+int dl_get(const pack_source_t *src, net_fetch_fn fetch, const atom_int *stop, atom_i64 *got, uint8_t **out) {
     *out = NULL; *got = 0;
     if (src->size <= 0) return DL_WRONG;
     const net_want_t w = {.url = src->drive, .address_ok = dl_address_ok, .size = src->size, .most = 200000000, .starts = "PK", .sha256 = src->sha256};
