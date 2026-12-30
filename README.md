@@ -139,6 +139,7 @@ New ways to play, right from the title menu. Every run has its own saves, so you
 - **The game can update itself** (from 0.9.6 on). It asks once if it may look for new versions
 - **You decide:** update now, later, or skip a version. It never updates without asking you
 - **Safe:** the file comes from this page on GitHub, and the game checks our signature before it uses it
+- **Open source:** you can check the code yourself. Here's [the download](https://github.com/ogdanimal/FFDimensions-Recomp/blob/main/src/host/update_job.c), [the signature check](https://github.com/ogdanimal/FFDimensions-Recomp/blob/main/src/host/update_sig.c), and how the new version gets in place on [Windows](https://github.com/ogdanimal/FFDimensions-Recomp/blob/main/src/host/update_win.c), [Linux](https://github.com/ogdanimal/FFDimensions-Recomp/blob/main/src/host/update_linux.c), [macOS](https://github.com/ogdanimal/FFDimensions-Recomp/blob/main/src/host/update_mac.c) and [Android](https://github.com/ogdanimal/FFDimensions-Recomp/blob/main/src/host/update_android.c)
 - **If a new version doesn't start,** your old one comes back by itself (Windows, Linux and macOS)
 - **Change your mind:** Settings > Game > **Updates**
 - **RecompLauncher:** if you start the game from there, the launcher takes care of updates
