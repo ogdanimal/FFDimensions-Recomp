@@ -74,7 +74,7 @@ static size_t on_body(char *p, size_t a, size_t b, void *u) {
 }
 static int on_tick(void *u, int64_t a, int64_t b, int64_t c, int64_t d) { (void)a; (void)b; (void)c; (void)d; return *((req_t *)u)->stop; }
 
-int net_fetch(const char *url, int64_t from, const char *if_range, const volatile int *stop, const net_sink_t *sink) {
+int net_sys_fetch(const char *url, int64_t from, const char *if_range, const volatile int *stop, const net_sink_t *sink) {
     /* With NOSIGNAL libcurl before 7.87 with OpenSSL does not hold back SIGPIPE: one more write to a broken connection would end the game (Fable 12-22,
      * M1). The signal goes to the thread that writes, so it is blocked on this one, the download's own, for good; the game's threads and the programs it
      * starts keep theirs */
@@ -91,8 +91,8 @@ int net_fetch(const char *url, int64_t from, const char *if_range, const volatil
     int bad = 0;
 #define SET(o, v) bad |= C.easy_setopt(h, CO_##o, v)
     long protos = CP_HTTPS;
-#if FFD_TEST_HOOKS && !FFD_PACK_ON
-    if (!strncmp(url, "http://127.0.0.1:", 17)) protos = CP_HTTP;  /* TEST: this machine only (packdl.c dl_address_ok) */
+#if FFD_TEST_HOOKS  /* TEST: this machine only, and never by way of a proxy: that could be another one */
+    if (!strncmp(url, "http://127.0.0.1:", 17)) { protos = CP_HTTP; SET(NOPROXY, "*"); }
 #endif
     SET(PROTOCOLS, protos); SET(REDIR_PROTOCOLS, protos);
     SET(URL, url); SET(HTTPGET, 1L); SET(FOLLOWLOCATION, 0L); SET(USERAGENT, "FFDimensions");

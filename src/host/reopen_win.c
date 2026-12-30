@@ -29,7 +29,7 @@ static wchar_t *env_block(const wchar_t *src, const char *win, HANDLE map, int k
     for (const wchar_t *p = src; *p; p += wcslen(p) + 1) n += wcslen(p) + 1;
     wchar_t *o = calloc(n + 400, sizeof *o), *q = o;
     if (!o) return NULL;
-    for (const wchar_t *p = src; *p; p += wcslen(p) + 1) if (_wcsnicmp(p, L"FFD_REOPEN", 10)) { wcscpy(q, p); q += wcslen(q) + 1; }
+    for (const wchar_t *p = src; *p; p += wcslen(p) + 1) if (_wcsnicmp(p, L"FFD_REOPEN", 10) && (_wcsnicmp(p, L"FFD_UPDATE", 10) || !_wcsnicmp(p, L"FFD_UPDATE_TEST", 15))) { wcscpy(q, p); q += wcslen(q) + 1; }
     if (map) q += swprintf(q, 60, L"FFD_REOPENED=%d", k) + 1, q += swprintf(q, 60, L"FFD_REOPEN_MAP=%llx", (unsigned long long)(uintptr_t)map) + 1;
     if (win && *win) q += swprintf(q, 160, L"FFD_REOPEN_WIN=%hs", win) + 1;
     *q = 0;

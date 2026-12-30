@@ -30,8 +30,8 @@ rm "$T/root/release/pack-source.txt"; n=$((n + 1)); "$CMAKE" -P "$T/t.cmake" > /
 for on in 0 1; do for h in 0 1; do
     n=$((n + 1)); rm -rf "$T/cfg"; mkdir -p "$T/cfg"; echo "#define FFD_TEST_HOOKS $h" > "$T/cfg/ffd_testhooks.h"
     if [ $on = 1 ]; then cp "$T/on.h" "$T/cfg/ffd_packsrc.h"; else printf '#define FFD_PACK_ON 0\n#define FFD_PACK_SIZE 0\n#define FFD_PACK_DRIVE ""\n#define FFD_PACK_PAGE ""\n#define FFD_PACK_SHA256 ""\n#define FFD_PACK_LIST ""\n' > "$T/cfg/ffd_packsrc.h"; fi
-    ok=1; for c in packsrc packdl net_curl; do "$CC" -std=gnu11 -O1 -I"$T/cfg" -I"$R/src/runtime" -c "$R/src/host/$c.c" -o "$T/$c.o" || ok=0; done
-    cat "$T"/{packsrc,packdl,net_curl}.o > "$T/all"
+    ok=1; for c in packsrc packdl net_get net_fetch net_curl; do "$CC" -std=gnu11 -O1 -I"$T/cfg" -I"$R/src/runtime" -c "$R/src/host/$c.c" -o "$T/$c.o" || ok=0; done
+    cat "$T"/{packsrc,packdl,net_get,net_fetch,net_curl}.o > "$T/all"
     w=$([ $on = 1 ] && echo "pack-download: on $Z $A" || echo "pack-download: off"); grep -aqF "$w" "$T/all" || ok=0
     net=0; grep -aqE 'libcurl|curl_easy|drive\.google\.com' "$T/all" && net=1; [ $net = $((on | h)) ] || ok=0
     [ $ok = 1 ] || { bad=$((bad + 1)); echo "FAILED: address $on, test hooks $h (network code $net)"; }

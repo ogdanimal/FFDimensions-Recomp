@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include <math.h>
 #include "artflow.h"
+#include "update.h"
+#include "updpages.h"
+#include "rifts_title.h"
 #include "lookpage.h"
 #include "lookpic.h"
 #include "packkeep.h"
@@ -64,7 +67,7 @@
 enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_VOLUME, R_PAUSE, R_MUSRES, R_SOUNDS, R_RUNCODE, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE, R_PIXEL, R_MSTYLE,
        R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE,  /* battle reward rates, encounter rate (owner 12-11) */
        R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_ANYJOB, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_FFMODE, R_TURNMARK, R_MFACES, R_DFACES, R_MMPLACE, R_MMSIZE, R_MMAREA, R_BSTNOTE, R_WINR, R_WING, R_WINB, R_FONT, R_PXPRESET, R_PXSRC0, R_PXSRC_LAST = R_PXSRC0 + 9, R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS,  /* issue #17 (W 12-20): Pixel mode art source rows */  /* owner 12-18: custom font / art (value rows) */  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
-       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_PXCUST, R_PXRM, R_SHORTCUT, R_LOGDIR, R_TITLE, R_FOLLY, R_REFILL, R_ADDGIL, R_REMAP, R_BSTRESET, R_WINRESET, R_WINPOP, R_CHEATS, R_BACK, R_TITLE_B, R_QUIT, R_COUNT };  /* R_TITLE_B: Return to title again, between Back and Quit (the owner, 12-23) */  /* R_WINPOP / R_CHEATS: the new menu's pop-ups (settings_menu.inc) */  /* R_IMPORT on: action rows */
+       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_PXCUST, R_PXRM, R_SHORTCUT, R_LOGDIR, R_UPD, R_UPDNOW, R_UPDPAGE, R_TITLE, R_FOLLY, R_REFILL, R_ADDGIL, R_REMAP, R_BSTRESET, R_WINRESET, R_WINPOP, R_CHEATS, R_BACK, R_TITLE_B, R_QUIT, R_COUNT };  /* R_TITLE_B: Return to title again, between Back and Quit (the owner, 12-23) */  /* R_WINPOP / R_CHEATS: the new menu's pop-ups (settings_menu.inc) */  /* R_IMPORT on: action rows */
 
 static settings_host_t g_host;
 int settings_ui_save_file(const char *name, unsigned char *b, size_t *n, char *msg, size_t mn) { return g_host.run_file ? g_host.run_file(1, name, b, n, msg, mn) : -1; }
@@ -710,7 +713,7 @@ static void pix_poll(void) {
 }
 /* owner 12-16: the same pages as at the first run (bluepage.h), over the game's picture; while one is up it takes the menu's input. Android too
  * (M 12-22): the pages are artflow.h's, "Choose" is the system picker and its copy (custom_android.c), which takes a while: g_pg_pick */
-enum { PG_NONE, PG_CHOOSE, PG_RUN, PG_DONE, PG_FAILED, PG_FLOW, PG_LOOK, PG_CUST, PG_MAP, PG_BTNS, PG_BEASTS };  /* PG_FLOW: the pixel art pages (artflow.h); PG_LOOK: "How should your game look?" (settings_look.inc); PG_CUST: "Customize Pixel Mode" (settings_cust.inc); PG_MAP: the map of the place (settings_map.inc) */
+enum { PG_NONE, PG_CHOOSE, PG_RUN, PG_DONE, PG_FAILED, PG_FLOW, PG_LOOK, PG_CUST, PG_MAP, PG_BTNS, PG_BEASTS, PG_UPD };  /* PG_FLOW: the pixel art pages (artflow.h); PG_LOOK: "How should your game look?" (settings_look.inc); PG_CUST: "Customize Pixel Mode" (settings_cust.inc); PG_MAP: the map of the place (settings_map.inc) */
 static int g_pg, g_pg_focus, g_pg_keys;  /* g_pg_keys: the last input in the menu was the keyboard or the mouse (as firstrun.c) */
 static bp_page_t g_pgp;
 static float g_pg_x = -1, g_pg_y = -1;
@@ -727,7 +730,10 @@ static int cust_hit(float x, float y);
 static void btns_press(int pb), btns_fill(void), btns_poll(void);  /* settings_btns.inc */
 static void map_press(int pb), map_draw(int w, int h), map_touch(int action, float x, float y), map_poll(void);  /* settings_map.inc */
 static void beasts_press(int pb), beasts_draw(int w, int h), beasts_touch(int action, float x, float y), beasts_poll(void);  /* settings_beasts.inc */
+static const bp_page_t *fl_page(void) { return g_pg == PG_UPD ? up_page() : af_page(); }  /* the page of a flow (PG_FLOW, PG_UPD); NULL: it is at work */
+static int g_upd_direct, g_offered;  /* opened from the title: no menu behind the page; another offer of ours came in this start */
 static int pg_busy(void) {
+    if (g_pg == PG_UPD && !up_page()) return 1;
     if (g_pg == PG_RUN && SDL_GetAtomicInt(&g_pix_state) == 1) return 1;
     if (g_pg == PG_FLOW && (g_pg_pick || af_running())) return 1;
     g_pg = PG_NONE;
@@ -780,6 +786,58 @@ static void flow_picked(void) {
     af_picked(st == 1 ? p : NULL);  /* nothing chosen, or it could not be copied (a system dialog said why): the same page again */
 }
 #endif
+static void upd_focus(void) {  /* another page: the hand goes to its first choice. The same one (the browser opened): it stays where it was */
+    static int shown = -1;
+    if (up_serial() == shown) return;
+    shown = up_serial();
+    g_pg_focus = up_page() ? up_page()->focus : 0;
+}
+static void upd_open(int how) { up_open(how); g_pg = PG_UPD; g_pg_x = g_pg_y = -1; upd_focus(); }
+void settings_ui_newver(void) {
+    if (!g_open) return;
+    const int by_itself = up_wants_ask();
+    upd_open(by_itself ? UP_ASK : UP_MARK);
+    g_upd_direct = 1;
+    if (by_itself) up_hold(SDL_GetTicks());
+}
+/* every key, button, trigger and finger that is down now, whether it has a job or not (sticks: no, a worn one never rests) */
+static uint32_t down_now(void) {
+    uint32_t h = 0;
+    int n = 0;
+#define DOWN(kind, id) h = h * 31 + (uint32_t)(kind) * 1009 + (uint32_t)(id) + 1
+    const bool *k = SDL_GetKeyboardState(&n);
+    for (int i = 0; k && i < n; i++) if (k[i]) DOWN(1, i);
+    const SDL_MouseButtonFlags mb = SDL_GetMouseState(NULL, NULL);
+    if (mb) DOWN(2, mb);
+    SDL_JoystickID *pads = SDL_GetGamepads(&n);
+    for (int i = 0; pads && i < n; i++) {
+        SDL_Gamepad *g = SDL_GetGamepadFromID(pads[i]);
+        for (int b = 0; g && b < SDL_GAMEPAD_BUTTON_COUNT; b++) if (SDL_GetGamepadButton(g, (SDL_GamepadButton)b)) DOWN(3 + i, b);
+        for (int a = SDL_GAMEPAD_AXIS_LEFT_TRIGGER; g && a <= SDL_GAMEPAD_AXIS_RIGHT_TRIGGER; a++) if (SDL_GetGamepadAxis(g, (SDL_GamepadAxis)a) > 16000) DOWN(3 + i, 100 + a);
+    }
+    SDL_free(pads);
+    SDL_TouchID *t = SDL_GetTouchDevices(&n);
+    for (int i = 0, f; t && i < n; i++) {
+        if (SDL_GetTouchDeviceType(t[i]) != SDL_TOUCH_DEVICE_DIRECT) continue;  /* (a finger resting on a trackpad is none) */
+        SDL_Finger **fs = SDL_GetTouchFingers(t[i], &f);
+        for (int j = 0; fs && j < f; j++) DOWN(20, fs[j]->id);
+        SDL_free(fs);
+    }
+    SDL_free(t);
+#undef DOWN
+    return h;
+}
+static int upd_held(void) { return g_pg == PG_UPD && up_held(SDL_GetTicks()); }
+static void upd_after(int what);
+static void upd_after_poll(int what) { if (what != UP_STAY) upd_after(what); }
+static void upd_after(int what) {
+    g_pg_x = g_pg_y = -1;
+    if (what == UP_STAY) { upd_focus(); return; }
+    const int direct = g_upd_direct;
+    g_pg = PG_NONE; g_upd_direct = 0;
+    if (direct || what == UP_QUIT) settings_ui_close();  /* (saves the settings) */
+    if (what == UP_QUIT) { SDL_Event e; SDL_zero(e); e.type = SDL_EVENT_QUIT; SDL_PushEvent(&e); }
+}
 static int flow_step(int pb, int n, int focus) { return n < 2 ? 0 : (focus + (pb == PB_UP || pb == PB_LEFT ? n - 1 : 1)) % n; }
 static void pg_press(int pb) {
     if (g_pg == PG_RUN || g_pg_pick) return;
@@ -788,6 +846,13 @@ static void pg_press(int pb) {
     if (g_pg == PG_MAP) { map_press(pb); return; }
     if (g_pg == PG_BEASTS) { beasts_press(pb); return; }
     if (g_pg == PG_BTNS) { btns_press(pb); return; }
+    if (g_pg == PG_UPD) {
+        const bp_page_t *p = up_page();
+        if (pb == PB_UP || pb == PB_LEFT || pb == PB_DOWN || pb == PB_RIGHT) { if (p) g_pg_focus = flow_step(pb, p->nbtn, g_pg_focus); }
+        else if (pb == PB_A) upd_after(up_do(g_pg_focus));
+        else if (pb == PB_B || pb == PB_START) upd_after(up_back());
+        return;
+    }
     if (g_pg == PG_FLOW) {
         const bp_page_t *p = af_page();
         if (pb == PB_UP || pb == PB_LEFT || pb == PB_DOWN || pb == PB_RIGHT) { if (p) g_pg_focus = flow_step(pb, p->nbtn, g_pg_focus); }
@@ -803,6 +868,14 @@ static void pg_press(int pb) {
     pix_import_start();
 }
 static void pg_poll(void) {
+    if (g_pg == PG_UPD) {
+        if (up_holding()) up_down(down_now(), SDL_GetTicks());
+        int anew;
+        const int what = up_poll(&anew);
+        if (anew) { upd_focus(); g_pg_x = g_pg_y = -1; }
+        upd_after_poll(what);
+        return;
+    }
     if (g_pg == PG_FLOW) {
 #ifdef __ANDROID__
         flow_picked();
@@ -844,6 +917,7 @@ static void pg_poll(void) {
     settings_save();
     pg_show(PG_DONE, "Back to the game", 1);  /* 1: the game is running, its map stays as it is loaded */
 }
+enum { KEEP_PG = 13, KEEP_PG_KEYS = 14, KEEP_PG_BAR = 17 };  /* gl1_overlay_rgba_keep's */
 static void pg_draw(int w, int h) {
     if (g_pg == PG_LOOK) { look_draw(w, h); return; }
     if (g_pg == PG_CUST) { cust_draw(w, h); return; }
@@ -852,25 +926,62 @@ static void pg_draw(int w, int h) {
     if (g_pg == PG_BTNS) btns_fill();
     static ov_canvas box, keys;
     float k = (float)w / 1920 < (float)h / 1080 ? (float)w / 1920 : (float)h / 1080;
-    const bp_page_t *fp = g_pg == PG_FLOW ? g_pg_pick ? NULL : af_page() : &g_pgp;  /* NULL: the flow is at work */
+    const bp_page_t *fp = g_pg == PG_FLOW || g_pg == PG_UPD ? g_pg_pick ? NULL : fl_page() : &g_pgp;  /* NULL: the flow is at work */
     const char *ft, *fph, *fn, *fc = NULL;
 #ifdef __ANDROID__
-    const int fpc = g_pg_pick ? custom_android_progress(&ft, &fph, &fn) : g_pg == PG_FLOW && !fp ? af_progress(&ft, &fph, &fn, &fc) : 0;
+    const int fpc = g_pg_pick ? custom_android_progress(&ft, &fph, &fn) : g_pg == PG_UPD && !fp ? up_progress(&ft, &fph, &fn, &fc) : g_pg == PG_FLOW && !fp ? af_progress(&ft, &fph, &fn, &fc) : 0;
 #else
-    const int fpc = g_pg == PG_FLOW && !fp ? af_progress(&ft, &fph, &fn, &fc) : 0;
+    const int fpc = g_pg == PG_UPD && !fp ? up_progress(&ft, &fph, &fn, &fc) : g_pg == PG_FLOW && !fp ? af_progress(&ft, &fph, &fn, &fc) : 0;
 #endif
-    const int X0 = 330, tall = g_pg == PG_FLOW || g_pg == PG_BTNS, Y0 = tall ? 20 : 232, W = 1260, H = tall ? 1024 : 610;  /* the part of the 1920x1080 page the windows and their shadow are in (the custom summary is taller) */
+    const int X0 = 330, tall = g_pg == PG_FLOW || g_pg == PG_BTNS || g_pg == PG_UPD, Y0 = tall ? 20 : 232, W = 1260, H = tall ? 1024 : 610;  /* the part of the 1920x1080 page the windows and their shadow are in (the custom summary is taller) */
     const int style = g_pg_keys && !g_settings.button_glyphs ? CTRLUI_KEYBOARD : ctrlui_pad_style();
     bp_way_style = v2t_on() ? BP_WAY_TOUCH : style;
+    static char was[160];
+    static int was_pct, piece_x = -1, piece_y;
+    static ov_canvas piece;
+    static float bar_top;
+    char key[sizeof was] = "";
+    if (g_pg == PG_UPD) {  /* drawn when something on it is another one; while the bar runs only the bar and its number */
+        snprintf(key, sizeof key, "%d|%d|%d|%d|%d|%d|%d|%d|%d|%s", w, h, up_serial(), fp ? g_pg_focus : -1, style, bp_way_style, font_gen, font_menu, settings_ui_window_key(), fp ? "" : fph);
+        g_pg_x = ((float)w - 1920 * k) / 2 + (float)X0 * k; g_pg_y = ((float)h - 1080 * k) / 2 + (float)Y0 * k;
+        const int same = !strcmp(key, was) && box.px && keys.px, bar = same && !fp && fpc != was_pct;
+        if (bar) {
+            const int x0 = (int)((float)(480 - X0) * k), x1 = (int)((float)(1440 - X0) * k) + 1, y0 = (int)((bar_top + 170 - (float)Y0) * k), y1 = (int)((bar_top + 280 - (float)Y0) * k) + 1;
+            ov_clip = (ov_clip_t){1, x0, y0 < 0 ? 0 : y0, x1 > box.w ? box.w : x1, y1 > box.h ? box.h : y1};
+            for (int y = ov_clip.y0; y < ov_clip.y1; y++) memset(box.px + ((size_t)y * (size_t)box.w + (size_t)ov_clip.x0) * 4, 0, (size_t)(ov_clip.x1 - ov_clip.x0) * 4);
+            bp_view(&box, k, (float)-X0 * k, (float)-Y0 * k);
+            bp_bar(bp_progress_tell(ft, fph, fn, fc), fpc);
+            /* only this piece is sent: it lies over the page's picture, which stays as it was */
+            ov_begin(&piece, ov_clip.x1 - ov_clip.x0, ov_clip.y1 - ov_clip.y0, 0);
+            for (int y = 0; y < piece.h; y++) memcpy(piece.px + (size_t)y * (size_t)piece.w * 4, box.px + ((size_t)(ov_clip.y0 + y) * (size_t)box.w + (size_t)ov_clip.x0) * 4, (size_t)piece.w * 4);
+            piece_x = ov_clip.x0; piece_y = ov_clip.y0;
+            ov_clip.on = 0;
+            was_pct = fpc;
+        }
+        if (same) {
+            gl1_overlay_rgba_keep(keys.px, keys.w, keys.h, 0, h - keys.h, KEEP_PG_KEYS, 0);
+            gl1_overlay_rgba_keep(box.px, box.w, box.h, (int)g_pg_x, (int)g_pg_y, KEEP_PG, 0);
+            if (piece_x >= 0) gl1_overlay_rgba_keep(piece.px, piece.w, piece.h, (int)g_pg_x + piece_x, (int)g_pg_y + piece_y, KEEP_PG_BAR, bar);
+            return;
+        }
+        piece_x = -1;
+    }
+    snprintf(was, sizeof was, "%s", key);
     ov_begin(&box, (int)((float)W * k), (int)((float)H * k), 0);
     bp_view(&box, k, (float)-X0 * k, (float)-Y0 * k);
-    if (!fp) bp_bar(fc ? bp_progress_cancel(ft, fph, fn, fc) : bp_progress(ft, fph, fn), fpc);
+    if (!fp && g_pg == PG_UPD) { bar_top = bp_progress_tell(ft, fph, fn, fc); bp_bar(bar_top, fpc); was_pct = fpc; }
+    else if (!fp) bp_bar(fc ? bp_progress_cancel(ft, fph, fn, fc) : bp_progress(ft, fph, fn), fpc);
     else if (g_pg == PG_RUN) bp_bar(bp_progress(PIXP_TITLE, PIXP_PHASE, PIXP_NOTE), pix2010_progress());
     else bp_draw(fp, 0, g_pg_focus);
     g_pg_x = ((float)w - 1920 * k) / 2 + (float)X0 * k; g_pg_y = ((float)h - 1080 * k) / 2 + (float)Y0 * k;
     ov_begin(&keys, w, (int)(54 * k + .5f), 0);
     static const int bc = OVG_B;
     if (g_pg == PG_RUN || !fp) bp_keys(&keys, k, fc ? style : 0, &bc, &fc, fc ? 1 : 0); else bp_page_keys(&keys, k, style, fp);
+    if (g_pg == PG_UPD) {
+        gl1_overlay_rgba_keep(keys.px, keys.w, keys.h, 0, h - keys.h, KEEP_PG_KEYS, 1);
+        gl1_overlay_rgba_keep(box.px, box.w, box.h, (int)g_pg_x, (int)g_pg_y, KEEP_PG, 1);
+        return;
+    }
     gl1_overlay_rgba(keys.px, keys.w, keys.h, 0, h - keys.h);
     gl1_overlay_rgba(box.px, box.w, box.h, (int)g_pg_x, (int)g_pg_y);
 }
@@ -890,6 +1001,16 @@ static void first_open(int browser) {
     if (browser) af_browser();
 }
 #endif
+/* the updater's question, once, on the title: not over a page of ours, and not in a start in which the pixel art was offered (SPEC-UPDATE 12) */
+static void update_ask_poll(void) {
+    static int still, done;
+    if (done) return;
+    still = !g_open && !g_pg && !g_fp && !g_offered && rifts_on_title() && up_wants_ask() ? still + 1 : 0;
+    if (still < 300) return;  /* (the offers come within the first 240 frames) */
+    done = 1;
+    settings_ui_open();
+    settings_ui_newver();
+}
 static void art_update_poll(void) {
     static int frames, done;
     if (done) return;
@@ -934,6 +1055,7 @@ static void art_update_poll(void) {
         if (f) { SDL_IOprintf(f, "the pixel art update page was shown (converter %d)\n", PIX2010_CONVERTER); SDL_CloseIO(f); }
     }
     if (news) packnews_asked();
+    g_offered = 1;
     settings_ui_open();
     pg_open(news ? AF_NEWS : AF_UPDATE);
     rt_log("settings: page \"%s\" (converter %d, now %d)\n", news ? PACK_NEWS_TITLE : "Pixel art update", have, PIX2010_CONVERTER);
@@ -977,6 +1099,7 @@ static void mm_covers_poll(void) {
 }
 void settings_ui_poll(void) {  /* every frame: on Android the import can end while the menu is closed */
     art_update_poll();
+    update_ask_poll();
     map_poll();
     btns_poll();
     beasts_poll();
@@ -1046,7 +1169,7 @@ static void pix_import_start(void) {
     if (!g_pix_thread) { SDL_SetAtomicInt(&g_pix_state, 3); snprintf(g_pix_line, sizeof g_pix_line, "Could not start the import"); }
     if (g_pix_thread) pg_show(PG_RUN, NULL, 0); else pg_failed(-1);
 }
-static int value_row(int r) { return r < R_IMPORT || (r == R_DATADIR && dd_value_row()) || r == R_RESTORE || (r == R_CUSTRM && artsets_several()); }
+static int value_row(int r) { return r < R_IMPORT || r == R_UPD || (r == R_DATADIR && dd_value_row()) || r == R_RESTORE || (r == R_CUSTRM && artsets_several()); }
 static int two_versions(void) {  /* asked for several rows on every menu frame, and the answer reads config.txt and looks at the game files: twice a second is enough (Fable G3) */
     static Uint64 at;
     static int two;
@@ -1059,6 +1182,7 @@ static int two_versions(void) {  /* asked for several rows on every menu frame, 
 /* Android: the window is always the immersive full screen and the compositor vsyncs, so Display / Window size / VSync
  * do nothing there (VSync off asks Vulkan for the Immediate present mode, which many Android GPUs lack): hidden. */
 static int row_visible(int r) {
+    if (r == R_UPD || r == R_UPDNOW || r == R_UPDPAGE) return up_rows();
     if (r == R_VER) return two_versions();
     if (r == R_REMOVE) return two_versions() && g_host.remove_version;
     if (r == R_IMPORT) return g_host.import_files != NULL;
@@ -1298,6 +1422,9 @@ static void change(int d) {
         apply_settings();
         return;
     }
+    if (g_sel == R_UPD) { update_answer(!up_looks()); return; }
+    if (g_sel == R_UPDNOW) { if (d > 0) upd_open(UP_LOOK); return; }
+    if (g_sel == R_UPDPAGE) { if (d > 0 && !up_browser()) upd_open(UP_ADDRESS); return; }
     switch (g_sel) {
     case R_VER:
         g_version = (g_version + d + FFD_NVER) % FFD_NVER;
@@ -1591,7 +1718,7 @@ static void ui_button(int pb, int down, uint64_t ms, int keyboard) {
     if (pb == PB_Y && v2_on() && !g_rm && !g_fp && g_pg != PG_MAP && g_pg != PG_BTNS && g_pg != PG_BEASTS) { v2_peek(down); return; }  /* hold to see the game */
     if (pb == PB_X && v2_on() && !g_rm && !g_fp && !g_pg) { v2_x(down, ms); return; }   /* More info; hold: the preview larger */
     if (!down) { g_held[pb] = 0; return; }
-    if (g_held[pb]) return;
+    if (g_held[pb] || upd_held()) return;
     if (g_pg && g_pg != PG_CUST && g_pg != PG_MAP && g_pg != PG_BEASTS) { pg_press(pb); return; }
     if (dir || (g_pg == PG_BEASTS && (pb == PB_L || pb == PB_R))) { g_held[pb] = 1; g_next_repeat[pb] = ms + 400; g_fp_rep_n = 0; }
     if (g_fp) { fp_press(pb); return; }
@@ -1620,7 +1747,7 @@ void settings_ui_from_pad(void) {
     ctrlui_input(KEYS_GAMEPAD);
     g_pg_keys = g_fp_keys = 0;
 }
-void settings_ui_menu_button(uint64_t ms) { snd_begin(); if (g_open && g_rm) settings_ui_back(ms); else settings_ui_close(); snd_end(-1, 0); }
+void settings_ui_menu_button(uint64_t ms) { if (g_open && upd_held()) return; snd_begin(); if (g_open && g_rm) settings_ui_back(ms); else settings_ui_close(); snd_end(-1, 0); }
 /* owner 12-20: Android's Back (and the overlay's menu handle) goes one level up, as the menu's B: a Yes / No window or pop-up closes, the
  * rows go back to the categories, the remap page back to the menu, then the menu closes. Not a pad press: Auto's look stays */
 void settings_ui_back(uint64_t ms) {
@@ -1676,6 +1803,7 @@ static int pointer_hit(float x, float y, int at[4]) {  /* what is under the poin
 void settings_ui_pointer_press(float x, float y, int down) {
     g_ui_inputs++;
     if (g_open && down) ctrlui_input_pointer();  /* (Auto: touch / mouse, see settings_ui_button) */
+    if (g_open && down && upd_held()) { g_press.on = 0; return; }
     if (g_open && g_pg == PG_MAP) { g_press.on = 0; if (down) map_touch(0, x, y); return; }
     if (g_open && g_pg == PG_BEASTS) { g_press.on = 0; if (down) beasts_touch(0, x, y); return; }
     if (g_open && v2_on() && !g_rm && !g_fp) v2_pointer_press(x, y, down);
@@ -1746,7 +1874,7 @@ static void wheel_step(int d, float x) {
     else if (g_pg == PG_BEASTS) beastpage_wheel(d);
     else if (g_pg == PG_CUST) { const int was = g_pg_focus; cust_focus(was + d); if (g_pg_focus != was + d) cust_focus(was); }  /* (no way round with the wheel) */
     else if (g_pg) {
-        const bp_page_t *p = g_pg == PG_FLOW ? af_page() : &g_pgp;
+        const bp_page_t *p = g_pg == PG_FLOW || g_pg == PG_UPD ? fl_page() : &g_pgp;
         if (p && g_pg_focus + d >= 0 && g_pg_focus + d < p->nbtn) pg_press(pb);
     }
     else if (g_rm) { if (!g_rm_wait && g_rm_sel + d >= 0 && g_rm_sel + d < RMR_ROWS) rm_press(pb); }
@@ -1784,6 +1912,7 @@ static void ui_pointer(float x, float y, int click) {
     g_last_x = x;
     g_last_y = y;
     if (!click && !moved) return;
+    if (click && upd_held()) { g_press.on = 0; return; }
     if (g_pg == PG_BEASTS) { beasts_touch(click ? 2 : 1, x, y); return; }
     if (g_pg == PG_MAP) {
 #ifndef __ANDROID__
@@ -1808,7 +1937,7 @@ static void ui_pointer(float x, float y, int click) {
     if (g_pg == PG_LOOK) { look_pointer(x, y, click); return; }
     if (g_pg == PG_CUST) { cust_pointer(x, y, click); return; }
     if (g_pg) {
-        int b = g_pg == PG_RUN || g_pg_pick || g_pg_x < 0 || (g_pg == PG_FLOW && !af_page()) ? -1 : bp_at(x - g_pg_x, y - g_pg_y);
+        int b = g_pg == PG_RUN || g_pg_pick || g_pg_x < 0 || ((g_pg == PG_FLOW || g_pg == PG_UPD) && !fl_page()) ? -1 : bp_at(x - g_pg_x, y - g_pg_y);
         if (b >= 0) { g_pg_focus = b; if (click) pg_press(PB_A); }
         return;
     }
@@ -1835,6 +1964,9 @@ static void ui_pointer(float x, float y, int click) {
 static const char *const k_pxcat_names[PXC_COUNT] = {"", "Towns, dungeons, world map", "Characters", "Party in battle", "Monsters", "Battle backgrounds",
                                                      "Magic effects", "Chapter titles", "Menu portraits", "Icons", "Damage numbers"};
 static const char *row_label(int r) {
+    if (r == R_UPD) return "Look for updates";
+    if (r == R_UPDNOW) return "Look now";
+    if (r == R_UPDPAGE) return "Open the GitHub page";
     if (r >= R_PXSRC0 && r <= R_PXSRC_LAST) return k_pxcat_names[r - R_PXSRC0 + 1];
     if (r == R_PXPRESET) return "Art pack";
     if (r == R_PXMISSING) return "Missing art";
@@ -1980,6 +2112,7 @@ static const char *row_label(int r) {
 
 static const char *const k_fzoom_words[FZ_COUNT] = {"Off", "1.25x", "1.5x"};
 static void row_value(int r, char *out, size_t n) {
+    if (r == R_UPD) { snprintf(out, n, "%s", up_looks() ? "On" : "Off"); return; }
     if (r == R_PXMISSING) { snprintf(out, n, "%s", g_settings.pix_missing ? "Half size" : V2_HD " as is"); return; }
     if (r == R_PXGRID) { snprintf(out, n, "%s", g_settings.pix_smooth ? "Smooth" : "Sharp"); return; }
     if (r == R_PXZOOM) { snprintf(out, n, "%s", k_fzoom_words[g_settings.pix_zoom]); return; }
@@ -2102,6 +2235,9 @@ static void row_value(int r, char *out, size_t n) {
 }
 
 static const char *row_help(int r) {
+    if (r == R_UPD) return "Looks on GitHub for a new version once a day, when the game starts.";
+    if (r == R_UPDNOW) return up_looks() ? "Looks on GitHub for a new version right now." : "Looks on GitHub for a new version right now, only this one time.";
+    if (r == R_UPDPAGE) return "Opens the page with all versions in your browser.";
     { const char *o = row_off(r); if (o) return o; }  /* greyed: why, and what turns it on */
     if (r == R_PXMISSING) return pinv_missing_help(-1);
     if (r == R_PXGRID) return "Sharp: with Motion smoothing, characters move in whole pixel-art pixels, so they never sit half a pixel off the map. Smooth: every in-between step.";

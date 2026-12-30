@@ -4,6 +4,7 @@
 #include "../runtime/bgmresume.h"
 #include "settings.h"
 #include "ratelist.h"
+#include "update_ver.h"
 #include "remap.h"
 #include "../runtime/runtime.h"
 #include "../runtime/testhooks.h"
@@ -292,6 +293,10 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "music_resume")) s->music_resume = tag_index(v, k_onoff_tags, 2, 1);
         else if (!strcmp(k, "menu_portraits")) s->menu_portraits = tag_index(v, k_onoff_tags, 2, 1);
         else if (!strcmp(k, "bestiary_view")) s->bestiary_view = !ci_cmp(v, "big");
+        else if (!strcmp(k, "update_look")) s->update_look = !ci_cmp(v, "yes") ? 1 : !ci_cmp(v, "no") ? 2 : 0;
+        else if (!strcmp(k, "update_last")) s->update_last = clampi(atoi(v), 0, 1000000);
+        else if (!strcmp(k, "update_skip")) snprintf(s->update_skip, sizeof s->update_skip, "%s", update_ver_ok(v) ? v : "");
+        else if (!strcmp(k, "update_failed")) snprintf(s->update_failed, sizeof s->update_failed, "%s", update_ver_ok(v) ? v : "");
         else if (!strcmp(k, "bestiary_notice")) s->bestiary_notice = ci_cmp(v, "off") != 0;
         else if (!strcmp(k, "mini_map_place")) s->mini_map_place = tag_index(v, k_mmplace_tags, MM_PLACES, MM_STANDARD);
         else if (!strcmp(k, "mini_map_area")) s->mini_map_area = tag_index(v, k_mmarea_tags, MM_AREAS, MM_AREA_16_9);
@@ -491,6 +496,8 @@ int settings_save(void) {
                "menu_portraits=%s\n", k_onoff_tags[s->menu_portraits != 0]);
     fprintf(f, "# bestiary_view: compact (default), big: the one used last. bestiary_notice: on (default), off: a line after a battle with a new monster\n"
                "bestiary_view=%s\nbestiary_notice=%s\n", s->bestiary_view ? "big" : "compact", s->bestiary_notice ? "on" : "off");
+    fprintf(f, "# update_look: ask (default: the question comes on the title), yes (look for a new version once a day), no (never). The game writes the other three by itself\n"
+               "update_look=%s\nupdate_last=%d\nupdate_skip=%s\nupdate_failed=%s\n", s->update_look == 1 ? "yes" : s->update_look == 2 ? "no" : "ask", s->update_last, s->update_skip, s->update_failed);
     fprintf(f, "# mini_map_place: standard (default: where the game puts it), top_left, top_right, bottom_left, bottom_right (the two lower ones only without touch controls)\n"
                "mini_map_place=%s\n# mini_map_size: in percent: 75, 100 (default), 125, 150\nmini_map_size=%d\n"
                "# mini_map_area: 4:3, 16:9 (default: at the edge of a 16:9 picture, as the buttons), full (at the window's edge)\nmini_map_area=%s\n",

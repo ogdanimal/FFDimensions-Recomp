@@ -59,7 +59,7 @@ static int why(DWORD e) {
     }
     return NET_LOST;
 }
-int net_fetch(const char *url, int64_t from, const char *if_range, const volatile int *stop, const net_sink_t *sink) {
+int net_sys_fetch(const char *url, int64_t from, const char *if_range, const volatile int *stop, const net_sink_t *sink) {
     if (load() < 0) return NET_NONE;
     /* only addresses that passed packdl.c dl_address_ok: scheme, host, perhaps a port, a path; plain ASCII */
     int secure = !strncmp(url, "https://", 8), port = secure ? 443 : 80;
@@ -67,15 +67,14 @@ int net_fetch(const char *url, int64_t from, const char *if_range, const volatil
     WCHAR host[100], wpath[2100], wh[300];
     char a[100];
     if (!path || (size_t)(path - (h + 3)) >= sizeof a) return NET_LOST;
-#if !FFD_TEST_HOOKS || FFD_PACK_ON
-    if (!secure) return NET_LOST;
-#endif
+    const int local = FFD_TEST_HOOKS && !strncmp(url, "http://127.0.0.1:", 17);  /* TEST: this machine only, and never by way of a proxy: that could be another one */
+    if (!secure && !local) return NET_LOST;
     snprintf(a, sizeof a, "%.*s", (int)(path - (h + 3)), h + 3);
     char *c = strchr(a, ':');
     if (c) { *c = 0; port = atoi(c + 1); }
     if (!MultiByteToWideChar(CP_UTF8, 0, a, -1, host, 100) || !MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, 2100)) return NET_LOST;
-    HINTERNET s = W.WinHttpOpen(L"FFDimensions", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!s) s = W.WinHttpOpen(L"FFDimensions", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    HINTERNET s = W.WinHttpOpen(L"FFDimensions", local ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!s && !local) s = W.WinHttpOpen(L"FFDimensions", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!s) return NET_NONE;
     int rc = NET_NONE, shared = 0;  /* shared: net_cancel may have closed r */
     HINTERNET con = NULL, r = NULL;

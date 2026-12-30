@@ -69,6 +69,7 @@ int unsetenv(const char *name);
 #define ftello _ftelli64
 #define realpath(path, resolved) _fullpath((resolved), (path), 0)  /* NULL resolved: malloc'd, as POSIX */
 int win32_exe_path(char *out, size_t n);  /* this executable's full path, '/' separators */
+int win32_parts_path(char *out, size_t n);  /* the same of a file in this version's folder (the SDL3.dll we run with); without SDL: the executable's */
 void *win32_reserve(size_t n, int writable);  /* VirtualAlloc; NULL on failure */
 /* rename(from, to) that replaces an existing `to` in one step (MoveFileExA REPLACE_EXISTING | WRITE_THROUGH): Windows' rename()
  * refuses an existing target. Narrow (ANSI) paths, the same as the fopen() that wrote `from`. 0 or -1. */

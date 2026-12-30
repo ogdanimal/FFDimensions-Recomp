@@ -37,6 +37,8 @@ int rt_msg_shown(void);  /* enhance113.c */
 #include "../runtime/saves.h"  /* saves_idle */
 #include "../host/reopen.h"
 #include "../host/rifts_title.h"
+#include "../host/update.h"
+#include "../host/updpages.h"
 #include "../host/runresult.h"
 #include "../host/runmark.h"
 #include "../runtime/placebtn.h"
@@ -55,7 +57,7 @@ int rt_msg_shown(void);  /* enhance113.c */
 #include <stdlib.h>
 
 /* B ANDROID-SETTINGS step 4 (W 12-20): FFD_MENU_TIME=1 logs the settings menu's frame time (the draw, the canvas upload, the frame's
- * submit) every 120 menu frames: average and slowest, in ms (SDL_Log: logcat on Android). Plain getenv: M's builds read it from args.txt */
+ * submit) every 120 menu frames: average and slowest, in ms (SDL_Log: logcat on Android). Plain getenv: M's builds (test hooks on) read it from args.txt */
 static void menu_time(uint64_t t0) {
     static int on = -1, n;
     static double sum, mx;
@@ -198,6 +200,7 @@ static void menu_open(void) {  /* 5 (M 12-23): the stick starts from the middle,
     pad113_release_all(); winopts_note_size(); memset(g_stick_dir, 0, sizeof g_stick_dir); settings_ui_open();
 }
 static int rifts_open(int pb, int down) {  /* the title screen's button (rifts_title.h); 1 = taken */
+    if (upmark_button(pb, down)) { menu_open(); settings_ui_newver(); return 1; }  /* the update's mark (updpages.h) */
     if (!rifts_title_button(pb, down)) return 0;
     menu_open(); settings_ui_rifts();
     return 1;
@@ -310,6 +313,7 @@ int main(int argc, char **argv) {
     sh.game_helper = rewards113_helper;  /* owner 12-12: Refill HP / MP and Add Gil (rewards113.c) */
     if (!getenv("FFD_LANG")) { sh.lang_live = proto_lang_request; sh.lang_now = proto_lang_now; proto_lang_set_boot(boot_lang); }  /* W 12-20 */
     settings_ui_init(&sh, boot_lang);
+    update_begin();
     run_result_init(sh.folly_state);
     winopts_set_scripted(max_frames > 0 || getenv("FFD_VIRTUAL_PAD") || getenv("FFD_HIDDEN_WINDOW"));  /* test runs ignore real pads (winopts.h) */
     if (getenv("FFD_HANGDOG")) g32_hangdog_start();  /* 12-21: stall dumps (plain getenv: M sets it in args.txt) */
@@ -362,7 +366,7 @@ int main(int argc, char **argv) {
     { prelude_host_t ph_ = {pos[1], &g_audio, cur_volume, proto_bgm, proto_chiptune, NULL};  /* no Update call: the guest sound thread refills by itself on the real clock (calling it from here crashed in the decoder, W 12-20) */ prelude_init(&ph_, mute || !g_audio);
       menusound_host_t ms_ = {pos[1], cur_volume, proto_se_level}; menusound_init(&ms_, mute || !g_audio); }  /* the settings menu's music */
     /* pause = no render() and the game's own sound suspend (1.2.0: pause_game); focus loss only when pause_unfocused */
-    int focused = 1, minimized = 0, down = 0, box_down = 0, frame = 0, nstat = 0;
+    int focused = 1, minimized = 0, down = 0, box_down = 0, mark = 0, frame = 0, nstat = 0;
     g_win = win;
     jni_edit_open = edit_open;
     namepage_init();
@@ -625,6 +629,7 @@ int main(int argc, char **argv) {
                     if (!textbox_active()) SDL_StopTextInput(win);
                     if (down) { down = 0; touchq_push(2, x, y); }  /* never leave the game a finger down */
                 }
+                else if (!down && (ev.type == SDL_EVENT_MOUSE_MOTION || ev.button.button == SDL_BUTTON_LEFT) && (mark = upmark_pointer(ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? 0 : ev.type == SDL_EVENT_MOUSE_BUTTON_UP ? 2 : 1, x, y)) != 0) { if (mark == 2) { menu_open(); settings_ui_newver(); } }  /* the update's mark on the title */
                 else if (!down && (ev.type == SDL_EVENT_MOUSE_MOTION || ev.button.button == SDL_BUTTON_LEFT) && mapbtn_pointer(ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? 0 : ev.type == SDL_EVENT_MOUSE_BUTTON_UP ? 2 : 1, x, y)) {}  /* our Map button: not the game's */
                 else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT) { down = 1; padui_pointer(); touchq_push(0, x, y); }
                 else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP && ev.button.button == SDL_BUTTON_LEFT && down) { down = 0; touchq_push(2, x, y); }
@@ -713,6 +718,8 @@ int main(int argc, char **argv) {
         controls_page_draw(pw, ph);  /* Help: the host "Controls" row and its page (shared host/controls_page.c; no-op unless ctrlui_active()) */
         run_result_frame();
         rifts_title_draw(pw, ph);
+        if (rifts_on_title() || settings_ui_active() || frame > 600) update_alive();
+        upmark_draw(pw, ph);
         runmark_draw(pw, ph);
         mapbtn_draw(pw, ph);
         beastnote_draw(pw, ph);
@@ -779,6 +786,7 @@ int main(int argc, char **argv) {
     gl1_gpu_shutdown();
     gpu_surface_shutdown();
     mouse_idle_end();
+    update_end();
     SDL_Quit();
     return 0;
 }

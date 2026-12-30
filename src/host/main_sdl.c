@@ -38,6 +38,8 @@
 #include "titlemusic.h"
 #include "reopen.h"
 #include "rifts_title.h"
+#include "update.h"
+#include "updpages.h"
 #include "runresult.h"
 #include "runmark.h"
 #include "mapbtn.h"
@@ -268,7 +270,7 @@ static void host_quit(void) { g_running = 0; }
 
 static int g_ff_src;  /* the fast-forward inputs held now (FF_KEY / FF_TRIGGER, below) */
 /* B ANDROID-SETTINGS step 4 (W 12-20): FFD_MENU_TIME=1 (or 2: also each touch-layout redraw) logs the settings menu's frame time (the draw, the canvas upload, the frame's
- * submit) every 120 menu frames: average and slowest, in ms (SDL_Log: logcat on Android). Plain getenv: M's builds read it from args.txt */
+ * submit) every 120 menu frames: average and slowest, in ms (SDL_Log: logcat on Android). Plain getenv: M's builds (test hooks on) read it from args.txt */
 static void menu_time(uint64_t t0) {
     static int on = -1, n;
     static double sum, mx;
@@ -301,6 +303,7 @@ static void settings_toggle(void) {
     settings_ui_open();
 }
 static int rifts_open(int pb, int down) {  /* the title screen's button (rifts_title.h); 1 = taken */
+    if (upmark_button(pb, down)) { settings_toggle(); settings_ui_newver(); return 1; }  /* the update's mark (updpages.h) */
     if (!rifts_title_button(pb, down)) return 0;
     settings_toggle();
     settings_ui_rifts();
@@ -443,6 +446,7 @@ static int host_key(const char *name, int down) {
         return 1;
     }
     if (down > 0 && !settings_ui_active() && !strcmp(name, "y") && rifts_open(PB_Y, 1)) return 1;
+    if (down > 0 && !settings_ui_active() && !strcmp(name, "x") && rifts_open(PB_X, 1)) return 1;
     return vpad_key(name, down);
 }
 
@@ -517,6 +521,7 @@ static void pads_open_all(void) {
 }
 
 #ifdef __ANDROID__
+#if FFD_TEST_HOOKS  /* not in a release (12-29): it would replace the whole command line and set any environment variable. check-release-apk.sh looks for the name */
 /* Android has no command line: <files dir>/args.txt (one argument per line; `ENV NAME=VALUE` lines set an environment
  * variable; `${FILES}` = the app's files dir) is read if it exists. Used by the reference diff runs (tools/refdiff). */
 static char **load_args_file(int *argc) {
@@ -552,6 +557,7 @@ static char **load_args_file(int *argc) {
     *argc = n;
     return av;
 }
+#endif
 /* Debug-only 1.1.3 JIT spike (ORCH 12-10; docs/LAUNCHER.md section 6), reached only with `ENV FFD_V113_SPIKE=1` in args.txt: is executable
  * memory for dynarmic available in the app's own SELinux domain? Probes an anonymous RWX mapping, then dlopens libffd113spike.so (the 1.1.3
  * headless host built as a shared library, packaged in the cov APK only when build/v113-spike-libs exists) and runs it in this process on
@@ -610,9 +616,11 @@ static int v113_spike(void) {
 }
 #endif /* FFD_COVERAGE */
 static int ffd_run(int argc, char **argv) {  /* see main() at the end */
+#if FFD_TEST_HOOKS
     char **from_file = load_args_file(&argc);
     if (from_file) argv = from_file;
-    dl_args(argc, argv);  /* here, not in main(): args.txt is read in a release too */
+#endif
+    dl_args(argc, argv);  /* the only call on Android (app_main() is for the others) */
     winlog_start();  /* the log file (poslog.c); after args.txt: its ENV FFD_NO_LOGFILE counts */
 #ifdef FFD_COVERAGE
     if (test_getenv("FFD_V113_SPIKE")) return v113_spike();  /* debug-only spike (docs/LAUNCHER.md section 6): off unless args.txt sets it */
@@ -676,8 +684,10 @@ static int first_look(int added) {
 
 int main(int argc, char **argv) {
     datadir_env_clean();
-    int rc = reopen_begin(argc, argv);  /* "Open the rift" (reopen.h); Windows: this start may be the keeper */
-    return rc >= 0 ? rc : reopen_now(app_main(argc, argv));
+    int rc = update_boot(argc, argv);  /* an update that is under way (update.h): before anything else of ours */
+    if (rc >= 0) return rc;
+    rc = reopen_begin(argc, argv);  /* "Open the rift" (reopen.h); Windows: this start may be the keeper */
+    return rc >= 0 ? rc : reopen_now(update_main_end(app_main(argc, argv)));
 }
 static int app_main(int argc, char **argv) {
     dl_args(argc, argv);
@@ -963,6 +973,7 @@ static int app_main(int argc, char **argv) {
     sh.game_helper = rewards_helper;  /* owner 12-12: Refill HP / MP and Add Gil (rewards.c), in app and test mode */
     if (cli_lang < 0 && !getenv("FFD_LANG")) { sh.lang_live = game_lang_request; sh.lang_now = game_lang_now; game_lang_set_boot(boot_lang); }  /* W 12-20 */
     settings_ui_init(&sh, boot_lang);
+    if (npos == 0) update_begin();
     run_result_init(sh.folly_state);
 #ifdef __ANDROID__
     const int fit_first = 0;
@@ -1020,7 +1031,7 @@ static int app_main(int argc, char **argv) {
 
     int last = game_script_last_frame();
     double slow_ms = getenv("FFD_SLOW") ? atof(getenv("FFD_SLOW")) : 0;  /* FFD_SLOW=ms: the hitch log below */
-    int down = 0, box_down = 0, focused = 1, minimized = 0;
+    int down = 0, box_down = 0, mark = 0, focused = 1, minimized = 0;
     for (int f = 0; g_running && (frames < 0 || f < frames); f++) {
         {   /* TEST (owner 12-21, the log file): FFD_TEST_CRASH_FRAME=N crashes at frame N, for the crash report in logs\last-run.txt */
             static int crash_at = -2;
@@ -1224,6 +1235,7 @@ static int app_main(int argc, char **argv) {
                     if (!textbox_active()) SDL_StopTextInput(win);
                     if (down) { down = 0; queue_touch(2, x, y); }  /* never leave the game a finger down */
                 }
+                else if (!down && (ev.type == SDL_EVENT_MOUSE_MOTION || ev.button.button == SDL_BUTTON_LEFT) && (mark = upmark_pointer(ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? 0 : ev.type == SDL_EVENT_MOUSE_BUTTON_UP ? 2 : 1, x, y)) != 0) { if (mark == 2) { settings_toggle(); settings_ui_newver(); } }  /* the update's mark on the title */
                 else if (!down && (ev.type == SDL_EVENT_MOUSE_MOTION || ev.button.button == SDL_BUTTON_LEFT) && mapbtn_pointer(ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? 0 : ev.type == SDL_EVENT_MOUSE_BUTTON_UP ? 2 : 1, x, y)) {}  /* our Map button: not the game's */
                 else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN && ev.button.button == SDL_BUTTON_LEFT) { down = 1; padui_pointer(); queue_touch(0, x, y); }
                 else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP && ev.button.button == SDL_BUTTON_LEFT && down) { down = 0; queue_touch(2, x, y); }
@@ -1302,6 +1314,8 @@ static int app_main(int argc, char **argv) {
         controls_page_draw(pw, ph);
         run_result_frame();
         rifts_title_draw(pw, ph);
+        if (rifts_on_title() || settings_ui_active() || f > 600) update_alive();
+        upmark_draw(pw, ph);
         runmark_draw(pw, ph);
         mapbtn_draw(pw, ph);
         beastnote_draw(pw, ph);
@@ -1351,6 +1365,7 @@ static int app_main(int argc, char **argv) {
     gpu_surface_shutdown();
 #endif
     mouse_idle_end();
+    update_end();
     SDL_DestroyWindow(win);
     SDL_Quit();
     return 0;
@@ -1367,7 +1382,9 @@ static void *ffd_thread(void *arg) {
 
 int main(int argc, char **argv) {
     datadir_env_clean();
-    int rc = 1;
+    int rc = update_boot(argc, argv);
+    if (rc >= 0) return rc;
+    rc = 1;
     void *a[3] = {&argc, argv, &rc};
     pthread_attr_t at;
     pthread_attr_init(&at);
@@ -1375,6 +1392,6 @@ int main(int argc, char **argv) {
     pthread_t t;
     if (pthread_create(&t, &at, ffd_thread, a) != 0) return ffd_run(argc, argv);
     pthread_join(t, NULL);
-    return reopen_now(rc);  /* here: SDL's Java thread */
+    return reopen_now(update_main_end(rc));  /* here: SDL's Java thread */
 }
 #endif

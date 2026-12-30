@@ -95,8 +95,8 @@ Reinstalling with `install -r` keeps `files/`; `adb uninstall` deletes it (and t
   runs the in-app import (below).
 - `font.c`: fonts are read from APK assets (`assets/fonts`) with `SDL_LoadFile`.
 - `main_sdl.c`: `<files dir>/args.txt` (one argument per line, `ENV NAME=VALUE` lines, `${FILES}`) replaces the command line when it exists (scripts for
-  tools/refdiff). **A release reads it too**, long after `main()` has looked at its own arguments. Whatever judges the command line has to run again after
-  it: `dl_args()` (packdl_job.c: "is this a scripted run?", which a release never lets download) is called in `main()` and again in `ffd_run()`.
+  tools/refdiff). **Only in builds with the test hooks** (FFD_TEST_HOOKS, every debug build): a release up to v0.9.5 read it too, later ones don't have the
+  code. `ffd_run()` (Android's `app_main()`) calls `dl_args()` (packdl_job.c: "is this a scripted run?") after it. `check-release-apk.sh` fails when a release's libraries hold the name `args.txt`.
 - `poslog.c`: `<data folder>/logs/last-run.txt`, `previous-run.txt`, `last-crash.txt`, as on Windows. Settings > Saves & Data > "Save log file..." writes them as one
   file where the player chooses (the data folder is private to the app).
 - `NetFetch.java` + `net_android.c`: the pixel art download's requests (below). `custom_android.c`: the picker for pixel art.
@@ -351,7 +351,6 @@ has no new silent run, no crash. Not measured: what the speaker really plays (SD
 ## Limits
 
 - GPUs: these tests ran only on the RP5's Adreno 650. `FFD_GPU` can't be set from the launcher.
-- The download: not tried with a certificate from a public issuer on Android (only that a bad one is refused), nor a release APK with an address together with
-  `--key` in args.txt.
+- The download: not tried with a certificate from a public issuer on Android (only that a bad one is refused).
 - Launcher icon: `tools/mkicon.c` placeholder ("FFD" on blue, no game art) at 48/72/96/144/192 px in `res/mipmap-*/ic_launcher.png`:
   `clang -O2 -o build/icon/mkicon tools/mkicon.c -lm; build/icon/mkicon build/deps/fonts/NotoSans-Regular.ttf build/icon/icon1024.png`, then `sips -z <px> <px> ...` per density.

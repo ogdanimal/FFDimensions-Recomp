@@ -15,6 +15,8 @@
 #include <string.h>
 #ifndef _WIN32
 #include <unistd.h>
+#else
+#include <io.h>  /* access */
 #endif
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -198,7 +200,12 @@ static void font_init(void) {
         uint32_t sz = sizeof dir - 16;
         if (_NSGetExecutablePath(dir, &sz) != 0) dir[0] = 0;
 #elif defined(_WIN32)
-        win32_exe_path(dir, sizeof dir - 16);
+        char *cut, probe[1100];  /* the package: in the version's folder, with its DLLs; a build folder: beside the program */
+        win32_parts_path(dir, sizeof dir - 16);
+        if ((cut = strrchr(dir, '/'))) *cut = 0;
+        snprintf(probe, sizeof probe, "%s/deps/fonts/NotoSans-Regular.ttf", dir);
+        if (access(probe, 4) != 0) win32_exe_path(dir, sizeof dir - 16);
+        else strcat(dir, "/");
 #else
         ssize_t n = readlink("/proc/self/exe", dir, sizeof dir - 16);
         if (n <= 0) n = 0;

@@ -16,6 +16,7 @@
 
 #include <SDL3/SDL.h>
 #include "hidewin.h"
+#include "update.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,6 +52,7 @@ static void frame_begin(void) {
     bp_view(&g_cv, K, OX, OY);
 }
 static void present(void) {
+    update_alive();  /* (a new version whose player has no data folder, or no game yet: it lives) */
     SDL_Surface *s = SDL_GetWindowSurface(g_w), *c = s ? SDL_CreateSurfaceFrom(g_cv.w, g_cv.h, SDL_PIXELFORMAT_RGBA32, g_cv.px, g_cv.w * 4) : NULL;
     if (!c) return;
     SDL_SetSurfaceBlendMode(c, SDL_BLENDMODE_NONE);

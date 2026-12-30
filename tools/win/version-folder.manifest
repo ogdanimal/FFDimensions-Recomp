@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- the folder of ffd.exe's DLLs, beside it (ffd.exe.manifest). ffd113.dll lies there too, and launcher.c loads it by its path.
+     package.sh adds the VC++ runtime's DLLs: a file named here must be there (else 0xC0000135 at the start), so a build folder leaves them out. -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="@FFD_WIN_PARTS@" version="1.0.0.0" processorArchitecture="amd64"/>
+  <file name="SDL3.dll"/>
+  <file name="webgpu_dawn.dll"/>
+  <file name="dxcompiler.dll"/>
+  <file name="dxil.dll"/>
+</assembly>

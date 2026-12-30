@@ -1,0 +1,2 @@
+The game can now update itself.
+Nothing in the game itself has changed.

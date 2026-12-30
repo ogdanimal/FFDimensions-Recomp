@@ -13,6 +13,7 @@
 #define _BSD_SOURCE
 #endif
 #include "winlog.h"
+#include "update_linux.h"
 #if defined(__APPLE__) || defined(__ANDROID__)
 #include <SDL3/SDL.h>
 #include "hidewin.h"
@@ -194,6 +195,9 @@ static void crash(int sig, siginfo_t *si, void *uc) {
     while (k < NSIGS && k_sigs[k] != sig) k++;
     if (!once) {
         once = 1;
+#if defined(__linux__) && !defined(__ANDROID__)
+        update_linux_word('X');  /* a new version that has not lived yet: its guard goes back at once */
+#endif
         const char *g = getenv("FFD_LOG_GAME");
         for (int i = 0; i < 2; i++) if (g_st[i].ln && g_file >= 0) { put_all(g_file, g_st[i].line, g_st[i].ln); put_all(g_file, "\n", 1); }
         crash_printf("[crash] FFDimensions %s, game %s\n", g_build, g && *g ? g : "1.2.0");

@@ -21,6 +21,7 @@ static int on_title(void) {
     const int n = padui_prompts(p, 16);
     return n == 1 && p[0].button == PB_A && !p[0].sysmsg && !p[0].text;
 }
+int rifts_on_title(void) { return on_title(); }
 int rifts_title_button(int pb, int down) { return down && pb == PB_Y && on_title(); }
 static int g_ask, g_ask_have, g_ask_left;
 static int resume_asked(int have, int left) {  /* from the game's tick (saves.h) */

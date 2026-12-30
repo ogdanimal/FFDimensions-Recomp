@@ -15,13 +15,14 @@ if (prebuiltLibs != null && !new File(prebuiltLibs, 'arm64-v8a/libmain.so').exis
 android {
     namespace = "org.libsdl.app"
     compileSdk 35
+    buildFeatures { buildConfig true }  // BuildConfig.DEBUG: a constant, so what only a test build does isn't in a release's dex at all
     ndkVersion = "27.2.12479018"
     defaultConfig {
         applicationId "com.ffdimensions.recomp"
         minSdk 29          // Dawn's Vulkan backend needs Vulkan 1.1 (Android 10+)
         targetSdk 35
-        versionCode 9051
-        versionName "0.9.5.1"
+        versionCode 9060
+        versionName "0.9.6"
         externalNativeBuild {
             cmake {
                 arguments "-DANDROID_PLATFORM=android-29", "-DANDROID_STL=c++_static",

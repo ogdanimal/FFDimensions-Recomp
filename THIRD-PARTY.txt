@@ -16,6 +16,43 @@ xBRZ 1.8 (src/third_party/xbrz, unmodified; pin: src/third_party/xbrz/PIN.txt)
   Use:     the sprite upscaler modes "xbrz3x" / "xbrz4x" (src/gfx/xbrz_glue.cpp).
 
 
+Monocypher 4.0.2 (src/third_party/monocypher, unmodified; pin: src/third_party/monocypher/PIN.txt)
+  Author:  Loup Vaillant, Michael Savage, Fabio Scotoni and contributors
+  Source:  https://monocypher.org
+  Licence: offered under two licences, 2-clause BSD or CC-0; used here under the 2-clause BSD licence (full text below).
+  Use:     checks that an update really comes from this project (Ed25519 signatures).
+
+   Copyright (c) 2017-2023, Loup Vaillant
+   Copyright (c) 2017-2019, Michael Savage
+   Copyright (c) 2017-2023, Fabio Scotoni
+   All rights reserved.
+
+   Redistribution and use in source and binary forms, with or without
+   modification, are permitted provided that the following conditions are
+   met:
+
+   1. Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+   2. Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in the
+      documentation and/or other materials provided with the
+      distribution.
+
+   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+   "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+   LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+   A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+   HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+   SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+   LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+   DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+   THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+   (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+   OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+
 On-screen touch controls (android/app/src/main/java/com/ffdimensions/recomp/touch/, adapted)
   Author:  @epic-ship-it (https://github.com/epic-ship-it) — the on-screen touch controls, written for Goemon64Recomp-Android (#25)
   Source:  https://github.com/ogdanimal/Goemon64Recomp-Android/pull/25 (commit 4292944), via Hybrid Heaven: Recompiled

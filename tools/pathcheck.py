@@ -15,6 +15,8 @@ ALLOWED_USERS = {"runner", "runneradmin"}
 # right after "github.com/" or a quote, and never followed by more name characters: the private "...-Recomp-draft" and a local path such as
 # /home/<login>/FFDimensions-Recomp/ are still reported. The bare login anywhere else is still a personal word.
 PUBLIC_REPO = re.compile(r'(?:github\.com/|(?<="))ogdanimal/FFDimensions-Recomp(?![A-Za-z0-9_-])(?:/(?:issues|releases)(?:/[A-Za-z0-9._-]+)*)?', re.I)
+# The one address the update asks (src/host/update_job.c), whole, as a string by itself
+UPDATE_LIST = re.compile(r'(?<=\0)https://api\.github\.com/repos/ogdanimal/FFDimensions-Recomp/releases\?per_page=20(?=\0)')
 
 # The art credit is public by design (owner 12-27, in every release since 0.9.3.1). Allowed is exactly that and nothing around it: in a program the name as a whole
 # string by itself (artsets.c artset_say) or in the one sentence of artflow.c MAKERS, from its first to its last byte; in README.txt its own line of the credits.
@@ -80,6 +82,7 @@ def scan(name, data, rx, hits):
     texts += [(m.start(), m.group().decode("utf-16-le")) for m in UTF16.finditer(data)]
     for base, t in texts:
         t = PUBLIC_REPO.sub(lambda m: " " * len(m.group()), t)  # same length: offsets stay right
+        t = UPDATE_LIST.sub(lambda m: " " * len(m.group()), t)
         t = (CREDIT_README if re.search(r"[:/]README\.txt$", name) else CREDIT).sub(lambda m: " " * len(m.group()), t)
         for m in rx.finditer(t):
             user = next((g for g in m.groups() if g), None)

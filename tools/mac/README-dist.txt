@@ -72,6 +72,13 @@ Where things live
   Reset: quit the game and delete that folder (copy saves/ and runs/ first
   to keep your save and your runs). The next launch asks for your files again.
 
+Updates
+  The game can look on GitHub for a new version of this port, if you allow it.
+  It asks you before it gets one. The rows are in the settings: Game, Updates.
+  During an update there is a hidden folder beside the app
+  (.FFDimensions.app.update). It goes away once the new version runs.
+  Your saves, runs and settings are in another place (see above) and stay.
+
 Reporting a problem
   F1, Saves & Data, "Show log folder" opens the folder with the logs:
     last-run.txt      this run (or the last one)
@@ -160,8 +167,8 @@ Picture and play options (F1; saved in settings.ini)
                     art or fonts), or, where the page offers it, as a
                     download of about 45 MB. The download is optional,
                     downloaded securely from Google Drive, and holds fan
-                    art and the original i-mode game files. The game goes
-                    online only when you press that button and sends nothing
+                    art and the original i-mode game files. It starts only
+                    when you press that button, and the game sends nothing
                     about you or your game. Needs version 1.2.0's files;
                     works in both versions. Maps the art does not cover keep
                     the usual art.

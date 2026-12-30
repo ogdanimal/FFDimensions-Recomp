@@ -39,7 +39,7 @@ static void (*p_set_opening)(void *, void (*)(void));  /* (the Mac: its game mak
 static int engine_load(void) { return 0; }
 #elif defined(FFD_WITH_V113)
 /* Android: libffd113.so next to libmain.so in the APK (src/v113 target ffd113, built by the app's CMake), found by its name.
- * Linux: libffd113.so, Windows: ffd113.dll, next to the executable (src/v113 target ffd113). Loaded on first use; it exports only
+ * Linux: libffd113.so next to the executable, Windows: ffd113.dll in the version's folder with SDL3.dll (src/v113 target ffd113). Loaded on first use; it exports only
  * ffd113_main, ffd113_set_import and (desktop) ffd113_proto_main. */
 static int (*p_main)(int, char **);
 static int (*p_proto_main)(int, char **);
@@ -54,7 +54,8 @@ static int (*p_touch_info)(int), (*p_window_gone)(int);
 static int engine_load(void) {
     if (p_main) return 0;
     char path[1200];
-    DWORD n = GetModuleFileNameA(NULL, path, sizeof path - 16);
+    /* beside the SDL3.dll we run with: the version's own folder (tools/win/ffd.exe.manifest), never an older engine beside ffd.exe */
+    DWORD n = GetModuleFileNameA(GetModuleHandleA("SDL3.dll"), path, sizeof path - 16);
     char *slash = n ? strrchr(path, '\\') : NULL;
     if (!slash) return -1;
     strcpy(slash + 1, "ffd113.dll");

@@ -1,4 +1,4 @@
-/* net_fetch.h with NSURLSession (macOS). One copy: the 1.1.3 engine object leaves net_fetch undefined and binds to this one, as mac_pick.m */
+/* net_fetch.h with NSURLSession (macOS). One copy: the 1.1.3 engine object leaves net_sys_fetch undefined and binds to this one, as mac_pick.m */
 #include "packsrc.h"
 #if FFD_NET
 #import <Foundation/Foundation.h>
@@ -73,12 +73,9 @@
 }
 @end
 
-int net_fetch(const char *url, int64_t from, const char *if_range, const volatile int *stop, const net_sink_t *sink) {
-    int https = !strncmp(url, "https://", 8);
-#if FFD_TEST_HOOKS && !FFD_PACK_ON
-    https |= !strncmp(url, "http://127.0.0.1:", 17);  /* TEST: this machine only (packdl.c dl_address_ok) */
-#endif
-    if (!https) return NET_LOST;
+int net_sys_fetch(const char *url, int64_t from, const char *if_range, const volatile int *stop, const net_sink_t *sink) {
+    const int local = FFD_TEST_HOOKS && !strncmp(url, "http://127.0.0.1:", 17);  /* TEST: this machine only, and never by way of a proxy: that could be another one */
+    if (!local && strncmp(url, "https://", 8)) return NET_LOST;
     @autoreleasepool {
         NSURL *u = [NSURL URLWithString:@(url)];
         if (!u) return NET_LOST;
@@ -88,6 +85,7 @@ int net_fetch(const char *url, int64_t from, const char *if_range, const volatil
         c.TLSMinimumSupportedProtocolVersion = tls_protocol_version_TLSv12;
         c.timeoutIntervalForRequest = 30;  /* without an answer or data; the system has no limit of its own for connecting */
         c.waitsForConnectivity = NO;
+        if (local) c.connectionProxyDictionary = @{};
         NSMutableURLRequest *q = [NSMutableURLRequest requestWithURL:u];
         [q setValue:@"FFDimensions" forHTTPHeaderField:@"User-Agent"];
         [q setValue:@"en" forHTTPHeaderField:@"Accept-Language"];  /* (else the system's languages are sent) */

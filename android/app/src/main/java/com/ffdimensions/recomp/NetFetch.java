@@ -31,7 +31,7 @@ public final class NetFetch {
         live.add(this);  /* (before the look at closed: one of the two always sees the other) */
         if (closed) return STOPPED;
         try {
-            HttpURLConnection h = (HttpURLConnection)new URL(url).openConnection();
+            HttpURLConnection h = (HttpURLConnection)(local ? new URL(url).openConnection(java.net.Proxy.NO_PROXY) : new URL(url).openConnection());
             if (!(h instanceof javax.net.ssl.HttpsURLConnection) && !local) return LOST;  /* local: a test build and this device only */
             c = h;
             if (stopped) return STOPPED;

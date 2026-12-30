@@ -7,6 +7,9 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- the update from inside the game (ReopenActivity): the player allows it once, and Android asks before each one or (12 and later) may leave that out -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <!-- the one-button import (src/host/import.c android_installed): the Google Play game, if installed, read only. No QUERY_ALL_PACKAGES. -->
     <queries>

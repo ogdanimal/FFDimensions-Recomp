@@ -156,12 +156,14 @@ int usleep(useconds_t us) {
 
 /* ------------------------------------------------------------------ files and memory */
 
-int win32_exe_path(char *out, size_t n) {
-    DWORD len = GetModuleFileNameA(NULL, out, (DWORD)n);
+static int module_path(HMODULE m, char *out, size_t n) {
+    DWORD len = GetModuleFileNameA(m, out, (DWORD)n);
     if (len == 0 || len >= n) { if (n) out[0] = 0; return -1; }
     for (char *p = out; *p; p++) if (*p == '\\') *p = '/';
     return 0;
 }
+int win32_exe_path(char *out, size_t n) { return module_path(NULL, out, n); }
+int win32_parts_path(char *out, size_t n) { return module_path(GetModuleHandleA("SDL3.dll"), out, n); }
 
 void *win32_reserve(size_t n, int writable) {
     return VirtualAlloc(NULL, n, writable ? MEM_RESERVE | MEM_COMMIT : MEM_RESERVE, writable ? PAGE_READWRITE : PAGE_NOACCESS);

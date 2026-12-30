@@ -273,6 +273,15 @@ jobs:
           python3 -m zipfile -e pkg/FFDimensions-windows-x64-*.zip "$RUNNER_TEMP/hc"
           tools/ci/host-checks.sh "$(ls -d "$RUNNER_TEMP"/hc/*/ | head -n 1 | sed 's|/$||')" pkg/FFDimensions-windows-x64-*.zip
 
+      # the update's Windows part with a stand-in for the game: stopped after every step, broken packages, the way back (tools/win/updwin-test.py)
+      - name: Update on Windows (swap, guard, way back)
+        shell: bash
+        run: |
+          export PATH="$HOME/bin:$PATH"
+          t=$(cygpath -m "$RUNNER_TEMP")
+          MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' cmd.exe /d /c "$(cygpath -w tools/win/updwin-build.bat)" "$(cygpath -w "$PWD")" "$(cygpath -w "$RUNNER_TEMP/ffd/deps/sdl-src/include")" "$(cygpath -w "$RUNNER_TEMP/upd")"
+          python3 tools/win/updwin-test.py "$t/upd/fake6.exe" "$t/upd/fake7.exe" "$t/updwork" "$t/upd/quiet-run.exe"
+
       - name: Upload the package
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

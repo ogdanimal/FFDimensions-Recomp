@@ -3,7 +3,8 @@
 # it (fast-forward from dev when it isn't on main yet), tag it (which starts .github/workflows/release.yml), and wait for the DRAFT
 # release. The owner publishes the draft by hand after the packages are downloaded and tested (owner 12-12).
 #   tools/release.sh VERSION SHA        e.g. tools/release.sh 0.1.0 1a2b3c4
-# The release text is release-notes/vVERSION.md, committed at SHA (release.yml reads it at the tag and refuses without it).
+# The release text is release-notes/vVERSION.md, committed at SHA (release.yml reads it at the tag and refuses without it); release-notes/vVERSION.short.txt = the
+# few lines the game shows (tools/ci/short-notes.py).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 USAGE="usage: tools/release.sh VERSION SHA"
@@ -13,6 +14,7 @@ TAG=v$VERSION
 REPO=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
 [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.]+)?$ ]] || { echo "$TAG is not vMAJOR.MINOR.PATCH[.FIX][-suffix]"; exit 1; }  # .FIX: a quick fix release (0.9.2.1)
 git cat-file -e "$SHA:release-notes/$TAG.md" 2>/dev/null || { echo "release-notes/$TAG.md is not committed at $SHA -- stopping."; exit 1; }
+git cat-file -e "$SHA:release-notes/$TAG.short.txt" 2>/dev/null || { echo "release-notes/$TAG.short.txt (the few lines the game shows) is not committed at $SHA -- stopping."; exit 1; }
 
 git fetch -q origin
 git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null && { echo "$TAG already exists -- stopping."; exit 1; }

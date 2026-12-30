@@ -176,7 +176,7 @@ else()
   if(APPLE)
     # Dawn's Metal backend and SDL3's Cocoa/CoreAudio/GameController need frameworks
     list(APPEND FFD_SYSLIBS "-framework Metal" "-framework QuartzCore" "-framework IOSurface" "-framework IOKit"
-         "-framework Foundation" "-framework CoreFoundation" "-framework CoreGraphics")
+         "-framework Foundation" "-framework CoreFoundation" "-framework CoreGraphics" "-framework Security")
     set(FFD_SDL_SYSLIBS "-framework Cocoa" "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreVideo"
         "-framework CoreHaptics" "-framework GameController" "-framework ForceFeedback" "-framework Carbon"
         "-framework AVFoundation" "-framework CoreMedia" "-framework UniformTypeIdentifiers" -liconv)
@@ -203,6 +203,7 @@ list(APPEND GFX_SRC "${CMAKE_SOURCE_DIR}/src/third_party/xbrz/xbrz.cpp")  # Zenj
 # every src/host/*.c except the two entry points (static lib: only the members a host references are linked)
 file(GLOB HOST_SRC CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/host/*.c")
 list(FILTER HOST_SRC EXCLUDE REGEX "/main_[a-z]+\\.c$")
+list(APPEND HOST_SRC "${CMAKE_SOURCE_DIR}/src/third_party/monocypher/monocypher.c" "${CMAKE_SOURCE_DIR}/src/third_party/monocypher/monocypher-ed25519.c")  # Monocypher 4.0.2: the update's signature (its PIN.txt)
 # the release's number, for a run's picture and its counts (runresult.c, datadir.c): the line of the root CMakeLists that every release changes
 file(STRINGS "${CMAKE_SOURCE_DIR}/CMakeLists.txt" FFD_APP_LINE REGEX "^ *set\\(FFD_RELEASE_VERSION \"[0-9.]+\"\\)" LIMIT_COUNT 1)
 string(REGEX REPLACE "^[^\"]*\"([0-9.]+)\".*" "\\1" FFD_APP_VERSION "${FFD_APP_LINE}")
@@ -210,6 +211,14 @@ if(NOT FFD_APP_VERSION MATCHES "^[0-9.]+$")
   message(FATAL_ERROR "no line set(FFD_RELEASE_VERSION \"x.y.z\") in the root CMakeLists.txt: a run's picture and its since= need the version")
 endif()
 set_property(SOURCE "${CMAKE_SOURCE_DIR}/src/host/datadir.c" "${CMAKE_SOURCE_DIR}/src/host/runresult.c" APPEND PROPERTY COMPILE_DEFINITIONS "FFD_APP_VERSION=\"${FFD_APP_VERSION}\"")
+# the update from inside the game looks for new versions only in the build of the release's own tag (GitHub's release workflow); every other build is
+# "an own build" and never looks. A rehearsal on this PC: cmake -DFFD_TAG_BUILD=ON
+option(FFD_TAG_BUILD "this is the build of the release's tag" OFF)
+set(FFD_FROM_TAG 0)
+if(FFD_TAG_BUILD OR ("$ENV{GITHUB_REF_TYPE}" STREQUAL "tag" AND "$ENV{GITHUB_REF_NAME}" STREQUAL "v${FFD_APP_VERSION}"))
+  set(FFD_FROM_TAG 1)
+endif()
+set_property(SOURCE "${CMAKE_SOURCE_DIR}/src/host/update_ver.c" "${CMAKE_SOURCE_DIR}/src/host/update.c" APPEND PROPERTY COMPILE_DEFINITIONS "FFD_APP_VERSION=\"${FFD_APP_VERSION}\"" "FFD_FROM_TAG=${FFD_FROM_TAG}")
 if(APPLE)  # the native file-or-folder panel (datadir_pick_file); Cocoa is linked for SDL already
   enable_language(OBJC)
   list(APPEND HOST_SRC "${CMAKE_SOURCE_DIR}/src/host/mac_pick.m" "${CMAKE_SOURCE_DIR}/src/host/net_mac.m" "${CMAKE_SOURCE_DIR}/src/host/shareout_mac.m")  # net_mac.m: the pixel art download; shareout_mac.m: a run's picture
@@ -375,7 +384,7 @@ if(WIN32)
     if(EXISTS "${FFD_WIN_RES}/version.txt")
       file(STRINGS "${FFD_WIN_RES}/version.txt" FFD_VERSION LIMIT_COUNT 1)
     endif()
-    set(FFD_RELEASE_VERSION "0.9.5.1")  # owner 12-11: the first public release was 0.1.0; 0.1.1 = 12-13 fixes; 0.1.2 = 12-13 features; 0.1.3 = 12-13 hotfix; 0.1.4 = 12-14 controller look; 0.5.0 = 12-15 frame rates, pacing, look hold; 0.5.1 = 12-16 walk-in / smoothing fix, launcher follow-ups, review nits; 0.6.0 = pixel mode; 0.6.1 = Pixel-perfect input fixes, issue #14; 0.7.0 = one pixel assets import, custom art, menu styles, Coins / slot fixes; 0.7.5 = the new settings menu (touch + controller layouts), menu portraits, Colours for your art; 0.7.6 = hotfix: 1.1.3 exit crash, import one folder deeper, women's job sprites (#19), Pixel art order; 0.8.0 = pixel art download, several art sets, whole maps in pixel art; 0.8.1 = hotfix: the party jumped at a first turn, Linux on older processors; 0.9.0 = Dimensional Rifts, the menus (Android versionName / macOS bundle use the same number)
+    set(FFD_RELEASE_VERSION "0.9.6")  # owner 12-11: the first public release was 0.1.0; 0.1.1 = 12-13 fixes; 0.1.2 = 12-13 features; 0.1.3 = 12-13 hotfix; 0.1.4 = 12-14 controller look; 0.5.0 = 12-15 frame rates, pacing, look hold; 0.5.1 = 12-16 walk-in / smoothing fix, launcher follow-ups, review nits; 0.6.0 = pixel mode; 0.6.1 = Pixel-perfect input fixes, issue #14; 0.7.0 = one pixel assets import, custom art, menu styles, Coins / slot fixes; 0.7.5 = the new settings menu (touch + controller layouts), menu portraits, Colours for your art; 0.7.6 = hotfix: 1.1.3 exit crash, import one folder deeper, women's job sprites (#19), Pixel art order; 0.8.0 = pixel art download, several art sets, whole maps in pixel art; 0.8.1 = hotfix: the party jumped at a first turn, Linux on older processors; 0.9.0 = Dimensional Rifts, the menus (Android versionName / macOS bundle use the same number)
     # the Windows resource wants four numbers: x.y.z gets a 0, x.y.z.w (a quick fix release, the first: 0.9.2.1) is four already
     string(REPLACE "." "," FFD_VER_NUM "${FFD_RELEASE_VERSION}")
     if(NOT FFD_RELEASE_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+\\.[0-9]+$")
@@ -389,7 +398,26 @@ if(WIN32)
   endif()
   # UTF-8 code page for the whole process (paths with non-ASCII letters): a .manifest source is merged by the linker into the one it embeds
   if(TARGET ffd)
-    target_sources(ffd PRIVATE "${CMAKE_SOURCE_DIR}/tools/win/ffd.exe.manifest")
+    # the DLLs come from a folder per version, ffd-<version>, named in that manifest (12-29: the update from inside the game changes ffd.exe alone,
+    # in one step). They lie beside the programs as well, for ffd-headless.exe; ffd.exe never takes those
+    if(NOT FFD_RELEASE_VERSION)
+      set(FFD_RELEASE_VERSION "dev")
+    endif()
+    set(FFD_WIN_PARTS "ffd-${FFD_RELEASE_VERSION}")
+    configure_file("${CMAKE_SOURCE_DIR}/tools/win/ffd.exe.manifest" "${CMAKE_BINARY_DIR}/res/ffd.exe.manifest" @ONLY)
+    configure_file("${CMAKE_SOURCE_DIR}/tools/win/version-folder.manifest" "${CMAKE_BINARY_DIR}/${FFD_WIN_PARTS}/${FFD_WIN_PARTS}.manifest" @ONLY)
+    target_sources(ffd PRIVATE "${CMAKE_BINARY_DIR}/res/ffd.exe.manifest")
+    set(FFD_WIN_PARTS_ENGINE)
+    if(TARGET ffd113)
+      set(FFD_WIN_PARTS_ENGINE "$<TARGET_FILE:ffd113>")
+    endif()
+    add_custom_target(ffd-parts ALL COMMAND ${CMAKE_COMMAND} -E copy_if_different "${FFD_DEPS_DIR}/dawn/bin/webgpu_dawn.dll"
+                      "${FFD_DEPS_DIR}/dawn/bin/dxcompiler.dll" "${FFD_DEPS_DIR}/dawn/bin/dxil.dll" "$<TARGET_FILE:SDL3::SDL3-shared>" ${FFD_WIN_PARTS_ENGINE}
+                      "${CMAKE_BINARY_DIR}/${FFD_WIN_PARTS}")
+    add_dependencies(ffd-parts ffd)
+    if(TARGET ffd113)
+      add_dependencies(ffd-parts ffd113)
+    endif()
   endif()
 endif()
 

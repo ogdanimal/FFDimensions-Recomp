@@ -23,6 +23,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+int update_mac_hand(char *env, size_t n);  /* update_mac.c */
 static char **g_argv, **g_env, g_cwd[4096];  /* as the start came: this process adds its own (FFD_GAME_VERSION, FFD_DATADIR_RUN ...) */
 static SDL_Window *g_win;
 static void (*g_quit)(void);
@@ -44,10 +45,10 @@ int reopen_begin(int argc, char **argv) {
     char **env = *_NSGetEnviron(), t[96];
     int n = 0, full = 0;
     while (env && env[n]) n++;
-    g_env = calloc((size_t)n + 3, sizeof *g_env);
+    g_env = calloc((size_t)n + 4, sizeof *g_env);
     g_argv = calloc((size_t)argc + 1, sizeof *g_argv);
     if (!g_env || !g_argv) { g_env = NULL; return -1; }
-    for (int i = 0, k = 0; i < n; i++) if (strncmp(env[i], "FFD_REOPEN", 10) && (g_env[k] = strdup(env[i]))) k++;  /* (FFD_REOPENED too) */
+    for (int i = 0, k = 0; i < n; i++) if (strncmp(env[i], "FFD_REOPEN", 10) && (strncmp(env[i], "FFD_UPDATE", 10) || !strncmp(env[i], "FFD_UPDATE_TEST", 15)) && (g_env[k] = strdup(env[i]))) k++;  /* (FFD_REOPENED too; the updater's test switches stay) */
     for (int i = 0; i < argc; i++) if (!(g_argv[i] = strdup(argv[i]))) { g_env = NULL; return -1; }
     if (!getcwd(g_cwd, sizeof g_cwd)) g_cwd[0] = 0;
     /* fullscreen: macOS slides the old window's space away when the old program is gone (0.3 s). A new window that asks for a space of its own
@@ -118,7 +119,7 @@ char *reopen_test_args(int k) {
     return p;
 }
 int reopen_now(int rc) {
-    static char win[120], again[40], p[PROC_PIDPATHINFO_MAXSIZE], *ta[512];
+    static char win[120], again[40], words[60], p[PROC_PIDPATHINFO_MAXSIZE], *ta[512];
     char t[96];
     if (!reopen_env("FFD_REOPEN_ASK", t, sizeof t)) return rc;
     const char *msg = reopen_failed(atoi(t));
@@ -130,7 +131,9 @@ int reopen_now(int rc) {
         if (reopen_env("FFD_REOPEN_WIN", t, sizeof t)) { snprintf(win, sizeof win, "FFD_REOPEN_WIN=%s", t); g_env[n++] = win; }
         const int k = (reopen_env("FFD_REOPENED", t, sizeof t) ? atoi(t) : 0) + 1;
         snprintf(again, sizeof again, "FFD_REOPENED=%d", k);
-        g_env[n] = again;
+        g_env[n++] = again;
+        const int pipe = update_mac_hand(words, sizeof words);  /* an update: the guard of the old version listens to what we become */
+        if (pipe >= 0) g_env[n] = words;
         char **av = g_argv, *a = reopen_test_args(k);
         if (a) {
             int i = 0;
@@ -142,7 +145,7 @@ int reopen_now(int rc) {
         winlog_drain(1000);
         fflush(NULL);
         if (g_cwd[0] && chdir(g_cwd)) {}
-        for (int fd = 3, m = getdtablesize(); fd < m && fd < 4096; fd++) fcntl(fd, F_SETFD, FD_CLOEXEC);  /* nothing of this start stays open */
+        for (int fd = 3, m = getdtablesize(); fd < m && fd < 4096; fd++) fcntl(fd, F_SETFD, fd == pipe ? 0 : FD_CLOEXEC);  /* nothing of this start stays open */
         execve(p, av, g_env);
         err = errno;
     }

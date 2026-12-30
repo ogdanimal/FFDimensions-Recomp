@@ -5,6 +5,7 @@
  *   change of place, also one from outside the program (ShowWindow by a test script: 12-26), and lets no real key in */
 #define HIDEWIN_OWN
 #include "hidewin.h"
+#include "net_gate.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -91,7 +92,10 @@ bool hw_ask(const SDL_MessageBoxData *d, int *id) {
     fprintf(stderr, "hidden window: a question left out: %s: %s\n", d->title ? d->title : "", d->message ? d->message : "");
     return SDL_SetError("hidden window (FFD_HIDDEN_WINDOW)");
 }
-bool hw_url(const char *url) { return hidewin_kept("opening a browser or a folder") ? SDL_SetError("hidden window (FFD_HIDDEN_WINDOW)") : SDL_OpenURL(url); }
+bool hw_url(const char *url) {
+    if (net_gate_keeps_browser(net_gate(), url)) return SDL_SetError("no internet (%s)", net_gate_name(net_gate()));
+    return hidewin_kept("opening a browser or a folder") ? SDL_SetError("hidden window (FFD_HIDDEN_WINDOW)") : SDL_OpenURL(url);
+}
 static int cancelled(SDL_DialogFileCallback cb, void *u) {
     static const char *const none[1] = {NULL};
     if (!hidewin_kept("a file dialog")) return 0;

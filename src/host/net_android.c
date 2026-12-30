@@ -16,12 +16,12 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static req_t *g_reqs;
 static int bad(JNIEnv *e) { if (!(*e)->ExceptionCheck(e)) return 0; (*e)->ExceptionClear(e); return 1; }
 
-int net_fetch(const char *url, int64_t from, const char *if_range, const volatile int *stop, const net_sink_t *sink) {
+int net_sys_fetch(const char *url, int64_t from, const char *if_range, const volatile int *stop, const net_sink_t *sink) {
     JNIEnv *e = (JNIEnv *)SDL_GetAndroidJNIEnv();
     int local = 0, rc = NET_NONE;
     if (!e) return NET_NONE;
-#if FFD_TEST_HOOKS && !FFD_PACK_ON
-    local = !strncmp(url, "http://127.0.0.1:", 17);  /* TEST: this machine only (packdl.c dl_address_ok) */
+#if FFD_TEST_HOOKS
+    local = !strncmp(url, "http://127.0.0.1:", 17);  /* TEST: this device only, and never by way of a proxy (NetFetch.java) */
 #endif
     if ((*e)->PushLocalFrame(e, 32)) { bad(e); return NET_NONE; }
     jobject act = (jobject)SDL_GetAndroidActivity(), o = NULL;

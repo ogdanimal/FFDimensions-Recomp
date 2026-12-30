@@ -1,5 +1,5 @@
 /* the download with this system's real network part against dl-server.py: dl-real SHA256 SIZE URL [cancel after ms]. Prints the result's number,
- * the seconds and the bytes. Needs a build with test hooks (127.0.0.1) */
+ * the seconds and the bytes. Needs a build with test hooks (127.0.0.1); net_fetch.c and the system's part (net_curl.c ..) go with it */
 #include "../../src/host/packdl.h"
 #include "../../src/runtime/win32.h"
 #include <stdarg.h>

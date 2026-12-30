@@ -242,7 +242,7 @@ Java side only needs the same activity hooks as 1.2.0 (text box, back button, fi
 - `tools/win/build.sh` copies `build/third_party` (dynarmic, Boost) next to the sources; `build.bat` then passes `FFD_WITH_V113=ON` and the root
   CMakeLists adds `src/v113` (its WIN32 block): `ffd113.dll` = both 1.1.3 hosts + v113host + v113core + dynarmic (x64 back end, the same
   LLVM 20 clang and static CRT as ffd.exe), built straight into the output folder. Exports only `ffd113_main`, `ffd113_proto_main`,
-  `ffd113_set_import` (`src/v113/engine-win.def`). `launcher.c` loads `<exe dir>\ffd113.dll` with LoadLibrary (app mode with 1.1.3 chosen,
+  `ffd113_set_import` (`src/v113/engine-win.def`). `launcher.c` loads `ffd113.dll` from the folder of the SDL3.dll it runs with (`ffd-<version>\`) with LoadLibrary (app mode with 1.1.3 chosen,
   `--v113`, argv0 `ffd113-win.exe` / `ffd113-proto.exe`, copies of ffd.exe).
 - One SDL and one Dawn per process: both modules link `SDL3.dll` and `webgpu_dawn.dll` (ffd.exe moved to SDL3.dll for this, 12-10).
 - **CRT boundary (rule).** Each module has its own static CRT: its own heap, stdio buffers, errno, locale and a copy of the environment

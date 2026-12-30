@@ -63,6 +63,16 @@ Where things live
   to keep your save and your runs). The next run asks for the APK folder again.
   FFD_DATA_DIR=/some/folder ./ffd uses another folder instead.
 
+Updates
+  The game can look on GitHub for a new version of this port, if you allow it.
+  It asks you before it gets one. The rows are in the settings: Game, Updates.
+  During an update, NAME.update and NAME.update.txt are beside the game's folder
+  (NAME is the folder's name). They go away once the new version runs.
+  Your saves, runs and settings are in another place (see above) and stay.
+  If the game says that files of an earlier update are in the way: close the
+  game, look for files of your own in NAME.update, then delete NAME.update
+  and NAME.update.txt.
+
 Reporting a problem
   The game writes its messages to the terminal. Start it from one in this
   folder, repeat what went wrong, and send the file it makes:
@@ -145,8 +155,8 @@ Picture and play options (F1; saved in settings.ini)
                     art or fonts), or, where the page offers it, as a
                     download of about 45 MB. The download is optional,
                     downloaded securely from Google Drive, and holds fan
-                    art and the original i-mode game files. The game goes
-                    online only when you press that button and sends nothing
+                    art and the original i-mode game files. It starts only
+                    when you press that button, and the game sends nothing
                     about you or your game. Needs version 1.2.0's files;
                     works in both versions. Maps the art does not cover keep
                     the usual art.

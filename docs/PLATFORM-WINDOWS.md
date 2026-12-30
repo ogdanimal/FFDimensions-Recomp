@@ -101,6 +101,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File '<build root>\src\tools\
 ```bash
 tools/win/package.sh          # builds first; -> <build root>\dist\FFDimensions-windows-x64-<git describe>.zip
 ```
+Since 12-29 everything `ffd.exe` needs lies in a folder per version beside it, `ffd-<version>\` (its DLLs, `ffd113.dll`, `deps\fonts\`): a private
+assembly, named in `ffd.exe`'s manifest (`tools/win/ffd.exe.manifest`, `version-folder.manifest`). DLLs lying beside `ffd.exe` are never taken, so an
+update, or a newer zip unpacked over the old folder, always starts one whole version. Without that folder Windows refuses the start (error 14001).
+
 The zip holds one folder `FFDimensions-windows-x64-<version>\` with `ffd.exe`, `ffd113.dll` (the 1.1.3 engine), `SDL3.dll`,
 `webgpu_dawn.dll`, `dxcompiler.dll`, `dxil.dll`, `deps\fonts\` (Noto), `README.txt` (both versions: the five Play 1.2.0 splits, the
 1.1.3 APK + OBB, first-run import, the `%APPDATA%\FFDimensions\` layout `v120\` / `v113\`, the F1 version rows, reset, controls) and

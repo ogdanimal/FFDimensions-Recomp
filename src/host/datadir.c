@@ -1322,9 +1322,10 @@ static void long_box(int run) {  /* (its own box: this runs before host_errors_i
     fprintf(stderr, "ERROR: %s\n", text);
     if (!rt_no_dialogs()) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "FFDimensions: the data folder's path is too long", text, NULL);
 }
+static int quit;  /* the player chose Quit in a box here, or another window has the folder: the second caller must not ask again */
+int datadir_refused(void) { return quit; }
 int datadir_open(void) {
     static int opened;  /* once per process (launcher_app, then import_prepare) */
-    static int quit;    /* the player chose Quit in a box here: the second caller must not ask again */
     if (opened) return 0;
     if (quit) return 1;
     {   /* Fable 1.7: a second module (the 1.1.3 engine: on Windows a DLL with its own copy of this file) takes the folders the first open

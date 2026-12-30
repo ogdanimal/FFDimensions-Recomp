@@ -69,8 +69,41 @@ public class FfdActivity extends SDLActivity {
         }
     }
 
+    /**
+     * RecompLauncher starts its games with this extra, "1" (its docs/ANDROID.md), as with the environment variable on a computer: it updates them, so
+     * the game must not do it itself (src/host/update.c update_begin reads the variable). Any app may send it; all it does is switch that off for one run.
+     */
+    static final String LAUNCHER = "RECOMPLAUNCHER";
+    private boolean fromLauncher;
+
+    /** Only when it is so: the extra being there at all is what counts (startedBy). */
+    static Intent passOn(Intent i, boolean launcher) { return launcher ? i.putExtra(LAUNCHER, "1") : i; }
+
+    private void startedBy(Intent i) {
+        fromLauncher = false;
+        try {
+            fromLauncher = i != null && i.hasExtra(LAUNCHER);  /* there at all, whatever its kind: text, number, yes/no */
+        } catch (RuntimeException e) { /* extras that can't be read: not the launcher's */ }
+        try {
+            if (fromLauncher) android.system.Os.setenv(LAUNCHER, "1", true); else android.system.Os.unsetenv(LAUNCHER);
+        } catch (android.system.ErrnoException e) {
+            android.util.Log.w("FFD", "launcher: " + e);
+        }
+    }
+
+    /**
+     * A running game stays as it was started. Only when Android had ended it in the background, and is making it again from the old intent for this start,
+     * does the new one count: it comes before the native code runs.
+     */
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        if (mSDLThread == null) startedBy(i);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        startedBy(getIntent());
         NetFetch.appOpen();
         super.onCreate(savedInstanceState);
         /* v0.1.5 #13 (RP5 bottom black strip): without FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS the DecorView paints a black "legacy" navigation
@@ -170,11 +203,16 @@ public class FfdActivity extends SDLActivity {
      * The game has closed (main() is about to end, on SDL's thread): the black page (ReopenActivity) ends this process and starts the game again.
      * Returns only when that did not happen: 1, or 0 when the player has left the app meanwhile (the next start plays what was chosen).
      */
-    public int reopen(boolean run) {
+    public int reopen(boolean run) { return leave(run, null); }
+
+    /** src/host/update_android.c, at the same place: the black page hands the update to Android's installer, or opens the game again when that didn't happen. */
+    public int update(String apk) { return leave(false, apk); }
+
+    private int leave(boolean run, String apk) {
         if (!hasWindowFocus() && !front) return 0;
-        startActivity(new Intent(this, ReopenActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION)
-                .putExtra(ReopenActivity.PID, android.os.Process.myPid()).putExtra(ReopenActivity.RUN, run)
-                .putExtra(ReopenActivity.AT, android.os.SystemClock.elapsedRealtime()).putExtra("reopened", getIntent().getIntExtra("reopened", 0) + 1),
+        startActivity(passOn(new Intent(this, ReopenActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                .putExtra(ReopenActivity.PID, android.os.Process.myPid()).putExtra(ReopenActivity.RUN, run).putExtra(ReopenActivity.APK, apk)
+                .putExtra(ReopenActivity.AT, android.os.SystemClock.elapsedRealtime()).putExtra("reopened", getIntent().getIntExtra("reopened", 0) + 1), fromLauncher),
                 android.app.ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle());
         try {
             Thread.sleep(4000);
@@ -183,6 +221,34 @@ public class FfdActivity extends SDLActivity {
     }
 
     private volatile boolean front;
+
+    /** src/host/update_android.c: may this app hand something to the installer at all (a managed device may forbid it)? The player's own yes comes later. */
+    public int updatePossible() {
+        android.os.UserManager u = (android.os.UserManager)getSystemService(USER_SERVICE);
+        return u != null && (u.hasUserRestriction(android.os.UserManager.DISALLOW_INSTALL_APPS) || u.hasUserRestriction(android.os.UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES)
+                || (android.os.Build.VERSION.SDK_INT >= 29 && u.hasUserRestriction(android.os.UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY))) ? 0 : reopenPossible();
+    }
+
+    /** 0 = this APK is this app, that version, newer than this one, with the same key, and runs on this device; else what doesn't fit. */
+    public int updateCheck(String apk, String version) {
+        try {
+            android.content.pm.PackageManager m = getPackageManager();
+            /* the old flag too: Android 10 may leave signingInfo of a package that isn't installed empty (W 12-29) */
+            int f = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES | android.content.pm.PackageManager.GET_SIGNATURES;
+            android.content.pm.PackageInfo n = m.getPackageArchiveInfo(apk, f), o = m.getPackageInfo(getPackageName(), f);
+            if (n == null || n.applicationInfo == null) return 1;
+            if (!getPackageName().equals(n.packageName)) return 2;
+            if (n.versionName == null || !(n.versionName.equals(version) || n.versionName.startsWith(version + "-"))) return 3;  /* (0.9.7-perf: the test apps) */
+            if (n.getLongVersionCode() <= o.getLongVersionCode()) return 4;
+            if (n.applicationInfo.minSdkVersion > android.os.Build.VERSION.SDK_INT) return 5;
+            android.content.pm.Signature[] a = n.signingInfo != null ? n.signingInfo.getApkContentsSigners() : n.signatures, b = o.signingInfo != null ? o.signingInfo.getApkContentsSigners() : o.signatures;
+            if (a == null || a.length == 0 || b == null) return 6;
+            return new java.util.HashSet<>(java.util.Arrays.asList(a)).equals(new java.util.HashSet<>(java.util.Arrays.asList(b))) ? 0 : 7;  /* (the installer checks it again, and for good) */
+        } catch (Exception e) {
+            android.util.Log.w("FFD", "update: " + e);
+            return 8;
+        }
+    }
 
     /** How often in a row the game was opened again by itself (tests: FFD_TEST_REOPEN). */
     public int reopened() {

@@ -60,6 +60,25 @@ run rl-dummy --rl-import "$(W "$T/dummy")"
 if [ $RC = 1 ] && has rl-dummy.o "wrong-input game Not the Google Play version 1.2.0 file: $FILES."; then ok "--rl-import on dummy files"
 else no "--rl-import on dummy files" "exit $RC; $(head -c 300 "$T/rl-dummy.o")"; fi
 
+# the update's own question to a new version (update_boot): its number and all its files. 77 = yes
+if [ "$EXE" = "$PKG/ffd" ]; then
+    v=$("$R/tools/pack/check-version.sh" "$EXE"); v=${v#* }; run upd-yes --update-check "$v"; y=$RC; run upd-no --update-check 0.0.1
+    if [ $y = 77 ] && [ $RC = 1 ]; then ok "--update-check: version $v says yes, and only to its own number"; else no "--update-check" "exit $y for $v, $RC for another"; fi
+fi
+
+# a launcher's start and its setup step leave an unfinished update alone, and say what they say without one (update_boot in src/host/update.c)
+if [ "$EXE" = "$PKG/ffd" ]; then
+    v=$("$R/tools/pack/check-version.sh" "$EXE"); v=${v#* }; mkdir -p "$T/l"; cp -a "$PKG" "$T/l/game"; cp -a "$PKG" "$T/l/game.update"
+    w=0123456789abcdef0123456789abcdef; echo "$w new" > "$T/l/game/.ffd-update"; echo "$w old" > "$T/l/game.update/.ffd-update"  # (as the update itself binds them, update_linux.c)
+    printf 'step=2\nstarts=1\nclosed=0\nswaps=1\nfrom=0.0.1\nto=%s\nword=%s\nend\n' "$v" $w > "$T/l/note"; cp "$T/l/note" "$T/l/game.update.txt"; keep=$EXE; EXE=$T/l/game/ffd PKG_=$PKG PKG=$T/l/game b=
+    left() { cmp -s "$T/l/note" "$T/l/game.update.txt" && [ -x "$T/l/game.update/ffd" ] || b="$b the update was touched ($1);"; }
+    run rl-note --rl-import; [ $RC = 1 ] && cmp -s "$T/rl-note.o" "$T/rl-none.o" || b="$b --rl-import: exit $RC, $(head -c 200 "$T/rl-note.o" | tr '\n' ' ');"; left "setup step"
+    export RECOMPLAUNCHER=1; run rl-start; unset RECOMPLAUNCHER; [ $RC = 1 ] && cmp -s "$T/rl-start.o" "$T/boot.o" || b="$b a launcher's start: exit $RC, $(head -c 200 "$T/rl-start.o" | tr '\n' ' ');"; left "a launcher's start"
+    # and the check itself: a direct start does see this note (here one that was cut off while unpacking: the folder goes)
+    echo "$w old" > "$T/l/game/.ffd-update"; echo "$w new" > "$T/l/game.update/.ffd-update"; sed -i 's/^step=2/step=1/; s/^swaps=1/swaps=0/' "$T/l/game.update.txt"; run rl-direct; [ ! -e "$T/l/game.update" ] && [ ! -e "$T/l/game.update.txt" ] || b="$b a direct start did not clear up: this check proves nothing;"
+    EXE=$keep PKG=$PKG_; if [ -z "$b" ]; then ok "a launcher's start leaves an unfinished update alone"; else no "a launcher and an unfinished update" "$b"; fi
+fi
+
 if cmp -s "$PKG/recomplauncher.json" "$R/recomplauncher.json"; then ok "recomplauncher.json = the repository's"
 else no "recomplauncher.json" "missing or not the repository's"; fi
 
@@ -73,6 +92,10 @@ if [ "$EXE" = "$PKG/ffd" ]; then
     if "$CC" -O1 -Wall -Werror -Wno-enum-compare -I"$R/build/deps/sdl-src/include" -I"$R/build/gen" -I"$R/src/runtime" -o "$T/remap-test" "$R/tools/win/remap-test.c" && "$T/remap-test" > "$T/remap-test.txt"
     then ok "unit remap-test ($(grep -c '^PASS ' "$T/remap-test.txt") cases)"
     else no "unit remap-test" "$(grep FAIL "$T/remap-test.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
+    # the update's pages (updpages.c): SDL's headers only, the core and the painter are made up in the test
+    if "$CC" -O1 -Wall -Werror -Wno-enum-compare -I"$R/build/deps/sdl-src/include" -I"$R/build/gen" -I"$R/src/runtime" -o "$T/updpages-test" "$R/tools/win/updpages-test.c" -lm && "$T/updpages-test" > "$T/updpages-test.txt"
+    then ok "unit updpages-test ($(grep -c '^PASS ' "$T/updpages-test.txt") cases)"
+    else no "unit updpages-test" "$(grep FAIL "$T/updpages-test.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
     if python3 "$R/tools/ci/pathcheck-test.py" > "$T/pathcheck-test.txt" 2>&1
     then ok "pathcheck-test ($(grep -c '^PASS ' "$T/pathcheck-test.txt") cases)"
     else no "pathcheck-test" "$(grep -v '^PASS' "$T/pathcheck-test.txt" | head -3 | tr '\n' ' ')"; fi
@@ -85,8 +108,48 @@ if [ "$EXE" = "$PKG/ffd" ]; then
     fi
     # the pixel art download's rules against a made-up network (no socket), with the test hooks' 127.0.0.1 off, as in a release
     mkdir -p "$T/cfg"; echo '#define FFD_TEST_HOOKS 0' > "$T/cfg/ffd_testhooks.h"; { echo '#define FFD_PACK_ON 1'; echo '#define FFD_PACK_SIZE 0'; } > "$T/cfg/ffd_packsrc.h"
-    if "$CC" -std=gnu11 -O1 -Wall -o "$T/dl-rules" -I"$T/cfg" -I"$R/src/runtime" "$R/tools/ci/dl-rules.c" "$R/src/host/packdl.c" "$R/src/runtime/sha256.c" && "$T/dl-rules" > "$T/dl.txt"; then ok "unit dl-rules ($(tail -n 1 "$T/dl.txt"))"
+    if "$CC" -std=gnu11 -O1 -Wall -o "$T/dl-rules" -I"$T/cfg" -I"$R/src/runtime" "$R/tools/ci/dl-rules.c" "$R/src/host/packdl.c" "$R/src/host/net_get.c" "$R/src/runtime/sha256.c" && "$T/dl-rules" > "$T/dl.txt"; then ok "unit dl-rules ($(tail -n 1 "$T/dl.txt"))"
     else no "unit dl-rules" "$(grep FAILED "$T/dl.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
+    if "$CC" -std=gnu11 -O1 -Wall -o "$T/net-get" -I"$T/cfg" -I"$R/src/runtime" "$R/tools/ci/net-get-test.c" "$R/src/host/net_get.c" "$R/src/runtime/sha256.c" && "$T/net-get" > "$T/nget.txt"; then ok "unit net-get ($(tail -n 1 "$T/nget.txt"))"
+    else no "unit net-get" "$(grep FAILED "$T/nget.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
+    # a test build may ask a server on this computer, and never by way of a proxy
+    if mkdir -p "$T/hkl" && { echo '#define FFD_TEST_HOOKS 1' > "$T/hkl/ffd_testhooks.h"; printf '#define FFD_PACK_ON 1\n#define FFD_PACK_SIZE 0\n' > "$T/hkl/ffd_packsrc.h"; } &&
+        "$CC" -std=gnu11 -O1 -Wall -I"$T/hkl" -I"$R/src/runtime" -o "$T/net-local" "$R/tools/ci/net-local-test.c" "$R/src/host/net_curl.c" -ldl -lpthread && "$T/net-local" > "$T/nl.txt"; then ok "unit net-local ($(tail -n 1 "$T/nl.txt"))"
+    else no "unit net-local" "$(grep FAILED "$T/nl.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
+    # the update's version numbers: never an older one, never one with a suffix
+    if "$CC" -std=gnu11 -O1 -Wall -DFFD_APP_VERSION='"0.9.6"' -o "$T/update-ver" "$R/tools/ci/update-ver-test.c" "$R/src/host/update_ver.c" && "$T/update-ver" > "$T/uv.txt"; then ok "unit update-ver ($(tail -n 1 "$T/uv.txt"))"
+    else no "unit update-ver" "$(grep FAILED "$T/uv.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
+    if "$CC" -std=gnu11 -O1 -Wall -o "$T/update-list" "$R/tools/ci/update-list-test.c" "$R/src/host/update_list.c" "$R/src/host/update_ver.c" && "$T/update-list" > "$T/ul.txt"; then ok "unit update-list ($(tail -n 1 "$T/ul.txt"))"
+    else no "unit update-list" "$(grep FAILED "$T/ul.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
+    M="$R/src/third_party/monocypher"  # what the update asks for and believes, with a made-up GitHub
+    if mkdir -p "$T/hkj" && { echo '#define FFD_TEST_HOOKS 1' > "$T/hkj/ffd_testhooks.h"; printf '#define FFD_PACK_ON 0\n#define FFD_PACK_SIZE 0\n' > "$T/hkj/ffd_packsrc.h"; } &&
+        "$CC" -std=gnu11 -O1 -Wall -I"$T/hkj" -I"$R/src/runtime" -o "$T/update-job" "$R/tools/ci/update-job-test.c" "$R"/src/host/{update_job,update_list,update_ver,update_sig,net_get}.c "$R/src/runtime/sha256.c" "$M/monocypher.c" "$M/monocypher-ed25519.c" && "$T/update-job" > "$T/uj.txt"; then ok "unit update-job ($(tail -n 1 "$T/uj.txt"))"
+    else no "unit update-job" "$(grep FAILED "$T/uj.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
+    # the update's states, held at every point: presses, Cancel, the end of the game (needs pthread)
+    case $(uname) in Linux|Darwin)
+        if CC=$CC "$R/tools/ci/update-core-test.sh" "$T/uc" > "$T/uc.txt" 2>&1; then ok "update's states ($(tail -n 1 "$T/uc.txt"))"
+        else no "update's states" "$(grep -E 'FAILED|error' "$T/uc.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi;; esac
+    # the names an update may write, and the Linux package's unpacker with nasty archives (Linux only: it is not built elsewhere)
+    if [ "$(uname)" = Linux ]; then
+        if ! echo '#include <zlib.h>' | "$CC" -E - > /dev/null 2>&1; then echo "SKIP unit update-tar (no zlib.h here: zlib1g-dev)"
+        elif mkdir -p "$T/tar" && "$CC" -std=gnu11 -O1 -Wall -o "$T/update-tar" "$R/tools/ci/update-tar-test.c" "$R/src/host/update_tar.c" "$R/src/host/update_name.c" -lz -lm && "$T/update-tar" "$T/tar" > "$T/ut.txt"; then ok "unit update-tar ($(tail -n 1 "$T/ut.txt"))"
+        else no "unit update-tar" "$(grep FAILED "$T/ut.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
+        # the swap, the guard and the way back, with a stand-in for the game
+        if CC="$CC" bash "$R/tools/ci/update-linux-test.sh" "$T/swap" > "$T/ulx.txt" 2>&1; then ok "update's swap on Linux ($(tail -n 1 "$T/ulx.txt"))"; else no "update's swap on Linux" "$(grep FAIL "$T/ulx.txt" | head -3 | tr '\n' ' ')"; fi
+        if CC="$CC" bash "$R/tools/ci/sign-release-test.sh" > "$T/srt.txt" 2>&1; then ok "sign-release.sh ($(grep -c "^PASS" "$T/srt.txt") cases)"; else no "sign-release.sh" "$(grep -E "^FAILED|error:" "$T/srt.txt" | head -3 | tr "\n" " ")"; fi
+    fi
+    # the update's signature: Monocypher's values, a .minisig file right and wrong in every way; the test key works only with test hooks
+    r=; mkdir -p "$T/hk1"; echo '#define FFD_TEST_HOOKS 1' > "$T/hk1/ffd_testhooks.h"
+    for h in cfg hk1; do "$CC" -std=gnu11 -O2 -Wall -o "$T/update-sig" -I"$T/$h" "$R/tools/ci/update-sig-test.c" "$R/src/host/update_sig.c" "$R/src/third_party/monocypher/monocypher.c" "$R/src/third_party/monocypher/monocypher-ed25519.c" && "$T/update-sig" > "$T/us-$h.txt" 2> /dev/null && r=$r+; done
+    if [ "$r" = ++ ]; then ok "unit update-sig (twice; $(tail -n 1 "$T/us-cfg.txt"))"; else no "unit update-sig" "$(cat "$T"/us-*.txt | grep FAILED | head -3 | tr '\n' ' ')"; fi
+    if (cd "$R/src/third_party/monocypher" && grep -E '^[0-9a-f]{64}  ' PIN.txt | sha256sum -c --quiet > /dev/null 2>&1); then ok "Monocypher is unchanged"; else no "src/third_party/monocypher differs from its PIN.txt" ""; fi
+    # the tests' switches FFD_NO_NET and FFD_NET_LOCAL_ONLY: what they refuse, and that every request passes them
+    if "$CC" -std=gnu11 -O1 -Wall -o "$T/net-gate" -I"$T/cfg" -I"$R/src/runtime" "$R/tools/ci/net-gate-test.c" "$R/src/host/net_fetch.c" &&
+        env -u FFD_NO_NET -u FFD_NET_LOCAL_ONLY "$T/net-gate" 0 > "$T/ng.txt" && env -u FFD_NET_LOCAL_ONLY FFD_NO_NET=1 "$T/net-gate" 2 >> "$T/ng.txt" && env -u FFD_NO_NET FFD_NET_LOCAL_ONLY=1 "$T/net-gate" 1 >> "$T/ng.txt" &&
+        FFD_NO_NET=1 FFD_NET_LOCAL_ONLY=1 "$T/net-gate" 2 >> "$T/ng.txt" && env -u FFD_NET_LOCAL_ONLY FFD_NO_NET= "$T/net-gate" 2 >> "$T/ng.txt"; then ok "unit net-gate (5 runs, $(tail -n 1 "$T/ng.txt") in the last)"
+    else no "unit net-gate" "$(grep FAILED "$T/ng.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
+    n=$(grep -rlE '(^|[^A-Za-z_])net_sys_fetch *\(' "$R/src" | sed 's,.*/,,' | sort | tr '\n' ' ')  # each system's file, the header, and the one that calls it
+    if [ "$n" = "net_android.c net_curl.c net_fetch.c net_fetch.h net_mac.m net_win.c " ]; then ok "every request passes the gate"; else no "net_sys_fetch is named elsewhere" "$n"; fi
     if echo '#include <curl/curl.h>' | "$CC" -E - > /dev/null 2>&1; then
         if "$CC" -w -fsyntax-only "$R/tools/ci/curl-opts.c"; then ok "curl's numbers"; else no "curl's numbers" "src/host/net_curl_opts.h differs from curl's own header"; fi
     else echo "SKIP curl's numbers (no curl/curl.h here: libcurl4-openssl-dev)"; fi

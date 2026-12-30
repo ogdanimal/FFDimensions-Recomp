@@ -49,7 +49,7 @@ The game paces its logic on `clock_gettime`, so frame numbers drift on the wall 
 
 ## Android script file
 
-An Android app has no command line. `main_sdl.c` reads `<files dir>/args.txt` if it exists: one argument per line,
+An Android app has no command line. In builds with the test hooks (not in a release) `main_sdl.c` reads `<files dir>/args.txt` if it exists: one argument per line,
 `ENV NAME=VALUE` lines set an environment variable (e.g. `FFD_GL_TRACE=<frame>`), `${FILES}` is the app's files dir.
 `--done-file F` writes F when the run ends (the runner polls it). `--shot N:path.png` is the game's own screenshot path
 (the frame drawn by `render()` call N, written by `gl1_gpu_end_frame`), not `adb screencap`.

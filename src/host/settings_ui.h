@@ -58,6 +58,7 @@ enum {
 void settings_ui_init(const settings_host_t *host, int boot_language);
 void settings_ui_open(void);
 int settings_ui_map_new(void);  /* 1, once: R opened the map page (the host then notes how the stick is held: winopts_stick_held) */
+void settings_ui_newver(void);  /* right after settings_ui_open, on the title: the update's question or its page (updpages.h); closing it closes the menu */
 void settings_ui_rifts(void);  /* right after settings_ui_open: the pages of Dimensional Rifts; closing the first one closes the menu (rifts_title.h) */
 void settings_ui_resume(int have, int quick_left);  /* the same way: "Where you were", "Quick Save (2 loads left)", "Back" (saves.h saves_resume_hook) */
 const char *settings_ui_run_mode(const fj_settings_t *s);  /* "Dimensional Job Fiesta", ... */

@@ -19,6 +19,8 @@
 #     libSDL3.so, libffd113.so; assets/THIRD-PARTY.txt naming dynarmic, mcl, oaknut and Boost (the 1.1.3 engine's notices); the fonts
 #     assets/fonts/NotoSans-Regular.ttf, NotoSans{JP,KR,SC,TC}-Regular.otf, OFL.txt, OFL-CJK.txt;
 #   - libmain.so and libffd113.so were built with the test hooks OFF (Fable R.1: testhooks.h's "ignored" message is in them);
+#   - neither library holds the name "args.txt" (M 12-29): the test builds' script file, which could set any option and environment variable;
+#   - both libraries name the version this package is for (tools/pack/check-version.sh; the 1.1.3 engine is built by itself and once kept an old number);
 #   - the pixel art download (docs/orch/DOWNLOAD.md section 9): both libraries say what release/pack-source.txt says (tools/pack/check-marker.sh),
 #     and the APK asks for the internet exactly when they say "on"; no clear text, no network security file;
 #   - every file, not only the .so (Fable 4.4: classes.dex, resources.arsc, AndroidManifest.xml, assets, META-INF), has no build-machine
@@ -103,7 +105,9 @@ done
 for so in lib/arm64-v8a/libmain.so lib/arm64-v8a/libffd113.so; do
   [ -f "$TMP/x/$so" ] && ! LC_ALL=C grep -aqF 'this build has no test hooks (FFD_TEST_HOOKS=OFF)' "$TMP/x/$so" &&
     fail "$so was built with the test hooks ON (no FFD_TEST_HOOKS=OFF message): not a release build"
+  [ -f "$TMP/x/$so" ] && LC_ALL=C grep -aqF 'args.txt' "$TMP/x/$so" && fail "$so reads args.txt (the test builds' script file, main_sdl.c)"
 done
+VERS=$(WANT=${WANT:-${FFD_EXPECT_VERSION_NAME:-}} "$ROOT/tools/pack/check-version.sh" "$TMP/x/lib/arm64-v8a/libmain.so" "$TMP/x/lib/arm64-v8a/libffd113.so" 2>&1) || fail "version: $(echo "$VERS" | head -1)"
 [ $WORKER = 1 ] && export FFD_PACK_WORKER=1
 MARK=$("$ROOT/tools/pack/check-marker.sh" "$TMP/x/lib/arm64-v8a/libmain.so" "$TMP/x/lib/arm64-v8a/libffd113.so" 2>&1) || fail "pixel art download: $(echo "$MARK" | head -1)"
 NET=$("$AAPT2" dump permissions "$APK" 2>/dev/null | grep -c "name='android.permission.INTERNET'")
@@ -114,6 +118,7 @@ case "$MARK" in
 esac
 grep -q 'android:usesCleartextTraffic([^)]*)=false' <<<"$MAN" || fail "android:usesCleartextTraffic is not false"
 grep -q 'android:networkSecurityConfig' <<<"$MAN" && fail "has a network security file (its own certificate rules)"
+NOTES+=("both libraries: $VERS")
 NOTES+=("$MARK, internet permission: $([ "$NET" = 0 ] && echo no || echo yes)")
 if [ -f "$TMP/x/assets/THIRD-PARTY.txt" ]; then
   for w in dynarmic mcl oaknut Boost; do grep -q "$w" "$TMP/x/assets/THIRD-PARTY.txt" || fail "assets/THIRD-PARTY.txt does not name $w (the 1.1.3 engine's notices)"; done
@@ -168,6 +173,10 @@ if command -v python3 >/dev/null; then
 else
   fail "python3 not found: tools/pathcheck.py (paths and personal names in every file) did not run"
 fi
+
+# the switch that makes Android ask before an update (ReopenActivity, files/test-ask) is for test builds only
+for d in $(cd "$TMP/x" 2>/dev/null && ls classes*.dex); do LC_ALL=C grep -aqF 'test-ask' "$TMP/x/$d" && fail "$d: the test switch test-ask is in it"; done
+[ -f "$TMP/x/classes.dex" ] || fail "classes.dex is not there: not looked for the test switch"
 
 for n in ${NOTES[@]+"${NOTES[@]}"}; do echo "note: $n"; done
 if [ $FAILS -gt 0 ]; then echo "check-release-apk: $FAILS problem(s) in $(basename "$APK")"; exit 1; fi

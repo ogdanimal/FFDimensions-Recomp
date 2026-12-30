@@ -15,6 +15,7 @@ enum { BP_BODY, BP_NOTE, BP_TEXT, BP_PATH, BP_FOUND, BP_BAD, BP_PAIR, BP_MID, BP
 typedef struct {
     const char *title;
     int title_size;              /* 0 = 50 */
+    int note_size;               /* of the BP_NOTE and BP_NEAR lines, 0 = 26 */
     int focus;                   /* the button the hand starts on (first run) */
     int n, nbtn, column;         /* column: the buttons below each other */
     struct { int kind; char left[600]; const char *right, *after; int glyph; } line[BP_LINES];
@@ -43,6 +44,7 @@ extern uint64_t *bp_sig;
 float bp_draw(const bp_page_t *p, float min_height, int focus);   /* returns the window's top (page units) */
 float bp_progress(const char *title, const char *phase, const char *note);  /* the progress page without its bar; returns the same */
 float bp_progress_cancel(const char *title, const char *phase, const char *note, const char *btn);  /* the same with a button (bp_at 0) */
+float bp_progress_tell(const char *title, const char *phase, const char *note, const char *btn);  /* the same, btn NULL = none, with a note the player has to read: white, as large as a page's text, right under the bar */
 void bp_bar(float top, int pct);
 int bp_at(float x, float y);                                      /* the button of the page drawn last at a canvas pixel, -1 = none */
 void bp_keys(ov_canvas *c, float k, int style, const int *btn, const char *const *label, int n);

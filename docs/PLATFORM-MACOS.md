@@ -123,7 +123,7 @@ can still end the Mac app.
 ## The pixel art download (12-22)
 
 - `src/host/net_mac.m` (NSURLSession): one request per call; all rules are in the shared packdl.c. What it sends and refuses: docs/orch/DOWNLOAD.md sections 8 and 13.
-- One copy for both engines: the 1.1.3 engine object leaves `net_fetch` undefined and binds to this one, as with `mac_pick.m`.
+- One copy for both engines: the 1.1.3 engine object leaves `net_sys_fetch` undefined and binds to this one, as with `mac_pick.m`.
 - Its answers come on a queue of the system's, while the caller waits on the download's thread and looks at `*stop` ten times a second. After a stop it still waits for the
   system's "completed", because the answers use the caller's memory. So `net_cancel()` is empty here, and two requests share nothing.
 - In a package without an address the program holds no network code (`FFD_NET` 0; `check-marker.sh` looks for `NSURLSession` in the finished file).

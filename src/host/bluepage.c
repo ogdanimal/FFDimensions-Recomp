@@ -541,6 +541,7 @@ static float layout(const bp_page_t *p, float w, row_t *r, int *nr, int max, flo
         int k = p->line[i].kind, again = 0;
         float z = k_kind[k].size, mw = k == BP_BODY || k == BP_NOTE || k == BP_NEAR || k == BP_PAIR || k == BP_TIP ? w - 80 : k == BP_MID ? w - 140 : inner;
         const char *s = bp_words(p->line[i].left);
+        if (p->note_size && (k == BP_NOTE || k == BP_NEAR)) z = (float)p->note_size;
         if (k == BP_TIP) z = tip_size(p, s, mw);
         if (k == BP_MID || (k == BP_BODY && strchr(s, ' '))) {  /* the narrowest width with as many lines: no single word on the last one */
             const int n = lines_at(s, z, mw);
@@ -679,24 +680,26 @@ void bp_bar(float y, int pct) {  /* the progress page's moving part; y = its win
     rrect(493, y + 241, 934, 28, 14, RGBC(10, 14, 58), RGBC(10, 14, 58), 0, 1);
     if (pct > 0) rrect(493, y + 241, fmaxf(28, 9.34f * (float)pct), 28, 14, RGBC(170, 220, 255), RGBC(70, 130, 240), 0, 1);
 }
-float bp_progress(const char *title, const char *phase, const char *note) {
+static float progress(const char *title, const char *phase, const char *note, int tell, float h) {
     bp_page_t p = {.title = title};
-    float y = bp_draw(&p, 430, 0);
+    float y = bp_draw(&p, h, 0);
     text(490, y + 210, phase, 32, C_WHITE, 0);
-    text(960, y + 352, note, 28, C_SOFT, 1);
+    float z = tell ? k_kind[BP_BODY].size : 28;
+    while (tell && z > 26 && t_width(note, z) > 960 * K) z--;  /* (the pixel font on a small screen) */
+    text(960, y + (tell ? 340 : 352), note, z, tell ? C_WHITE : C_SOFT, 1);
     return y;
 }
-float bp_progress_cancel(const char *title, const char *phase, const char *note, const char *btn) {
-    bp_page_t p = {.title = title};
-    float y = bp_draw(&p, 520, 0), w = (float)t_width(btn, 40) / K, bx = 960 + 45 - w / 2, b = y + 450;
-    text(490, y + 210, phase, 32, C_WHITE, 0);
-    text(960, y + 352, note, 28, C_SOFT, 1);
+static float progress_button(const char *title, const char *phase, const char *note, int tell, const char *btn) {
+    float y = progress(title, phase, note, tell, 520), w = (float)t_width(btn, 40) / K, bx = 960 + 45 - w / 2, b = y + 450;
     text(bx, b, btn, 40, C_WHITE, 0);
     hand(bx - 14, b - 14, .92f);
     g_nhit = 1;
     g_hit[0].x0 = bx - 120; g_hit[0].x1 = bx + w + 40; g_hit[0].y0 = b - 56; g_hit[0].y1 = b + 30;
     return y;
 }
+float bp_progress(const char *title, const char *phase, const char *note) { return progress(title, phase, note, 0, 430); }
+float bp_progress_cancel(const char *title, const char *phase, const char *note, const char *btn) { return progress_button(title, phase, note, 0, btn); }
+float bp_progress_tell(const char *title, const char *phase, const char *note, const char *btn) { return btn ? progress_button(title, phase, note, 1, btn) : progress(title, phase, note, 1, 430); }
 int bp_at(float x, float y) {  /* canvas pixels -> the button there, -1 = none */
     x = (x - OX) / K; y = (y - OY) / K;
     for (int i = 0; i < g_nhit; i++) if (x >= g_hit[i].x0 && x < g_hit[i].x1 && y >= g_hit[i].y0 && y < g_hit[i].y1) return i;

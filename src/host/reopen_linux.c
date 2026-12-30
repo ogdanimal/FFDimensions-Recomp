@@ -12,7 +12,7 @@
 #include <unistd.h>
 extern char **environ;
 static char **g_argv, **g_env, g_cwd[4096];
-static int is_ours(const char *e) { return !strncmp(e, "FFD_REOPEN", 10); }  /* (FFD_REOPENED too) */
+static int is_ours(const char *e) { return !strncmp(e, "FFD_REOPEN", 10) || !strncmp(e, "FFD_UPDATE_PIPE", 15) || !strncmp(e, "FFD_UPDATE_NOW", 14) || !strncmp(e, "FFD_UPDATE_BACK", 15); }  /* (FFD_REOPENED too; update_linux.c, update.c: only for one start) */
 int reopen_begin(int argc, char **argv) {
     int n = 0;
     while (environ && environ[n]) n++;

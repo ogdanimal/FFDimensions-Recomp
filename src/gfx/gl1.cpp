@@ -2221,10 +2221,10 @@ void gl1_overlay_rgba(const uint8_t *rgba, int w, int h, int x, int y) {
     // names gl1_gen_textures never reaches; 256 images per frame (the upload is by name, a reused name would overwrite an earlier image)
     overlay_rgba_named(rgba, w, h, x, y, 0xfffffff0u - (uint32_t)(g_overlay_n++ & 255), true);
 }
-// W 12-20 (M's RP5 pass: the touch menu re-uploaded 8 MB a frame): an overlay kept under its own name (slot 0..15); upload = 0 draws the
+// W 12-20 (M's RP5 pass: the touch menu re-uploaded 8 MB a frame): an overlay kept under its own name (slot 0..31); upload = 0 draws the
 // texture uploaded last time for this slot (same size), without sending the pixels again
 void gl1_overlay_rgba_keep(const uint8_t *rgba, int w, int h, int x, int y, int slot, int upload) {
-    if (w <= 0 || h <= 0 || slot < 0 || slot > 15) return;
+    if (w <= 0 || h <= 0 || slot < 0 || slot > 31) return;
     overlay_mark();
     const uint32_t kName = 0xfffffe00u - (uint32_t)slot;  // below the per-frame names (0xfffffef1 ..)
     auto it = g_tex.find(kName);

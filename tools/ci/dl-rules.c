@@ -92,10 +92,10 @@ int main(void) {
     RUN("one redirect", DL_OK, 2, {303, .loc = F, .len = 0}, OKAY); check(!strcmp(g_urls, "https://drive.google.com/start|" F "|"), "the redirect's address is used");
     RUN("five redirects", DL_OK, 6, {301, .loc = F}, {302, .loc = F}, {303, .loc = F}, {307, .loc = F}, {308, .loc = F}, OKAY);
     RUN("six redirects", DL_BUSY, 6, {302, .loc = F}, {302, .loc = F}, {302, .loc = F}, {302, .loc = F}, {302, .loc = F}, {302, .loc = F}, OKAY);
-    RUN("redirect to another host", DL_BUSY, 1, {302, .loc = "https://drive.google.com.evil.example/x"}, OKAY);
-    RUN("redirect to http", DL_BUSY, 1, {302, .loc = "http://drive.google.com/x"}, OKAY);
-    RUN("redirect to a login page", DL_BUSY, 1, {302, .loc = "https://accounts.google.com/x"}, OKAY);
-    RUN("relative redirect", DL_BUSY, 1, {302, .loc = "/x"}, OKAY);
+    RUN("redirect to another host", DL_ADDRESS, 1, {302, .loc = "https://drive.google.com.evil.example/x"}, OKAY);
+    RUN("redirect to http", DL_ADDRESS, 1, {302, .loc = "http://drive.google.com/x"}, OKAY);
+    RUN("redirect to a login page", DL_ADDRESS, 1, {302, .loc = "https://accounts.google.com/x"}, OKAY);
+    RUN("relative redirect", DL_ADDRESS, 1, {302, .loc = "/x"}, OKAY);
     RUN("redirect without an address", DL_BUSY, 1, {302}, OKAY);
     RUN("300", DL_BUSY, 1, {300, .loc = F}, OKAY); RUN("304", DL_BUSY, 1, {304}, OKAY); RUN("305", DL_BUSY, 1, {305, .loc = F}, OKAY);
     RUN("401", DL_LOGIN, 1, {401}, OKAY); RUN("407", DL_LOGIN, 1, {407}, OKAY); RUN("login by the transport", DL_LOGIN, 1, {.rc = NET_LOGIN}, OKAY);
@@ -125,7 +125,7 @@ int main(void) {
     g_file[SIZE - 1] ^= 1;
     for (int at = 1; at < SIZE; at += 20000) { g_stop_at = &at; RUN("stopped on the way", DL_STOPPED, 1, OKAY, OKAY); g_stop_at = NULL; }
     g_src.size = 0; RUN("no size in the build", DL_WRONG, 0, OKAY); g_src.size = 300000000; RUN("a size over the limit", DL_WRONG, 0, OKAY); g_src.size = SIZE;
-    g_src.drive = "https://evil.example/x"; RUN("another host in the build", DL_BUSY, 0, OKAY);
+    g_src.drive = "https://evil.example/x"; RUN("another host in the build", DL_ADDRESS, 0, OKAY);
     for (int i = DL_OFFLINE; i <= DL_MEMORY; i++) check(dl_text(i)[0] != 0, "a text for every failure");
     printf("download rules: %d checks, %d failed\n", g_n, g_bad);
     return g_bad != 0;

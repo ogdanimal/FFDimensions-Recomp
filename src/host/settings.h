@@ -62,6 +62,9 @@ typedef struct {
     int always_run;      /* owner 12-12: 1 = walk at run speed without holding the run button (rewards.h run_*) */
     int field_zoom;      /* FZ_*: field zoom-out off / 1.25x / 1.5x (owner 12-12, docs/FIELD-ZOOM.md) */
     int bestiary_view;     /* 0 the compact view, 1 the big one: the one used last (beastpage.h) */
+    int update_look;       /* "Look for updates": 0 not asked yet, 1 yes, 2 no. This and the next three are written by update.c only */
+    int update_last;       /* the day of the last look (days since 1970); 0 = never */
+    char update_skip[24], update_failed[24];  /* versions: the player skipped it; it did not work here (no mark on the title for either) */
     int bestiary_notice;   /* owner 12-28: a line after a battle with a monster that is new in it; default on */
     int mini_map_place;  /* owner 12-26: runtime/minimap.h MM_*: 0 Standard (the game's place), 1 top left, 2 top right, 3 bottom left, 4 bottom right */
     int mini_map_size;   /* in percent: 75, 100 (default), 125, 150 */

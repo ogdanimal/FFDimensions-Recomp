@@ -31,8 +31,8 @@ What you need (either version, or both)
   A graphics card with Direct3D 12 is needed.
 
 First run
-  1. Unzip this folder anywhere and run ffd.exe. Keep the DLLs and the deps
-     folder next to it. The Microsoft Visual C++ runtime DLLs it needs
+  1. Unzip this folder anywhere and run ffd.exe. Keep the folder ffd-...
+     (its name has the version) next to it. The Microsoft Visual C++ runtime DLLs it needs
      (msvcp140*.dll, vcruntime140*.dll) are included: no separate install.
   2. Windows SmartScreen may warn because the program is not signed: choose
      "More info", then "Run anyway".
@@ -65,6 +65,15 @@ Where things live
   import\save.bin in the data folder and start the game.
   Reset: quit the game and delete that folder (copy saves\ and runs\ first to
   keep your save and your runs). The next run asks for your files again.
+
+Updates
+  The game can look on GitHub for a new version of this port, if you allow it.
+  It asks you before it gets one. The rows are in the settings: Game, Updates.
+  After an update there is a new folder ffd-... beside ffd.exe. The old one goes
+  away by itself the next time you start the game. Your own files in it stay.
+  Your saves, runs and settings are in another place (see above) and stay.
+  If the game says that update-new is in the way: close the game, look for files
+  of your own in it, then delete that folder beside ffd.exe.
 
 Reporting a problem
   F1, Saves & Data, "Show log folder" opens the folder with the logs:
@@ -152,8 +161,8 @@ Picture and play options (F1; saved in settings.ini)
                     art or fonts), or, where the page offers it, as a
                     download of about 45 MB. The download is optional,
                     downloaded securely from Google Drive, and holds fan
-                    art and the original i-mode game files. The game goes
-                    online only when you press that button and sends nothing
+                    art and the original i-mode game files. It starts only
+                    when you press that button, and the game sends nothing
                     about you or your game. Needs version 1.2.0's files;
                     works in both versions. Maps the art does not cover keep
                     the usual art.

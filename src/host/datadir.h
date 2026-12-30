@@ -38,6 +38,7 @@ const char *datadir_root(void);
  * "already open" and ends. unlock: this process lets go now (Windows: before its next game starts). in_use: 1 = that is why datadir_open failed. */
 void datadir_unlock(void);
 int datadir_in_use(void);
+int datadir_refused(void);  /* 1 = datadir_open ended this start: another window has the folder, or the player chose Quit in its box. Nothing is wrong with the program */
 
 /* Paths for a version, with the fallback reader for 1.2.0's old root layout. */
 void datadir_paths(ffd_ver_t v, ffd_paths_t *p);

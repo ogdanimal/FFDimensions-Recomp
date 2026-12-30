@@ -52,6 +52,7 @@ jobs:
           printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.]+)?$' ||
             { echo "::error::tag '$TAG' is not vMAJOR.MINOR.PATCH[.FIX][-suffix]; refusing to release."; exit 1; }
           test -s "release-notes/$TAG.md" || { echo "::error::no release-notes/$TAG.md (the release text)"; exit 1; }
+          python3 tools/ci/short-notes.py "release-notes/$TAG.short.txt"  # the few lines the game itself shows; checked before anything is built
           echo "vname=${TAG#v}" >> "$GITHUB_OUTPUT"
 
   build:
@@ -117,6 +118,11 @@ jobs:
       # No build-machine paths or personal names (needs no personal patterns: paths, the runner's and repo's own folders)
       - name: Path check
         run: python3 tools/pathcheck.py out/*
+
+      # The few lines the game shows about this version. A file of its own, so that SHA256SUMS names it and the owner's signature covers it.
+      # After the checks above, which open packages and nothing else
+      - name: NOTES.txt
+        run: python3 tools/ci/short-notes.py "release-notes/$GITHUB_REF_NAME.short.txt" out/NOTES.txt
 
       - name: SHA256SUMS
         run: (cd out && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)

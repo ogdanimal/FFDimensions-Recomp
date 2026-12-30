@@ -13,12 +13,14 @@ static int g_last = DL_NONE;
 static SDL_AtomicInt g_busy;  /* one request at a time: a cancelled download may still be ending (net_win.c and net_android.c keep "the request" in one place) */
 static int g_scripted;
 static void drop(job_t *j) { if (SDL_AddAtomicInt(&j->left, 1) == 1) { free(j->zip); free(j); } }
+int dl_line_take(const volatile int *stop) { while (!SDL_CompareAndSwapAtomicInt(&g_busy, 0, 1)) { if (*stop) return 0; SDL_Delay(20); } return 1; }
+void dl_line_free(void) { SDL_SetAtomicInt(&g_busy, 0); }
 static int SDLCALL dl_main(void *u) {
     job_t *j = u;
     int st = DL_STOPPED;
-    while (!SDL_CompareAndSwapAtomicInt(&g_busy, 0, 1)) { if (j->stop) goto end; SDL_Delay(20); }
+    if (!dl_line_take(&j->stop)) goto end;
     st = dl_get(pack_source(), net_fetch, &j->stop, &j->got, &j->zip);
-    SDL_SetAtomicInt(&g_busy, 0);
+    dl_line_free();
 end:
     rt_log("download: %s\n", st == DL_OK ? "whole and right" : st == DL_STOPPED ? "cancelled" : dl_text(st));
     SDL_SetAtomicInt(&j->state, st);
@@ -65,6 +67,8 @@ void dl_cancel(void) {
     drop(j);
 }
 #else
+int dl_line_take(const volatile int *stop) { (void)stop; return 0; }
+void dl_line_free(void) {}
 void dl_args(int n, char **a) { (void)n; (void)a; }
 int dl_scripted(void) { return 0; }
 int dl_start(void) { return -1; }
