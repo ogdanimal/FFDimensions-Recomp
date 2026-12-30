@@ -38,9 +38,9 @@ static void engine(void) {
     *(void **)&e_own = dlsym(h, "update_ver_own"); *(void **)&e_can = dlsym(h, "update_sys_can"); *(void **)&e_drop = dlsym(h, "update_sys_drop"); *(void **)&e_lives = dlsym(h, "update_sys_lives");
     *(void **)&e_unpack = dlsym(h, "update_sys_unpack"); *(void **)&e_try = dlsym(h, "update_sys_try"); rt_log("engine %s", e_own());
 }
-static void crash(int s) { update_linux_word('X'); signal(s, SIG_DFL); raise(s); }
-static volatile sig_atomic_t g_quit; static void quit(int s) { (void)s; g_quit = 1; }
 static void nap(int ms) { const struct timespec t = {ms / 1000, ms % 1000 * 1000000L}; nanosleep(&t, NULL); }
+static void crash(int s) { const char *e = getenv("TOY_DUMP"); update_linux_word('X'); if (e) nap(atoi(e)); signal(s, SIG_DFL); raise(s); }  /* TOY_DUMP: so many ms until it is really gone, as where a program collects core dumps */
+static volatile sig_atomic_t g_quit; static void quit(int s) { (void)s; g_quit = 1; }
 int main(int argc, char **argv) {
     char mode[40] = "live", p[600], cwd[600] = ""; const char *d = getenv("TOY");
     char went[24]; int rc = update_sys_start(argc, argv);
@@ -72,6 +72,10 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "exit3")) return 3;
     if (!strcmp(mode, "segv")) { *(volatile int *)0 = 1; }
     if (!strcmp(mode, "abort")) abort();
+    if (!strcmp(mode, "linger")) {  /* a crash whose process is slow to go (a core dump, a slow machine): its lock on the folder is held for a while, although the guard has heard the end */
+        if (!fork()) { const char *q = getenv("FFD_UPDATE_PIPE"); if (q) close(atoi(q)); q = getenv("TOY_DUMP"); nap(1500 + (q ? atoi(q) : 0)); _exit(0); }
+        *(volatile int *)0 = 1;
+    }
     if (!strcmp(mode, "close")) { update_sys_closing(); return 0; }
     if (!strcmp(mode, "child")) { if (!fork()) { execl("/bin/sleep", "sleep", "20", (char *)NULL); _exit(1); } nap(100); raise(SIGKILL); }  /* a browser that stays open */
     while (!g_quit) nap(50);  /* wait */

@@ -135,7 +135,7 @@ if [ "$EXE" = "$PKG/ffd" ]; then
         elif mkdir -p "$T/tar" && "$CC" -std=gnu11 -O1 -Wall -o "$T/update-tar" "$R/tools/ci/update-tar-test.c" "$R/src/host/update_tar.c" "$R/src/host/update_name.c" -lz -lm && "$T/update-tar" "$T/tar" > "$T/ut.txt"; then ok "unit update-tar ($(tail -n 1 "$T/ut.txt"))"
         else no "unit update-tar" "$(grep FAILED "$T/ut.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
         # the swap, the guard and the way back, with a stand-in for the game
-        if CC="$CC" bash "$R/tools/ci/update-linux-test.sh" "$T/swap" > "$T/ulx.txt" 2>&1; then ok "update's swap on Linux ($(tail -n 1 "$T/ulx.txt"))"; else no "update's swap on Linux" "$(grep FAIL "$T/ulx.txt" | head -3 | tr '\n' ' ')"; fi
+        if CC="$CC" bash "$R/tools/ci/update-linux-test.sh" "$T/swap" > "$T/ulx.txt" 2>&1; then ok "update's swap on Linux ($(tail -n 1 "$T/ulx.txt"))"; else no "update's swap on Linux" "$(grep FAIL "$T/ulx.txt" | head -3 | tr '\n' ' ')"; echo "--- all it said:"; tail -n 150 "$T/ulx.txt" | cut -c1-300; echo "---"; fi
         if CC="$CC" bash "$R/tools/ci/sign-release-test.sh" > "$T/srt.txt" 2>&1; then ok "sign-release.sh ($(grep -c "^PASS" "$T/srt.txt") cases)"; else no "sign-release.sh" "$(grep -E "^FAILED|error:" "$T/srt.txt" | head -3 | tr "\n" " ")"; fi
     fi
     # the update's signature: Monocypher's values, a .minisig file right and wrong in every way; the test key works only with test hooks

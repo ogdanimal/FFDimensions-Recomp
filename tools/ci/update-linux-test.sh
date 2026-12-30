@@ -13,13 +13,18 @@ pack old 0.9.6 p6; pack new 0.9.7 p7; pack needs 0.9.7 p7needs; cp "$W/b/new" "$
 LIB=1 pack new 0.9.7 p7lib
 C -DFFD_APP_VERSION='"0.9.8"' -o "$W/b/new8" && pack new8 0.9.8 p8 || exit 1
 export FFD_UPDATE_TEST_WAIT=3
-no() { echo "FAIL $T: $1"; bad=$((bad + 1)); [ -f "$D/log" ] && sed 's/^/     /' "$D/log" | tail -12; }
+no() {  # what is wrong, and all that tells why: on GitHub's machine nobody can look afterwards
+  [ $bad != 0 ] || echo "(core dumps go to: $(cat /proc/sys/kernel/core_pattern 2>/dev/null), $(nproc) processors, load $(cut -d' ' -f1-3 /proc/loadavg))"
+  echo "FAIL $T: $1"; bad=$((bad + 1)); [ -f "$D/log" ] && sed 's/^/     /' "$D/log" | tail -20
+  echo "     beside the game: $(cd "$D" 2>/dev/null && ls -d game* | tr '\n' ' ') note: $(tr '\n' ' ' < "$D/game.update.txt" 2>/dev/null) running: $(procs | tr '\n' ' ')"; }
 fresh() { # NAME: the old version in its folder, with files of the player's in it
   T=$1; n=$((n + 1)); D=$W/t/$n; mkdir -p "$D"; cp -a "$W/b/p6/FFDimensions-linux-x64-v0.9.6" "$D/game"; mkdir -p "$D/game/my data/files" "$D/game/deps/mine"; echo save > "$D/game/my data/files/save.bin"; echo note > "$D/game/notes.txt"; echo own > "$D/game/deps/fonts/own.ttf"; echo m > "$D/game/deps/mine/m"; ln -s /nowhere "$D/game/link"; echo live > "$D/mode"; echo good > "$D/check"; export TOY=$D; }
-go() { (cd "${CWD:-$D}" && exec "$D/game/ffd" "$@") > "$W/out" 2>&1; rc=$?; }
+# a start, and then until all of it is gone: the guard and the old version it opens run on after the program itself has ended (GitHub's machine, 12-30: two starts in a
+# row met there, and the folder was tidied one start later than the test looked). BESIDE=1: another one is meant to run at the same time
+go() { (cd "${CWD:-$D}" && exec "$D/game/ffd" "$@") > "$W/out" 2>&1; rc=$?; [ -n "${BESIDE:-}" ] || quiet; }
 up() { go update "$W/b/${PKG:-p7}.tar.gz" 0.9.7 last; }
 procs() { pgrep -f "^$D/game" ; pgrep -f -- "--update-guard $D/game"; }
-quiet() { local i; for i in $(seq 100); do [ -z "$(procs)" ] && return; sleep 0.1; done; no "a process is left: $(procs | tr '\n' ' ')"; procs | xargs -r kill -9; }
+quiet() { local i; for i in $(seq 600); do [ -z "$(procs)" ] && return; sleep 0.1; done; no "a process is left: $(procs | tr '\n' ' ')"; procs | xargs -r kill -9; }
 is() { # VERSION(6|7) NOTE(gone|stays): the whole version in game, the player's files with it, and what stands beside it
   local v=$1 f; quiet
   (cd "$D/game" && while read -r f; do cksum "./$f"; done < files.txt | sort) 2>/dev/null | cmp -s - "$W/b/p$v.sum" || [ -n "${PKG:-}" ] || no "game is not the whole version 0.9.$v"
@@ -28,7 +33,7 @@ is() { # VERSION(6|7) NOTE(gone|stays): the whole version in game, the player's 
   if [ "$2" = gone ]; then [ -e "$D/game.update" ] && no "game.update is left"; [ -e "$D/game.update.txt" ] && no "the note is left"; else [ -e "$D/game.update.txt" ] || no "the note is gone"; [ -d "$D/game.update" ] || no "the way back is gone"; fi
   f=$(cd "$D" && ls -d game?* 2>/dev/null | grep -vxE 'game.update|game.update.txt' | tr '\n' ' '); [ -z "$f" ] || no "left over: $f"
   [ "$1$2" != 7gone ] || [ ! -e "$D/game/only-0.9.6" ] || no "a folder of the old version is left in game"; }
-nosleep() { local p; for p in $(pgrep -x sleep); do tr '\0' '\n' < /proc/$p/environ 2>/dev/null | grep -qx "TOY=$D" && kill $p; done; }  # the "browser" of mode child: only this case's own
+nosleep() { local p; for p in $(pgrep -x sleep); do { tr '\0' '\n' < /proc/$p/environ; } 2>/dev/null | grep -qx "TOY=$D" && kill $p; done; }  # the "browser" of mode child: only this case's own
 has() { grep -q -- "$1" "$D/log" || no "the log has no '$1'"; }
 hasnt() { grep -q -- "$1" "$D/log" && no "the log has '$1'"; }
 
@@ -47,12 +52,12 @@ fresh "stopped during its own check"; echo hang > "$D/check"; TOY_STOP=1 up; is 
 fresh "a program that is none"; PKG=p7junk up; PKG=p7junk is 6 gone; [ $rc = 12 ] || no "exit code $rc"
 fresh "closed before it lived, then it lives"; echo close > "$D/mode"; up; is 7 stays; hasnt "back=1"; go; go; go; is 7 stays; echo live > "$D/mode"; go; is 7 gone
 fresh "closed before it lived, then it crashes"; echo close > "$D/mode"; up; echo segv > "$D/mode"; go; is 6 gone; has "back=1"
-bg() { echo wait > "$D/mode"; (cd "$D" && exec "$D/game/ffd" update "$W/b/p7.tar.gz" 0.9.7 last) > "$W/out" 2>&1 & for i in $(seq 100); do grep -q "0.9.7. start" "$D/log" 2>/dev/null && break; sleep 0.1; done; g=$(pgrep -f -- "--update-guard $D/game"); p=$!; [ -n "$g" ] || no "no guard"; }
+bg() { echo wait > "$D/mode"; (cd "$D" && exec "$D/game/ffd" update "$W/b/p7.tar.gz" 0.9.7 last) > "$W/out" 2>&1 & for i in $(seq 600); do grep -q "0.9.7. start" "$D/log" 2>/dev/null && break; sleep 0.1; done; g=$(pgrep -f -- "--update-guard $D/game"); p=$!; [ -n "$g" ] || no "no guard"; }
 fresh "ended by SIGTERM (Steam's Exit game), all at once"; bg; kill $p $g; is 7 stays; echo live > "$D/mode"; go; is 7 gone
 fresh "killed by hand because it hangs, with the real 2 seconds"; unset FFD_UPDATE_TEST_WAIT; bg; export FFD_UPDATE_TEST_WAIT=3; kill -9 $p; is 6 gone; has "back=1"
 fresh "power cut while it starts, then it lives"; bg; kill -9 $g $p; is 7 stays; echo live > "$D/mode"; go; is 7 gone
-fresh "power cut twice while it starts"; bg; kill -9 $g $p; quiet; : > "$D/log"; (cd "$D" && exec "$D/game/ffd") > /dev/null 2>&1 & p=$!; for i in $(seq 50); do grep -q "0.9.7. start" "$D/log" && break; sleep 0.1; done; kill -9 $(pgrep -f -- "--update-guard $D/game") $p; quiet; go; is 6 gone; has "back=1"
-fresh "the guard is gone, the new version goes on and lives"; echo slow > "$D/mode"; (cd "$D" && exec "$D/game/ffd" update "$W/b/p7.tar.gz" 0.9.7 last) > "$W/out" 2>&1 & for i in $(seq 100); do pgrep -f -- "--update-guard $D/game" > /dev/null && break; sleep 0.1; done; sleep 0.3; pkill -9 -f -- "--update-guard $D/game"; wait; is 7 gone
+fresh "power cut twice while it starts"; bg; kill -9 $g $p; quiet; : > "$D/log"; (cd "$D" && exec "$D/game/ffd") > /dev/null 2>&1 & p=$!; for i in $(seq 300); do grep -q "0.9.7. start" "$D/log" && break; sleep 0.1; done; kill -9 $(pgrep -f -- "--update-guard $D/game") $p; quiet; go; is 6 gone; has "back=1"
+fresh "the guard is gone, the new version goes on and lives"; echo slow > "$D/mode"; (cd "$D" && exec "$D/game/ffd" update "$W/b/p7.tar.gz" 0.9.7 last) > "$W/out" 2>&1 & for i in $(seq 600); do pgrep -f -- "--update-guard $D/game" > /dev/null && break; sleep 0.1; done; sleep 0.3; pkill -9 -f -- "--update-guard $D/game"; wait; is 7 gone
 for c in 1 2 3 4 5 6 7 8 9; do for k in alone all; do for then in live exit3; do
   [ $c$k = 5all -o $c$k = 6all ] && continue  # (there the guard is the one that stops, and nothing else runs any more)
   fresh "stopped after step $c ($k), then: $then"; case $c in 5|6) echo exit3 > "$D/mode";; esac
@@ -60,17 +65,17 @@ for c in 1 2 3 4 5 6 7 8 9; do for k in alone all; do for then in live exit3; do
   [ -x "$D/game/ffd" ] && [ -s "$D/game/files.txt" ] || no "no whole version stands there"
   go; quiet; go; quiet; go; case $c$then in 1*|2*) v=6;; 5*|6*) v=6;; 7*|9*) v=7;; *live) v=$(grep -q "^readme 0.9.7" "$D/game/README.txt" && echo 7 || echo 6);; *) v=6;; esac; is $v gone
 done; done; done
-fresh "a second game from the same folder"; echo hold > "$D/mode"; "$D/game/ffd" > /dev/null 2>&1 & sleep 0.5; up; [ $rc = 10 ] || no "exit code $rc"; wait; is 6 gone; has "can: 4"
-fresh "a second start while the first one has just unpacked"; (cd "$D" && TOY_PAUSE=1 exec "$D/game/ffd" update "$W/b/p7.tar.gz" 0.9.7 last) > "$W/out" 2>&1 & for i in $(seq 100); do grep -q "unpack: 0" "$D/log" 2>/dev/null && break; sleep 0.05; done; "$D/game/ffd" > /dev/null 2>&1; [ -x "$D/game.update/ffd" ] || no "the second start took the new version away"; has "is left to it"; wait; is 7 gone; has "0.9.7. lives"
+fresh "a second game from the same folder"; echo hold > "$D/mode"; "$D/game/ffd" > /dev/null 2>&1 & for i in $(seq 300); do grep -q "start: " "$D/log" 2>/dev/null && break; sleep 0.05; done; BESIDE=1 up; [ $rc = 10 ] || no "exit code $rc"; wait; is 6 gone; has "can: 4"
+fresh "a second start while the first one has just unpacked"; (cd "$D" && TOY_PAUSE=1 exec "$D/game/ffd" update "$W/b/p7.tar.gz" 0.9.7 last) > "$W/out" 2>&1 & for i in $(seq 600); do grep -q "unpack: 0" "$D/log" 2>/dev/null && break; sleep 0.05; done; "$D/game/ffd" > /dev/null 2>&1; [ -x "$D/game.update/ffd" ] || no "the second start took the new version away"; has "is left to it"; wait; is 7 gone; has "0.9.7. lives"
 fresh "a second start while the new version has not lived yet, and that one is closed"; bg; echo close > "$D/mode"; "$D/game/ffd" > /dev/null 2>&1; [ "$(pgrep -fc -- "--update-guard $D/game")" = 1 ] || no "not one guard"; kill -9 $p; is 6 gone; has "back=1"
-fresh "a second start is closed, then power cut twice: the count is the watched start's alone"; bg; echo close > "$D/mode"; "$D/game/ffd" > /dev/null 2>&1; kill -9 $g $p; quiet; echo wait > "$D/mode"; : > "$D/log"; (cd "$D" && exec "$D/game/ffd") > /dev/null 2>&1 & p=$!; for i in $(seq 50); do grep -q "0.9.7. start" "$D/log" && break; sleep 0.1; done; kill -9 $(pgrep -f -- "--update-guard $D/game") $p; quiet; echo close > "$D/mode"; go; is 6 gone; has "back=1"
+fresh "a second start is closed, then power cut twice: the count is the watched start's alone"; bg; echo close > "$D/mode"; "$D/game/ffd" > /dev/null 2>&1; kill -9 $g $p; quiet; echo wait > "$D/mode"; : > "$D/log"; (cd "$D" && exec "$D/game/ffd") > /dev/null 2>&1 & p=$!; for i in $(seq 600); do grep -q "0.9.7. start" "$D/log" && break; sleep 0.1; done; kill -9 $(pgrep -f -- "--update-guard $D/game") $p; quiet; echo close > "$D/mode"; go; is 6 gone; has "back=1"
 fresh "a second start lives while the first one hangs"; bg; echo live > "$D/mode"; "$D/game/ffd" > /dev/null 2>&1; has "0.9.7. lives"; kill -9 $p; is 7 gone; hasnt "back=1"
 fresh "no right to write beside the folder"; chmod 555 "$D"; rm -f "$W/t/log"; TOY=$W/t up; chmod 755 "$D"; mv "$W/t/log" "$D/log"; [ $(id -u) = 0 ] || { [ $rc = 10 ] || no "exit code $rc"; has "can: 1"; }; is 6 gone
 fresh "something of the player's has the name we need"; mkdir "$D/game.update"; echo mine > "$D/game.update/mine"; up; [ $rc = 10 ] || no "exit code $rc"; [ "$(cat "$D/game.update/mine")" = mine ] || no "it was touched"; rm -r "$D/game.update"; is 6 gone
 fresh "no files.txt: not a package of ours"; rm "$D/game/files.txt"; up; [ $rc = 10 ] || no "exit code $rc"; [ -e "$D/game.update" ] && no "game.update is left"
 fresh "a file of the player's where the new version has one"; mkdir "$D/game/only-0.9.7"; echo mine > "$D/game/only-0.9.7/x"; up; quiet; [ "$(cat "$D/game.your-files-1/only-0.9.7/x" 2>/dev/null)" = mine ] || no "it is lost"; grep -qx x "$D/game/only-0.9.7/x" || no "the new version's file is not there"; [ -e "$D/game.update" ] && no "game.update is left"
 fresh "the package is cut off"; head -c 20000 "$W/b/p7.tar.gz" > "$W/b/half.tar.gz"; PKG=half up; PKG= ; [ $rc = 11 ] || no "exit code $rc"; is 6 gone
-fresh "the folder's name has a space"; mv "$D/game" "$D/game two"; (cd "$D" && "$D/game two/ffd" update "$W/b/p7.tar.gz" 0.9.7 last); sleep 0.5; mv "$D/game two" "$D/game"; is 7 gone
+fresh "the folder's name has a space"; mv "$D/game" "$D/game two"; (cd "$D" && "$D/game two/ffd" update "$W/b/p7.tar.gz" 0.9.7 last); quiet; mv "$D/game two" "$D/game"; is 7 gone
 # a launcher's folder: the player starts the game in it directly, it updates itself, and later the launcher puts a release of its own over it. Its rule (RecompLauncher,
 # install.rs): each file of the new release comes in by a rename; each file its LAST release brought goes, when the new one has none and it is as it was brought
 record() { (cd "$W/b/$1"/* && find . -type f -exec cksum {} + | sort) > "$D/launcher.record"; echo "installed $1" > "$D/game/launcher.json"; mkdir -p "$D/game/.launcher"; echo state > "$D/game/.launcher/state"; }
@@ -105,7 +110,7 @@ for m in ffd libffd113.so "ffd files.txt" "libffd113.so files.txt"; do for e in 
   o=8; case "$m-$e" in ffd*-1|lib*-) o=6;; esac; [ $o = 8 ] && [ $t = 8 ] && continue  # (the half that runs is 0.9.8 already: nothing newer to offer)
   [ -z "$e" ] && unset TOY_113 || export TOY_113=1; N="cut off in Quiver's copy (in: $m), ${e:+1.1.3 }updates itself to 0.9.$t"
   fresh "$N"; mix "$m"; up9 p$t $t; go; qwhole p$t; quivers p6; nothing
-  fresh "$N, which crashes"; mix "$m"; echo segv > "$D/mode"; (timeout -s KILL 20 env TOY="$D" "$D/game/ffd" update "$W/b/p$t.tar.gz" 0.9.$t last) > "$W/out" 2>&1; sleep 1; pkill -KILL -f "^$D/game" && no "it goes round and round"; [ "$(grep -c "start: " "$D/log")" -le 4 ] || no "$(grep -c "start: " "$D/log") starts"; [ $t = 8 ] || has "start: back=1"; echo live > "$D/mode"; go; nothing; quivers p6; up9; qwhole p9; quivers p6; nothing
+  fresh "$N, which crashes"; mix "$m"; echo segv > "$D/mode"; (timeout -s KILL 20 env TOY="$D" "$D/game/ffd" update "$W/b/p$t.tar.gz" 0.9.$t last) > "$W/out" 2>&1; for i in $(seq 200); do [ -z "$(procs)" ] && break; sleep 0.1; done; pkill -KILL -f "^$D/game" && no "it goes round and round"; [ "$(grep -c "start: " "$D/log")" -le 4 ] || no "$(grep -c "start: " "$D/log") starts"; [ $t = 8 ] || has "start: back=1"; echo live > "$D/mode"; go; nothing; quivers p6; up9; qwhole p9; quivers p6; nothing
   for c in 1 2 3 5 6 7 9; do fresh "$N, power cut at step $c"; mix "$m"; FFD_UPDATE_TEST_CUT=$c up9 p$t $t; quiet; go; go; nothing; quivers p6; up9; qwhole p9; quivers p6; nothing; done
 done; done; done; unset TOY_113
 # beside the game lies something that the game did not make: another user's, or out of an archive. Nothing is started, moved or deleted, whatever it says
@@ -132,7 +137,7 @@ half "where the note is written lies a link to a file of the player's"; echo min
 # the player copies or moves the game in the middle of an update: two folders with the same word
 half "the game's folder is moved away"; mkdir "$D/other"; mv "$D/game" "$D/other/game"; echo live > "$D/mode"; (cd "$D" && "$D/other/game/ffd") > "$W/out" 2>&1; has "0.9.7. start: back=0"; [ -d "$D/game.update" ] && [ -e "$D/game.update.txt" ] || no "what lies at the old place is touched"; [ "$(cat "$D/other/game/notes.txt")" = note ] || no "a file is not there"
 half "the game's folder is copied, the first one crashes"; mkdir "$D/other"; cp -a "$D/game" "$D/other/game"; go; quiet; is 6 gone; has "going back to 0.9.6"; echo live > "$D/mode"; (cd "$D" && "$D/other/game/ffd") > "$W/out" 2>&1; has "0.9.7. start: back=0"; [ "$(ls "$D/other")" = game ] || no "something new beside the copy"
-half "all is copied together, both crash"; mkdir "$D/other"; cp -a "$D"/game* "$D/other/"; go; quiet; is 6 gone; (cd "$D" && "$D/other/game/ffd") > "$W/out" 2>&1; sleep 1.5; grep -q "^readme 0.9.6" "$D/other/game/README.txt" || no "the copy did not go back"; [ "$(ls "$D/other")" = game ] || no "left over at the copy: $(ls "$D/other" | tr '\n' ' ')"
+half "all is copied together, both crash"; mkdir "$D/other"; cp -a "$D"/game* "$D/other/"; go; quiet; is 6 gone; (cd "$D" && "$D/other/game/ffd") > "$W/out" 2>&1; for i in $(seq 600); do pgrep -f "$D/other/game" > /dev/null || break; sleep 0.1; done; grep -q "^readme 0.9.6" "$D/other/game/README.txt" || no "the copy did not go back"; [ "$(ls "$D/other")" = game ] || no "left over at the copy: $(ls "$D/other" | tr '\n' ' ')"
 half "an old copy is put back over the new version"; rm -r "$D/game"; cp -a "$D/game.update" "$D/game"; tree > "$W/before"; go; alone
 # the hard limit: a note allows three swaps, however wrong all the rest is
 half "no swap is left"; sed -i 's/^swaps=.*/swaps=3/' "$D/game.update.txt"; go; go; go; quiet; grep -q "^readme 0.9.7" "$D/game/README.txt" || no "swapped once more"; has "no more swaps"; [ "$(grep -c "start: " "$D/log")" = 3 ] || no "$(grep -c "start: " "$D/log") starts"; has "start: back=1"; echo live > "$D/mode"; go; is 7 gone
@@ -140,6 +145,8 @@ half "the note can't be written: no swap"; [ $(id -u) = 0 ] || { mkdir "$D/game.
 fresh "the game's folder belongs to another user"; FFD_UPDATE_TEST_UID=54321 up; [ $rc = 10 ] || no "exit code $rc"; has "belongs to another user"; hasnt "unpack"; quiet; [ -z "$(cd "$D" && ls -d game?* 2>/dev/null)" ] || no "something is left beside it"
 half "a new game is unpacked beside what is left of an update"; rm -r "$D/game"; cp -a "$W/b/p6/FFDimensions-linux-x64-v0.9.6" "$D/game"; tree > "$W/before"; up; has "left: game.update, game.update.txt"; hasnt "unpack"; tree > "$W/after"; cmp -s "$W/before" "$W/after" || no "something was changed"; rm -r "$D/game.update" "$D/game.update.txt"; echo live > "$D/mode"; up; quiet; grep -q "^readme 0.9.7" "$D/game/README.txt" || no "still blocked after both are gone"
 [ "$(stat -c %a "$D/game.update.txt" 2>/dev/null || echo none)" = none ] || no "a note is left"; half "the note is for this user only"; [ "$(stat -c %a "$D/game.update.txt")" = 600 ] || no "mode $(stat -c %a "$D/game.update.txt")"
+fresh "the crashed one still runs when the old one starts"; echo linger > "$D/mode"; up; has "0.9.6. start: back=1"; has "0.9.6. plays"; has "it goes later"; grep -q "^readme 0.9.6" "$D/game/README.txt" || no "not 0.9.6"; [ "$(cat "$D/game/my data/files/save.bin" "$D/game/notes.txt" | tr '\n' ' ')" = "save note " ] || no "a file of the player's is not in game"; : > "$D/log"; go; is 6 gone; has "0.9.6. start: back=0"; up; quiet; hasnt "can: [1-9]"
+for z in 1 2 3; do half "two starts at once after a crash, and one more ($z)"; BESIDE=1 go; BESIDE=1 go; quiet; go; is 6 gone; done
 fresh "empty folders left by a stop in the wrong moment"; mkdir "$D/game.update" "$D/game.update.try1" "$D/game.update.try2"; up; is 7 gone
 fresh "a folder 300 levels deep on both sides"; q=deep; for i in $(seq 299); do q=$q/a; done; echo close > "$D/mode"; mkdir -p "$D/game/$q"; up; mkdir -p "$D/game.update/$q"; echo x > "$D/game.update/$q/x"; echo live > "$D/mode"; go; go; quiet; has "0.9.7. lives"; [ "$(find "$D" -name x -path '*deep*' | wc -l)" = 1 ] || no "the file in it is gone"
 unset TOY; echo "$n cases, $bad wrong"; [ $bad = 0 ]
