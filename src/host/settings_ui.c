@@ -995,6 +995,7 @@ static void pg_draw(int w, int h) {
 static void first_open(int browser) {
     bp_page_t p = {.title = "Your game is ready"};
     p.foot = !datadir_ready(FFD_V120) ? "Version 1.1.3 was imported." : datadir_ready(FFD_V113) ? "Versions 1.2.0 and 1.1.3 were imported." : "Version 1.2.0 was imported.";
+    g_offered = 1;  /* the updater's question waits for the next start (update_ask_poll) */
     settings_ui_open();
     pg_open(AF_FIRST);
     af_open(AF_FIRST, &p);
