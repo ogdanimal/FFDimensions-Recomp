@@ -54,6 +54,7 @@ static int replace_file(const char *tmp, const char *dest) {
 #include "../runtime/edgeload.h"   /* edge_obb_hint */
 #include "../runtime/pixpack.h"    /* PXSET_FIRST */
 #include "pixassets.h"
+#include "updpages.h"    /* UP_OFFERED */
 #include "artflow.h"     /* owner 12-19: the one pixel assets import */     /* the optional 2010 pixel art, offered at their end */
 #define FR_ACTIVE fr_active()
 #else
@@ -1345,6 +1346,7 @@ static int first_run_look(void) {
 }
 static int first_run_ready(const fr_page_t *ready) {  /* "Your game is ready" and the pixel art pages (artflow.h); 0 = start the game, 1 = the window was closed */
     static dlg_t d;
+    setenv(UP_OFFERED, "1", 1);  /* the updater's question waits for the next start (updpages.h) */
     af_open(AF_FIRST, ready);
     for (;;) {
         int quit = 0, what = AF_STAY;

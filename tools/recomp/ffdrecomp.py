@@ -186,6 +186,7 @@ ENHANCE_HOOKS = {
     0x387360,  # BattleClass::TopMessageDraw: F1 Large, drawn in the game's fit box (owner 12-18)
     0x3855cc,  # BattleClass::BattleResultDraw: the same
     0x3b0328,  # FieldClass::SceneDraw(gfx): the field opts in to a wide frame
+    0x3c6f58,  # FieldClass::DrawSentence(gfx): the end credits' names in the middle of their half (owner 12-29)
     0x3beb1c,  # FieldClass::DrawMapField(gfx, zoom): the field pass, drawn through a widened viewport at view width W
     0x3be308,  # FieldClass::GetUpdateChipIDOfPosition(layer, col, row): map edges outdoors, the cell clamped to the map (mapedge.h)
     0x3bfed0,  # FieldClass::DrawChara(gfx, chara, matrix): on those maps an actor parked outside the map is not drawn (mapedge.h)

@@ -5,7 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <SDL3/SDL_timer.h>
+#include "custom_assets.h"
 #include "mappic.h"
+#include "mapsign.h"
 #include "mapview.h"
 #include "menukit.h"
 #include "settings.h"
@@ -19,7 +21,7 @@
 #include "../runtime/runtime.h"
 
 enum { M_EXIT, M_CLOSED, M_OPEN, M_YOU, M_KINDS };
-typedef struct { uint8_t kind; float x, y; } mark_t;  /* the middle, in cells */
+typedef struct { uint8_t kind, door; int num; float x, y; } mark_t;  /* the middle of its cells, in cells; num: the number above an exit (mp_number), door: a house's (mp_house) */
 typedef struct { int n, got; } num_t;
 static struct {
     md_map *all; int nall;                   /* the maps of the chapter */
@@ -33,10 +35,14 @@ static struct {
     char name[160];
     int hx, hy;
     mv_box v;                                /* the part of m that is not empty ground around it, in cells */
-    int zoom; float cx, cy;                  /* the middle of the picture, in cells */
+    int view, zoom; float cx, cy;            /* view: the player wants it close up; zoom: it is (not a small map, not "???"); the middle of the picture, in cells */
+    int doors, boxes;                        /* the place has doors to houses, chests: for the signs at the lower right */
     int can_zoom, t;                         /* as drawn last */
-    ov_canvas pic; uint32_t gen;
+    ov_canvas pic; uint32_t gen, sent;       /* the map's window; gen: another number = another picture; sent: the one that is on the graphics card */
     int ready; struct { const md_map *m; int w, h, t, ox, oy, ready; } is;  /* what the picture shows */
+    struct { const md_map *m; int win, high, t, side, x0, y0, x1, y1, made; mv_set set; uint8_t there[MV_PIECES]; } big;  /* close up: the map in pieces on the graphics card, made when the view comes near; what of it can be seen at all, in dots */
+    int shown, late;                         /* what lies below the page: 0 = nothing yet, 1 = the ground of an unknown area, 2 = pic, 3 = the pieces; late: another map comes with the next frame */
+    int vx, vy, gx, gy; uint64_t began;      /* the map's dot at the window's corner; where a move began, and when (0 = none) */
 } G;
 
 static struct { int on, what, moved, row; float x0, y0, x, y; } T;  /* a finger's or the mouse's press: where it began (page units), the row that was chosen then */
@@ -81,7 +87,7 @@ static void add(int kind, float x, float y) {
         if (!p) return;
         G.mark = p;
     }
-    G.mark[G.nmark++] = (mark_t){(uint8_t)kind, x, y};
+    G.mark[G.nmark++] = (mark_t){.kind = (uint8_t)kind, .x = x, .y = y};
 }
 /* exits side by side that lead to the same map are one: one mark in their middle */
 static void exits(const md_map *m) {
@@ -104,7 +110,9 @@ static void exits(const md_map *m) {
             }
         }
         x1 = x1 > m->w ? m->w : x1; y1 = y1 > m->h ? m->h : y1;
+        const int n = G.nmark;
         add(M_EXIT, (float)(x0 + x1) / 2, (float)(y0 + y1) / 2);
+        if (G.nmark > n) { G.mark[n].num = mp_number(&G.p, m->id, &m->exit[i]); G.mark[n].door = mp_house(&G.p, m->id, &m->exit[i]) != 0; }
     }
     free(done);
 }
@@ -206,9 +214,16 @@ static void used(const md_map *m) {  /* the rooms and the marks */
     for (int i = 0; i < G.nmark; i++) mv_add(&G.v, (int)G.mark[i].x, (int)G.mark[i].y);
     mv_rim(m, &G.v);
 }
+static void drop_pieces(void) {
+    for (int i = 0; i < MV_PIECES; i++) if (G.big.there[i]) gl1_overlay_layer_put(GL1_LAYER_MAP + 1 + i, (const uint8_t[4]){0}, 1, 1);
+    memset(&G.big, 0, sizeof G.big);
+}
 void mappage_close(void) {
-    if (G.nall) rt_log("map page: closed, %d maps given back\n", G.nall);
+    if (G.nall) rt_log("map page: closed, %d maps given back, %d pieces drawn\n", G.nall, G.big.made);
+    if (G.sent) gl1_overlay_layer_put(GL1_LAYER_MAP, (const uint8_t[4]){0}, 1, 1);  /* (its memory on the graphics card, too) */
+    drop_pieces();
     mappic_free();
+    mapsign_free();
     mp_free(&G.p);
     mp_names_free(&G.eng);
     md_free(G.all, G.nall);
@@ -218,14 +233,27 @@ void mappage_close(void) {
     memset(&G, 0, sizeof G);
     G.gen = gen;
 }
-static void show(int area) {  /* an area of the list */
+static int g_win_w, g_win_h;  /* the map's window, in pixels, as drawn last */
+static int dots(int w, int h) {  /* dots a tile with all of the map in the window; says whether it can be shown closer, and if it is. */
+    const int s8 = (int)(g_k * 6 + .5f), most = (s8 > 1 ? s8 : 1) * 8, big = (int)ceilf(g_k * 2 - .1f) * 16;  /* at most 48 dots a tile at 1920 x 1080; zoomed in 32, always a whole step of the pixel art, so it is sharp */
+    int t = mappic_fit(G.v.x1 - G.v.x0, G.v.y1 - G.v.y0, w, h);
+    t = t > most ? most : t;
+    G.can_zoom = t < big;
+    G.zoom = G.view && G.can_zoom;
+    return G.zoom ? big : t;
+}
+static void middle(void) {  /* on the hero, else on the middle of the rooms */
+    if (G.m->id == G.here) { G.cx = (float)G.hx + .5f; G.cy = (float)G.hy + .5f; }
+    else { G.cx = (float)(G.v.x0 + G.v.x1) / 2; G.cy = (float)(G.v.y0 + G.v.y1) / 2; }
+}
+static void show(int area) {  /* an area of the list, in the view the player is in */
     const settings_t *s = &g_settings;
     G.area = area;
     for (G.row = 0; G.row + 1 < G.p.nrow && G.p.row[G.row + 1].first <= area; G.row++) {}
     const md_map *m = G.p.area[area].known ? map_of(G.p.area[area].map) : NULL;
     if (m == G.m && m) return;
     G.m = m;
-    G.nmark = 0; G.zoom = 0; G.can_zoom = 0;
+    G.nmark = 0; G.zoom = 0; G.can_zoom = 0; G.began = 0;
     G.box = G.find = (num_t){0, 0};
     if (!m) return;
     exits(m);
@@ -233,6 +261,8 @@ static void show(int area) {  /* an area of the list */
     used(m);
     mappic_begin(m, s->pixel_mode ? s->pix_src[PXC_TILES] : PXS_ORIG, settings_art_set(s, PXC_TILES));
     G.ready = 0;
+    middle();
+    if (g_win_w) dots(g_win_w, g_win_h);  /* (a press may come before the next picture) */
 }
 /* has the map the party is on a page? By its name (mapplace.c: the maps with number 0 are rooms for scenes; an empty name is a Challenge Dungeon). Read once for a map, for the touch look's button */
 int mappage_can(void) {
@@ -277,9 +307,17 @@ int mappage_open(void) {
     }
     title(m);
     G.hx = now.x; G.hy = now.y;
+    { const char *e = test_getenv("FFD_TEST_HERO"); if (e) sscanf(e, "%d:%d", &G.hx, &G.hy); }  /* TEST x:y: the leader's sign on this field, for the map's edges */
+    G.view = 1;  /* it opens closer, on the hero (owner, 12-28) */
     totals();
+    int pic = -1, col = 0;
+    mapsign_begin(mapnow_hero(&pic, &col) ? pic : -1, col);
+    G.boxes = G.box_all.n > 0;
+    for (int a = 0; a < G.p.narea && !G.doors; a++) {
+        const md_map *k = map_of(G.p.area[a].map);
+        for (int i = 0; k && i < k->nexit && !G.doors; i++) G.doors = k->exit[i].plain && mp_house(&G.p, k->id, &k->exit[i]);
+    }
     show(G.p.area_here);
-    if (G.m) { G.zoom = 1; G.cx = (float)G.hx + .5f; G.cy = (float)G.hy + .5f; }  /* it opens closer, on the hero (owner, 12-28); other areas are shown whole. A small map: picture() */
     int ne = 0, nc = 0, np = 0;
     for (int i = 0; i < m->nexit; i++) np += m->exit[i].plain;
     for (int i = 0; i < G.nmark; i++) { ne += G.mark[i].kind == M_EXIT; nc += G.mark[i].kind != M_EXIT; }
@@ -299,19 +337,23 @@ static void to_area(int d) {
     if (G.area + d >= w->first && G.area + d < w->first + w->n) show(G.area + d);
 }
 
+static void move(float x, float y) { G.cx += x; G.cy += y; G.gx = G.vx; G.gy = G.vy; G.began = SDL_GetTicksNS(); }  /* it glides there from where it is now */
 int mappage_press(int pb) {
     const float step = 4;
     switch (pb) {
-    case PB_B: case PB_START: case PB_R: case PB_X: return 1;
+    case PB_B: case PB_START: case PB_X: return 1;
+    case PB_L: if (G.area > 0) show(G.area - 1); break;  /* all areas of the list, one after the other */
+    case PB_R: if (G.area + 1 < G.p.narea) show(G.area + 1); break;
     case PB_Y:
         if (!G.can_zoom) break;
-        G.zoom = !G.zoom;
-        if (G.m->id == G.here) { G.cx = (float)G.hx + .5f; G.cy = (float)G.hy + .5f; }
+        G.view = G.zoom = !G.zoom;
+        if (G.m->id == G.here) middle();
         break;
-    case PB_LEFT: if (G.zoom) G.cx -= step; else to_area(-1); break;
-    case PB_RIGHT: if (G.zoom) G.cx += step; else to_area(1); break;
-    case PB_UP: if (G.zoom) G.cy -= step; else to_row(G.row - 1); break;
-    case PB_DOWN: if (G.zoom) G.cy += step; else to_row(G.row + 1); break;
+    /* a map that can be shown closer: the D-pad moves it, and does nothing while all of it is shown. A small one, or "???": it chooses, too */
+    case PB_LEFT: if (G.zoom) move(-step, 0); else if (!G.can_zoom) to_area(-1); break;
+    case PB_RIGHT: if (G.zoom) move(step, 0); else if (!G.can_zoom) to_area(1); break;
+    case PB_UP: if (G.zoom) move(0, -step); else if (!G.can_zoom) to_row(G.row - 1); break;
+    case PB_DOWN: if (G.zoom) move(0, step); else if (!G.can_zoom) to_row(G.row + 1); break;
     default: break;
     }
     return 0;
@@ -350,14 +392,107 @@ static int list_top(void) {
     if (top > G.p.nrow - g_l.rows) top = G.p.nrow - g_l.rows;
     return top < 0 ? 0 : top;
 }
+/* the signs stand on the lower edge of their cell. Whole steps of the pixel art: while all of the map is shown by the page's size, close up as large as the map's own things.
+ * The same in every strip of the map: nothing here may ask what part of it is drawn */
+static mv_box g_to;  /* as far as the view goes on this map: a sign that would stick out there (its field at the map's edge) moves in */
+static int in(int at, int size, int from, int to) { return at < from ? from : at + size > to ? to - size : at; }
+typedef struct { const ov_canvas *pic; int x, y; } spot_t;
+static spot_t exit_spot(const mark_t *m, int t, int big) {
+    const ov_canvas *p = m->door && mapsign_there(MS_DOOR) ? mapsign_pic(MS_DOOR, big) : mapsign_pic(MS_STAIRS, (int)fmaxf(g_k < .5f ? 1 : 2, G.zoom ? (float)big : roundf(2 * g_k)));
+    if (!p) return (spot_t){0};
+    return (spot_t){p, in((int)(m->x * (float)t) - p->w / 2, p->w, g_to.x0, g_to.x1), in((int)((m->y + .5f) * (float)t) - p->h, p->h, g_to.y0, g_to.y1)};
+}
+static int touches(int x, int y, int w, int h, const spot_t *b) { return b->pic && x < b->x + b->pic->w && b->x < x + w && y < b->y + b->pic->h && b->y < y + h; }
+static spot_t hero_spot(int t, int big) {  /* the party's leader; no picture = not on this map, or not known */
+    const ov_canvas *h = G.m->id == G.here ? mapsign_pic(MS_HERO, big) : NULL;
+    if (!h) return (spot_t){0};
+    return (spot_t){h, in((int)(((float)G.hx + .5f) * (float)t) - h->w / 2, h->w, g_to.x0, g_to.x1), in((int)((float)(G.hy + 1) * (float)t) - h->h, h->h, g_to.y0, g_to.y1)};
+}
+static int below(const spot_t *s, const spot_t *h) {  /* the leader stands on this sign: at least half of it lies below theirs */
+    if (!s->pic || !h->pic) return 0;
+    const int w = (s->x + s->pic->w < h->x + h->pic->w ? s->x + s->pic->w : h->x + h->pic->w) - (s->x > h->x ? s->x : h->x), e = (s->y + s->pic->h < h->y + h->pic->h ? s->y + s->pic->h : h->y + h->pic->h) - (s->y > h->y ? s->y : h->y);
+    return w > 0 && e > 0 && 2 * w * e >= s->pic->w * s->pic->h;
+}
+static void marks(ov_canvas *c, int t, int ox, int oy) {
+    const int dot = G.zoom ? (t + 8) / 16 : (int)fmaxf(1, roundf(1.5f * g_k)), old = (int)fmaxf(1, (float)(t / 8 > (int)(g_k * 3 + .5f) ? t / 8 : (int)(g_k * 3 + .5f)));
+    const spot_t hero = hero_spot(t, dot);
+    for (int i = 0; i < G.nmark; i++) if (G.mark[i].kind == M_EXIT) { const spot_t s = exit_spot(&G.mark[i], t, dot); if (!below(&s, &hero)) mapsign_put(c, s.pic, s.x - ox, s.y - oy); }  /* (where the leader stands: only a rim of it would show) */
+    for (int kind = M_CLOSED; kind <= M_OPEN; kind++)
+        for (int i = 0; i < G.nmark; i++) {
+            const mark_t *m = &G.mark[i];
+            if (m->kind != kind) continue;
+            const ov_canvas *p = mapsign_pic(kind == M_OPEN ? MS_OPEN : MS_CLOSED, dot);
+            const icon_t *ic = &k_icon[kind];
+            if (p) mapsign_put(c, p, in((int)(m->x * (float)t) - p->w / 2, p->w, g_to.x0, g_to.x1) - ox, in((int)(m->y * (float)t) - p->h / 2, p->h, g_to.y0, g_to.y1) - oy);
+            else put(c, ic, (int)(m->x * (float)t) - ox - ic->w * old / 2, (int)(m->y * (float)t) - oy - ic->h * old / 2, old);
+        }
+    for (int i = 0; i < G.nmark; i++) {  /* the numbers: above their sign, or below it where they would cover a neighbour's */
+        if (G.mark[i].kind != M_EXIT || !G.mark[i].num) continue;
+        const ov_canvas *p = mapsign_number(G.mark[i].num, dot);
+        const spot_t s = exit_spot(&G.mark[i], t, dot);
+        if (!p || !s.pic || below(&s, &hero)) continue;
+        const int x = in(s.x + s.pic->w / 2 - p->w / 2, p->w, g_to.x0, g_to.x1);
+        int y = s.y - p->h, over = y < g_to.y0;
+        for (int j = 0; j < G.nmark; j++) if (j != i && G.mark[j].kind == M_EXIT) { const spot_t b = exit_spot(&G.mark[j], t, dot); over |= touches(x, y, p->w, p->h, &b); }
+        if (over) y = s.y + s.pic->h;
+        mapsign_put(c, p, x - ox, y - oy);
+    }
+    if (G.m->id != G.here) return;
+    const ov_canvas *h = hero.pic, *a = mapsign_pic(MS_ARROW, (int)fmaxf(1, roundf(3 * g_k)));
+    const int hx = (int)(((float)G.hx + .5f) * (float)t);
+    if (h && a) {  /* the leader, and a small arrow above; where the map ends there, below and pointing up */
+        const int x = hero.x, y = hero.y, under = y - a->h < g_to.y0;
+        mapsign_put(c, h, x - ox, y - oy);
+        mapsign_put_up(c, a, x + h->w / 2 - a->w / 2 - ox, (under ? y + h->h : y - a->h) - oy, under);
+    } else put(c, &k_icon[M_YOU], hx - ox - 11 * old / 2, (int)(((float)G.hy + .25f) * (float)t) - oy - 11 * old, old);  /* its tip on the hero */
+}
+#ifdef __ANDROID__
+enum { MOST = 32 << 20 };
+#else
+enum { MOST = 64 << 20 };
+#endif
+_Static_assert(GL1_LAYER_MAP + 1 + MV_PIECES <= GL1_LAYERS, "gl1.h: more layers");
+/* close up: every piece the view needs now, and then those near it, for a small part of the frame's time, so that they are there when the map moves on */
+static void pieces(int w, int h, int t, int dark) {
+    const uint64_t t0 = SDL_GetTicksNS();
+    if (G.big.m != G.m || G.big.win != w || G.big.high != h || G.big.t != t) {
+        const int side = g_k > 2.2f ? 512 : 256;
+        if (G.big.side != side) drop_pieces();
+        memset(&G.big.set, 0, sizeof G.big.set);  /* (another map: the places are empty, but their pictures on the graphics card stay to be written again. To make some thirty new ones took longer than to draw them) */
+        G.big.m = G.m; G.big.win = w; G.big.high = h; G.big.t = t; G.big.side = side;
+        mv_range(G.v.x0, G.v.x1, G.m->w, dark, t, w, &G.big.x0, &G.big.x1); mv_range(G.v.y0, G.v.y1, G.m->h, dark, t, h, &G.big.y0, &G.big.y1);
+        G.big.x1 += w; G.big.y1 += h;
+        g_to = (mv_box){G.big.x0, G.big.y0, G.big.x1, G.big.y1};
+        const int one = G.big.side * G.big.side * 4, need = (w / G.big.side + 2) * (h / G.big.side + 2);
+        G.big.set.n = MOST / one > need ? MOST / one : need;
+        if (G.big.set.n > MV_PIECES) G.big.set.n = MV_PIECES;
+    }
+    const int side = G.big.side;
+    const mv_box view = mv_pieces(G.vx, G.vy, G.vx + w, G.vy + h, side), all = mv_pieces(G.big.x0, G.big.y0, G.big.x1, G.big.y1, side);
+    G.big.set.now++;
+    for (int i = 0; i < G.big.set.n; i++) { mv_piece *p = &G.big.set.p[i]; if (p->seen && p->x >= view.x0 && p->x < view.x1 && p->y >= view.y0 && p->y < view.y1) p->seen = G.big.set.now; }
+    ov_canvas c = {NULL, side, side, (size_t)side * (size_t)side * 4};
+    int ahead = 0;
+    for (int x = 0, y = 0, is; (is = mv_want(&G.big.set, view, all, &x, &y)) == 2 || (is && ahead < 4 && SDL_GetTicksNS() - t0 < 1500000); ahead++) {
+        const int at = mv_place(&G.big.set, view, x, y);
+        if (at < 0 || (!c.px && !(c.px = malloc(c.cap)))) break;
+        mappic_draw(c.px, side, side, t, x * side, y * side, G.m->id == G.here ? (const uint16_t *const *)G.copy : NULL);
+        marks(&c, t, x * side, y * side);
+        gl1_overlay_layer_put(GL1_LAYER_MAP + 1 + at, c.px, side, side);
+        G.big.there[at] = 1;
+        G.big.made++;
+    }
+    free(c.px);
+}
 static void picture(int w, int h) {
-    const int s8 = (int)(g_k * 6 + .5f), most = (s8 > 1 ? s8 : 1) * 8, big = (int)ceilf(g_k * 2 - .1f) * 16;  /* at most 48 dots a tile at 1920 x 1080; zoomed in 32, always a whole step of the pixel art, so it is sharp */
-    int t = mappic_fit(G.v.x1 - G.v.x0, G.v.y1 - G.v.y0, w, h);
-    t = t > most ? most : t;
-    G.can_zoom = t < big;
-    if (!G.can_zoom) G.zoom = 0;
-    if (G.zoom) t = big;
+    g_win_w = w; g_win_h = h;
+    const int t = dots(w, h);
     const int dark = mappic_dark(), ox = mv_at(&G.cx, G.v.x0, G.v.x1, G.m->w, dark, t, w), oy = mv_at(&G.cy, G.v.y0, G.v.y1, G.m->h, dark, t, h);
+    const float ms = G.began ? (float)(SDL_GetTicksNS() - G.began) / 1e6f : MV_MOVE;
+    if (ms >= MV_MOVE || G.t != t) G.began = 0;
+    G.vx = G.began ? mv_glide(G.gx, ox, ms) : ox; G.vy = G.began ? mv_glide(G.gy, oy, ms) : oy;
+    G.t = t;
+    if (G.zoom && G.ready == 1) { pieces(w, h, t, dark); return; }
     if (G.is.m == G.m && G.is.w == w && G.is.h == h && G.is.t == t && G.is.ox == ox && G.is.oy == oy && G.is.ready == G.ready && G.pic.px) return;
     if (G.pic.w != w || G.pic.h != h || !G.pic.px) {
         free(G.pic.px);
@@ -365,18 +500,12 @@ static void picture(int w, int h) {
         if (!G.pic.px) return;
     }
     mappic_draw(G.pic.px, w, h, t, ox, oy, G.m->id == G.here ? (const uint16_t *const *)G.copy : NULL);
-    int s = t / 8, least = (int)(g_k * 3 + .5f);
-    s = s < least ? least : s; s = s < 1 ? 1 : s;
-    for (int pass = M_EXIT; G.ready == 1 && pass <= M_OPEN; pass++)
-        for (int i = 0; i < G.nmark; i++) {
-            const icon_t *ic = &k_icon[G.mark[i].kind];
-            if (G.mark[i].kind == pass) put(&G.pic, ic, (int)(G.mark[i].x * (float)t) - ox - ic->w * s / 2, (int)(G.mark[i].y * (float)t) - oy - ic->h * s / 2, s);
-        }
-    if (G.ready == 1 && G.m->id == G.here) put(&G.pic, &k_icon[M_YOU], (int)(((float)G.hx + .5f) * (float)t) - ox - 11 * s / 2, (int)(((float)G.hy + .25f) * (float)t) - oy - 11 * s, s);  /* its tip on the hero */
+    g_to = (mv_box){ox, oy, ox + w, oy + h};
+    if (G.ready == 1) marks(&G.pic, t, ox, oy);
     G.is.m = G.m; G.is.w = w; G.is.h = h; G.is.t = t; G.is.ox = ox; G.is.oy = oy; G.is.ready = G.ready;
-    G.t = t;
     G.gen++;
 }
+#define NOTHING 0xff0c0c0cu  /* the ground of an area the party has not been to */
 /* a line of the right column: all by the height of a capital, so words and numbers stand on one line; right: x is where it ends */
 static void words(float x, float y, float h, const char *s, float z, uint32_t c, int right) { bp_text_line(right ? x - bp_text_width(s, z) : x, y, h, s, z, c); }
 static void small_arrow(float cx, float y, int up) { for (int i = 0; i < 8; i++) { const float w = 3.f * (float)(up ? i + 1 : 8 - i); bp_rect(cx - w / 2, y + 2 * (float)i, w, 2, 0, MK_WHITE, MK_WHITE, 1); } }
@@ -412,8 +541,15 @@ static void list(void) {
         if (part) words(SX + 2 * PAD, g_l.row_y, H, part, mk_fit(part, T_ROW, 22, room - PAD), mk_soft(), 0);
         const float y = areas_y();
         if (y >= 0) {  /* a wood, a town: no floors, but other maps */
-            mk_bar(SX + 12, y + 3, SW - 24, H - 6);
-            words(SX + PAD, y, H, "More areas", mk_fit("More areas", T_ROW, 20, SW - PAD - arrows), MK_WHITE, 0);
+            char now[160], *more = NULL;
+            mp_label(now, sizeof now, &G.p, G.area, G.all, G.nall, mapnow_text);  /* which one it is; with the hero's sign where the party is */
+            if (!now[0]) snprintf(now, sizeof now, "More areas");
+            const float wide = SW - 87 - arrows;
+            if (mk_fit(now, T_ROW, 20, wide) < 34) more = strstr(now, " / ") ? strstr(now, " / ") + 3 : strstr(now, ", ") ? strstr(now, ", ") + 2 : NULL;  /* "Armorer / Weaponsmith": two lines rather than tiny words */
+            mk_bar(SX + 12, y + 3, SW - 24, (more ? 2 * H - 10 : H) - 6);
+            if (G.area == G.p.area_here) legend_icon(&k_icon[M_YOU], SX + 57, y + H / 2, 2.6f);
+            if (more) { words(SX + 87, y + H - 10, H, more, mk_fit(more, T_ROW, 20, SW - 87 - PAD), MK_WHITE, 0); more[-1] = 0; }
+            words(SX + 87, y, H, now, mk_fit(now, T_ROW, 20, wide), MK_WHITE, 0);
             more_areas(y);
         }
         return;
@@ -432,14 +568,26 @@ static void list(void) {
     if (top > 0) small_arrow(SX + SW - 24, g_l.row_y - 14, 1);
     if (top + g_l.rows < G.p.nrow) small_arrow(SX + SW - 24, g_l.y0 + g_l.list_h - 24, 0);
 }
+static float row_wide(const char *s) { return bp_text_width(s, T_ROW); }
 /* chests and hidden items never together: a heading each, below it one line a number that says what it counts. One size for all of it */
 static void numbers(void) {
     const struct { const char *t; const num_t *here, *all; } g[2] = {{"Chests", &G.box, &G.box_all}, {"Hidden items", &G.find, &G.find_all}};
-    const char *const where[2] = {"This area", G.p.row[0].floor ? "All floors" : "All areas"};
+    char now[160];
+    mp_short(now, sizeof now, &G.p.area[G.area]);
+    if (G.p.area[G.area].known) mp_label(now, sizeof now, &G.p, G.area, G.all, G.nall, mapnow_text);  /* the name it has in the list; where the list shows the parts of a town, it stands only here */
+    float value = 0;  /* what stands at the right of that line */
+    for (int i = 0; i < 2; i++) if (g[i].all->n) {
+        char v[40];
+        snprintf(v, sizeof v, !G.m ? "???" : g[i].here->n ? "%d / %d" : "none", g[i].here->got, g[i].here->n);
+        value = fmaxf(value, bp_text_width(v, T_ROW));
+    }
+    const float room = SW - 3 * PAD - 18 - value;
+    mp_cut(now, sizeof now, row_wide, room);  /* too long for the line: "Inn / Sund..." (owner 12-29) */
+    const char *const where[2] = {now[0] ? now : "This area", G.p.row[0].floor ? "All floors" : "All areas"};
     const int two = G.p.narea > 1;
     int lines = 0;
     float z = T_ROW;
-    for (int i = 0; i < 2; i++) { lines += 1 + (two && g[i].all->n ? 2 : 0); z = mk_fit(g[i].t, z, 20, 300); z = mk_fit(where[i], z, 20, 300); }
+    for (int i = 0; i < 2; i++) { lines += 1 + (two && g[i].all->n ? 2 : 0); z = mk_fit(g[i].t, z, 20, 300); if (i || !now[0]) z = mk_fit(where[i], z, 20, 300); }
     const float gap = lines > 4 ? 6 : 12, step = lines <= 4 ? 60 : fminf(60, 46 + (float)(g_l.num_h - 309) / (float)lines);
     float y = g_l.num_y + (g_l.num_h - step * (float)lines - gap) / 2;
     char v[40];
@@ -465,60 +613,103 @@ static void foot(float x, const char *t) {
     mk_window(x, g_l.foot_y, FOOT_W, g_l.foot_h);
     bp_text_box(x, g_l.foot_y, FOOT_W, g_l.foot_h, t, mk_fit(t, T_ROW, 20, FOOT_W - 40), MK_WHITE);
 }
+/* what the signs mean: only those this place has. Two rows, or three where it has all five */
+static void signs(void) {
+    struct { int kind, pic; const char *t; int col, row; } k[5] = {{M_YOU, MS_ARROW, "You", 0, 0}, {M_EXIT, MS_STAIRS, "Exit", 0, 1}};
+    int n = 2;
+    const int doors = G.doors && mapsign_there(MS_DOOR), three = doors && G.boxes;
+    if (doors) { k[n].kind = M_EXIT; k[n].pic = MS_DOOR; k[n].t = "Door"; k[n].col = !three; k[n++].row = three ? 2 : 0; }
+    if (G.boxes) { k[n].kind = M_CLOSED; k[n].pic = MS_CLOSED; k[n].t = "Closed chest"; k[n].col = 1; k[n++].row = 0; k[n].kind = M_OPEN; k[n].pic = MS_OPEN; k[n].t = "Open chest"; k[n].col = 1; k[n++].row = 1; }
+    const float step = three ? fminf(56, (float)(g_l.y1 - g_l.sign_y - 20) / 3) : 68;
+    float z = three ? 34 : T_SIGN, w[2];
+    for (;; z -= 1) {  /* one size for all, as large as the two columns have room */
+        w[0] = w[1] = 0;
+        for (int i = 0; i < n; i++) w[k[i].col] = fmaxf(w[k[i].col], bp_text_width(k[i].t, z));
+        if (z <= 20 || w[0] + w[1] + 2 * 54 + 2 * 24 + 18 <= SW) break;
+    }
+    const float x1 = SX + SW - 24 - w[1] - 54;  /* the second column ends at the frame's inner edge, or stands near the first */
+    for (int i = 0; i < n; i++) {
+        const float x = k[i].col ? fminf(x1, SX + 24 + 54 + w[0] + 60) : SX + 24, y = (float)g_l.sign_y + ((float)(g_l.y1 - g_l.sign_y) - step * (three ? 3 : 2)) / 2 + step * (float)k[i].row;
+        const ov_canvas *p = i < 2 ? NULL : mapsign_pic(k[i].pic, (int)fmaxf(1, floorf((k[i].pic == MS_DOOR ? 2 : 1.5f) * g_k + .5f)));
+        if (p) bp_sprite_exact(x + 21, y + step / 2, p, (uint32_t)(k[i].pic + 1) * 131u + ((uint32_t)custom_art_gen() * 7u ^ pixpack_example_key() ^ (uint32_t)g_settings.pixel_mode << 30));
+        else legend_icon(&k_icon[k[i].kind], x + 21, y + step / 2, three ? 2.6f : 3);
+        words(x + 54, y, step, k[i].t, z, MK_WHITE, 0);
+    }
+}
+static void on_ground(float y, const char *t, float z) { const float w = bp_text_width(t, z) + 2 * z; bp_rect((X0 + X1 - w) / 2, y - 1.1f * z, w, 1.6f * z, 0, NOTHING, NOTHING, 1); }
 static void inside(void *user) {
     (void)user;
     const float mid = (float)(g_l.y0 + g_l.y1) / 2;
     mk_window(X0, g_l.title, 201, 80);
     bp_text_box(X0, g_l.title, 201, 80, "Map", MK_TITLE, MK_WHITE);
     mk_window(X0, g_l.y0, X1 - X0, g_l.y1 - g_l.y0);
-    if (G.m && G.pic.px) bp_image(X0 + IN, g_l.y0 + IN, X1 - X0 - 2 * IN, g_l.y1 - g_l.y0 - 2 * IN, &G.pic, G.gen);
-    if (!G.m) {
-        bp_rect(X0 + IN, g_l.y0 + IN, X1 - X0 - 2 * IN, g_l.y1 - g_l.y0 - 2 * IN, 0, 0xff0c0c0cu, 0xff0c0c0cu, 1);
+    bp_hole(X0 + IN, g_l.y0 + IN, X1 - X0 - 2 * IN, g_l.y1 - g_l.y0 - 2 * IN);  /* the map lies below, or the dark ground of an unknown area: under_page */
+    /* (below the words the same ground: they need one that is not see-through) */
+    const int unknown = !G.m || (G.late && G.shown == 1);  /* (the words stay until the map is there: never an empty window between) */
+    if (unknown) { on_ground(mid - 15, "???", 90); on_ground(mid + 70, "You haven't been here yet.", 44); }
+    else if (G.ready == 2) on_ground(mid, "The map cannot be shown.", 36);
+    if (unknown) {
         bp_text((X0 + X1) / 2.f, mid - 15, "???", 90, mk_soft(), 1);
         bp_text((X0 + X1) / 2.f, mid + 70, "You haven't been here yet.", 44, MK_WHITE, 1);
-    } else if (G.ready == 2) bp_text((X0 + X1) / 2.f, (g_l.y0 + g_l.y1) / 2.f, "The map cannot be shown.", 36, MK_WHITE, 1);
+    } else if (G.ready == 2) bp_text((X0 + X1) / 2.f, mid, "The map cannot be shown.", 36, MK_WHITE, 1);
     mk_window(SX, g_l.y0, SW, g_l.list_h);
     list();
     mk_window(SX, g_l.num_y, SW, g_l.num_h);
     numbers();
     mk_window(SX, g_l.sign_y, SW, g_l.y1 - g_l.sign_y);
-    static const struct { int kind; const char *t; int col, row; } k[4] = {{M_YOU, "You", 0, 0}, {M_EXIT, "Exit", 0, 1}, {M_CLOSED, "Closed chest", 1, 0}, {M_OPEN, "Open chest", 1, 1}};
-    float z = T_SIGN, w[2];
-    for (;; z -= 1) {  /* one size for the four, as large as the two columns have room */
-        w[0] = fmaxf(bp_text_width(k[0].t, z), bp_text_width(k[1].t, z)); w[1] = fmaxf(bp_text_width(k[2].t, z), bp_text_width(k[3].t, z));
-        if (z <= 20 || w[0] + w[1] + 2 * 54 + 2 * 24 + 18 <= SW) break;
-    }
-    const float x1 = SX + SW - 24 - w[1] - 54;  /* the second column ends at the frame's inner edge, or stands near the first */
-    for (int i = 0; i < 4; i++) {
-        const float x = k[i].col ? fminf(x1, SX + 24 + 54 + w[0] + 60) : SX + 24, y = (float)g_l.sign_y + (float)(g_l.y1 - g_l.sign_y - 135) / 2 + 68 * (float)k[i].row;
-        legend_icon(&k_icon[k[i].kind], x + 21, y + 34, 3);
-        words(x + 54, y, 68, k[i].t, z, MK_WHITE, 0);
-    }
+    signs();
     if (!g_touch) return;
     if (G.m && G.can_zoom) foot(X1 - FOOT_W, G.zoom ? "Whole map" : "Zoom");
     foot(SX + SW - FOOT_W, "Back");
 }
+/* the map lies below the page as a picture of its own, exactly where the page has a hole for it: so a move sends only that, and the page with all its words stays as it is */
+static void under_page(int w, int h) {
+    const float ox = ((float)w - 1920 * g_k) / 2, oy = ((float)h - 1080 * g_k) / 2;  /* as mk_page */
+    const float x = floorf(ox + (X0 + IN) * g_k + .5f), y = floorf(oy + (float)(g_l.y0 + IN) * g_k + .5f);
+    if (G.shown < 2) {
+        gl1_overlay_fill((int)x, (int)y, (int)lroundf((X1 - X0 - 2 * IN) * g_k), (int)lroundf((float)(g_l.y1 - g_l.y0 - 2 * IN) * g_k), (NOTHING & 255) / 255.f, (NOTHING >> 8 & 255) / 255.f, (NOTHING >> 16 & 255) / 255.f, 1);
+        return;
+    }
+    if (G.shown == 3) {
+        const int side = G.big.side;
+        for (int i = 0; i < G.big.set.n; i++) {
+            const mv_piece *p = &G.big.set.p[i];
+            if (p->seen != G.big.set.now) continue;
+            const int px = p->x * side - G.vx, py = p->y * side - G.vy;  /* where it lies in the window; what sticks out is left away */
+            const int a0 = px < 0 ? -px : 0, b0 = py < 0 ? -py : 0, a1 = px + side > G.big.win ? G.big.win - px : side, b1 = py + side > G.big.high ? G.big.high - py : side;
+            if (a0 < a1 && b0 < b1) gl1_overlay_layer_draw(GL1_LAYER_MAP + 1 + i, x + (float)(px + a0), y + (float)(py + b0), (float)(a1 - a0), (float)(b1 - b0), (float)a0 / (float)side, (float)b0 / (float)side, (float)a1 / (float)side, (float)b1 / (float)side, 1);
+        }
+        return;
+    }
+    if (!G.pic.px || !G.pic.w) return;
+    if (G.sent != G.gen || !gl1_overlay_layer_has(GL1_LAYER_MAP, G.pic.w, G.pic.h)) { gl1_overlay_layer_put(GL1_LAYER_MAP, G.pic.px, G.pic.w, G.pic.h); G.sent = G.gen; }
+    gl1_overlay_layer_draw(GL1_LAYER_MAP, x, y, (float)G.pic.w, (float)G.pic.h, 0, 0, 1, 1, 1);
+}
 void mappage_draw(int w, int h, int touch, int style) {
     if (!G.p.narea) return;
-    int btn[4], n = 0;
-    const char *label[4];
+    int btn[6], n = 0;
+    const char *label[6];
     g_k = fminf((float)w / 1920, (float)h / 1080);
     layout(touch, h);
-    if (G.m) {
+    if (G.m && !G.ready && G.shown && !G.late) G.late = 1;  /* another area: its name and numbers now, its map with the next frame (at 4K each is some milliseconds of work) */
+    else if (!G.m) { G.shown = 1; G.late = 0; }
+    else {
         const int first = !G.ready;
+        G.late = 0;
         const uint64_t t0 = SDL_GetTicksNS();
         while (!G.ready) G.ready = mappic_step();  /* (one or two sheets, some milliseconds: rather that than a black frame) */
         const uint64_t t1 = SDL_GetTicksNS();
         picture((int)lroundf((X1 - X0 - 2 * IN) * g_k), (int)lroundf((g_l.y1 - g_l.y0 - 2 * IN) * g_k));
         if (first) rt_log("map page: the sheets in %.1f ms, the picture in %.1f ms\n", (double)(t1 - t0) / 1e6, (double)(SDL_GetTicksNS() - t1) / 1e6);
+        G.shown = G.ready != 1 ? 1 : G.zoom && G.big.m == G.m && G.big.t == G.t ? 3 : G.pic.px && G.pic.w ? 2 : 1;
     }
     if (G.zoom) { btn[n] = OVG_DPAD; label[n++] = "Move"; }
-    if (!G.zoom && G.p.nrow > 1) { btn[n] = OVG_DPAD_UD; label[n++] = G.p.row[0].floor ? "Floor" : "Part"; }
-    if (!G.zoom && G.p.row[G.row].n > 1) { btn[n] = OVG_DPAD_LR; label[n++] = "Area"; }
+    if (G.p.narea > 1) { btn[n] = OVG_L; label[n++] = ""; btn[n] = OVG_R; label[n++] = G.p.nrow < 2 ? "Area" : G.p.row[0].floor ? "Floor" : "Part"; }
     if (G.m && G.can_zoom) { btn[n] = OVG_Y; label[n++] = G.zoom ? "Whole map" : "Zoom"; }
     btn[n] = OVG_B; label[n++] = "Back";
     gl1_overlay_fill(0, 0, w, h, .03f, .05f, .16f, .93f);
     const mk_page_t p = {.x = X0, .y = g_l.title, .w = SX + SW - X0, .h = (touch ? g_l.foot_y + g_l.foot_h : g_l.y1) - g_l.title, .bare = 1, .draw = inside, .nkey = touch ? 0 : n, .btn = btn, .label = label, .style = style};
+    under_page(w, h);
     mk_page(&p, w, h);
 }
 
@@ -549,7 +740,7 @@ static void zoom_to(float wx, float wy) {  /* that point of the picture to the m
     mk_point(wx, wy, &x, &y);
     G.cx += (x - (X0 + X1) / 2.f) * g_k / (float)(G.t > 0 ? G.t : 1);
     G.cy += (y - (g_l.y0 + g_l.y1) / 2.f) * g_k / (float)(G.t > 0 ? G.t : 1);
-    G.zoom = 1;
+    G.view = G.zoom = 1;
 }
 int mappage_touch(int action, float wx, float wy) {
     float x, y;
@@ -563,7 +754,7 @@ int mappage_touch(int action, float wx, float wy) {
     if (fabsf(x - T.x0) > 18 || fabsf(y - T.y0) > 18) T.moved = 1;
     if (action == 1) {
         if (!T.moved) return 0;
-        if (T.what == W_MAP && G.zoom && G.t > 0) { G.cx -= (x - T.x) * g_k / (float)G.t; G.cy -= (y - T.y) * g_k / (float)G.t; }
+        if (T.what == W_MAP && G.zoom && G.t > 0) { G.began = 0; G.cx -= (x - T.x) * g_k / (float)G.t; G.cy -= (y - T.y) * g_k / (float)G.t; }
         if (T.what >= W_LIST && G.p.nrow > 1) {  /* the list goes with the finger */
             int r = T.row - (int)lroundf((y - T.y0) / g_l.h);
             r = r < 0 ? 0 : r >= G.p.nrow ? G.p.nrow - 1 : r;
@@ -584,5 +775,5 @@ int mappage_touch(int action, float wx, float wy) {
 void mappage_pinch(float grown, float wx, float wy) {
     T.on = 0;  /* (two fingers: no tap and no move of one) */
     if (grown > 1.2f && !G.zoom && G.can_zoom) zoom_to(wx, wy);
-    if (grown < .83f && G.zoom) G.zoom = 0;
+    if (grown < .83f && G.zoom) G.view = G.zoom = 0;
 }

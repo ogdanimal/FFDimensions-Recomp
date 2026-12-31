@@ -17,6 +17,7 @@ static int g_open;
 static void page_pad(int b) {
     if (b == PB_A || b == PB_B) { g_open = 0; padui_modal = NULL; }  /* the game list stays as it was */
 }
+enum { KEEP_SLOT = 0 };  /* gl1_overlay_rgba_keep's */
 void controls_page_open(void) { g_open = 1; padui_modal = page_pad; }
 int controls_page_active(void) { return g_open; }
 
@@ -82,7 +83,7 @@ static void keycap(ov_canvas *c, int x, int y, int h, const char *t, int *w_out)
     *w_out = tw;
 }
 
-static void page_draw(int win_w, int win_h) {
+static void page_draw(int win_w, int win_h) {  /* into g_pg; after ov_note it is only noted */
     int style = ctrlui_glyph_style(), kb = style == CTRLUI_KEYBOARD;
     int rh = win_h * 8 / 100;  /* row pitch */
     if (rh < 30) rh = 30;
@@ -175,13 +176,21 @@ static void page_draw(int win_w, int win_h) {
         x += ov_glyph(&g_pg, x, y + (rh - gh) / 2, gh, style, OVG_B);
         if (t) ov_text(&g_pg, x + gap, y + (rh - ov_font_height(ts)) / 2, ts, t, 0xffffff);
     }
-    gl1_overlay_rgba(g_pg.px, g_pg.w, g_pg.h, (win_w - pw) / 2, (win_h - ph) / 2);
+}
+static void page_show(int win_w, int win_h) {  /* drawn again only when something in it is another one: its buttons, words, language, font, size */
+    static ov_notes notes;
+    ov_note(&notes);
+    page_draw(win_w, win_h);
+    const int anew = ov_noted(&notes, &g_pg);
+    for (int i = 0; i < anew; i++) { ov_pass(&notes, i); page_draw(win_w, win_h); }
+    ov_clip.on = 0;
+    gl1_overlay_rgba_keep(g_pg.px, g_pg.w, g_pg.h, (win_w - g_pg.w) / 2, (win_h - g_pg.h) / 2, KEEP_SLOT, anew > 0);
 }
 
 void controls_page_draw(int win_w, int win_h) {
     padui_controls_open = controls_page_open;
     if (!ctrlui_active()) { if (g_open) { g_open = 0; padui_modal = NULL; } return; }
-    if (g_open) { page_draw(win_w, win_h); return; }
+    if (g_open) { page_show(win_w, win_h); return; }
     int f = padui_help_focus();
     if (f >= 0) row_draw(win_w, win_h, f);
 }

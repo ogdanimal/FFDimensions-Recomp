@@ -3,8 +3,10 @@
 #define _GNU_SOURCE
 #include "win32.h"
 #include "bestiary.h"
+#include "bstcount.h"
 #include "bstdata.h"
 #include "bstnote.h"
+#include "bstold.h"
 #include "bstseen.h"
 #include "edgeload.h"
 #include "fourjob.h"
@@ -16,6 +18,7 @@
 #include "pixpack.h"
 #include "testhooks.h"
 #include "wsaxis.h"
+#include "../host/settings.h"
 #include "../third_party/stb/stb_image.h"
 #include <ctype.h>
 #include <stdatomic.h>
@@ -186,43 +189,92 @@ static int bits(int rec) {
     return !all ? bs_bits(rec) : all == 1 || e % 3 == 0 ? BS_MET | (rec % 2 ? BS_BEATEN : 0) | (bs_bits(rec) & BS_LOOKED) | (rec % 5 ? BS_LOOKED : 0) : 0;
 }
 static int been(const bd_site *s) { return test_all() ? test_all() == 1 || s->name % 2 : bs_visited(s->scen, s->map) || mapseen_was(s->scen, s->map); }
-static void keep(void) { if (!test_all()) bs_commit(); }
+static void keep(void) { if (!test_all()) { bs_commit(); bc_commit(); } }
 static void places_kept(void) {  /* what this save has visited counts for all of them */
     for (int i = 0; i < g_book.nentry; i++)
         for (int k = 0; k < g_book.entry[i].nsite; k++) { const bd_site *s = &g_book.site[g_book.entry[i].site + k]; if (mapseen_was(s->scen, s->map)) bs_visit(s->scen, s->map); }
+}
+/* what the loaded save proves: read when the page opens (the party stands on a map then). Never while drawing */
+static uint8_t g_story[BS_RECS];
+int bst_show(void) { const int s = g_settings.bestiary_show; return s < 0 || s >= BST_SHOWS ? BST_SHOW_MET : s; }
+int bst_story_off(void) { const fj_settings_t *run = fj_lock_settings(); return run && (run->foes || run->boxes || run->bosses); }
+static void proved(void *u, int rec, int beaten) { ((uint8_t *)u)[rec] |= (uint8_t)(BS_MET | (beaten ? BS_BEATEN : 0)); }
+static void story_read(void) {
+    static uint8_t now[BS_RECS];
+    memset(now, 0, sizeof now);
+    if (bst_show() == BST_SHOW_STORY && !bst_story_off()) bo_read(mapnow_flag, proved, now);  /* (a Rift with other monsters at the story's places: the flags prove nothing) */
+    if (memcmp(now, g_story, sizeof now)) { memcpy(g_story, now, sizeof now); g_own_change++; }
 }
 int bst_open(void) {
     begin();
     while (atomic_load(&g_state) == 1) usleep(1000);
     if (!texts_now()) return 0;
-    if (!g_open) { g_open = 1; places_kept(); }
+    if (!g_open) { g_open = 1; places_kept(); story_read(); }
     return 1;
 }
 void bst_close(void) { g_open = 0; keep(); }
 unsigned bst_change(void) {
     static unsigned art, now;
+    static int show = -1;
+    if (show != bst_show()) { show = bst_show(); now++; if (g_open) story_read(); }
     const unsigned a = pixpack_example_key() * 2u + (unsigned)bst_art();
     if (g_open) texts_now();
     if (a != art) { art = a; now++; }
-    return now + g_own_change + bs_change() + (unsigned)there();
+    return now + g_own_change + bs_change() + bc_change() + (unsigned)there();
 }
 int bst_count(void) { return there() ? g_book.nentry : 0; }
 static const bd_entry *entry(int e) { return there() && e >= 0 && e < g_book.nentry ? &g_book.entry[e] : NULL; }
-static int shown(const bd_entry *x) {  /* the record met last, -1 = none was */
+static int seen(const bd_entry *x) {  /* the record met last, -1 = none was */
     int best = -1;
     for (int i = 0; x && i < x->nrec; i++) { const int r = g_book.of[x->rec + i]; if (bits(r) & BS_MET && (best < 0 || bs_when(r) > bs_when(best))) best = r; }
     return best;
 }
-int bst_met(void) {
-    static unsigned at;
-    static int n;
-    if (!there()) return 0;
-    if (at != bs_change()) { n = 0; for (int e = 0; e < g_book.nentry; e++) n += shown(&g_book.entry[e]) >= 0; at = bs_change(); }
-    return n;
+static int fake_count(int r) { return r % 2 * (r * 7 % 1200); }
+enum { X_BEATEN = 1, X_MARKED = 2, X_STORY = 4, X_PROVEN = 8 };
+static int state(const bd_entry *x) {
+    int s = 0;
+    for (int i = 0; i < x->nrec; i++) {
+        const int r = g_book.of[x->rec + i];
+        if (bits(r) & BS_BEATEN || (!test_all() && bc_count(r))) s |= X_BEATEN;
+        if (bc_marked(r)) s |= X_MARKED;
+        if (g_story[r] & BS_MET) s |= X_STORY;
+        if (g_story[r] & BS_BEATEN) s |= X_PROVEN;
+    }
+    return s;
 }
+static int own(const bd_entry *x) {
+    if (!x) return 0;
+    const int s = state(x), show = bst_show();
+    return s & X_MARKED || (show == BST_SHOW_DEFEATED ? s & X_BEATEN : seen(x) >= 0 || (show == BST_SHOW_STORY && s & X_STORY)) ? 1 : 0;
+}
+static int shown(const bd_entry *x) {  /* the record the list shows for it, -1 = "???": the one met last; never met: its first one, or the one the story knows */
+    if (!x || (bst_show() != BST_SHOW_ALL && !own(x))) return -1;
+    int r = seen(x);
+    for (int i = 0; r < 0 && i < x->nrec; i++) if (g_story[g_book.of[x->rec + i]] & BS_MET) r = g_book.of[x->rec + i];
+    return r >= 0 ? r : g_book.of[x->rec];
+}
+static int g_nseen, g_nown, g_nkept;
+static void both_counts(void) {  /* counted again only when something has changed */
+    static unsigned at[3];
+    static int show = -1;
+    const unsigned now[3] = {bs_change(), bc_change(), g_own_change};
+    if (!memcmp(at, now, sizeof now) && show == bst_show()) return;
+    memcpy(at, now, sizeof now); show = bst_show();
+    g_nseen = g_nown = g_nkept = 0;
+    for (int e = 0; e < g_book.nentry; e++) {
+        const bd_entry *x = &g_book.entry[e];
+        const int met = seen(x) >= 0;
+        g_nseen += met; g_nown += own(x); g_nkept += met || state(x) & (X_BEATEN | X_MARKED);
+    }
+}
+int bst_met(void) { if (!there()) return 0; both_counts(); return g_nseen; }
+int bst_kept(void) { if (!there()) return 0; both_counts(); return g_nkept; }
+int bst_owned(void) { if (!there()) return 0; both_counts(); return g_nown; }
+int bst_own(int e) { return own(entry(e)); }
+int bst_any(void) { return bst_met() > 0 || bc_any(); }
 const char *bst_kind(int b) { static const char *const k[8] = {"Dragon", "Machine", "Demon", "Plant", "Construct", "Beast", "Human", "Undead"}; return k[b & 7]; }
 const char *bst_element(int b) { return g_el[b & 7][0] ? g_el[b & 7] : k_element[b & 7]; }
-const char *bst_name(int e) { const int r = shown(entry(e)); return r >= 0 && texts_now() ? text(&g_mon, r) : NULL; }
+const char *bst_name(int e) { const int r = seen(entry(e)); return r >= 0 && texts_now() ? text(&g_mon, r) : NULL; }
 
 /* places: maps with the same name are one */
 static const char *place_name(const bd_site *s) { return g_place && s->name < g_map.n && g_place[s->name][0] ? g_place[s->name] : s->name ? mapnow_name(s->name) : ""; }
@@ -249,6 +301,31 @@ static int place_at(const bd_entry *x, int want, int *known, int *hidden, const 
     }
     return 0;
 }
+static void count_of(const bd_entry *x, bst_entry *o) {
+    int n = 0;
+    for (int i = 0; i < x->nrec; i++) { const int r = g_book.of[x->rec + i]; n += test_all() ? bits(r) & BS_BEATEN ? fake_count(r) : 0 : bc_count(r); }
+    const int s = state(x);
+    o->count = n < BC_MOST ? n : BC_MOST;
+    o->beaten = s & X_BEATEN ? 1 : 0; o->marked = s & X_MARKED ? 1 : 0; o->proven = s & X_PROVEN ? 1 : 0;
+    o->own = (uint8_t)own(x); o->seen = seen(x) >= 0;
+}
+const char *bst_example(int i) {
+    if (!texts_now()) return "";
+    int n = 0;
+    for (int e = 0; e < g_book.nentry; e++) {
+        const int r = g_book.of[g_book.entry[e].rec];
+        if (!!bd_boss(&g_book, r) == (i == 2) && (i == 2 || n++ == (i == 3 ? 2 : i))) return text(&g_mon, r);
+    }
+    return "";
+}
+int bst_mark(int e, int on) {
+    const bd_entry *x = entry(e);
+    const int s = x ? state(x) : X_BEATEN;
+    if (s & X_BEATEN || !(s & X_MARKED) == !on) return 0;
+    if (on) bc_mark(g_book.of[x->rec], 1); else for (int i = 0; i < x->nrec; i++) bc_mark(g_book.of[x->rec + i], 0);
+    keep();
+    return 1;
+}
 static uint32_t num(int r, int at, int n) { return bd_num(&g_book, r, at, n); }
 void bst_get(int e, bst_entry *o) {
     memset(o, 0, sizeof *o);
@@ -256,8 +333,10 @@ void bst_get(int e, bst_entry *o) {
     const bd_entry *x = entry(e);
     const int r = shown(x);
     if (r < 0 || !texts_now()) return;
-    o->met = 1; o->fresh = 1;
-    for (int i = 0; i < x->nrec; i++) { const int b = bits(g_book.of[x->rec + i]); if (b & BS_BEATEN) o->beaten = 1; if (b & BS_LOOKED) o->fresh = 0; }
+    o->met = 1;
+    count_of(x, o);
+    o->fresh = o->seen;
+    for (int i = 0; i < x->nrec; i++) if (bits(g_book.of[x->rec + i]) & BS_LOOKED) o->fresh = 0;
     o->boss = (uint8_t)bd_boss(&g_book, r);
     o->name = text(&g_mon, r);
     o->level = (int)num(r, BD_LEVEL, 1); o->hp = (int)num(r, BD_HP, 4); o->exp = (int)num(r, BD_EXP, 4); o->gil = (int)num(r, BD_GIL, 4); o->ap = (int)num(r, BD_AP, 1);
@@ -355,15 +434,27 @@ int bst_both(int e) {
     rec = r; key = pixpack_example_key();
     return both;
 }
+int bst_both_with(int e, int art, const uint8_t *px, int w, int h) {
+    const int r = shown(entry(e));
+    if (r < 0 || !px) return 0;
+    const image b = picture_of(r, !art);
+    const int both = b.px && (w != b.w || h != b.h || memcmp(px, b.px, (size_t)w * (size_t)h * 4));
+    free(b.px);
+    return both;
+}
 int bst_art(void) { char id[PXSET_ID]; return pixpack_now(PXC_MON, id) ? BST_PIXEL : BST_HD; }
-uint8_t *bst_ground(int e, int art, int *w, int *h) {  /* what a 640 x 384 view of the battle shows of it (wsaxis.h; lookpic.c scene_row) */
+int bst_ground_name(int e, char name[40]) {
     const bd_entry *x = entry(e);
     const bd_site *s;
-    char name[40], file[48];
+    if (shown(x) < 0 || !place_at(x, 0, NULL, NULL, &s)) return 0;
+    snprintf(name, 40, "btlbg%d_%d", s->bg[0], s->bg[1]);
+    return 1;
+}
+uint8_t *bst_ground(int e, int art, int *w, int *h) { char name[40]; return bst_ground_name(e, name) ? bst_ground_read(name, art, w, h) : NULL; }
+uint8_t *bst_ground_read(const char *name, int art, int *w, int *h) {  /* what a 640 x 384 view of the battle shows of it (wsaxis.h; lookpic.c scene_row) */
+    char file[48];
     size_t len = 0;
     int pw = 0, ph = 0, n = 0, tw = 1, th = 1;
-    if (shown(x) < 0 || !place_at(x, 0, NULL, NULL, &s)) return NULL;
-    snprintf(name, sizeof name, "btlbg%d_%d", s->bg[0], s->bg[1]);
     snprintf(file, sizeof file, "%s.dat", name);
     uint8_t *f = game_file(file, &len), *px = NULL;
     const int plain = f && len > 4 && !memcmp(f, "INP", 3) && stbi_info_from_memory(f + 4, (int)len - 4, &pw, &ph, &n);
@@ -388,29 +479,67 @@ uint8_t *bst_ground(int e, int art, int *w, int *h) {  /* what a 640 x 384 view 
 
 /* ---- the battle */
 static int g_new[16], g_nnew, g_fight;
+static bc_row g_row[BC_KINDS];  /* who has been there in this battle, and how many of them fell */
+static int g_nrow;
+static bc_row *row_of(int rec) {
+    for (int i = 0; i < g_nrow; i++) if (g_row[i].rec == rec) return &g_row[i];
+    if (g_nrow == BC_KINDS) return NULL;
+    g_row[g_nrow] = (bc_row){.rec = rec, .entry = -1};
+    return &g_row[g_nrow++];
+}
 static int tests_log(void) { static int on = -1; if (on < 0) { const char *t = getenv("FFD_BST_LOG"); on = t && *t == '1'; } return on; }  /* tests: who the battle names, when */
-void bst_saw(int rec, int hidden, int drawn) {
+void bst_saw(int rec, int hidden, int drawn, int hp, int full) {
     if (tests_log() && (!g_fight || (hidden && drawn && !bs_bits(rec)))) rt_log("bestiary: %s: monster %d%s%s\n", g_fight ? "in the fight" : "at the start", rec, hidden ? ", a hidden row" : "", hidden && drawn ? ", drawn now" : "");
     if (hidden && !drawn) return;
+    bc_row *w = row_of(rec);
+    if (w) { w->hp = hp; w->full = full; }
     if (hidden && there() && rec > 0 && rec < g_book.nrec && g_book.entry_of[rec] >= 0) {  /* a copy the boss's script brings in: the one that stood there from the start stays the one to show */
         const bd_entry *x = &g_book.entry[g_book.entry_of[rec]];
         for (int i = 0; i < x->nrec; i++) if (g_book.of[x->rec + i] != rec && bs_bits(g_book.of[x->rec + i]) & BS_MET) return;
     }
     if (bs_note(rec, g_fight & 1 && bs_when(rec) ? 0 : BS_MET) && g_nnew < 16) g_new[g_nnew++] = rec;
 }
-void bst_beaten(int rec) { if (tests_log()) rt_log("bestiary: beaten: monster %d\n", rec); bs_note(rec, BS_BEATEN); }
+void bst_beaten(int rec) {
+    bc_row *w = row_of(rec);
+    if (tests_log()) rt_log("bestiary: fallen: monster %d\n", rec);
+    if (w) w->fell++;
+}
+void bst_ended(unsigned result, int formation) {
+    const int book = there();
+    for (int i = 0; i < g_nrow; i++) {
+        const int r = g_row[i].rec, in = book && r > 0 && r < g_book.nrec;
+        g_row[i].entry = in ? g_book.entry_of[r] : -1;
+        g_row[i].boss = in && bd_boss(&g_book, r);
+    }
+    const int all = bc_battle(g_row, g_nrow, result, formation);
+    if (tests_log()) rt_log("bestiary: the battle is over: fight %d, %s (%#x), %d new, %d count%s\n", formation, result & BC_LOST ? "lost" : result & BC_WON ? "won" : result & BC_FLED ? "fled" : "ended by its script", result, g_nnew, all, all ? ":" : "");
+    for (int i = 0; i < g_nrow; i++) {
+        if (tests_log()) rt_log("bestiary:   monster %d%s: fell %d, HP %d of %d, counts %d\n", g_row[i].rec, g_row[i].boss ? " (boss)" : "", g_row[i].fell, g_row[i].hp, g_row[i].full, g_row[i].add);
+        if (!g_row[i].add) continue;
+        int r = g_row[i].rec;
+        bc_add(r, g_row[i].add);
+        if (!(bs_bits(r) & BS_MET) && g_row[i].entry >= 0) {  /* (a boss's other form that was not noted as met itself: the one that was) */
+            const bd_entry *x = &g_book.entry[g_row[i].entry];
+            for (int k = 0; k < x->nrec; k++) if (bs_bits(g_book.of[x->rec + k]) & BS_MET) r = g_book.of[x->rec + k];
+        }
+        bs_note(r, BS_BEATEN);
+    }
+    g_nrow = g_fight = 0;
+    keep();
+}
 void bst_battle(int moment) {
     int scen = -1, map = -1;
     if (moment == BST_BEGINS) { begin(); if (mapnow_where(&scen, &map)) bs_visit(scen, map); }
-    g_fight = moment != BST_ENDS;
-    if (tests_log() && moment != BST_GOES_ON) rt_log("bestiary: the battle %s, map %d:%d, %d new\n", moment == BST_BEGINS ? "begins" : "is over", scen, map, g_nnew);
-    if (moment != BST_GOES_ON) keep();
+    g_fight = 1;
+    if (moment != BST_BEGINS) return;
+    if (tests_log()) rt_log("bestiary: the battle begins, map %d:%d, %d new\n", scen, map, g_nnew);
+    keep();
 }
 void bst_tick(void) {
     static int seen;
     if (!g_fight) seen = 0;
     else if (rt_battle_look()) seen = 1;
-    else if (seen) g_fight = seen = 0;  /* left without an end: back to the title */
+    else if (seen) g_nrow = g_fight = seen = 0;  /* left without an end: back to the title. Nothing of it counts */
 }
 int bst_news(int *e, int max) {
     static int test = -1;  /* TEST FFD_BST_NEWS=n: the first n that were met are news, once */
@@ -418,7 +547,7 @@ int bst_news(int *e, int max) {
     if (!there()) return 0;
     if (test < 0) { const char *t = test_getenv("FFD_BST_NEWS"); test = t ? atoi(t) : 0; }
     if (test) {
-        for (int x = 0; x < g_book.nentry && n < test; x++) if (shown(&g_book.entry[x]) >= 0) { if (n < max) e[n] = x; n++; }
+        for (int x = 0; x < g_book.nentry && n < test; x++) if (seen(&g_book.entry[x]) >= 0) { if (n < max) e[n] = x; n++; }
         test = 0;
         return n;
     }
@@ -441,4 +570,10 @@ int bst_news(int *e, int max) {
 }
 
 int bst_in_run(void) { return fj_lock_settings() != NULL; }
-int bst_reset(void) { g_nnew = 0; return bs_reset(); }
+int bst_reset(void) {
+    g_nnew = 0;
+    for (int i = 0; i < g_nrow; i++) g_row[i].fell = 0;  /* (in the middle of a battle: what has fallen so far belongs to the old list, and is not kept) */
+    return bs_reset() && bc_reset();
+}
+int bst_undo(void) { return bs_undo() && bc_undo(); }
+int bst_can_undo(void) { return bs_aside() || bc_aside(); }

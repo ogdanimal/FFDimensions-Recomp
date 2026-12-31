@@ -13,7 +13,12 @@ int up_do(int button);           /* a button of up_page(), or the bar's Cancel *
 int up_back(void);               /* Esc / the pad's B */
 int up_news(const char **version, const char **text);  /* 1 = the page has the line "What's new": X, or a click on it, shows these notes (newspage.h) */
 int up_poll(int *anew);          /* every frame while it is open; anew: another page stands there now */
-int up_wants_ask(void);          /* 1 = the question is due (the host shows it on the title, never in the same start as another offer of ours) */
+int up_wants_ask(void);          /* 1 = the question is due (up_ask_due says when) */
+/* The question never comes in a start in which another offer of ours came (SPEC-UPDATE 12.2); the next start asks */
+#define UP_OFFERED "FFD_OFFERED"     /* set in the environment by the pages before the game (import.c): the game may be the 1.1.3 library, with its own copy of this file */
+void up_offered(void);               /* .. and this by the pages in the game */
+int up_ask_over(void);              /* 1 = the question will not come (any more) in this start: other pages may open over the title */
+int up_ask_due(int free);            /* every frame; free: the title is there and nothing of ours lies over it. 1, once: show it now */
 /* the first moment of a page that came by itself: presses don't count (updpages.c) */
 void up_hold(uint64_t ms);                /* it has just come */
 void up_down(uint32_t down, uint64_t ms); /* every frame: what is held down now, as a number that changes with it; 0 = nothing */

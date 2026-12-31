@@ -7,6 +7,7 @@
  * wrapping axes never arrive out of range: DrawMapChips wraps them first). Which maps and sides: mapedge_map_ok / mapedge_kept_sides
  * (B62 / B64 / B65). Shared by both engines. */
 #pragma once
+#include <stdint.h>
 
 /* B65 (ORCH 12-14, owner shot 3: scenario 0 map 200's cliffs striped): the cliff sets 5, 9 and 40 are off the list; the castle-wall maps
  * 0-400 / 0-450 / 14-1411 and the desert town 0-1400 keep the game's outside, 0-100 keeps its bottom side, 0-2600 its top (the ship's
@@ -76,12 +77,57 @@ static inline void mapedge_repeat(int w, int layer, int *col, int *row) {
     if (w >= MAPEDGE_PERIOD && *col < 0) *col = w - MAPEDGE_PERIOD + ((*col % MAPEDGE_PERIOD) + MAPEDGE_PERIOD) % MAPEDGE_PERIOD;
     else if (w > 0) *col = mapedge_axis(*col, w, MAPEDGE_PERIOD);
 }
+/* the end credits (chapter 14, one map a page): a picture, over it a layer with one plain tile that covers the half where the text stands. In the original view one sees nothing
+ * else; past it that layer repeats, so a wide view showed the picture again beside the text and holes in the plain area. In the wide pass that layer doesn't repeat (its x flag is
+ * cleared as for the slot game): on the text's side every cell is the plain one, on the picture's side it is empty. Picture and text stay as they are.
+ * edge: the plain area's last column (text at the left) or its first one (text at the right)
+ * end: five pictures stop before a wide view does, cut off straight against black. From this column on their lowest layer goes on with its last `per` columns, below row `top`
+ * with the last one alone: the land behind 1421 with its whole width, as the game does it itself in 1436 (below row `low` that
+ * row's wood alone: 1421 has empty tiles there that nobody was meant to see); the mountains, then the wood of 1433. per 0: the dark that the game
+ * draws around these rooms. 1420's sky repeats by itself, but with three empty columns: only its 33 good ones */
+typedef struct { uint16_t map; uint8_t layer, right, edge, end, per, top, low; } mapedge_page_t;
+static inline const mapedge_page_t *mapedge_credits(int scen, int map) {
+    static const mapedge_page_t page[] = {
+        {1411, 2, 1, 22}, {1412, 2, 0, 15}, {1413, 2, 1, 16}, {1420, 3, 1, 23, 33, 33, 0, 0}, {1421, 2, 0, 7, 30, 30, 0, 16}, {1422, 2, 1, 16}, {1423, 2, 0, 8}, {1424, 2, 1, 19},
+        {1425, 2, 0, 10}, {1426, 2, 1, 20}, {1427, 2, 1, 14}, {1428, 2, 0, 3, 19, 0, 0}, {1430, 2, 1, 17}, {1431, 2, 0, 5, 23, 0, 0}, {1432, 2, 1, 14}, {1433, 2, 0, 6, 25, 6, 6},
+        {1434, 2, 1, 33}, {1435, 2, 0, 13}, {1436, 2, 1, 18}, {1437, 2, 0, 14}, {1438, 2, 1, 18}, {1439, 2, 0, 13}, {1440, 2, 1, 31}, {1441, 2, 0, 5, 23, 0, 0}};
+    for (int i = 0; scen == 14 && i < (int)(sizeof page / sizeof *page); i++) if (page[i].map == map) return &page[i];
+    return 0;
+}
+static inline int mapedge_page_end(const mapedge_page_t *p, int layer, int *col, int *row) {  /* 1 = moved */
+    const int per = p->top && *row >= p->top ? 1 : p->per;
+    if (layer || !p->end || (*col >= 0 && *col < p->end) || (*col < 0 && !p->right)) return 0;
+    if (p->right) { *col = (*col % p->end + p->end) % p->end; return 1; }
+    *col = per ? p->end - per + (*col - p->end) % per : *col + 256;  /* (past the map: the game's own tile for there) */
+    if (p->low && *row > p->low) *row = p->low;
+    return 1;
+}
+static inline void mapedge_cover(const mapedge_page_t *p, int *col, int *row) {  /* that layer's cell -> the one of the map that is drawn there */
+    if (p->right ? *col >= p->edge : *col <= p->edge) { *col = p->edge; *row = 1; }
+    else if (!p->right) { *col = p->edge + 1; *row = 1; }  /* beside the plain area the layer is empty, all rows */
+    else if (*col < 0) { *col = 0; *row = 1; }             /* ... and in its first column; between the two it may have a few tiles of the picture */
+}
+/* the names in the middle of the plain half (owner 12-29), in views wider than the original's 640: every page's camera puts the picture's edge 16 units of the map beside the
+ * view's middle, and the game sets the page's texts around 160 (left) or 480 (right). All of a page's texts move by this one amount, so lines and columns stay as they are to each
+ * other. vw = the canvas's width, zw = the map's width in the view (more than vw when zoomed out), inset = what a notch takes at the side */
+static inline int mapedge_credits_dx(const mapedge_page_t *p, int vw, float zw, int inset) {
+    if (!p || vw <= 640 || zw <= 0) return 0;
+    const float d = (16.0f * (float)vw / zw + (float)vw * 0.5f - (float)inset) * 0.5f - 160.0f;
+    return (int)(p->right ? d + 0.5f : -(d + 0.5f));
+}
 /* finding 27 (owner, airship deck 1-1100: propellers floating in the sky, none on the starboard side): an actor on a layer that wraps
  * (the deck's sky) is placed by FieldClass::DrawChara at ((x - layer scroll + period) mod period) - view offset, where the layer scroll is
  * the view's left edge. The original view (offset 320) is narrower than the period, so that window holds every visible actor; a wider
  * view (offset > period / 2) wraps the actors on its right half to the far left. The caller moves the layer scroll by +shift and the
  * view offset by -shift around the call (the sum, so the position mod period, is unchanged): the copy nearest the view's centre. */
 static inline int mapedge_wrap_shift(int offset, int period) { return period > 0 && 2 * offset > period ? offset - period / 2 : 0; }
+/* the great ship, 0-2603, seen from its lowest stairs: its steering wheel stands on the sky's layer, so a wide view showed it a second time, a map's height further down. at =
+ * position - layer scroll (0 = the view's first dot). 1 = what would be drawn is such a copy and lies outside the original view (band = half of it and a bit; there the game
+ * decides). Only for maps that do not go round themselves (some layer does not) */
+static inline int mapedge_wrap_copy(int at, int offset, int period, int band) {
+    const int s = mapedge_wrap_shift(offset, period), rel = period > 0 ? (at - s + period) % period + s - offset : 0;
+    return period > 0 && rel != at - offset && (rel < -band || rel > band);
+}
 /* on a map that extends its edges (mapedge_map_ok): rate = the layer record's scroll rate (16 = scrolls with the map), kept = the sides
  * that stay as the game draws them. Returns 1 when col / row were moved; a cell still outside the map keeps the game's outside chip. */
 static inline int mapedge_clamp(int rate, int w, int h, int kept, int *col, int *row) {

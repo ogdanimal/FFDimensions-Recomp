@@ -8,6 +8,7 @@
 #include "../host/settings.h"
 #include "../runtime/runtime.h"
 #include "../runtime/cui_eng.h"
+#include "../runtime/equipask.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -51,6 +52,8 @@ static uint64_t cui_gcall(g32 *c, int fn, int nargs, const uint64_t *args) {
                   fn == CUI_FN_CREATE_JOB_LIST ? 0xd3731 : fn == CUI_FN_CHANGE_JOB ? 0xc24f5 : fn == CUI_FN_EQUIP_FITS_BAG ? 0xdca11 :  /* anyjob.c */
                   fn == CUI_FN_PASSIVE_DATA ? 0xc33e5 : fn == CUI_FN_ABILITY_DRAW ? 0xe6aa5 : fn == CUI_FN_KEY_SELECT ? 0xdca85 :  /* abilpage.c */
                   fn == CUI_FN_MAGIC_HELP ? 0xe7385 : fn == CUI_FN_USE_SELECT_DRAW ? 0xe7095 :  /* magicpage.c */
+                  fn == CUI_FN_USER_VALUE ? 0xc6ca5 : fn == CUI_FN_USER_MESSAGE ? 0xc6cb5 : fn == CUI_FN_JOB_DATA ? 0xc4395 : fn == CUI_FN_SYSTEM_MESSAGE ? 0xc248d : fn == CUI_FN_FONT_SET_SIZE ? 0x71479 :  /* statuspage.c (symbols) */
+                  fn == CUI_FN_START_DIALOG ? 0xcb499 :  /* equipask.c */
                   fn == CUI_FN_CHECK_BTL_CMD ? 0x8a34d /* CheckBattleMenuCommand 0x8a34c (its hook runs: k_look) */ : 0;  /* GameClass::drawString(gc, str, x, y) 0x9ecd4 / MtxGraphics3D::GetFontSize(gfx) 0x72448 (Thumb, symbols) */  /* RESERVE_SE: SoundCtrlClass::ReserveSE(int) 0xeeef9 (V, hookmap) */  /* V: SetViewEnableItemID(list, cell), hookmap 0xd0995 (b1) */
     if (fn == CUI_FN_RESERVE_SE && nargs >= 2 && getenv("FFD_PADUI_LOG")) g32_log("cui: ReserveSE(this %#llx, id %d)\n", (unsigned long long)args[0], (int)args[1]);
     if (!fa) { g32_log("cui: guest fn %d not known on 1.1.3 (a2b-2)\n", fn); return 0; }
@@ -466,6 +469,7 @@ static void cui113_poll(void) {
     /* #15: off + a pad in use (ctrlui.c); a two-finger cancel's hidden pad; ctrlui_active: a battle held in the controller look by "Buttons in battle = All"
      * keeps its hooks to its end, also when the setting is changed in it (1.2.0: g_forced in hooks_on; B's review 12-24) */
     int want = g_settings.controller_ui != CTRLUI_OFF || ctrlui_off_pad_on() || ctrlui_pad_hidden() || ctrlui_host_pad_on() || ctrlui_battle_all_on() || ctrlui_active()
+        || equipask_page()  /* its question comes in every look (equipask.c) */
         || ctrlui_own_map_on();  /* the host's Map button stands for the game's own on the world map, which must not be drawn then (host/mapbtn.c) */
     if (want == g_on) return;
     if (want) install_hooks();

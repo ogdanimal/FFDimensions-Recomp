@@ -10,4 +10,6 @@ void bs_visit(int scen, int map);        /* a map the player has been on, in any
 int bs_visited(int scen, int map);
 unsigned bs_change(void);                /* another number after every change */
 void bs_commit(void);                    /* written now, on a thread of its own, if there is something new */
-int bs_reset(void);                      /* empty; the old list stays as bestiary-old.bin. 1 = done, 0 = not written, nothing changed */
+int bs_reset(void);                      /* empty; the old list goes to what lies in bestiary-old.bin already. 1 = done, 0 = not written, nothing changed */
+int bs_undo(void);                       /* what lies there joins the list in use (it stays there: a second time changes nothing). 1 / 0 as above */
+int bs_aside(void);                      /* 1 = there is something in it that the list in use hasn't. Reads the file: ask once when a page opens, not for every picture */

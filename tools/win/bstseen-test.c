@@ -86,6 +86,18 @@ int main(int argc, char **argv) {
     bs_note(11, BS_MET); bs_commit();
     for (int k = 1; k <= 2; k++) { g_fail = k; check(!bs_reset() && bs_bits(11) && get(FILE_NAME) == HEAD + 8 + SUM, k == 1 ? "no room for the old list: nothing is emptied" : "no room for the new one: nothing is emptied"); }
 
+    /* what a reset puts aside, and undo */
+    fresh(); bs_note(5, BS_MET | BS_BEATEN); bs_note(6, BS_MET); bs_visit(3, 100); bs_commit();
+    check(!bs_aside() && bs_reset() && bs_aside(), "reset: there is something to bring back");
+    bs_note(7, BS_MET); bs_note(6, BS_MET); bs_note(6, BS_LOOKED); bs_visit(4, 7); check(bs_reset() && !bs_bits(7), "met one more, reset again");
+    bs_note(8, BS_MET); check(bs_undo() && bs_bits(5) == (BS_MET | BS_BEATEN) && bs_bits(6) == (BS_MET | BS_LOOKED) && bs_bits(7) && bs_bits(8) && bs_visited(3, 100) && bs_visited(4, 7), "undo: the first list is there, too");
+    check(bs_when(5) < bs_when(7) && bs_when(7) < bs_when(6) && bs_when(6) < bs_when(8), "in the order they were met");
+    const unsigned c3 = bs_change(); g_puts = 0; check(!bs_aside() && bs_undo() && bs_change() == c3 && !g_puts, "undo twice changes nothing"); again(); check(bs_bits(5) && bs_bits(8) && !bs_aside(), "after a new start, too");
+    bs_reset(); g_fail = 1; check(!bs_undo() && !bs_bits(5) && bs_aside(), "no room: nothing comes back, nothing is lost"); check(bs_undo() && bs_bits(5), "the next try does");
+    bs_reset(); saves_put(FILE_OLD, "junk", 4); again(); check(!bs_aside() && bs_undo() && !bs_bits(5), "damaged: nothing to bring back"); bs_note(9, BS_MET); check(bs_reset() && bs_aside() && get(FILE_OLD_DAMAGED) == 4, "a reset begins a new one, the damaged one stays");
+    get(FILE_OLD); t_b[4] = 2; sealed(HEAD + 8 + SUM); saves_put(FILE_OLD, t_b, HEAD + 8 + SUM); again(); bs_note(12, BS_MET); check(!bs_aside() && !bs_undo() && !bs_reset() && bs_bits(12) && get(FILE_OLD) == HEAD + 8 + SUM && t_b[4] == 2, "of a later version: no reset, no undo, left alone");
+    gone(FILE_OLD_DAMAGED);
+
     /* a drive that fails */
     fresh();
     for (int k = 0; k < 5; k++) { g_fail = 1; bs_note(20 + k, BS_MET); bs_commit(); }

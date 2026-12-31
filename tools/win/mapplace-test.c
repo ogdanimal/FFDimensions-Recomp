@@ -19,10 +19,10 @@ static void names(void) {  /* section 10 of 15, six languages */
     g_n = at;
 }
 
-static md_map g_m[32];
+static md_map g_m[64];
 static int g_k;
-static uint16_t g_cells[32][16];
-static md_exit g_e[32][4];
+static uint16_t g_cells[64][16];
+static md_exit g_e[64][8];
 static md_map *map(int id, int name, int look) {
     md_map *m = &g_m[g_k];
     for (int i = 0; i < 16; i++) g_cells[g_k][i] = (uint16_t)(1 + look + i);
@@ -41,6 +41,24 @@ static mp_names g_nm;
 static mp_place g_p;
 static int at(int here) { mp_free(&g_p); return mp_build(&g_p, g_m, g_k, here, &g_nm, seen, set, NULL); }
 static const mp_area *area(int map) { for (int i = 0; i < g_p.narea; i++) for (int k = 0; k < g_p.area[i].ncopy; k++) if (g_p.area[i].copy[k] == map) return &g_p.area[i]; return NULL; }
+static md_exit *spot(md_exit *e, int x, int y) { e->x = (uint8_t)x; e->y = (uint8_t)y; e->plain = 1; e->world = e->to < 100; return e; }
+static void house(int town, int id, int x, int y) { spot(way(town, id), x, y); spot(way(id, town), 1, 3); }
+static int sign(int from, int to) { const md_exit e = {.to = (uint16_t)to, .world = to < 100}; return mp_number(&g_p, from, &e); }
+static int door_is(int from, int to) { const md_exit e = {.to = (uint16_t)to, .world = to < 100}; return mp_house(&g_p, from, &e); }
+static int is(int m, int town, int num, int room) { const mp_area *a = area(m); return a && a->town == town && a->num == num && a->room == room; }
+static const char *text(int entry) { static const char *const t[] = {"Weapons", "Armor", "Spells", "Weapons", ""}; return entry >= 0 && entry < 5 ? t[entry] : ""; }
+static int says(int m, int known, const char *label, const char *brief) {
+    char l[64], b[64];
+    mp_area *a = &g_p.area[area(m) - g_p.area];
+    const uint8_t was = a->known;
+    a->known = (uint8_t)known;
+    mp_label(l, sizeof l, &g_p, (int)(a - g_p.area), g_m, g_k, text); mp_short(b, sizeof b, a);
+    a->known = was;
+    if (strcmp(l, label) || strcmp(b, brief)) printf("  %d: \"%s\", \"%s\"\n", m, l, b);
+    return !strcmp(l, label) && !strcmp(b, brief);
+}
+static float letters(const char *s) { float n = 0; for (; *s; s++) n += ((unsigned char)*s & 0xc0) != 0x80; return n; }  /* every letter is one wide */
+static int cut(const char *s, float room, const char *to) { char b[160]; snprintf(b, sizeof b, "%s", s); mp_cut(b, sizeof b, letters, room); if (strcmp(b, to)) printf("  \"%s\" in %g: \"%s\"\n", s, (double)room, b); return !strcmp(b, to); }
 static int row_is(int r, int name, int n) { return r < g_p.nrow && g_p.row[r].name == name && g_p.row[r].n == n; }
 
 int main(void) {
@@ -82,6 +100,70 @@ int main(void) {
     check(at(400) && g_p.nrow == 2 && g_p.narea == 2 && !area(450) && at(450) && g_p.narea == 1, "a hundred with two places");
     check(at(500) && g_p.nrow == 1 && g_p.narea == 2 && area(501) && !area(502) && row_is(0, 11, 2), "a dungeon without a name is a place too, but not with maps that have no name at all");
     check(at(410) && g_p.narea == 1 && at(400) && !area(410) && !at(502), "it does not mix with the named ones");
+    /* a town: 600 outside; 601 the inn (two doors), 602 behind it, 603 shops, 604 a house shut for now, 605 at another time = 606, 607 no way in */
+    map(600, 6, 0); map(601, 6, 20)->inn = 1; map(602, 6, 40); map(603, 6, 60); map(604, 6, 80); map(605, 6, 100); map(606, 6, 100); map(607, 6, 120);
+    md_map *sh = &g_m[g_k - 5];
+    sh->nshop = 2; sh->shop[0] = 1; sh->shop[1] = 0;
+    spot(way(600, 1), 0, 0); house(600, 601, 3, 2); spot(way(600, 601), 0, 3); house(600, 603, 1, 1); house(601, 602, 2, 2); house(600, 605, 1, 2); spot(way(600, 606), 1, 2);
+    when(spot(way(600, 604), 0, 1), 1, 7, 1); spot(way(604, 600), 1, 3); way(607, 600);
+    check(at(600) && g_p.nrow == 1 && is(600, MP_TOWN, 0, 0) && is(603, MP_TOWN, 2, 0) && is(605, MP_TOWN, 3, 0) && is(601, MP_TOWN, 4, 0) && is(602, MP_TOWN, 4, 2), "a town: its houses by their first door, from the top, then the left; the room behind one");
+    check(!area(604) && !area(607) && g_p.narea == 5 && g_p.area[0].map == 600 && g_p.area[1].map == 603 && g_p.area[3].map == 601 && g_p.area[4].map == 602, "a house that is shut leaves its number free; the list goes by the numbers");
+    check(sign(600, 603) == 2 && sign(600, 606) == 3 && sign(600, 601) == 4 && !sign(601, 602) && !sign(601, 600) && !sign(600, 1) && !sign(600, 604), "the signs: a number for a house, none for outdoors, the world, a room of the same house");
+    check(says(600, 1, "Outside", "Outside") && says(601, 1, "Inn", "House #4") && says(602, 1, "House #4, room 2", "House #4, room 2") /* (the inn itself was not entered) */ && says(603, 1, "Armor / Weapons", "House #2") && says(605, 1, "House #3", "House #3") && says(601, 0, "House #4: ???", "House #4"), "their names");
+    g_seen[0] = 601; g_ns = 1;
+    check(at(600) && says(602, 1, "Inn, room 2", "House #4, room 2"), "a room without a name of its own has the house's");
+    g_ns = 0;
+    sh->nshop = 3; sh->shop[2] = 3;
+    check(says(603, 1, "Armor / Weapons", "House #2"), "two shops of one name are named once");
+    sh->shop[2] = 4;
+    check(says(603, 1, "Armor / Weapons", "House #2"), "a title without a text is left out");
+    sh->shop[2] = 2;
+    check(says(603, 1, "Shops", "House #2"), "three shops");
+    sh->inn = 1;
+    check(says(603, 1, "Inn / Shops", "House #2"), "an inn with three");
+    sh->inn = 0; sh->nshop = 1; sh->shop[0] = 1; sh[2].nshop = 1; sh[2].shop[0] = 1; g_seen[0] = 603; g_seen[1] = 605; g_ns = 2;
+    check(at(600) && says(603, 1, "Armor #2", "House #2") && says(605, 1, "Armor #3", "House #3") && says(601, 1, "Inn", "House #4"), "two shops of one name in a town: with their numbers");
+    g_ns = 0;
+    check(at(600) && says(603, 1, "Armor", "House #2"), "the other one not entered yet: no number");
+    sh[2].nshop = 0;
+    check(cut("Inn / Sundries", 14, "Inn / Sundries") && cut("Inn / Sundries", 12, "Inn / Sun...") && cut("Inn / Sundries", 9, "Inn /...") && cut("Auberge / \303\211p\303\251es", 15, "Auberge / \303\211p\303\251es") && cut("Auberge / \303\211p\303\251es", 14, "Auberge / \303\211...") && cut("Auberge / \303\211p\303\251es", 13, "Auberge /...") && cut("Auberge \303\211\303\251\303\251\303\251\303\251", 12, "Auberge \303\211..."), "a name too long: whole letters, then dots");
+    check(cut("Inn / Sundries, room 2", 18, "Inn / S..., room 2") && cut("House #3, room 2", 16, "House #3, room 2") && cut("House #3, room 2", 15, "#3, room 2") && cut("House #3, room 3", 15, "#3, room 3") && cut("Auberge / \303\211p\303\251es, room 2", 20, "Auberge /..., room 2") && cut("House #13, room 12", 9, "..., room 12") && cut("Area 2, room 3", 13, "Ar..., room 3"), "the room always stays");
+    g_flag = 7;
+    check(at(603) && is(604, MP_TOWN, 1, 0) && is(603, MP_TOWN, 2, 0) && is(601, MP_TOWN, 4, 0), "the house is open: the others keep their numbers, from wherever one looks");
+    g_flag = 0; g_seen[0] = 607; g_ns = 1;
+    check(at(600) && is(607, MP_INDOORS, 5, 0) && says(607, 1, "Area 5", "Area 5"), "no way in, but seen: the last number, no house");
+    g_ns = 0;
+    map(608, 6, 140); spot(way(600, 608), 3, 3)->world = 1;
+    check(at(600) && !area(608) && is(600, MP_TOWN, 0, 0) && is(601, MP_TOWN, 4, 0), "a scene on the way out: not in the list");
+    spot(way(600, 608), 2, 3);
+    check(at(600) && is(608, MP_INDOORS, 6, 0) && is(601, MP_TOWN, 4, 0) && !sign(600, 608) && says(608, 0, "Area 6: ???", "Area 6"), "a map without a way out is no house");
+    /* the same without a way to the world: 700 the hall, 701, 702; and a castle: one door, all the others behind it */
+    map(700, 9, 0); map(701, 9, 20)->inn = 1; map(702, 9, 40); house(700, 701, 1, 1); house(700, 702, 1, 0);
+    check(at(701) && is(700, MP_INDOORS, 0, 0) && is(702, MP_INDOORS, 1, 0) && is(701, MP_INDOORS, 2, 0) && says(700, 1, "Main area", "Main area") && says(702, 1, "Area 1", "Area 1") && says(701, 1, "Inn", "Area 2"), "indoors: no \"outside\", no \"houses\"");
+    map(800, 6, 0); map(801, 6, 20)->inn = 1; map(802, 6, 40); map(803, 6, 60); spot(way(800, 1), 0, 0); house(800, 801, 1, 1); house(801, 802, 1, 1); house(802, 803, 1, 1);
+    check(at(800) && is(800, MP_AREAS, 1, 0) && is(801, MP_AREAS, 2, 0) && is(803, MP_AREAS, 4, 0) && says(801, 1, "Area 2", "Area 2"), "a castle: areas by the maps' numbers");
+    /* no inn: 900 two houses and a cellar: a town by its grounds; 910 a cave with one house and two caves is none; 920 a stone town (its inn makes it one) */
+    map(900, 6, 0)->set[0] = 13; map(901, 6, 20)->set[0] = 19; map(902, 6, 40)->set[0] = 3; map(903, 6, 60)->set[0] = 32; map(904, 6, 80)->set[0] = 19;
+    spot(way(900, 1), 0, 0); house(900, 901, 2, 1); house(900, 902, 1, 1); house(900, 903, 0, 3); house(901, 904, 2, 2);
+    check(at(900) && is(900, MP_TOWN, 0, 0) && is(902, MP_TOWN, 1, 0) && is(901, MP_TOWN, 2, 0) && is(903, MP_TOWN, 3, 0) && is(904, MP_TOWN, 2, 2) && says(902, 1, "House #1", "House #1"), "a town without an inn: most doors lead into houses");
+    check(door_is(900, 901) && door_is(900, 902) && !door_is(900, 903) && !door_is(900, 1) && !door_is(901, 904) && !door_is(901, 900), "doors: into houses only, not to a cellar, the world, a room behind, outdoors");
+    g_m[g_k - 5].nexit--;  /* (the last way it has: to 903; now two houses only) */
+    g_m[g_k - 5].exit[0].to = MD_BACK; g_m[g_k - 5].exit[0].world = 0;
+    check(at(900) && is(900, MP_TOWN, 0, 0) && is(902, MP_TOWN, 1, 0), "no way to the world, but outdoors among houses: still a town");
+    g_m[g_k - 5].set[0] = 7;
+    check(at(900) && is(900, MP_INDOORS, 0, 0) && is(902, MP_INDOORS, 1, 0) && door_is(900, 902) && says(900, 1, "Main area", "Main area"), "houses in a cave: not outside, but doors");
+    map(910, 6, 0)->set[0] = 13; map(911, 6, 20)->set[0] = 19; map(912, 6, 40)->set[0] = 32; map(913, 6, 60)->set[0] = 32;
+    spot(way(910, 1), 0, 0); house(910, 911, 1, 1); house(910, 912, 2, 1); house(910, 913, 3, 1);
+    g_seen[0] = 0;
+    g_m[g_k - 4].name = g_m[g_k - 3].name = g_m[g_k - 2].name = g_m[g_k - 1].name = 10;  /* (their own row beside the town's) */
+    check(at(910) && is(910, MP_AREAS, 1, 0) && is(911, MP_AREAS, 2, 0) && is(913, MP_AREAS, 4, 0) && door_is(910, 911) && !door_is(910, 912), "one hut among caves: areas, but the hut has its door");
+    map(920, 10, 0)->set[0] = 13; map(921, 9, 20)->set[0] = 19; house(920, 921, 1, 1);
+    check(at(920) && g_p.nrow == 2 && !sign(920, 921) && door_is(920, 921) && !door_is(921, 920), "a hut with a name of its own: no number, but a door");
+    map(1000, 6, 0)->set[0] = 55; map(1001, 6, 20)->set[0] = 55; map(1002, 6, 40)->set[0] = 55; g_m[g_k - 2].inn = 1;
+    spot(way(1000, 1), 0, 0); house(1000, 1001, 1, 1); house(1001, 1002, 2, 1);
+    check(at(1000) && is(1000, MP_TOWN, 0, 0) && is(1001, MP_TOWN, 1, 0) && door_is(1000, 1001) && !door_is(1001, 1002) && !door_is(1001, 1000), "the stone town: the same ground everywhere, and still doors");
+    check(at(101) && is(101, MP_AREAS, 1, 0) && is(102, MP_AREAS, 2, 0) && is(104, MP_AREAS, 4, 0) && sign(101, 102) == 2 && !sign(101, 100), "a floor with several areas; another floor has no number");
+    check(at(200) && is(200, MP_AREAS, 0, 0) && says(200, 1, "", ""), "one area on its floor: no number, no name");
     check(!at(1) && !at(999), "no page for the world, none for a map that is not there");
     int ok = 1;
     for (size_t c = 0; c < g_n; c++) { mp_names t; const size_t n = g_n; g_n = c; if (mp_names_read(&t, file, NULL)) ok = 0; mp_names_free(&t); g_n = n; }

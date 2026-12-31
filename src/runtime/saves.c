@@ -592,7 +592,7 @@ int saves_hand_save(int quick, long at, const void *bytes, size_t n) {  /* the g
     return !step;
 }
 /* A file of our own beside the saves: on another thread, so that no save of the game ever waits behind it */
-enum { AFTERS = 4 };  /* (two files: mapseen.c, bstseen.c) */
+enum { AFTERS = 4 };  /* (three files: mapseen.c, bstseen.c, bstcount.c) */
 static struct { pthread_mutex_t m; pthread_cond_t cv; void (*job[AFTERS])(void); } g_job = {PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, {NULL}};  /* those that wait, in order, each once */
 static atomic_int g_job_busy;
 void (*saves_last_hook)(void);

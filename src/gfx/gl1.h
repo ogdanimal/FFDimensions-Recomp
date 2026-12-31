@@ -38,6 +38,7 @@ void gl1_tex_envi(GLenum1 target, GLenum1 pname, int v);
 void gl1_tex_envfv(GLenum1 target, GLenum1 pname, const float *v);
 void gl1_gen_textures(int n, uint32_t *out);
 void gl1_delete_textures(int n, const uint32_t *names);
+void gl1_shelf_map(unsigned battles);  /* the game loads a map, after so many battles since the start: what is on the shelf goes a few frames later, a battle's own textures stay for the next battle (gl1.cpp, "The shelf") */
 int gl1_is_texture(uint32_t name);
 void gl1_bind_texture(GLenum1 target, uint32_t name);
 void gl1_tex_parameteri(GLenum1 target, GLenum1 pname, int v);
@@ -101,16 +102,30 @@ void gl1_capture_cancel(void);
 int gl1_capture_async(void);
 const uint8_t *gl1_capture_async_get(int ticket, int *w, int *h, int *failed);
 void gl1_capture_async_release(int ticket);
+/* the same as 960x540, made on the graphics card (a dot = the mean of those below it): 2 MB to fetch at any window size. keep 0 / 1 (-1 = no): the whole frame also
+ * stays on the card, and gl1_kept_part fetches a part of it later (its ticket; 0 = not there); gl1_kept_parts_drop gives both back */
+int gl1_capture_async_small(int keep);
+void gl1_capture_async_full(int ticket, int *w, int *h);  /* the size of the frame a ticket's picture is from; 0 = unknown */
+int gl1_kept_part(int which, int x, int y, int w, int h);
+void gl1_kept_parts_drop(void);
+/* makes one of the things a small picture needs (keep: also those that hold the two whole frames), 2 to 3 ms each at 4K; 1 = made one, ask again next frame; 0 = all there */
+int gl1_capture_small_prepare(int keep);
 void gl1_hidden_next(void);  /* the next gl1_gpu_end_frame renders (and copies, if asked) but is not shown, and keeps the last shown frame for replay */
 /* W 12-20: gl1_keep_next keeps the next frame (its draws and textures); gl1_replay_kept fills an empty frame with it, each draw's Pixel
  * mode texture chosen again by the current settings (with gl1_hidden_next: a picture of the last battle in today's art) */
+int gl1_overlay_rgba_part(const uint8_t *rgba, int w, int h, int slot, int x0, int y0, int x1, int y1);  /* a kept overlay of the same size: only that part of it is sent, before the _keep with upload 0 of this frame; 0 = there is none in this size: send all */
 void gl1_overlay_rgba_keep(const uint8_t *rgba, int w, int h, int x, int y, int slot, int upload);  /* W 12-20: a kept overlay; upload 0 = last time's pixels */
+void gl1_rows(void (*par)(int n, int run, void (*fn)(void *user, int from, int to), void *user));  /* par_rows (par.h), for copying large parts */
+void gl1_overlay_fade(float alpha);  /* the overlays drawn after this (gl1_overlay_rgba, _keep) that strong, 0..1; the caller sets it back to 1 */
 /* W 12-23: pictures the settings menu keeps on the graphics card (slot 0 .. GL1_LAYERS - 1) and places anew every frame. _put uploads one, _draw shows the part
  * u0..u1, v0..v1 of it at a rectangle of the window, alpha 0..1; _has: it is there in this size */
-#define GL1_LAYERS 277
-#define GL1_LAYER_NEWS 256    /* the rows of "What's new" and its bar's handle (newspage.c): 21; the menu's own are counted from 0 (settings_menu.inc) */
+#define GL1_LAYERS 540
+#define GL1_LAYER_MAP 256  /* the map page's pictures: its window, and the pieces of a map close up (mappage.c); the menu's own are counted from 0 (settings_menu.inc) */
+#define GL1_LAYER_NEWS 519    /* the rows of "What's new" and its bar's handle (newspage.c): 21 */
+#define GL1_LAYER_BEASTS 513  /* the bestiary's big pictures: of the monster shown and of those the next press may ask for (beastpage.c) */
 int gl1_overlay_layer_has(int slot, int w, int h);
 void gl1_overlay_layer_put(int slot, const uint8_t *rgba, int w, int h);
+int gl1_overlay_layer_part(int slot, const uint8_t *rgba, int w, int h, int x0, int y0, int x1, int y1);  /* only that part of a picture w x h that is there; 0 = there is none in this size */
 void gl1_overlay_layer_draw(int slot, float x, float y, float w, float h, float u0, float v0, float u1, float v1, float alpha);
 void gl1_keep_next(int slot);   /* slot 0 / 1: the battle background in the pixel art / the 1.2.0 art (its draws are replayed as kept) */
 int gl1_kept(int slot);
@@ -161,8 +176,11 @@ int gl1_pixel_frame(void);    /* at each frame start: 1 = a waiting change appli
 /* Text fit (src/runtime/textfit.c, ORCH/owner 12-13): while on, the textured triangle draws (one DrawString's glyph quads) are scaled by
  * sx, sy around an anchor taken from the first such draw's box: its left edge (halign 0), centre (1) or right edge (2), and its vertical
  * centre. Off again before anything else is drawn. */
+/* a place of the game's drawing (its units, as gl1_host_quad's) in the picture's pixels; *unit = a unit's width there */
+void gl1_place_px(float x, float y, float *px, float *py, float *unit);
 void gl1_text_fit(float sx, float sy, int halign);
 void gl1_text_fit_off(void);
+void gl1_text_right(float w);  /* after gl1_text_fit(.., 0): a right-aligned string, w the width the game placed it by (game units): what is drawn ends exactly at its right edge */
 void gl1_text_tint(float r, float g, float b);  /* after gl1_text_fit (or without one), until gl1_text_fit_off: that string's glyphs times this colour (M 12-26: light blue labels) */
 void gl1_text_centre(int on);  /* the next string's glyph quads centred on its origin (its own drawn box; 0 = off) */
 float gl1_text_centre_w(void);
@@ -177,6 +195,8 @@ uint32_t gl1_tex_top_avg(uint32_t name);
 void gl1_window_size(int *w, int *h);
 /* Drop the game's draws from now until the frame ends (the pillar art beside a widescreen picture). */
 void gl1_drop_game_draws(int on);
+/* The game's textured quads read only their own part of the texture, up to its last dots: enlarged, the empty dots beside it showed as a grey line. */
+void gl1_own_edges(int on);
 /* Forget everything recorded since the last end_frame without drawing it (extra render() calls of fast-forward). */
 void gl1_discard_frame(void);
 

@@ -55,18 +55,21 @@ void portraits_forget(void);  /* the folder or its files changed (an import, a s
 #define PT_LOW_STEP 16
 #define PT_LOW_Y3 314
 #define PT_LOW_BIG 0.875f        /* 14 of 16 */
+#define PT_ST_HERO_R 384                 /* the hero's values: right edge 760 px, the stats' second column's */
+#define PT_ST_HERO_X1 760                /* .. and their dotted lines' end */
 #define PT_STATUS_RECS(X) \
-    X(0xd3, PT_HN, 7) X(0xdd, PT_HN + 107, 7)  /* name 260 px, job 460 px, on the line at 58, as on the other pages */ \
-    X(0xd5, PT_HN, 32) X(0xd6, PT_HN + 80, 32)  /* "LV" 260 px, level R 410, line 105 */ \
-    X(0xe9, PT_HN, 55) X(0xea, PT_HN + 80, 55) X(0xeb, PT_HN + 88, 55) X(0xec, PT_HN + 139, 55)  /* HP: label, current R 410, "/" 430, most R 520; line 148 */ \
-    X(0xed, PT_HN, 77) X(0xee, PT_HN + 80, 77) X(0xef, PT_HN + 88, 77) X(0xf0, PT_HN + 139, 77)  /* MP, line 190 */ \
+    X(0xd3, PT_HN, 7)  /* name 260 px, on the line at 58, as on the other pages; the hero's rows below it stand on the right block's lines, their values R 760 */ \
+    X(0xdd, PT_ST_HERO_R, 34)  /* job, right-aligned (portraits_row_text), after the word "Job" (statuspage.c) */ \
+    X(0xd5, PT_HN, 56) X(0xd6, PT_ST_HERO_R, 56)  /* "LV", level */ \
+    X(0xe9, PT_HN, 78) X(0xea, PT_ST_HERO_R - 48, 78) X(0xeb, PT_ST_HERO_R - 40, 78) X(0xec, PT_ST_HERO_R, 78)  /* HP: label, current, "/", most: as far apart as JLV's and AP's */ \
+    X(0xed, PT_HN, 101) X(0xee, PT_ST_HERO_R - 48, 101) X(0xef, PT_ST_HERO_R - 40, 101) X(0xf0, PT_ST_HERO_R, 101)  /* MP */ \
     X(0xd7, 416, 34) X(0xd8, 619, 34)  /* the right block, 820 px to R 1200, lines 108 + 42 i: EXP */ \
     X(0xd9, 416, 56) X(0xda, 619, 56)  /* TNL */ \
     X(0xdb, 416, 78) X(0xdc, 619, 78)  /* JP */ \
-    X(0xde, 416, 101) X(0xdf, 571, 101) X(0xe0, 575, 101) X(0xe1, 619, 101) X(0xe2, 619, 101)  /* JLV: label, current R, "/", most R; or the one word */ \
+    X(0xde, 416, 101) X(0xdf, 571, 101) X(0xe0, 579, 101) X(0xe1, 619, 101) X(0xe2, 619, 101)  /* JLV: label, current R, "/", most R; or the one word */ \
     X(0x107, 619, 101)  /* "Mastered!" in place of the JLV numbers */ \
-    X(0xe3, 416, 123) X(0xe4, 571, 123) X(0xe5, 575, 123) X(0xe6, 619, 123)  /* AP */ \
-    X(0xe7, PT_HN + 107, 32) X(0xe8, PT_HN + 240, 32)  /* the job's "Stats +n %" line: under the job name, on the LV line (ORCH 12-26); the value R 710, so that the longest label (French "Paramètres") keeps its air */ \
+    X(0xe3, 416, 123) X(0xe4, 571, 123) X(0xe5, 579, 123) X(0xe6, 619, 123)  /* AP */ \
+    X(0xe7, PT_HN, 123) X(0xe8, PT_ST_HERO_R, 123)  /* the job's "Stats +n %" */ \
     X(0x105, 27, 306) X(0x106, 133, 306)  /* "Equip OK" at the bottom, on the stats' edge (owner's ORCH 12-26), and its icons */ \
     X(0xf1, 27, 157) X(0xf2, 187, 157) X(0xf3, 27, 184) X(0xf4, 187, 184) X(0xf5, 27, 211) X(0xf6, 187, 211) X(0xf7, 27, 237) X(0xf8, 187, 237) X(0xf9, 27, 264) X(0xfa, 187, 264)  /* STR SPD VIT INT MND: 90 px to R 390, lines 340 + 50 i */ \
     X(0xfb, 224, 157) X(0xfc, 384, 157) X(0xfd, 224, 184) X(0xfe, 384, 184) X(0xff, 224, 211) X(0x100, 384, 211) X(0x101, 224, 237) X(0x102, 384, 237) X(0x103, 224, 264) X(0x104, 384, 264)  /* ATK ACC EVA DEF RES: 460 px to R 760 */
@@ -119,13 +122,20 @@ int portraits_row_rec(int id, int *x, int *y);
 int portraits_row_text(int id, int w, int *dx);  /* w: the string's width in game units at the font's own size for the name (id 1: made smaller to end before "LV") and the "LV" label (id 3: a wide one, French "Niv.", starts *dx further left), else 0 */
 /* at DrawLayoutData's entry (both engines): what to add to the call's dx / dy so that record `id` lands at its place of a page laid out around the
  * portraits (the status page so far); 1 = something to add */
+void portraits_status_digits(int w);  /* statuspage.c, before the page's records: how wide four digits are now */
 int portraits_layout_delta(int id, int *ddx, int *ddy);  /* *ddy comes in with the dy of the call */
-/* THE STATUS PAGE'S SECOND VIEW (equipment and abilities; ORCH 12-26, "b"): the face keeps its size and place, so the Command window starts right of it
- * and the equipment window, its slot labels and names and the boxes under it stand further right; every window keeps its size. The game takes those
- * places from five kinds of layout records (B's reading), so their x in the table is changed while the page shows with portraits (cmdlay.c). */
-#define PT_ST2_CMD_X_PX 260     /* the Command window's left edge (record 0x116) */
-#define PT_ST2_CMD_Y 56         /* .. and its top, level with the equipment window's */
-#define PT_ST2_RIGHT_PX 101     /* the equipment window (0x115), a slot's name and icon (0x114), the slot labels (0x10f .. 0x113): this far further right */
+/* THE PAGE BESIDE STATUS (the owner's "Version A" 12-28; statuspage.c): the slots stand where Status has EXP .. AP, drawn by the game from its own records;
+ * the rest is drawn by statuspage.c. The game takes the places of what it draws there itself from the records 0x115 and 0x116, so these are changed in the
+ * table while the page shows (cmdlay.c). */
+#define PT_ST2_OFF -2000        /* the game's windows of that page (records 0x115, 0x116) and what it draws from their places: off the screen (their y) */
+#define PT_ST2_SLOT_X 416       /* a slot's label (0x10f .. 0x113), 820 px, on the lines of EXP .. AP */
+#define PT_ST2_ITEM_X 470       /* .. its item (0x114): the icon 920 px, the name 964 px */
+#define PT_ST2_SLOT_DY 26.0f    /* .. their lines' middle: y = px / 1.875 - this */
+#define PT_ST2_ITEM_DY 24.0f
+#define PT_ST2_ITEM_ROOM 125       /* .. the name's room up to the end of its line, 1199 px; .. and up to 1228 px */
+#define PT_ST2_ITEM_ROOM_OWN 141
+#define PT_ST2_ICON_X 920
+#define PT_ST2_LABEL_ROOM 47    /* a label's room up to the icon; longer: smaller */
 int portraits_rec_box(int id, const int own[4], int want[4]);  /* cmdlay.c: 1 = record `id` (own x, y, w, h) has the place want[] now */
 int portraits_fill_inside(int x, int y, int w, int h);  /* 1 = this fill is a window's of a page laid out around the faces that reaches above the page's top: no edge fill (cmdlay_pick_fill) */
 
@@ -323,6 +333,10 @@ int portraits_cast_rows(int set);  /* 1 / 0: the heroes' rows of the Magic page 
 int portraits_wants_width(int id);  /* textfit: portraits_row_text needs this record's string's width */
 /* a page's tab (its title window: padui.c) stands in the window's top right corner, PT_PAGE_TAB_BOX: 1 = these are to be used for the title record `id` */
 int portraits_title_box(int id, int *x, int *y, int *w, int *h);  /* *y, *h: the usual title window's on entry */
+/* the words of the Status page and the page beside it that the game has not, or not in every language, all in this one place (portraits.c): ours, or 0 and
+ * *id = the game's string. PT_SW_TITLE is the name of the page beside Status, in its tab and in the key line (never 0) */
+enum { PT_SW_TITLE, PT_SW_JOB, PT_SW_JOB_ABIL, PT_SW_OWN_ABIL, PT_SW_COMMANDS, PT_SW_N };
+const char *portraits_status_word(int k, int *id);
 uint64_t portraits_title_str(int id);  /* the status page's first view: the tab reads the main menu's own "Status" (ORCH 12-26); 0 = the title as it is */
 uint32_t portraits_white(void);  /* a white 1 x 1 texture: plain lines and boxes with gl1_host_quad and its tint */
 uint32_t portraits_dots(void);   /* a strip 512 x 1: 3 texels white, 5 see-through, and so on: a dotted line is one quad of its part (1 texel = 1 px at 1280 x 720) */
@@ -341,12 +355,22 @@ uint32_t portraits_dots(void);   /* a strip 512 x 1: 3 texels white, 5 see-throu
 #define PT_ST_CMD_X1 1020               /* the right column */
 #define PT_ST_CMD_W 180                 /* a command row's dotted line */
 #define PT_ST_CMD_ROOM 188              /* a command name's room: a longer one is drawn smaller */
-#define PT_ST_CMD_PER 4                 /* up to eight: four a column, PT_ST_CMD_STEP apart from PT_ST_CMD_Y */
-#define PT_ST_CMD_Y 390
+#define PT_ST_CMD_Y 390                 /* up to eight commands: four a column, PT_ST_CMD_STEP apart */
 #define PT_ST_CMD_STEP 50
-#define PT_ST_CMD_PER9 5                /* nine (the most): five a column, PT_ST_CMD_STEP9 apart from PT_ST_CMD_Y9 */
-#define PT_ST_CMD_Y9 384
+#define PT_ST_CMD_Y9 384                /* nine or ten: five a column */
 #define PT_ST_CMD_STEP9 40
+#define PT_ST_CMD_Y11 380               /* eleven (the page beside Status, with Defend and the row change): six a column */
+#define PT_ST_CMD_STEP11 35
+#define PT_ST_JOB_ROOM 150              /* the word "Job" */
+#define PT_ST_PIC_X 150                 /* the hero's picture: the middle of its corner */
+#define PT_ST_PIC_Y 164
+#define PT_ST_FACE_PX 200
+#define PT_ST_FIG_SCALE (4.0f / 3)      /* the game's figure: so much bigger than the game draws it (five window pixels to one of its own at 1280 x 720), rounded to whole pixels */
+#define PT_ST_FIG_TEXEL 2               /* .. one of its pixels in game units */
+#define PT_ST_FIG_X 72                  /* .. its record's place (0xd4) */
+#define PT_ST_FIG_Y 56
+#define PT_ST_FIG_DX -15                 /* .. from its record's place to the middle of the corner (game units, measured) */
+#define PT_ST_FIG_DY 14
 #define PT_ST_TOP_X0 820                /* the right block (EXP, TNL, JP, JLV, AP): its rows' dotted lines from .. */
 #define PT_ST_TOP_X1 1200               /* .. to; the rows' middles at PT_ST_TOP_Y0 + PT_ST_TOP_STEP i */
 #define PT_ST_TOP_Y0 108

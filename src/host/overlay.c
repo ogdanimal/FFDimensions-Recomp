@@ -20,9 +20,29 @@ static void over_px(uint8_t *d, unsigned r, unsigned g, unsigned b, float a) {  
     d[2] = (uint8_t)(((float)b * a + (float)d[2] * under) / all + .5f);
     d[3] = (uint8_t)(all * 255 + .5f);
 }
+static ov_notes *g_notes;  /* the page whose shapes are noted, not drawn (overlay.h) */
+static int note(char what, const char *s, float z, int a, int b, int c, int d, uint32_t e, int x0, int y0, int x1, int y1) {  /* 1 = noted */
+    if (!g_notes) return 0;
+    if (x0 >= x1 || y0 >= y1) return 1;  /* (it draws nothing) */
+    const struct { float z; int32_t i[4]; uint32_t e; } v = {z, {a, b, c, d}, e};
+    const uint64_t h = dirty_mix(dirty_mix(DIRTY_H0, &what, 1), &v, sizeof v);
+    if (what == 'b') dirty_begin(&g_notes->d, h); else dirty_add(&g_notes->d, s ? dirty_mix(h, s, strlen(s)) : h, x0, y0, x1, y1);
+    return 1;
+}
+void ov_note(ov_notes *p) { ov_clip.on = 0; g_notes = p; }
+int ov_noted(ov_notes *p, const ov_canvas *c) {
+    g_notes = NULL;
+    if (!c->px) dirty_reset(&p->d);
+    const int n = dirty_end(&p->d, c->w, c->h, p->box);
+    p->all = n == DIRTY_ALL;
+    return p->all ? 1 : n;
+}
+void ov_pass(const ov_notes *p, int i) { ov_clip = p->all ? (ov_clip_t){0} : (ov_clip_t){2, p->box[i].x0, p->box[i].y0, p->box[i].x1, p->box[i].y1}; }
 void ov_begin(ov_canvas *c, int w, int h, uint32_t bg) {
     if (w < 1) w = 1;
     if (h < 1) h = 1;
+    if (note('b', NULL, 0, w, h, font_gen, font_menu, bg, 0, 0, w, h)) return;
+    if (ov_clip.on == 2) { ov_fill(c, 0, 0, w, h, bg); return; }  /* (the same size: dirty.h's page) */
     size_t need = (size_t)w * h * 4;
     if (need > c->cap) { c->px = realloc(c->px, need); c->cap = need; }
     c->w = w;
@@ -34,8 +54,16 @@ void ov_begin(ov_canvas *c, int w, int h, uint32_t bg) {
 }
 
 void ov_fill(ov_canvas *c, int x, int y, int w, int h, uint32_t rgba) {
-    for (int j = y < 0 ? 0 : y; j < y + h && j < c->h; j++)
-        for (int i = x < 0 ? 0 : x; i < x + w && i < c->w; i++) memcpy(c->px + ((size_t)j * c->w + i) * 4, &rgba, 4);
+    if (note('f', NULL, 0, x, y, w, h, rgba, x, y, x + w, y + h)) return;
+    int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y, x1 = x + w < c->w ? x + w : c->w, y1 = y + h < c->h ? y + h : c->h;
+    if (ov_clip.on == 2) {
+        if (x0 < ov_clip.x0) x0 = ov_clip.x0;
+        if (y0 < ov_clip.y0) y0 = ov_clip.y0;
+        if (x1 > ov_clip.x1) x1 = ov_clip.x1;
+        if (y1 > ov_clip.y1) y1 = ov_clip.y1;
+    }
+    for (int j = y0; j < y1; j++)
+        for (int i = x0; i < x1; i++) memcpy(c->px + ((size_t)j * c->w + i) * 4, &rgba, 4);
 }
 
 void ov_outline(ov_canvas *c, int x, int y, int w, int h, int t, uint32_t rgba) {
@@ -47,31 +75,79 @@ void ov_outline(ov_canvas *c, int x, int y, int w, int h, int t, uint32_t rgba) 
 
 int ov_font_height(float size) { return font_height(size); }
 
+/* A letter as the font draws it, kept: only the box in which there is ink (W 12-29: a step in the bestiary's list drew 400 letters anew at 4K, each through a field of
+ * its whole height by its height). The menus use a few hundred; all are dropped at MOST bytes */
+typedef struct { char s[5]; float size; int gen, adv, x, y, w, h; uint8_t *a; } letter_t;  /* a: how solid each dot is */
+static const letter_t *letter(const char *s, int n, float size, int h) {
+    enum { N = 2048, MOST = 12 << 20 };
+    static letter_t t[N];
+    static size_t used;
+    static letter_t one;  /* one that is not kept */
+    const int gen = font_gen * 2 + font_menu;  /* the font the text is drawn in */
+    unsigned k = 2166136261u ^ (unsigned)(size * 16) ^ (unsigned)gen * 7919u;
+    for (int i = 0; i < n; i++) k = (k ^ (unsigned char)s[i]) * 16777619u;
+    letter_t *l = n < 5 ? &t[(k ^ k >> 15) % N] : &one;
+    if (l != &one && l->size == size && l->gen == gen && !memcmp(l->s, s, (size_t)n) && !l->s[n] && l->s[0]) return l;
+    int32_t *cell = malloc(sizeof(int32_t) * (size_t)(h * h + 2));
+    if (!cell) return NULL;
+    font_draw(s, n, size, 0, cell, h * h + 2);
+    int x0 = h, y0 = h, x1 = 0, y1 = 0;
+    for (int j = 0; j < h; j++) for (int i = 0; i < h; i++) if ((uint32_t)cell[2 + j * h + i] >> 24) { if (i < x0) x0 = i; if (i >= x1) x1 = i + 1; if (j < y0) y0 = j; if (j >= y1) y1 = j + 1; }
+    if (x0 >= x1) x0 = y0 = x1 = y1 = 0;
+    const size_t need = (size_t)(x1 - x0) * (size_t)(y1 - y0);
+    if (used + need > MOST) { for (int i = 0; i < N; i++) free(t[i].a); memset(t, 0, sizeof t); used = 0; }
+    if (l != &one && l->a) used -= (size_t)l->w * (size_t)l->h;
+    free(l->a);
+    *l = (letter_t){.size = size, .gen = gen, .adv = cell[0], .x = x0, .y = y0, .w = x1 - x0, .h = y1 - y0, .a = need ? malloc(need) : NULL};
+    if (l != &one) { memcpy(l->s, s, (size_t)n); used += need; }
+    if (need && !l->a) { if (l != &one) used -= need; *l = (letter_t){0}; free(cell); return NULL; }
+    for (int j = 0; j < l->h; j++) for (int i = 0; i < l->w; i++) l->a[j * l->w + i] = (uint8_t)((uint32_t)cell[2 + (y0 + j) * h + x0 + i] >> 24);
+    free(cell);
+    return l;
+}
+/* a line of a letter: no branch, so the compiler does many dots at once. a = 0 leaves the dot, a = 255 gives the colour; (v + 1 + (v >> 8)) >> 8 is v / 255 for all v up to 255 * 255 */
+static void ink(uint8_t *restrict d, const uint8_t *restrict q, int n, const uint8_t rgb[3]) {
+    const uint16_t r = rgb[0], g = rgb[1], b = rgb[2];
+#define MIX(c, o) ((uint8_t)((uint16_t)((uint16_t)((c) * a + (o) * e) + 1 + ((uint16_t)((c) * a + (o) * e) >> 8)) >> 8))
+    for (int i = 0; i < n; i++) {
+        const uint16_t a = q[i], e = (uint16_t)(255 - a);
+        d[4 * i] = MIX(r, d[4 * i]);
+        d[4 * i + 1] = MIX(g, d[4 * i + 1]);
+        d[4 * i + 2] = MIX(b, d[4 * i + 2]);
+        d[4 * i + 3] = d[4 * i + 3] > q[i] ? d[4 * i + 3] : q[i];
+    }
+#undef MIX
+}
 int ov_text(ov_canvas *c, int x, int y, float size, const char *s, uint32_t rgb) {
     uint8_t r = rgb & 0xff, g = (rgb >> 8) & 0xff, b = (rgb >> 16) & 0xff;
     const int rise = font_rise(size), h = font_height(size) + rise, x0 = x;
     y -= rise;
+    if (g_notes) { const int w = ov_text_width(size, s); note('t', s, size, x, y, 0, 0, rgb, x, y, x + w + h, y + h); return w; }
     if (ov_clip.on && (y + h <= ov_clip.y0 || y >= ov_clip.y1)) return ov_text_width(size, s);  /* (rows outside the clip: nothing drawn) */
-    int32_t *cell = malloc(sizeof(int32_t) * (size_t)(h * h + 2));
+    const int cx0 = ov_clip.on && ov_clip.x0 > 0 ? ov_clip.x0 : 0, cx1 = ov_clip.on && ov_clip.x1 < c->w ? ov_clip.x1 : c->w, cy0 = ov_clip.on && ov_clip.y0 > 0 ? ov_clip.y0 : 0, cy1 = ov_clip.on && ov_clip.y1 < c->h ? ov_clip.y1 : c->h;
     for (const unsigned char *p = (const unsigned char *)s; *p;) {
-        int n = ov_utf8_len(*p);
-        font_draw((const char *)p, n, size, 0, cell, h * h + 2);
-        for (int j = 0; j < h; j++)
-            for (int i = 0; i < h; i++) {
-                unsigned a = (uint32_t)cell[2 + j * h + i] >> 24;
-                int px = x + i, py = y + j;
-                if (!a || px < 0 || py < 0 || px >= c->w || py >= c->h || ov_clipped(px, py)) continue;
-                uint8_t *d = c->px + ((size_t)py * c->w + px) * 4;
+        const int n = ov_utf8_len(*p);
+        const letter_t *l = letter((const char *)p, n, size, h);
+        if (!l) break;
+        const int lx = x + l->x, ly = y + l->y, i0 = cx0 > lx ? cx0 - lx : 0, i1 = cx1 - lx < l->w ? cx1 - lx : l->w;
+        for (int j = cy0 > ly ? cy0 - ly : 0; j < l->h && ly + j < cy1; j++) {
+            const uint8_t *q = l->a + j * l->w;
+            uint8_t *d = c->px + ((size_t)(ly + j) * (size_t)c->w + (size_t)(lx + i0)) * 4;
+            if (!ov_over) { if (i0 < i1) ink(d, q + i0, i1 - i0, (const uint8_t[3]){r, g, b}); continue; }
+            for (int i = i0; i < i1; i++, d += 4) {
+                const unsigned a = q[i];
+                if (!a) continue;
                 if (ov_over && d[3] < 255) { over_px(d, r, g, b, (float)a / 255.f); continue; }
+                if (a == 255) { d[0] = r; d[1] = g; d[2] = b; d[3] = 255; continue; }
                 d[0] = (uint8_t)((r * a + d[0] * (255 - a)) / 255);
                 d[1] = (uint8_t)((g * a + d[1] * (255 - a)) / 255);
                 d[2] = (uint8_t)((b * a + d[2] * (255 - a)) / 255);
                 if (d[3] < a) d[3] = (uint8_t)a;
             }
-        x += cell[0];
+        }
+        x += l->adv;
         p += n;
     }
-    free(cell);
     return x - x0;
 }
 
@@ -90,22 +166,21 @@ int ov_text_ink(float size, const char *s, int *x0, int *y0, int *x1, int *y1) {
     }
     const int rise = font_rise(size), h = font_height(size) + rise;
     int x = 0, bx0 = 1 << 30, by0 = 1 << 30, bx1 = -1, by1 = -1;
-    int32_t *cell = malloc(sizeof(int32_t) * (size_t)(h * h + 2));
-    for (const unsigned char *p = (const unsigned char *)s; cell && *p;) {
-        int n = ov_utf8_len(*p);
-        font_draw((const char *)p, n, size, 0, cell, h * h + 2);
-        for (int j = 0; j < h; j++)
-            for (int i = 0; i < h; i++)
-                if (((uint32_t)cell[2 + j * h + i] >> 24) >= 96) {
-                    if (x + i < bx0) bx0 = x + i;
-                    if (x + i > bx1) bx1 = x + i;
-                    if (j < by0) by0 = j;
-                    if (j > by1) by1 = j;
+    for (const unsigned char *p = (const unsigned char *)s; *p;) {
+        const int n = ov_utf8_len(*p);
+        const letter_t *l = letter((const char *)p, n, size, h);
+        if (!l) break;
+        for (int j = 0; j < l->h; j++)
+            for (int i = 0; i < l->w; i++)
+                if (l->a[j * l->w + i] >= 96) {
+                    if (x + l->x + i < bx0) bx0 = x + l->x + i;
+                    if (x + l->x + i > bx1) bx1 = x + l->x + i;
+                    if (l->y + j < by0) by0 = l->y + j;
+                    if (l->y + j > by1) by1 = l->y + j;
                 }
-        x += cell[0];
+        x += l->adv;
         p += n;
     }
-    free(cell);
     int ok = bx1 >= 0;
     if (ok) { by0 -= rise; by1 -= rise; }
     *x0 = bx0; *y0 = by0; *x1 = bx1; *y1 = by1;
@@ -113,9 +188,21 @@ int ov_text_ink(float size, const char *s, int *x0, int *y0, int *x1, int *y1) {
     return ok;
 }
 
-int ov_text_width(float size, const char *s) {  /* Fable 12-20 (menu fps): advances only (font_advance), no rasterising */
+static int advance(const char *s, int n, float size) {  /* font_advance, kept: it looks the letter up in the font file each time */
+    enum { N = 4096 };
+    static struct { uint32_t c; float size; int gen, adv; } t[N];
+    uint32_t c = 0;
+    const int gen = font_gen * 2 + font_menu + 1;  /* (0: nothing kept there) */
+    if (n > 4) return font_advance(s, n, size);
+    memcpy(&c, s, (size_t)n);
+    uint32_t k = (c ^ (uint32_t)(size * 16) << 8) * 2654435761u;
+    k = (k ^ k >> 16) % N;
+    if (t[k].c != c || t[k].size != size || t[k].gen != gen) { t[k].c = c; t[k].size = size; t[k].gen = gen; t[k].adv = font_advance(s, n, size); }
+    return t[k].adv;
+}
+int ov_text_width(float size, const char *s) {  /* Fable 12-20 (menu fps): advances only, no rasterising */
     int w = 0;
-    for (const unsigned char *p = (const unsigned char *)s; *p; p += ov_utf8_len(*p)) w += font_advance((const char *)p, ov_utf8_len(*p), size);
+    for (const unsigned char *p = (const unsigned char *)s; *p; p += ov_utf8_len(*p)) w += advance((const char *)p, ov_utf8_len(*p), size);
     return w;
 }
 
@@ -124,7 +211,7 @@ int ov_text_width(float size, const char *s) {  /* Fable 12-20 (menu fps): advan
 #include <math.h>
 
 static void ov_blend(ov_canvas *c, int x, int y, uint32_t col, float cov) {
-    if (!c || x < 0 || y < 0 || x >= c->w || y >= c->h || cov <= 0) return;
+    if (!c || x < 0 || y < 0 || x >= c->w || y >= c->h || cov <= 0 || (ov_clip.on == 2 && ov_clipped(x, y))) return;
     if (cov > 1) cov = 1;
     float a = cov * (float)(col >> 24) / 255.f;
     uint8_t *d = c->px + ((size_t)y * c->w + x) * 4;
@@ -199,9 +286,39 @@ static const char *const XBOX_LETTER[4] = {"A", "B", "X", "Y"};
 static const char *const KEY_NAME[OVG_COUNT] = {"Enter", "Esc", "C", "V", "Q", "E", "Shift", "Ctrl", "Bksp", "Space", "", "", "", "WASD", "IJKL", "", "", FULL_KEY};
 
 typedef struct { int kind; const char *text; uint32_t fill, txt; int w; } gspec;  /* kind: 0 circle, 1 capsule/keycap, 2 other */
-enum { G_CIRCLE, G_CAP, G_KEY, G_DPAD, G_STICK, G_START, G_SELECT, G_PLUS, G_MINUS };
+enum { G_CIRCLE, G_CAP, G_KEY, G_DPAD, G_STICK, G_START, G_SELECT, G_PLUS, G_MINUS, G_ARROWS };
 
 static float cap_text_size(int h) { return h * 0.5f; }
+
+/* the keyboard's directions (ORCH 12-29: it showed a pad's d-pad): two small arrow keys side by side, for all four ways the arrow keys' block; d = PB_UP ..
+ * PB_RIGHT. A direction whose arrow key the player gave away has its key's name on it. */
+static int arrow_dirs(int b, int d[4]) {
+    switch (b) {
+    case OVG_DPAD_UD: d[0] = PB_UP; d[1] = PB_DOWN; return 2;
+    case OVG_DPAD_LR: d[0] = PB_LEFT; d[1] = PB_RIGHT; return 2;
+    case OVG_DPAD_L: d[0] = PB_LEFT; return 1;
+    case OVG_DPAD_R: d[0] = PB_RIGHT; return 1;
+    case OVG_DPAD: d[0] = PB_UP; d[1] = PB_DOWN; d[2] = PB_LEFT; d[3] = PB_RIGHT; return 4;
+    default: return 0;
+    }
+}
+static int arrow_block(int b) {  /* all four ways and all of them arrows: the block; else side by side */
+    for (int d = PB_UP; d <= PB_RIGHT; d++) if (remap_dir_key(d)) return 0;
+    return b == OVG_DPAD;
+}
+static int arrow_gap(int h) { return h / 12 > 1 ? h / 12 : 1; }
+static int arrow_w(int h, int b, int dir) {
+    const char *t = remap_dir_key(dir);
+    const int tw = t ? ov_text_width(cap_text_size(h), t) + h * 2 / 5 : 0, w = b == OVG_DPAD_L || b == OVG_DPAD_R ? h : (h * 5 + 3) / 6;
+    return tw > w ? tw : w;
+}
+static int arrows_width(int h, int b) {
+    int d[4], w = 0;
+    const int n = arrow_dirs(b, d), g = arrow_gap(h);
+    if (arrow_block(b)) return 3 * (h * 7 / 12) + 2;
+    for (int i = 0; i < n; i++) w += arrow_w(h, b, d[i]) + (i ? g : 0);
+    return w;
+}
 
 static gspec glyph_spec(int h, int style, int b) {
     if (b == OVG_FULL && style != CTRLUI_KEYBOARD) b = OVG_Y;
@@ -213,10 +330,10 @@ static gspec glyph_spec(int h, int style, int b) {
         return s;
     }
     int face = b <= OVG_Y, trig = b >= OVG_L && b <= OVG_ZR;
-    if (style == CTRLUI_KEYBOARD && (b == OVG_DPAD_L || b == OVG_DPAD_R)) { s.kind = G_KEY; s.text = ""; s.fill = COL_KEY; s.txt = COL_KEYTXT; s.w = h; return s; }  /* an arrow key, the arrow drawn */
+    int dirs[4];
+    if (style == CTRLUI_KEYBOARD && arrow_dirs(b, dirs)) { s.kind = G_ARROWS; s.w = arrows_width(h, b); return s; }
     if ((b >= OVG_DPAD && b <= OVG_DPAD_LR) || b == OVG_DPAD_L || b == OVG_DPAD_R) { s.kind = G_DPAD; return s; }
     if (style == CTRLUI_KEYBOARD) {
-        if (b == OVG_DPAD || b == OVG_DPAD_UD || b == OVG_DPAD_LR) { s.kind = G_DPAD; return s; }
         s.kind = G_KEY;
         s.text = remap_glyph_key(b) ? remap_glyph_key(b) : b < OVG_COUNT ? KEY_NAME[b] : "-";  /* the bound key's name */
         s.fill = COL_KEY;
@@ -276,11 +393,39 @@ static void g_text_centered(ov_canvas *c, float cx, float cy, float size, const 
     ov_text(c, (int)(cx - tw / 2.f + .5f), (int)(cy - th / 2.f + .5f), size, t, col & 0xffffff);
 }
 
-static void draw_dpad(ov_canvas *c, float x, float y, float h, int style, int b) {
+/* a keycap with a darker lower edge; with `dir` >= 0 an arrow that way (a shaft and a head), else `t` */
+static void draw_key(ov_canvas *c, float x, float y, float w, float h, int dir, const char *t, float ts) {
+    const float cx = x + w / 2, cy = y + h / 2, z = w < h ? w : h, ay = cy - h * .03f;
+    g_rrect(c, x, y, w, h, h * .22f, COL_KEYEDGE);
+    g_rrect(c, x + 1, y + 1, w - 2, h - 2 - h * .06f, h * .2f, COL_KEY);
+    if (dir < 0) { g_text_centered(c, cx, ay, ts, t, COL_KEYTXT); return; }
+    const float l = z * .26f, hd = z * .16f, th = z * .09f, dx = dir == PB_LEFT ? -1.f : dir == PB_RIGHT ? 1.f : 0.f, dy = dir == PB_UP ? -1.f : dir == PB_DOWN ? 1.f : 0.f;
+    const float tx = cx + dx * l, ty = ay + dy * l;
+    g_seg(c, cx - dx * l, ay - dy * l, tx, ty, th, COL_KEYTXT);
+    g_seg(c, tx, ty, tx - dx * hd - dy * hd, ty - dy * hd - dx * hd, th, COL_KEYTXT);
+    g_seg(c, tx, ty, tx - dx * hd + dy * hd, ty - dy * hd + dx * hd, th, COL_KEYTXT);
+}
+static void draw_arrows(ov_canvas *c, int x, int y, int h, int b) {
+    int d[4];
+    const int n = arrow_dirs(b, d), g = arrow_gap(h);
+    if (arrow_block(b)) {  /* left, down, right below, up above down */
+        const int kw = h * 7 / 12, kh = (h - 1) / 2;
+        for (int i = 0; i < 4; i++) draw_key(c, (float)(x + (d[i] == PB_LEFT ? 0 : d[i] == PB_RIGHT ? 2 : 1) * (kw + 1)), (float)(d[i] == PB_UP ? y : y + h - kh), (float)kw, (float)kh, d[i], NULL, 0);
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        const char *t = remap_dir_key(d[i]);
+        const int w = arrow_w(h, b, d[i]);
+        draw_key(c, (float)x, (float)y, (float)w, (float)h, t ? -1 : d[i], t, cap_text_size(h));
+        x += w + g;
+    }
+}
+
+static void draw_dpad(ov_canvas *c, float x, float y, float h, int b) {
     float arm = h * .34f, t = h, cx = x + h / 2, cy = y + h / 2;
-    uint32_t body = style == CTRLUI_KEYBOARD ? COL_KEY : COL_DARK, hi = style == CTRLUI_KEYBOARD ? COL_KEYTXT : COL_ACTIVE;
+    uint32_t body = COL_DARK, hi = COL_ACTIVE;
     uint32_t vcol = b == OVG_DPAD_LR ? body : hi, hcol = b == OVG_DPAD_UD ? body : hi;
-    uint32_t edge = style == CTRLUI_KEYBOARD ? COL_KEYEDGE : COL_RIM;
+    uint32_t edge = COL_RIM;
     if (b == OVG_DPAD) vcol = hcol = body;
     /* outline pass (slightly larger), body pass, then highlighted arms as small tips */
     for (int pass = 0; pass < 2; pass++) {
@@ -307,7 +452,7 @@ static void draw_dpad(ov_canvas *c, float x, float y, float h, int style, int b)
         }
     } else {
         (void)vcol; (void)hcol;
-        g_rrect(c, cx - arm * .22f, cy - arm * .22f, arm * .44f, arm * .44f, arm * .22f, style == CTRLUI_KEYBOARD ? COL_KEYEDGE : COL_DIM);
+        g_rrect(c, cx - arm * .22f, cy - arm * .22f, arm * .44f, arm * .44f, arm * .22f, COL_DIM);
     }
 }
 
@@ -319,10 +464,13 @@ int ov_glyph(ov_canvas *c, int xi, int yi, int hi, int style, int b) { return ov
 int ov_glyph_raw(ov_canvas *c, int xi, int yi, int hi, int style, int b) {
     if (b < 0 || (b >= OVG_COUNT && b < OVG_PAD0 && style != CTRLUI_KEYBOARD)) return hi;
     gspec s = glyph_spec(hi, style, b);
-    float x = (float)xi, y = (float)yi, h = (float)hi, w = (float)glyph_width_raw(hi, style, b);
+    const int wide = glyph_width_raw(hi, style, b), edge = hi / 4 + 2;
+    if (note('g', s.text, 0, xi, yi, hi, style, (uint32_t)b, xi - edge, yi - edge, xi + wide + edge, yi + hi + edge)) return wide;  /* (s.text: the key's or the button's name) */
+    float x = (float)xi, y = (float)yi, h = (float)hi, w = (float)wide;
     float cx = x + w / 2, cy = y + h / 2, ts = cap_text_size(hi);
     switch (s.kind) {
-    case G_DPAD: draw_dpad(c, x, y, h, style, b); break;
+    case G_DPAD: draw_dpad(c, x, y, h, b); break;
+    case G_ARROWS: draw_arrows(c, xi, yi, hi, b); break;
     case G_STICK: {
         uint32_t ring = style == CTRLUI_KEYBOARD ? COL_KEYEDGE : COL_RIM;
         g_rrect(c, x, y, h, h, h / 2, ring);
@@ -338,15 +486,7 @@ int ov_glyph_raw(ov_canvas *c, int xi, int yi, int hi, int style, int b) {
         if (s.kind == G_PLUS) g_seg(c, cx, cy - h * .22f, cx, cy + h * .22f, h * .1f, COL_WHITE);
         break;
     case G_KEY:
-        g_rrect(c, x, y, w, h, h * .22f, COL_KEYEDGE);
-        g_rrect(c, x + 1, y + 1, w - 2, h - 2 - h * .06f, h * .2f, s.fill);  /* keycap with a darker lower edge */
-        g_text_centered(c, cx, cy - h * .03f, ts, s.text, s.txt);
-        if (b == OVG_DPAD_L || b == OVG_DPAD_R) {  /* the arrow key: a shaft and a head pointing that way */
-            float sg = b == OVG_DPAD_L ? -1.f : 1.f, l = h * .26f, hd = h * .14f, ay = cy - h * .03f;
-            g_seg(c, cx - sg * l, ay, cx + sg * l, ay, h * .08f, s.txt);
-            g_seg(c, cx + sg * l, ay, cx + sg * (l - hd), ay - hd, h * .08f, s.txt);
-            g_seg(c, cx + sg * l, ay, cx + sg * (l - hd), ay + hd, h * .08f, s.txt);
-        }
+        draw_key(c, x, y, w, h, -1, s.text, ts);
         break;
     case G_START: case G_SELECT: case G_CAP: {
         uint32_t edge = style == CTRLUI_XBOX ? GC(0x9c, 0xa0, 0xaa) : COL_RIM;

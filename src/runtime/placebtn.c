@@ -17,12 +17,13 @@ int placebtn_page;
 static int g_new[RM_COUNT], g_down[RM_COUNT], g_with[RM_COUNT];  /* new presses, held, the game button of the last press (-1 none) */
 
 static int g_sprint, g_locked;  /* the sprint button is on; ticks a script has had the party since then */
+static int g_walked;            /* its press came while walking, and it was not let go since: not so for a B pressed in a message or a menu (No, Back) */
 static void sprint(int on) { if (on != g_sprint) rt_log("placebtn: sprint %s\n", on ? "on" : "off"); g_sprint = on; g_locked = 0; run_hold(RUN_WALK, on); }
 static void one(int act, int with, int down) {
     if (act < 0) return;
     g_down[act] = down;
     if (down) { g_new[act]++; g_with[act] = with; }
-    else if (act == RM_SPRINT) sprint(0);
+    else if (act == RM_SPRINT) { g_walked = 0; sprint(0); }
 }
 static int here(int walk, int fight) { return (walk >= 0 && padui_scene() == 3 && rt_field_idle()) || (fight >= 0 && padui_scene() == 4); }
 static int press(int src, int with, int walk, int fight, int down) {
@@ -63,7 +64,7 @@ static void alone(int *n, const int *lr, unsigned held) {
 void placebtn_drop(void) {
     g_wait[0] = g_wait[1] = -1;
     memset(g_new, 0, sizeof g_new); memset(g_down, 0, sizeof g_down);
-    sprint(0);
+    g_walked = 0; sprint(0);
 }
 
 static void say(const char *t) { snprintf(placebtn_note, sizeof placebtn_note, "%s", t); rt_log("placebtn: %s\n", t); }
@@ -99,12 +100,13 @@ int placebtn_tick(int *p, int field, int fight, unsigned held) {
     if (battle) alone(n, lr, held); else g_wait[0] = g_wait[1] = -1;
     if (fight) { p[PB_X] = n[RM_ALL] > 0; p[PB_Y] = n[RM_AUTO] > 0; }
     if (battle) { p[PB_L] = n[RM_NEXT] > 0; p[PB_R] = 0; }
-    if (g_sprint) {  /* a message, a menu, a battle or a scene ends it (a door does not: its script is short); it starts again with a new press */
+    if (g_sprint) {  /* a message, a menu, a battle or a scene ends it (a door does not: its script is short); below it goes on when the party can walk again */
         g_locked = field && rt_field_idle() ? 0 : g_locked + 1;
         if (!field || rt_field_shown() != 1 || g_locked > 30) sprint(0);
     }
     if (field && rt_field_idle()) {
-        if (n[RM_SPRINT] && g_down[RM_SPRINT]) sprint(1);
+        if (n[RM_SPRINT] && g_down[RM_SPRINT]) g_walked = 1;
+        if (g_walked && !g_sprint && rt_field_shown() == 1) sprint(1);  /* also the one held through a message, a chest or a battle (owner 12-28) */
         if (n[RM_MINIMAP]) mini_map();
         if (n[RM_RANDOM]) random_battles();
         map = n[RM_MAP] > 0;

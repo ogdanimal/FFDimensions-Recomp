@@ -31,6 +31,39 @@ int mapnow_where(int *scen, int *map) {
     if (gc) { *scen = (int)gld32(gc + 0x190c0); *map = (int)gld32(gc + 0x32c08u + 0xbf00u); }
     return gc != 0;
 }
+int mapnow_hero(int *picture, int *colour) {  /* 1.2.0: mapnow.c; the pictures at +0x8bcc */
+    const gaddr gc = game(), f = gc + 0x32c08u, hero = gc ? gld32(f + 0x8bc4) : 0;
+    const int i = hero ? (int)gld32(hero + 4) : -1;
+    if (i < 0 || i >= 64) return 0;
+    *picture = (int)gld32(f + 0x8bcc + 12u * (gaddr)i); *colour = (int)gld32(f + 0x8bd0 + 12u * (gaddr)i);
+    return *picture >= 0 && *colour >= 0;
+}
+/* 1.2.0: mapnow.c. BattleClass = GameClass + 0x40518 (InitBtl 0x7ebec, SetBtlEnemy, ReadBtlPlayerModel 0x90e5c) */
+int mapnow_battle(mapnow_battle_t *o) {
+    const gaddr gc = game(), f = gc + 0x32c08u, bc = gc + 0x40518u;
+    if (!gc || gld32(f + 0xb74) >> 16 != 4) return 0;
+    if (gld32(gc + 0x166dc) != 3) return 2;
+    if (!o) return 1;
+    memset(o, 0, sizeof *o);
+    o->scen = (int)gld32(gc + 0x190c0); o->map = (int)gld32(f + 0xbf00);
+    o->bg[0] = (int)gld32(bc + 0x7370); o->bg[1] = (int)gld32(bc + 0x7374); o->song = gld32(bc + 0x737c) & 4 ? -1 : (int)gld32(bc + 0x7378);
+    const gaddr jobs = gld32(gc + 0x4888c), all = gld32(gc + 0x31fe4);
+    const uint32_t party = gld32(gc + 0x2049c);
+    for (uint32_t i = 0; jobs && party < 3 && i < 5; i++) {
+        const uint32_t id = gld32(gc + 0x204a0 + 32u * party + 4u * i);
+        if (id >= 24) continue;
+        const uint8_t *m = (const uint8_t *)G2H(gc + 0x19208 + 0x4c4u * id);
+        mapnow_model(m, gld8(jobs + 0x8cu * m[0x34] + 9 + m[0x31]), o->hero[o->nhero++]);
+    }
+    for (uint32_t i = 0, n = gld32(bc + 0x6304); all && i < n && i < 8; i++) {
+        const uint32_t id = gld32(bc + 0x6308 + 16u * i);
+        if (id >= 645) continue;
+        const gaddr r = all + 0x4cu * id;
+        const int covered = gld32(bc + 0x6308 + 16u * i + 12) >> 1 & 1;
+        o->mon[o->nmon][0] = covered ? 0x42 : (int16_t)(gld8(r + 0x42) | gld8(r + 0x43) << 8); o->mon[o->nmon++][1] = covered ? 0 : (int8_t)gld8(r + 0x44);
+    }
+    return 1;
+}
 int mapnow_lang(void) { const gaddr gc = game(); return gc ? (int)gld32(gc + 8) : -1; }
 int mapnow_flag(void *u, int type, int bank, int id) {
     static const int size[6] = {128, 512, 96, 512, 32, 32};
@@ -48,6 +81,10 @@ const char *mapnow_name(int id) {
     const gaddr s = a[0] && id > 0 ? (gaddr)g32_call(g32_current(), IMG32(0xc6c71), 2, a) : 0;  /* GameClass::GetMapName */
     return s ? (const char *)G2H(s) : "";
 }
+const char *mapnow_text(int entry) {  /* 1.2.0: mapnow.c. GameClass + 0x243c4, their number +8 */
+    const gaddr gc = game(), list = gc ? gld32(gc + 0x243c4) : 0, s = list && entry >= 0 && entry < (int)gld32(gc + 0x243cc) / 2 ? gld32(list + 8u * (gaddr)entry) : 0;
+    return s ? (const char *)G2H(s) : "";
+}
 int mapnow_seen(int event, int *x, int *y) {  /* the figures: +0xbc4, else as 1.2.0 */
     const gaddr gc = game();
     for (int i = 0; gc && i < 64; i++) {
@@ -62,7 +99,7 @@ int mapnow_there(int event) {
         const gaddr hd = gld32(heads + (gaddr)i * 4);
         if (!hd || (gld8(hd) << 8 | gld8(hd + 1)) != event) continue;
         uint32_t a[2] = {f, hd};
-        return g32_call(g32_current(), IMG32(0xb6155), 2, a) != 0;  /* FieldClass::CheckEventAppear(char *) */
+        return (uint32_t)g32_call(g32_current(), IMG32(0xb6155), 2, a) != 0;  /* (r0 only: above it comes r1, never 0 here) */  /* FieldClass::CheckEventAppear(char *) */
     }
     return -1;
 }

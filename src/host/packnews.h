@@ -22,5 +22,6 @@
     {"mc55_1.png", "6321754b832ca163a83dd0c2bc533a4917e3d473e03ee973754d2cd3522b4e23"}, \
     {"fldchr148_0.png", "2dc1f3cb98daf06e0392d2f0b8404e49b5e6c6e3227676df4465a9168b02b2a5"},
 
+int packnews_older(void);   /* 1 = the player's art is an older pack of ours than the one this version knows */
 int packnews_due(void);     /* 1 = the player's art is an older pack of ours, and this pack was not offered in this data folder yet */
 void packnews_asked(void);  /* the page is shown: never again for this pack */

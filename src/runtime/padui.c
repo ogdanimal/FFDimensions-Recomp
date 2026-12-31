@@ -28,7 +28,12 @@
 #include "../gfx/gl1.h"
 #include "cmdlay.h"
 #include "cui_eng.h"
+#include "equipask.h"
 #include "portraits.h"
+#ifdef FFD_V113
+#define statuspage_title_str statuspage_title_str113
+#endif
+uint64_t statuspage_title_str(int id);  /* statuspage.c */
 
 #include <math.h>
 #include <stdio.h>
@@ -76,11 +81,9 @@ void padui_button(int src, int b, int down) {
     if (b <= PB_RIGHT && src < KEYS_SOURCES) keys_dir(src, k_walk_key[b], down);  /* field walking (keys.c) */
 }
 
-void padui_stick(float x, float y) {
-    keys_stick(x, y);  /* field walking */
-    /* menus: the stick as a d-pad (dominant axis, 0.5 on / 0.35 off) */
+/* menus: the stick as a d-pad (dominant axis, 0.5 on / 0.35 off): the direction it has now, dir = the one it had */
+static int stick_dir(int dir, float x, float y) {
     float ax = fabsf(x), ay = fabsf(y);
-    int dir = g_stick_dir;
     if (dir >= 0) {
         float along = dir <= PB_DOWN ? ay : ax;
         if (along < 0.35f) dir = -1;
@@ -90,6 +93,12 @@ void padui_stick(float x, float y) {
         int d2 = ay >= ax ? (y < 0 ? PB_UP : PB_DOWN) : (x < 0 ? PB_LEFT : PB_RIGHT);
         if (d2 != dir) dir = d2;
     }
+    return dir;
+}
+void padui_stick_held(float x, float y) { g_stick_dir = stick_dir(-1, x, y); }
+void padui_stick(float x, float y) {
+    keys_stick(x, y);  /* field walking */
+    const int dir = stick_dir(g_stick_dir, x, y);
     if (dir != g_stick_dir) {
         if (g_stick_dir >= 0) padui_button(SRC_STICK, g_stick_dir, 0);
         if (dir >= 0) padui_button(SRC_STICK, dir, 1);
@@ -1057,8 +1066,6 @@ int padui_title_pre(void *hook, int lay_id, int si, int xi, int yi, int ai) {
     cui_hook_t c = (cui_hook_t)hook;
     uint64_t g = game_ptr();
     if (!g || !ctrlui_active() || !cui_rd8(g + cui_off(CUI_GAME_MENU)) || cui_rd8(g + cui_off(CUI_GAME_4E0C8))) return 0;
-    { int tb[4] = {0, 0, 0, 0};  /* under a dialog a page's title stands without its window; portraits: the Job page's keeps it (its plain place is the face's) */
-      if (cui_rd8(g + cui_off(CUI_GAME_4DEF0)) && !((lay_id == 0x47 || lay_id == 0x89 || lay_id == 0x99 || lay_id == 0xa6 || lay_id == 0xd2) && portraits_title_box(lay_id, &tb[0], &tb[1], &tb[2], &tb[3]))) return 0; }
     uint64_t anc = cui_hook_arg(c, ai);
     if (lay_id == 0x31) {  /* the member pick's title (x = its window's centre already): centred by drawn width */
         if (cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_10)) != 0 || cui_rd32(g + cui_off(CUI_GAME_MENU) + cui_off(CUI_MENU_40)) != 1) return 0;
@@ -1068,7 +1075,7 @@ int padui_title_pre(void *hook, int lay_id, int si, int xi, int yi, int ai) {
     }
     if (lay_id >= 0 && !title_rec(lay_id)) return 0;
     uint64_t str = cui_hook_arg(c, si);
-    { const uint64_t own = portraits_title_str(lay_id); if (own) { str = own; cui_hook_set_arg(c, si, own); } }  /* portraits: the status page's tab says "Status" */
+    { uint64_t own = portraits_title_str(lay_id); if (!own) own = statuspage_title_str(lay_id); if (own) { str = own; cui_hook_set_arg(c, si, own); } }  /* portraits: the status page's tab says "Status" */
     int w = str ? cui_str_width(c, str) : 0;
     if (w <= 0 || w > 600) return 0;
     uint64_t gfx = cui_rd_ptr(g + cui_off(CUI_GAME_172F8));
@@ -1207,6 +1214,12 @@ int padui_title_step(void) {
     const uint64_t g = game_ptr();
     return !g || cui_rd32(g + cui_off(CUI_GAME_175F8)) != 1 ? -1 : (int)cui_rd32(g + cui_off(CUI_GAME_17634));
 }
+/* how far the title has come up, 0..1: the game's own copyright line fades in this way (TitleSceneDraw 0x3db8f4 / 0xbe244: 30 ticks of its clock) */
+float padui_title_fade(void) {
+    const uint64_t g = game_ptr();
+    const int t = g ? (int)cui_rd32(g + cui_off(CUI_GAME_169E4)) : 0;
+    return t <= 0 ? 0 : t >= 30 ? 1 : (float)t / 30;
+}
 static int title_menu_up(uint64_t *widget) { return title_menu(widget, 0); }
 static int title_menu_shown(uint64_t *widget) { return title_menu(widget, 1); }
 static int title_item_of(const target_t *t, int shown) {
@@ -1300,7 +1313,10 @@ void padui_hand_draw(cui_hook_t c) {
         hx = 16.0f;
     }
     if (t->kind == T_ITEM && t->item && cui_rd32(t->item + cui_off(CUI_ITEM_A4)) == 6 && cfgv_find(t->item) >= 0 && ctrlui_active()) hx = 36.0f - CFG_PAD;  /* gap step: the hand at label - 36 (as the save / name rows) */
-    if (t->kind == T_ITEM && t->item && cui_rd32(t->item + cui_off(CUI_ITEM_A4)) == 3 && padui_frameless_button(t->item)) { bx = t->x + t->w * 0.5f - 30.0f; hx = 16.0f; }  /* walk W2: no pill, the hand stands before the centred label */
+    if (t->kind == T_ITEM && t->item && cui_rd32(t->item + cui_off(CUI_ITEM_A4)) == 3 && padui_frameless_button(t->item)) {  /* walk W2: no pill, the hand stands before the centred label */
+        const int id = padui_dialog_btn(t->item);  /* 36 before the word's first letter, the room dlg_pair leaves for it (46 before its middle touched long words: いいえ, 아니오) */
+        bx = t->x + t->w * 0.5f - (id && g_dlg_ink[id - 1] > 0 ? g_dlg_ink[id - 1] * 0.5f + 20.0f : 30.0f); hx = 16.0f;
+    }
     if (t->kind == T_ZONE && t->id == 0x163 && padui_frame_hidden(0x163)) bx = t->x + t->w * 0.5f - 60.0f;  /* walk W16: Accept, frameless */
     if (t->kind == T_ZONE && (t->id == 0x162 || t->id == 0x163) && padui_frame_hidden(t->id) && g_name_w[t->id - 0x162] > 0) {
         bx = t->x + t->w * 0.5f - g_name_w[t->id - 0x162] * 0.5f - 20.0f; hx = 16.0f;  /* gap step: 36 before the label */
@@ -1557,7 +1573,8 @@ static void move_focus(int dir) {
 
 /* ---- taps: down now, up two ticks later */
 void (*padui_touch)(int action, float x, float y);
-static int g_tap_up_tick = -1;
+static int g_tap_up_tick = -1, g_tap_hero = -1;  /* g_tap_hero: the last tick in which the game may answer our tap on a hero (Item) */
+int padui_hero_tap(void) { return g_tick <= g_tap_hero; }
 static float g_tap_x, g_tap_y;
 /* 1.2.0 engine side of cui_surface_w / _h (cui_eng.h) */
 int cui_sw = 1280, cui_sh = 720;
@@ -1743,6 +1760,7 @@ static void tap_focus(void) {
            t->x, t->y, t->w, t->h, g_fb_names, g_hook_frame);
     cui_touch(0, g_tap_x, g_tap_y);
     g_tap_up_tick = g_tick + 2;
+    g_tap_hero = t->kind == T_ITEM && t->mode == 3 ? g_tick + 4 : -1;  /* (the finger goes up in 2 ticks, the game reads it with its next) */
 }
 
 /* Focus on a member of an item-use list that is not its selection yet: tap it once (selects only; the game's hand
@@ -1826,7 +1844,7 @@ static int menu_zone_button(int b) {
 /* ---- the shop's Buy / Sell choice (owner 12-23, "just like in the old FF"; controller look, both engines). The game opens a shop on the buy list
  * and Back in either list closes it. In front of its two list states (MenuClass mode 13, +0x40: 0 buy, 6 sell) stands a choice of ours: the hand on Buy or
  * Sell (the game's own tab hand, ctrlui_hooks.c 0x407d88), the list visible without its hand and without the keys. Nothing in the game changes: a tab is
- * switched by a tap on its zone, as LB / RB do. After "bought" / "sold" the game is back in 0 / 6 by itself: the hand is in the same list. */
+ * switched by a tap on its zone (Left / Right there; LB / RB are a screen of the list, owner 12-29). After "bought" / "sold" the game is back in 0 / 6 by itself: the hand is in the same list. */
 static struct { int seen, away, on, tab, row, want, want_end, own_end, sell; } g_shop = {.want = -1};
 static void shop_sync(void) {  /* also from the draw hooks: a shop's first picture has the hand right */
     uint64_t g = game_ptr(), m = g + cui_off(CUI_GAME_MENU);
@@ -1868,6 +1886,11 @@ static void shop_step(void) {  /* every tick: the tap on the tab the hand goes t
     cui_touch(0, g_tap_x, g_tap_y);
     g_tap_up_tick = g_tick + 2;
 }
+/* a message with one button only ("Already learned.", "Save complete.", ..): the game closes it on OK or a tap and has nothing for Back (DialogExec, type 0) */
+static int one_button_box(void) {
+    const uint64_t g = game_ptr();
+    return g && cui_rd8(g + cui_off(CUI_GAME_4DEF0)) && !cui_rd32(g + cui_off(CUI_GAME_4DEF4));
+}
 static void shop_keys(int *p) {
     uint64_t m = game_ptr() + cui_off(CUI_GAME_MENU);
     float r[4];
@@ -1881,13 +1904,13 @@ static void shop_keys(int *p) {
         memset(p, 0, PB_COUNT * sizeof *p);
         return;
     }
-    int now = g_shop.want >= 0 ? g_shop.want : g_shop.tab, to = p[PB_LEFT] || p[PB_L] ? 0 : p[PB_RIGHT] || p[PB_R] ? 1 : now;
+    int now = g_shop.want >= 0 ? g_shop.want : g_shop.tab, to = p[PB_LEFT] ? 0 : p[PB_RIGHT] ? 1 : now;
     if (p[PB_A]) {
         g_shop.on = 0;
         cursor_se();
         rt_log("padui: shop, into the %s list, frame %d\n", now ? "sell" : "buy", g_hook_frame);
     } else if (to != now) {
-        if (to && !cui_rd8(m + cui_off(CUI_MENU_300))) { if (g_fresh[PB_RIGHT] || g_fresh[PB_R]) { menu_se(3); rt_log("padui: shop, nothing to sell, frame %d\n", g_hook_frame); } }
+        if (to && !cui_rd8(m + cui_off(CUI_MENU_300))) { if (g_fresh[PB_RIGHT]) { menu_se(3); rt_log("padui: shop, nothing to sell, frame %d\n", g_hook_frame); } }
         else { g_shop.want = to; g_shop.want_end = g_tick + 30; rt_log("padui: shop, hand to %s, frame %d\n", to ? "Sell" : "Buy", g_hook_frame); }
     }
     for (int b = 0; b < PB_COUNT; b++) if (b != PB_B && b != PB_START) p[b] = 0;
@@ -2332,11 +2355,12 @@ static void touch_auto_off(int *p, int cx) {
 }
 
 /* the menu's magic page asks who gets a spell that can go to all */
+int padui_magic_whom(uint64_t m) { return cui_rd32(m + cui_off(CUI_MENU_10)) == 4 && (cui_rd32(m + cui_off(CUI_MENU_40)) & ~1u) == 2; }
 static int magic_target_all(void) {
     const uint64_t g = game_ptr();
     if (!g || !cui_rd8(g + cui_off(CUI_GAME_MENU)) || cui_rd8(g + cui_off(CUI_GAME_4DEF0))) return 0;
     const uint64_t m = g + cui_off(CUI_GAME_MENU);
-    return cui_rd32(m + cui_off(CUI_MENU_10)) == 4 && cui_rd32(m + cui_off(CUI_MENU_40)) == 2 && cui_rd32(m + cui_off(CUI_MENU_2C4));
+    return padui_magic_whom(m) && cui_rd32(m + cui_off(CUI_MENU_2C4));
 }
 
 /* p[] = this tick's presses; consumed ones are cleared. Runs every tick (the L+R timers need it). */
@@ -2536,6 +2560,7 @@ static void list_page(int *p);
 static void battle_page(int dir);
 static void menu_row_step(void);
 void ctrlui_off_shift(int on);
+void ctrlui_on_page(int on);
 void padui_frame(void) {
     rt_freed_frame();  /* freed.c */
     {   /* ctrlui.c: kept until the window size changes, so it does not go on and off between screens */
@@ -2544,6 +2569,7 @@ void padui_frame(void) {
         if (cui_ws_dy() != 0) on = 1;  /* owner 12-18: also the touch panel's lift (-6 with Fit / Large): the target hand is taken back by it */
         ctrlui_off_shift(on);
     }
+    ctrlui_on_page(equipask_page());
     static int init;
     if (!init) { init = 1; g_log = getenv("FFD_PADUI_LOG") ? atoi(getenv("FFD_PADUI_LOG")) : 0; }
     if (g_tick == g_step_tick) return;  /* our last writes are not consumed yet */
@@ -2704,6 +2730,10 @@ void padui_frame(void) {
         if (p[PB_L]) trig |= KB_PREV;
         break;
     case CX_KEYPAD:
+        if (one_button_box()) {  /* B and Start close it as A does (owner 12-28); the page under it stands still, so nothing else goes out */
+            if (p[PB_A] || p[PB_B] || p[PB_START]) trig |= KB_OK;
+            break;
+        }
         shop_keys(p);
         job_levels_scroll(p);
         if (job_popup()) {  /* issue #5 (B56): the Job screen's Change jobs / Max JLV up popup is drawn as a column but the game reads only
@@ -2865,7 +2895,7 @@ static int job_popup(void) {  /* issue #5: the Job screen (MenuClass mode 1, Job
     return cui_rd32(m + cui_off(CUI_MENU_10)) == 1 && cui_rd32(m + cui_off(CUI_MENU_40)) == 0 && !cui_rd8(g + cui_off(CUI_GAME_4DEF0)) && !cui_rd8(g + cui_off(CUI_GAME_4E0C8));
 }
 /* ---- L / R = one screen of a list (owner 12-28: "using lb and rb for paging should be fine on pages with lists"; controller look). Only where the two have no
- * other job: the Item page's list, the save list, a battle's item and skill lists. One jump and one sound; the hand keeps its place on the screen; at the first and
+ * other job: the Item page's list, a shop's two lists, the save list, a battle's item and skill lists. One jump and one sound; the hand keeps its place on the screen; at the first and
  * the last entry it stops */
 static int page_to(int at, int count, int cols, int rows, int top, int dir, int *ntop) {  /* the entry the hand goes to, -1 = none; *ntop: the first row in sight then */
     if (count < 1 || cols < 1 || rows < 1 || at < 0 || at >= count) return -1;
@@ -2896,9 +2926,42 @@ static uint32_t *menu_list(int *count, int *cols, int *rows, int *pitch) {
     return *rows > 0 && *count > 0 ? at : NULL;
 }
 static int menu_list_pages(void) { int n, c, r, p; return menu_list(&n, &c, &r, &p) && n > r * c; }
+/* a shop's two lists (owner 12-29). A new row there brings its member figures and numbers with it (ShopFuncItemBuySelect / SealSelect), so the game goes to it
+ * itself, sound included: as if the row had been tapped, at the end of MoveWidget in the same step */
+static struct { int to, scroll, end; } g_shop_page = {.to = -1};
+static int shop_list(int *count, int *cols, int *rows, int *pitch) {  /* 1 = the hand is in one of them */
+    const uint64_t g = game_ptr(), m = g + cui_off(CUI_GAME_MENU);
+    const int l = padui_shop_list();
+    float r[4];
+    if (!l || cui_rd8(g + cui_off(CUI_GAME_4DEF0)) || cui_rd8(g + cui_off(CUI_GAME_4E0C8)) || !zone_by_id(m, 0x2710, r)) return 0;  /* (no tab zones: the Details window) */
+    *cols = l == 2 ? 2 : 1;
+    *count = l == 2 ? (int)cui_rd32(g + cui_off(CUI_GAME_17654)) : (int)cui_rd32(m + cui_off(CUI_MENU_BE8));
+    *pitch = (int)cui_rd32(m + cui_off(CUI_MENU_BF4));
+    *rows = *pitch > 0 ? (int)cui_rd32(m + cui_off(CUI_MENU_BF8)) / *pitch : 0;
+    return 1;
+}
+static int shop_list_pages(void) { int n, c, r, p; return shop_list(&n, &c, &r, &p) && r > 0 && n > r * c; }
+void padui_shop_page(void) {  /* MoveWidget's end (ctrlui_hooks.c 0x3fadfc) */
+    const uint64_t m = game_ptr() + cui_off(CUI_GAME_MENU);
+    const int to = g_shop_page.to;
+    g_shop_page.to = -1;
+    if (to < 0 || g_tick > g_shop_page.end || !padui_shop_list() || (int)cui_rd32(m + cui_off(CUI_MENU_BA8)) > 0) return;  /* (a real tap goes first) */
+    cui_wr32(m + cui_off(CUI_MENU_BE4), (uint32_t)g_shop_page.scroll);
+    cui_wr32(m + cui_off(CUI_MENU_BA8), (uint32_t)(20000 + to));
+}
 static void list_page(int *p) {
     const int dir = p[PB_L] ? -1 : p[PB_R] ? 1 : 0;
     int count, cols, rows, pitch, top = 0;
+    if (dir && shop_list(&count, &cols, &rows, &pitch)) {
+        const uint64_t m = game_ptr() + cui_off(CUI_GAME_MENU);
+        const int row = (int)cui_rd32(m + cui_off(CUI_MENU_24));
+        const int to = count > rows * cols && g_shop_page.to < 0 ? page_to(row, count, cols, rows, ((int)cui_rd32(m + cui_off(CUI_MENU_BE4)) + pitch / 2) / pitch, dir, &top) : -1;
+        p[PB_L] = p[PB_R] = 0;
+        if (to < 0) return;
+        rt_log("padui: shop page %s: %d -> %d of %d, first row %d, frame %d\n", dir < 0 ? "up" : "down", row, to, count, top, g_hook_frame);
+        g_shop_page.to = to; g_shop_page.scroll = top * pitch; g_shop_page.end = g_tick + 3;
+        return;
+    }
     uint32_t *at = dir ? menu_list(&count, &cols, &rows, &pitch) : NULL;
     if (!at) return;
     p[PB_L] = p[PB_R] = 0;
@@ -3313,6 +3376,7 @@ int padui_prompts(padui_prompt_t *out, int max) {
         if (two) ADD(PB_B, 440);
         return n;
     }
+    if (dialog && !purchase && g_ctx_kind == CX_KEYPAD && one_button_box()) { ADD(PB_A, 441); ADD(PB_B, 440); return n; }
     if (dialog || purchase || g_ctx_kind == CX_FIELD) return 0;
     if (sel_list(NULL)) {  /* controller UI step 2d: field YES_NO / DIVERGE list; B = the last row (No / Leave, its own text) when allowed */
         ADD(PB_A, 441);
@@ -3342,12 +3406,12 @@ int padui_prompts(padui_prompt_t *out, int max) {
                   * Abilities 152 (the pages' own titles; same ids in 1.1.3 and every language) */
             ADD(PB_A, 441); ADD(PB_B, 440);
             if (zone_by_id(m, 0x188, r)) ADD(PB_LEFT, 28);
-            else if (zone_by_id(m, 0x190, r)) ADD(PB_LEFT, 152);
+            else if (zone_by_id(m, 0x190, r)) { int id; if (portraits_rows_on()) out[n++] = (padui_prompt_t){PB_LEFT, 0, 0, portraits_status_word(PT_SW_TITLE, &id)}; else ADD(PB_LEFT, 152); }  /* (controller look: that page has a name of its own) */
             member_lr(out, &n);
             break;
         case 4:  /* magic; walk W9: in the target pick of a spell that can target all (+0x40 == 2, +0x2c4), X / Left / Right toggle All (MagicFunc) */
             ADD(PB_A, 441); ADD(PB_B, 440);
-            if (cui_rd32(m + cui_off(CUI_MENU_40)) == 2 && cui_rd32(m + cui_off(CUI_MENU_2C4))) {
+            if (padui_magic_whom(m) && cui_rd32(m + cui_off(CUI_MENU_2C4))) {
                 /* ORCH 12-14: as in battle, "X Single" while All is on (MenuClass+0x2b4 = 1 after the toggle), "X All" otherwise */
                 if (cui_rd8(m + cui_off(CUI_MENU_2B4))) ADD(PB_ALL, 455);  /* "Single", the other side of "All" */
                 else ADD(PB_ALL, 0x1c6);
@@ -3371,12 +3435,18 @@ int padui_prompts(padui_prompt_t *out, int max) {
             if (zone_by_id(m, 0x94, r)) ADD(PB_START, 122);
             if (menu_list_pages()) { ADD(PB_L, 0); out[n++] = (padui_prompt_t){PB_R, 0, 0, page_word()}; }
             break;
-        case 13:  /* shop: L / R = Buy / Sell tabs, X = Details (keypad), Start = Equipment */
+        case 13:  /* shop: L / R = a screen of the list (touch look: the Buy / Sell tabs), X = Details (keypad), Start = Equipment */
             ADD(PB_A, zone_by_id(m, 0x195, r) ? 112 : 441); ADD(PB_B, 440);  /* quantity / confirm page: A = Accept */
-            if (padui_shop_choice()) ADD(PB_LEFT, 0);  /* the hand on Buy / Sell */
+            if (padui_shop_choice()) {  /* the hand on Buy / Sell: the game's own two words */
+                static char bs[96];
+                snprintf(bs, sizeof bs, "%s/%s", padui_sysmsg(200) ? padui_sysmsg(200) : "Buy", padui_sysmsg(201) ? padui_sysmsg(201) : "Sell");
+                out[n++] = (padui_prompt_t){PB_LEFT, 0, 0, bs};
+            }
             if (zone_by_id(m, 0x193, r)) ADD(PB_LEFT, 0);  /* + / - are left / right (no game string for the pair: glyph alone) */
-            if (zone_by_id(m, 0x2710, r)) ADD(PB_L, 200);
-            if (zone_by_id(m, 0x2711, r)) ADD(PB_R, 201);
+            if (!ctrlui_active()) {
+                if (zone_by_id(m, 0x2710, r)) ADD(PB_L, 200);
+                if (zone_by_id(m, 0x2711, r)) ADD(PB_R, 201);
+            } else if (shop_list_pages()) { ADD(PB_L, 0); out[n++] = (padui_prompt_t){PB_R, 0, 0, page_word()}; }
             if (zone_by_id(m, 0x18b, r) && !padui_shop_choice()) ADD(PB_X, 451);
             if (zone_by_id(m, 0x18c, r)) ADD(PB_START, 27);
             break;

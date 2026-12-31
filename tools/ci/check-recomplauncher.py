@@ -45,6 +45,8 @@ def main(a):
                 bad.append("%s.program lacks %s" % (part, p))
         if m.get(part, {}).get("env", {}).get("FFD_DATA_DIR") != "{data}":
             bad.append("%s.env.FFD_DATA_DIR is not {data} (the launcher's one writable folder)" % part)
+    if m.get("start", {}).get("opens") != "game":
+        bad.append("start.opens is not \"game\" (Play leads straight into the game: launcher_choose, no window before it)")
     if m.get("prepare", {}).get("args", [None])[0] != "--rl-import":
         bad.append("prepare.args must start with --rl-import (src/host/import.c import_rl)")
     for pkg in pkgs:

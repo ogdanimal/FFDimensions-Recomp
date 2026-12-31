@@ -104,6 +104,7 @@ typedef struct {
     uint16_t outside;
     uint8_t kept;  /* sides left as the game draws them (k_fallback) */
     uint8_t recipe;
+    uint8_t sky;   /* a moving sky is drawn behind the whole view, wherever the map draws nothing */
     int8_t set[2];
     uint8_t pal[2];
     layer *layers;
@@ -119,7 +120,61 @@ typedef struct { uint8_t set, w, h; int maps; uint16_t cell[16]; } block_t;
 enum { CLS_OBJECT, CLS_WALL, CLS_PAIR, CLS_BASE };
 enum { HOW_CONTEXT, HOW_TILE, HOW_NONE, HOW_REPEATS, HOW_PAIR, HOW_BASE };
 enum { FILL_EMPTY, FILL_OWN, FILL_BLOCK, FILL_CONTEXT, FILL_EDGE, FILL_GAME, FILL_NONE, FILL_BUILT, FILL_CLIFF, FILL_RECIPE, FILL_END, FILL_SHORE, FILL_FOREST,
-       FILL_DOWN, FILL_SIDE, FILL_BAND };
+       FILL_DOWN, FILL_SIDE, FILL_BAND, FILL_GROUND };
+
+/* ---- a great ship on two maps, each cut off straight through its deck (owner, 12-28): its missing rows are parts of the same ship elsewhere. A rectangle past the
+ * edge (map, layer, columns, rows) shows a rectangle of a map of that chapter (from, layer, column, row, width, height), side by side as often as it fits; a later
+ * line goes over an earlier one. Only what is drawn: where one can walk, the events and the camera stay. The sky below is not touched ---- */
+typedef struct { uint16_t map; int8_t layer, x0, x1, y0, y1; uint16_t from; int8_t fl, fx, fy, fw, fh, sc; } copy_t;  /* sc: the chapter, mostly 0 */
+enum { FAR = 24 };  /* rows past the edge: more than any view shows */
+static const copy_t k_copy[] = {
+    /* the bow's upper end, from the same ship on the ground: six rows, then its cannon and its deck go on */
+    {2601, 1, 10, 24, -6, -1, 2600, 0, 4, 0, 15, 6}, {2601, 1, 9, 9, -6, -1, 2600, 1, 3, 0, 1, 6}, {2601, 1, 25, 25, -6, -1, 2600, 1, 19, 0, 1, 6},
+    {2601, 2, 10, 24, -6, -1, 2600, 1, 4, 0, 15, 6},
+    {2601, 1, 10, 24, -FAR, -7, 2600, 0, 4, 0, 15, 1}, {2601, 1, 9, 9, -FAR, -7, 2600, 1, 3, 0, 1, 1}, {2601, 1, 25, 25, -FAR, -7, 2600, 1, 19, 0, 1, 1},
+    {2601, 2, 17, 17, -7, -7, 2603, 1, 8, 25, 1, 1}, {2601, 2, 17, 17, -8, -8, 2603, 2, 8, 24, 1, 1},
+    /* the stern's lower end: a row of deck, then as the same map ends its two upper bays: railing, windows, deck */
+    {2603, 1, 4, 28, 29, 29, 2603, 1, 4, 27, 25, 1}, {2603, 1, 6, 14, 29, 29, 2603, 1, 9, 16, 1, 1}, {2603, 1, 18, 26, 29, 29, 2603, 1, 9, 16, 1, 1}, {2603, 1, 16, 16, 29, 29, 2603, 1, 6, 28, 1, 1},
+    {2603, 1, 4, 6, 30, 33, 2603, 1, 6, 17, 3, 4}, {2603, 1, 7, 13, 30, 33, 2603, 1, 9, 17, 1, 4}, {2603, 1, 14, 15, 30, 33, 2603, 1, 12, 17, 2, 4},
+    {2603, 1, 16, 16, 30, 31, 2603, 1, 16, 16, 1, 1}, {2603, 1, 16, 16, 32, 33, 2603, 1, 16, 21, 1, 1},
+    {2603, 1, 17, 18, 30, 33, 2603, 1, 19, 17, 2, 4}, {2603, 1, 19, 25, 30, 33, 2603, 1, 22, 17, 1, 4}, {2603, 1, 26, 28, 30, 33, 2603, 1, 24, 17, 3, 4},
+    {2603, 1, 5, 27, 34, 28 + FAR, 2603, 1, 16, 21, 1, 1}, {2603, 1, 6, 26, 36, 36, 2603, 1, 8, 22, 1, 1},
+    {2603, 1, 4, 4, 34, 28 + FAR, 2600, 1, 3, 7, 1, 2}, {2603, 1, 28, 28, 34, 28 + FAR, 2600, 1, 19, 7, 1, 2},
+    /* an underground lake cut off at the left edge (owner's sheet 12-29): rock, water and the shore below go on; what is black stays black */
+    {520, 0, -FAR, -1, 2, 19, 520, 0, 0, 2, 4, 18, 4}, {520, 0, -FAR, -1, 20, 20, 520, 0, 0, 19, 1, 1, 4},
+    {520, 2, -FAR, -1, 19, 19, 520, 2, 0, 18, 1, 1, 4}, {520, 2, -FAR, -1, 20, 20, 520, 2, 1, 19, 2, 1, 4},  /* one row below the shore's last step */
+    /* the land behind the tower moves at half speed and ends at the left: black there in a 32:9 window (M, 12-29). The mountains repeat every three tiles, forest and meadow go
+     * on as they end; a tree, a river or a forest's corner at the edge becomes meadow */
+#define LAND(map, hills, rows) {map, 0, -FAR, -1, 0, hills, map, 0, 0, 0, 3, hills + 1}, {map, 0, -FAR, -1, hills + 1, rows - 1, map, 0, 0, hills + 1, 1, rows - 1 - hills}
+#define MEADOW(map, y0, y1, green) {map, 0, -FAR, -1, y0, y1, map, 0, 0, green, 1, 1}
+    LAND(1803, 5, 66), MEADOW(1803, 15, 18, 9), MEADOW(1803, 24, 25, 9), MEADOW(1803, 58, 59, 9),
+    LAND(1853, 5, 66), MEADOW(1853, 15, 18, 9), MEADOW(1853, 24, 25, 9), MEADOW(1853, 58, 59, 9),
+    LAND(2405, 6, 32), MEADOW(2405, 23, 24, 10), MEADOW(2405, 26, 29, 10), LAND(2455, 6, 32), MEADOW(2455, 23, 24, 10), MEADOW(2455, 26, 29, 10),
+#undef LAND
+#undef MEADOW
+    /* the clearing in the wood of 0:100: the same clearing goes on downward on 2900 (its row 4 is our row 21). Trees that are one row further on 2900 end as their neighbours, and
+     * so does the bush */
+    {100, 0, 0, 26, 21, 42, 2900, 0, 0, 4, 27, 22}, {100, 1, 0, 26, 21, 42, 2900, 1, 0, 4, 27, 22},
+    {100, 0, 2, 5, 21, 24, 2900, 0, 0, 4, 2, 4}, {100, 0, 12, 14, 21, 22, 2900, 0, 12, 5, 3, 2}, {100, 0, 15, 15, 21, 21, 2900, 0, 12, 6, 1, 1},
+    {100, 0, -FAR, -1, 21, 42, 2900, 0, 0, 4, 2, 22}, {100, 1, -FAR, -1, 21, 42, 2900, 1, 0, 4, 2, 22}, {100, 0, 27, 26 + FAR, 21, 42, 2900, 0, 25, 4, 2, 22},
+    /* Harmonia in a scene: the town as one walks through it (1700) has four rows more above and fifteen below */
+#define TOWN(l) {1710, l, 0, 53, -4, -1, 1700, l, 0, 0, 54, 4}, {1710, l, 0, 53, 21, 35, 1700, l, 0, 25, 54, 15}
+    TOWN(0), TOWN(1), TOWN(2),
+#undef TOWN
+    /* pillars of rock over a moving sky, climbed by a ladder from one map to the next, cut off at the lower and the upper edge: they go straight on, their rock repeats every two rows */
+    {2301, 1, 0, 26, 39, 38 + FAR, 2301, 1, 0, 37, 27, 2, 12}, {2300, 1, 0, 26, -FAR, -1, 2300, 1, 0, 0, 27, 2, 12},
+    /* the graves in the wood of 5:10: the bush ends as the one further up, the wood's two edges go straight on as they are further up */
+    {10, 0, 5, 10, 21, 20 + FAR, 10, 0, 7, 5, 1, 1, 5}, {10, 0, 7, 7, 21, 21, 10, 0, 5, 15, 1, 1, 5}, {10, 0, 8, 9, 21, 21, 10, 0, 7, 16, 1, 1, 5}, {10, 0, 10, 10, 21, 21, 10, 0, 8, 16, 1, 1, 5},
+    {10, 0, 4, 4, 21, 20 + FAR, 10, 0, 4, 11, 1, 2, 5}, {10, 1, 4, 4, 21, 20 + FAR, 10, 1, 4, 11, 1, 2, 5},
+    {10, 0, 11, 12, 21, 20 + FAR, 10, 0, 12, 12, 2, 2, 5}, {10, 1, 11, 12, 21, 20 + FAR, 10, 1, 12, 12, 2, 2, 5},
+};
+static const struct { uint8_t sc; uint16_t id; uint8_t w, h; } k_copied[] = {{0, 2601, 36, 31}, {0, 2603, 33, 29}, {4, 520, 36, 25}, {0, 1803, 49, 66}, {0, 1853, 49, 66}, {0, 2405, 53, 32}, {0, 2455, 53, 32},
+    {0, 100, 27, 21}, {0, 1710, 54, 21}, {5, 10, 28, 21}, {12, 2301, 27, 39}, {12, 2300, 27, 45}};  /* the maps it is for, as they are expected */
+static int copy_map(int sc, int id) {
+    for (size_t i = 0; i < sizeof k_copied / sizeof *k_copied; i++) if (k_copied[i].sc == sc && k_copied[i].id == id) return (int)i;
+    return -1;
+}
+enum { COPIES = sizeof k_copy / sizeof *k_copy };
 
 struct ef_tables {
     objrow *obj; int nobj, capobj;
@@ -132,6 +187,11 @@ struct ef_tables {
     int nclose, capclose;
     hmap close_ix, ground_ix;        /* map -> the ground beside its buildings */
     hmap recipe_ix;
+    hmap kept_ix;                    /* map -> the sides left as the game draws them */
+    hmap open_ix;                    /* maps with a moving sky: edge cells without any tile (obj_key, layer 0); past them the sky goes on */
+    hmap sky_ix;                     /* map -> its rows of sky above the background layer (sky_above), SKY_UP rows of w keys at sky + the value */
+    uint16_t *sky; int nsky, capsky;
+    uint16_t *copied[COPIES];        /* k_copy's tiles, fw x fh; NULL = that map is not as expected */
     hmap partial_ix, stack_ix;       /* built tiles with see-through parts; map -> its ground layer << 8 | next scrolling layer */
 };
 
@@ -145,6 +205,7 @@ typedef struct {
     hmap done;                       /* edge cells that have an object row */
     uint8_t face[65536 / 8];         /* B85: tiles that are cliff faces */
     ef_tables *t;
+    hmap green_ix;       /* tile -> it is grass or forest (green_ground) */
     int failed;
 } build;
 
@@ -310,13 +371,19 @@ static void find_faces(build *b) {
 static const struct { int sc, id, sides; } k_fallback[] = {
     {7, 301, 15}, {7, 381, 15}, {15, 400, 1 << EF_T},
     /* castles whose walls the fill took apart (owner 12-27, 0-600: a block of roof in the ground beside the canal's gate): 0-600 has plain ground there; its top stays
-     * filled (the lake goes on). 9-720 / 726 / 729: single strips of wall in the sky (their day copies 9-770 / 776 / 779 never had a fill). 6-1601: the same in the dark */
-    {0, 600, 1 << EF_L | 1 << EF_R}, {9, 720, 1 << EF_T | 1 << EF_B}, {9, 726, 1 << EF_T | 1 << EF_B}, {9, 729, 1 << EF_T | 1 << EF_B}, {6, 1601, 15}, {6, 1611, 15}};
+     * filled (the lake goes on). 9-720 / 726 / 729: single strips of wall in the sky and in their other copies 9-770 / 776 / 779 and 11-2630. 6-1601: the same in the dark */
+    {0, 600, 1 << EF_L | 1 << EF_R}, {9, 720, 1 << EF_T | 1 << EF_B}, {9, 726, 1 << EF_T | 1 << EF_B}, {9, 729, 1 << EF_T | 1 << EF_B}, {9, 770, 15}, {9, 776, 15}, {9, 779, 15}, {11, 2630, 15}, {6, 1601, 15}, {6, 1611, 15},
+    /* the game's own outside is right there (owner's sheet 12-29): */
+    {11, 510, 15}, {11, 501, 15}, {12, 1801, 15}, {14, 100, 15},          /* ship cabins: their wall was stacked up over the room; black */
+    {7, 300, 1 << EF_B}, {7, 380, 1 << EF_B},                             /* a snow garden: tufts and a strip of grass below it */
+    {6, 2010, 1 << EF_R},                                                 /* a desert cliff that ends inside the map: only its outline ran on */
+    {0, 2300, 1 << EF_T},                                                 /* a town: a basin's wall stacked up, paths beyond their finished ends */
+};
 
 /* B88 G2: tiles that end a vertical structure at the bottom edge (tree trunks, cliff-face bottoms, the cliffs' shadow strips): one cap
  * each, then the map's ground; never repeated outward. G3: water -> the shore tile above it. Keys are set << 8 | index. */
 static const struct { uint16_t tile, cap; int sc, id; } k_end_b[] = {  /* sc -1 = every map; the cliff ones only on 14-500 (W 12-14) */
-    {0x0dfe, 0, -1, 0}, {0x0dff, 0, -1, 0}, {0x09bb, 0, 14, 500}, {0x09bc, 0, 14, 500}, {0x09bd, 0, 14, 500},
+    {0x0dfe, 0, -1, 0}, {0x0dff, 0, -1, 0}, {0x09de, 0, -1, 0} /* the shadow beside a standing stone */, {0x09bb, 0, 14, 500}, {0x09bc, 0, 14, 500}, {0x09bd, 0, 14, 500},
     {0x0924, 0x0914, 14, 500}, {0x0926, 0x0916, 14, 500}, {0x0928, 0x0938, 14, 500}};
 /* B89 (0-500, owner 12-15: whole trees or grass at the bottom edge, never a crown cut straight, never a square block). The trees of
  * these sets are one picture, two cells wide and four rows tall: crown top, crown middle, crown bottom, trunk. Every forest tile is a
@@ -498,7 +565,7 @@ static int parse_map(const uint8_t *blob, size_t size, map_t *m) {
     rd_skip(&r, 6);
     for (int i = 0; i < 2; i++) { m->set[i] = (int8_t)rd_be(&r, 1); m->pal[i] = (uint8_t)rd_be(&r, 1); }
     m->far = (int)rd_be(&r, 1);
-    rd_skip(&r, 5 + 4 + 1);
+    rd_skip(&r, 2); m->sky = rd_be(&r, 1) != 0; rd_skip(&r, 7);
     rd_skip(&r, 1); m->view3d = (int)rd_be(&r, 1); rd_skip(&r, 1);
     size_t enc = rd_be(&r, 1);
     rd_skip(&r, 7 * enc);
@@ -559,27 +626,41 @@ static int green_ground(build *b, const map_t *m) {
     uint16_t k = e ? e->v : EF_EMPTY;
     cnt_free(&c);
     if (k == EF_EMPTY) return 0;
-    int pal = 0;
-    for (int i = 1; i >= 0; i--)
-        if (m->set[i] >= 0 && (m->set[i] & 255) == k >> 8) pal = m->pal[i];
-    const art *a = sheet_art(b, k >> 8, pal);
-    if (!a || !a[k & 255].ok) return 0;
-    const art *t = &a[k & 255];
-    return t->opaque && t->o_g > t->o_r && (uint64_t)t->o_g * 100 > (uint64_t)t->o_b * 115 && t->o_g >= 40u * t->opaque;
+    if (hm_get(&b->green_ix, k) >= 0) return hm_get(&b->green_ix, k);
+    /* in the colours of any map with this tileset: the other world has the same maps in purple or brown (0:1851 = 0:1801), and its land is land, too */
+    int green = 0;
+    uint32_t seen = 0;
+    for (int mi = 0; !green && mi < b->nmaps; mi++)
+        for (int i = 0; !green && i < 2; i++) {
+            const map_t *o = &b->maps[mi];
+            if (o->set[i] < 0 || (o->set[i] & 255) != k >> 8 || o->pal[i] > 31 || seen >> o->pal[i] & 1) continue;
+            seen |= 1u << o->pal[i];
+            const art *a = sheet_art(b, k >> 8, o->pal[i]);
+            if (!a || !a[k & 255].ok) continue;
+            const art *t = &a[k & 255];
+            green = t->opaque && t->o_g > t->o_r && (uint64_t)t->o_g * 100 > (uint64_t)t->o_b * 115 && t->o_g >= 40u * t->opaque;
+        }
+    if (!hm_put(&b->green_ix, k, green)) b->failed = 1;
+    return green;
 }
 
 static int backdrop(build *b, const map_t *m) {  /* step 7 */
     size_t cells = (size_t)m->w * m->h;
+    int land = 0;
     if (m->nlayers) {
         const uint8_t *g = m->layers[0].rec;
         for (int i = 1; i < m->nlayers; i++) {
             const layer *l = &m->layers[i];
             size_t c = 0;
             while (c < cells && !l->cell[c]) c++;
-            if (c < cells && ((g[5] && !l->rec[5]) || (g[6] && !l->rec[6])) && !green_ground(b, m)) return 1;
+            if (c < cells && ((g[5] && !l->rec[5]) || (g[6] && !l->rec[6]))) {
+                if (!green_ground(b, m)) return 1;
+                land = 1;
+            }
         }
     }
     if (m->far) return 1;
+    if (land) return 0;  /* (rock is bluish in the snow's colours: 3:703) */
     uint16_t c = m->outside;
     if (!c || (c >> 8) > 1 || m->set[c >> 8] < 0) return 0;
     const art *a = sheet_art(b, m->set[c >> 8], m->pal[c >> 8]);
@@ -1031,6 +1112,77 @@ static int face_closure(const build *b, uint16_t k, int d, uint16_t out[8]) {  /
         }
     return len;
 }
+/* A cliff cut by the left or right edge goes straight on (owner's sheet 12-29; before, a corner piece closed it: torn teeth, and its rim line ran on alone).
+ * SEAMLESS: a tile the maps often put beside itself. The edge tile repeats if it is one; else what the maps put beside it does (of the common ones the one that fits
+ * below the line above). Returns the tile, EF_EMPTY = the cliff ends here by itself (the maps have nothing beside this tile) */
+static uint32_t nb_count(const build *b, uint16_t k, int d, uint16_t v) {
+    const counter *c = cnt_get(&b->nb, nb_key(k, d));
+    for (int i = 0; c && i < c->n; i++) if (c->e[i].v == v) return c->e[i].c;
+    return 0;
+}
+static int seamless(const build *b, uint16_t k) {
+    const counter *c = cnt_get(&b->nb, nb_key(k, EF_R));
+    const uint32_t n = nb_count(b, k, EF_R, k);
+    return c && n >= 20 && n * 20 >= c->total;
+}
+static uint16_t cliff_on(const build *b, uint16_t k, int d, uint16_t above) {
+    if (seamless(b, k)) return k;
+    for (int way = 0; way < 2; way++) {  /* outward; a last piece with only a shadow beside it: its inner neighbour */
+        const entry *s[512];
+        const counter *c = cnt_get(&b->nb, nb_key(k, way ? k_opp[d] : d));
+        const int n = by_count(c, s, 512);
+        uint16_t best = EF_EMPTY;
+        uint32_t most = 0, fit = 0;
+        if (!way && n && s[0]->v == EF_EMPTY && 2 * s[0]->c >= c->total) return EF_EMPTY;
+        for (int i = 0; i < n; i++) {
+            const uint16_t v = s[i]->v;
+            if (!is_face(b, v) || v >> 8 != k >> 8 || !seamless(b, v)) continue;
+            if (!most) most = s[i]->c;
+            if (4 * s[i]->c < most) break;
+            const uint32_t f = above == EF_EMPTY ? 0 : nb_count(b, above, EF_B, v);
+            if (best == EF_EMPTY || f > fit) { best = v; fit = f; }
+        }
+        if (best != EF_EMPTY) return best;
+    }
+    return k;
+}
+/* A rock map with a moving background has its ground on an upper layer: a line cut at a stone, a crack or a rim got no fill, a strip of sky between strips of rock
+ * (owner's sheet 12-29). It goes on with what the maps mostly put there: the tile itself, the pair it alternates with (rock faces), another tile that goes on by itself.
+ * Returns how many tiles, the last ground_period of them repeat; 0 = the ground ends here (the rims of a plateau), or nothing fits */
+static uint32_t nb_share(const build *b, uint16_t k, int d, uint16_t v) {  /* percent */
+    const counter *c = cnt_get(&b->nb, nb_key(k, d));
+    const uint32_t n = nb_count(b, k, d, v);
+    return c && n >= 20 ? 100 * n / c->total : 0;
+}
+static int ground_period(int n) { return n > 1 ? 2 : 1; }
+static int ground_on(const build *b, uint16_t k, uint16_t inner, int d, uint16_t out[3]) {
+    const entry *s[512];
+    if (nb_share(b, k, d, k) >= 40) { out[0] = k; return 1; }
+    if (inner != EF_EMPTY && !k_dx[d] && nb_share(b, k, d, inner) >= 15 && nb_share(b, inner, d, k) >= 15) { out[0] = inner; out[1] = k; return 2; }
+    const int n = by_count(cnt_get(&b->nb, nb_key(k, d)), s, 512);
+    for (int i = 0; i < n; i++) {
+        const uint16_t v = s[i]->v;
+        if (v == EF_EMPTY || v >> 8 != k >> 8 || built(v) || (k_dx[d] && is_face(b, v)) || nb_share(b, k, d, v) < (k_dx[d] ? 40u : 15u)) continue;
+        if (nb_share(b, v, d, v) >= 40) { out[0] = v; return 1; }
+        if (k_dx[d]) continue;
+        const entry *z[512];
+        const int m = by_count(cnt_get(&b->nb, nb_key(v, d)), z, 512);
+        for (int q = 0; q < m; q++) {
+            const uint16_t w = z[q]->v;
+            if (w == EF_EMPTY || w == v || built(w) || nb_share(b, v, d, w) < 15 || nb_share(b, w, d, v) < 15) continue;
+            if (w == k) { out[0] = v; out[1] = k; return 2; }
+            out[0] = v; out[1] = w; out[2] = v;
+            return 3;
+        }
+    }
+    return 0;
+}
+static int air_ground(const map_t *m, int li) {  /* this layer is the ground of a map with a moving background */
+    const int set = m->set[0] & 255;
+    if (!li || !scrolls(&m->layers[li]) || (set != 9 && set != 40 && set != 46)) return 0;
+    for (int i = 0; i < li; i++) if (scrolls(&m->layers[i])) return 0;
+    return 1;
+}
 /* the ground around the map's buildings: the most common non-built ground-layer tile beside a built cell */
 static uint16_t paving(const build *b, const map_t *m) {
     counters c = {0};
@@ -1211,7 +1363,7 @@ static void forest_steps(ef_tables *t, const map_t *m, int from, int to) {
 static int fill_period(const fillrow *r, int n) {  /* past its n cells a line repeats its last `period` */
     return r->how == FILL_BUILT || r->how == FILL_CLIFF || r->how == FILL_RECIPE || r->how == FILL_END || r->how == FILL_SHORE || r->how == FILL_FOREST ||
            r->how == FILL_DOWN || r->how == FILL_BAND ? 1
-           : (r->how == FILL_CONTEXT || r->how == FILL_SIDE) && r->n > 2 ? 2 : n;
+           : r->how == FILL_GROUND ? ground_period(n) : (r->how == FILL_CONTEXT || r->how == FILL_SIDE) && r->n > 2 ? 2 : n;
 }
 /* the cell k >= 1 steps out on a fill row, as the lookups read it (a line left to the game: its outside chip / nothing) */
 static uint16_t line_cell(const map_t *m, const fillrow *r, int k) {
@@ -1647,6 +1799,24 @@ static int tree_ends(ef_tables *t, const map_t *m, int from, int to, uint16_t gr
     return 1;
 }
 
+/* ... and a gap of one or two lines between filled ones takes the ground of the line beside it */
+static void close_gaps(const build *b, const map_t *m, int li, int from, int to) {
+    ef_tables *t = b->t;
+    if (!air_ground(m, li)) return;
+#define FILLED(i) ((i) >= from && (i) < to && t->fill[i].side == side && t->fill[i].n && t->fill[i].fill[0] != EF_EMPTY)
+#define GROUND(i) (t->fill[i].n == 1 && !is_face(b, t->fill[i].fill[0]))
+    for (int i = from; i < to; i++) {
+        const int side = t->fill[i].side;
+        int n = 0;
+        while (n < 3 && i + n < to && t->fill[i + n].side == side && t->fill[i + n].how == FILL_NONE) n++;
+        if (n && n < 3 && FILLED(i - 1) && FILLED(i + n) && (GROUND(i - 1) || GROUND(i + n)))
+            for (int k = 0; k < n; k++) { fillrow *r = &t->fill[i + k]; r->how = FILL_GROUND; r->strong = 1; r->n = 1; r->fill[0] = t->fill[GROUND(i - 1) ? i - 1 : i + n].fill[0]; }
+        if (n) i += n - 1;
+    }
+#undef FILLED
+#undef GROUND
+}
+
 static int edge_lines(build *b, const map_t *m, int li, int set, uint16_t ground, uint16_t mground, uint16_t *seq) {  /* step 17, one layer */
     ef_tables *t = b->t;
     const layer *ly = &m->layers[li];
@@ -1656,7 +1826,12 @@ static int edge_lines(build *b, const map_t *m, int li, int set, uint16_t ground
         if ((k_dx[d] && ly->rec[5]) || (k_dy[d] && ly->rec[6])) continue;  /* the game itself draws past a wrapping edge */
         if (m->kept >> d & 1) continue;
         int n_lines = k_dx[d] ? H : W, len = k_dx[d] ? W : H;
+        uint16_t cliff = EF_EMPTY;  /* cliff_on's tile of the line above */
+        int ends = 0;               /* the cliff of the lines above ends by itself: so do its other lines */
         for (int line = 0; line < n_lines; line++) {
+            const uint16_t above = cliff;
+            const int ended = ends;
+            cliff = EF_EMPTY; ends = 0;
             for (int i = 0; i < len; i++) {
                 int x = d == EF_L ? i : d == EF_R ? W - 1 - i : line, y = d == EF_T ? i : d == EF_B ? H - 1 - i : line;
                 seq[i] = g[(size_t)y * W + x];
@@ -1680,6 +1855,15 @@ static int edge_lines(build *b, const map_t *m, int li, int set, uint16_t ground
             }
             else if (k_dx[d] && is_face(b, seq[0]) && !(!li && ly->cell[(size_t)ey * W + ex] == m->outside)) {  /* P2: the game's own outside runs on */
                 r.how = FILL_CLIFF; r.strong = 1;
+                if (seq[0] >> 8 != 40 && (m->sc != 9 || m->id != 720)) {  /* closed as before: the blue rock, which that way runs on already; a castle in the air */
+                    cliff = ended ? EF_EMPTY : cliff_on(b, seq[0], d, above);
+                    ends = cliff == EF_EMPTY;
+                    for (int q = t->nfill, up = line; ends && !ended && q-- > 0 && t->fill[q].how == FILL_CLIFF && t->fill[q].line == --up;) t->fill[q].fill[0] = after;  /* its lines above */
+                    r.n = 1; r.fill[0] = cliff == EF_EMPTY ? after : cliff;
+                    if (!GROW(t->fill, t->nfill, t->capfill)) return 0;
+                    t->fill[t->nfill++] = r;
+                    continue;
+                }
                 r.n = (uint8_t)face_closure(b, seq[0], d, r.fill);
                 for (int z = r.n; z < 8; z++) r.fill[z] = 0;
                 uint16_t ok_ = !li && m->outside ? key_of(m, m->outside) : EF_EMPTY;  /* the map's outside is itself a face: close into it */
@@ -1717,7 +1901,7 @@ static int edge_lines(build *b, const map_t *m, int li, int set, uint16_t ground
                             break;
                         }
                 }
-                if (!found && li) { r.how = FILL_NONE; r.n = 1; r.fill[0] = EF_EMPTY; }  /* upper layers only continue a real repeat */
+                if (!found && li) { r.how = FILL_NONE; r.n = 1; r.fill[0] = EF_EMPTY; const int on = air_ground(m, li) ? ground_on(b, seq[0], len > 1 ? seq[1] : EF_EMPTY, d, r.fill) : 0; if (on) { r.how = FILL_GROUND; r.strong = 1; r.n = (uint8_t)on; } }  /* upper layers only continue a real repeat */
                 else if (!found) {  /* step 17d */
                     uint16_t a = seq[1], c0 = seq[0];
                     while (r.n < 8) {
@@ -1755,6 +1939,10 @@ static int edge_lines(build *b, const map_t *m, int li, int set, uint16_t ground
                     r.how = built(r.fill[q]) ? FILL_BUILT : FILL_CLIFF; r.strong = 1; r.n = (uint8_t)(q + 1);
                     r.fill[q] = own_out != EF_EMPTY && is_face(b, own_out) ? own_out : after;  /* close into the map's own outside face */
                     for (int z = q + 1; z < 8; z++) r.fill[z] = 0;
+                    if (k_dx[d] && q == 1 && r.fill[0] >> 8 == 9 && r.fill[0] != after && r.fill[1] == after) {  /* rock: a shadow the maps hardly ever have beside bare ground: what casts it was the cliff cut just now */
+                        const counter *c = cnt_get(&b->nb, nb_key(r.fill[0], d));
+                        if (c && 20 * nb_count(b, r.fill[0], d, after) < c->total) { r.fill[0] = after; r.fill[1] = 0; r.n = 1; }
+                    }
                 }
             if (!GROW(t->fill, t->nfill, t->capfill)) return 0;
             t->fill[t->nfill++] = r;
@@ -1877,6 +2065,7 @@ static int seamless_fill(build *b, const uint8_t *skip) {
             if (scrolls(&m->layers[li])) {
                 int from = b->t->nfill;
                 ok = edge_lines(b, m, li, set, ground, mground, seq);
+                if (ok) close_gaps(b, m, li, from, b->t->nfill);
                 if (ok) finish_runs(b->t, m, li, from, b->t->nfill, mground);
                 if (ok) thicket_close(b->t, m, li, from, b->t->nfill);
                 if (ok) band_cuts(b, m, li, from, b->t->nfill, mground);
@@ -1922,6 +2111,77 @@ static int index_tables(ef_tables *t) {
     return 1;
 }
 
+/* The game draws its outside chip (gray, grass) past such an edge, over the sky it has drawn there itself. OPEN: fewer empty cells than this are holes, no open edge */
+enum { OPEN = 10 };
+static int open_cell(const map_t *m, int x, int y) { for (int l = 0; l < m->nlayers; l++) if (m->layers[l].key[(size_t)y * (size_t)m->w + (size_t)x] != EF_EMPTY && m->layers[l].cell[(size_t)y * (size_t)m->w + (size_t)x] & 255) return 0; return 1; }
+static int open_edges(build *b) {
+    for (int i = 0; i < b->nmaps; i++) {
+        const map_t *m = &b->maps[i];
+        if (!m->sky || m->view3d || m->w < 1 || m->h < 1) continue;
+        for (int pass = 0, n = 0; pass < 2; pass++)
+            for (int s = EF_L; s <= EF_B; s++)
+                for (int p = 0; p < (s <= EF_R ? m->h : m->w) && (!pass || n >= OPEN); p++) {
+                    const uint64_t k = obj_key(m->sc, m->id, 0, s, p);
+                    if (!open_cell(m, s == EF_L ? 0 : s == EF_R ? m->w - 1 : p, s == EF_T ? 0 : s == EF_B ? m->h - 1 : p)) continue;
+                    n += !pass;
+                    if (pass && hm_get(&b->t->open_ix, k) < 0 && !hm_put(&b->t->open_ix, k, 1)) return 0;
+                }
+    }
+    return 1;
+}
+/* The background (sky, hills) scrolls at half speed; where a map can be climbed to its top, a view taller than the original's looks over the background's own top: black
+ * (owner's sheet 12-29). There each column goes on upwards with what the maps mostly put above its tile, up to the sky that stays above itself */
+enum { SKY_UP = 8 };
+static int sky_above(build *b) {
+    ef_tables *t = b->t;
+    for (int i = 0; i < b->nmaps; i++) {
+        const map_t *m = &b->maps[i];
+        if (m->view3d || m->nlayers < 2 || m->w < 1 || m->h < 1 || m->layers[0].index || scrolls(&m->layers[0]) || m->layers[0].rec[6] || !scrolls(&m->layers[1])) continue;
+        const uint64_t mk = map_key(m->sc, m->id);
+        if (hm_get(&t->sky_ix, mk) >= 0) continue;
+        if (!hm_put(&t->sky_ix, mk, t->nsky)) return 0;
+        for (int up = 0; up < SKY_UP; up++)
+            for (int x = 0; x < m->w; x++) {
+                const uint16_t k = up ? t->sky[t->nsky - m->w] : m->layers[0].key[x];
+                const entry *e = k == EF_EMPTY ? NULL : cnt_top(cnt_get(&b->nb, nb_key(k, EF_T)), 1);
+                if (!GROW(t->sky, t->nsky, t->capsky)) return 0;
+                t->sky[t->nsky++] = e && e->v >> 8 == k >> 8 ? e->v : k;
+            }
+    }
+    return 1;
+}
+static const layer *copy_layer(const build *b, int sc, int id, int index, const map_t **m) {
+    for (int i = 0; i < b->nmaps; i++) {
+        if (b->maps[i].sc != sc || b->maps[i].id != id) continue;
+        *m = &b->maps[i];
+        for (int l = 0; l < b->maps[i].nlayers; l++) if (b->maps[i].layers[l].index == index) return &b->maps[i].layers[l];
+    }
+    return NULL;
+}
+static int copies(build *b) {
+    for (int i = 0; i < COPIES; i++) {
+        const copy_t *c = &k_copy[i];
+        const map_t *m = NULL, *to = NULL;
+        const layer *l = copy_layer(b, c->sc, c->from, c->fl, &m);
+        const int at = copy_map(c->sc, c->map);
+        if (!l || !l->key || c->fx + c->fw > m->w || c->fy + c->fh > m->h || at < 0 || !copy_layer(b, c->sc, c->map, c->layer, &to) || to->w != k_copied[at].w || to->h != k_copied[at].h) continue;
+        uint16_t *k = b->t->copied[i] = malloc((size_t)c->fw * (size_t)c->fh * sizeof *k);
+        if (!k) return 0;
+        for (int y = 0; y < c->fh; y++) for (int x = 0; x < c->fw; x++) k[y * c->fw + x] = l->key[(size_t)(c->fy + y) * (size_t)m->w + (size_t)(c->fx + x)];
+    }
+    return 1;
+}
+static int copied(const ef_tables *t, int scen, int map, int layer, int col, int row, uint16_t *key) {
+    if (copy_map(scen, map) < 0) return 0;
+    for (int i = COPIES; i--;) {
+        const copy_t *c = &k_copy[i];
+        if (c->sc != scen || c->map != map || c->layer != layer || !t->copied[i] || col < c->x0 || col > c->x1 || row < c->y0 || row > c->y1) continue;
+        *key = t->copied[i][(row - c->y0) % c->fh * c->fw + (col - c->x0) % c->fw];
+        return 1;
+    }
+    return 0;
+}
+
 ef_tables *ef_build(const ef_files *fs, const ef_config *cfg) {
     build b;
     memset(&b, 0, sizeof b);
@@ -1938,6 +2198,7 @@ ef_tables *ef_build(const ef_files *fs, const ef_config *cfg) {
         for (int mi = 0; ok && mi < b.nmaps; mi++) {
             uint64_t k = map_key(b.maps[mi].sc, b.maps[mi].id);
             if (b.maps[mi].recipe && hm_get(&b.t->recipe_ix, k) < 0) ok = hm_put(&b.t->recipe_ix, k, 1);
+            if (ok && b.maps[mi].kept && hm_get(&b.t->kept_ix, k) < 0) ok = hm_put(&b.t->kept_ix, k, b.maps[mi].kept);
         }
     }
     uint8_t *skip = ok ? calloc((size_t)b.nmaps, 1) : NULL;
@@ -1987,13 +2248,13 @@ ef_tables *ef_build(const ef_files *fs, const ef_config *cfg) {
         if (ok) b.t->nobj = n;
         hm_free(&lines);
     }
-    ok = ok && index_tables(b.t);
+    ok = ok && index_tables(b.t) && copies(&b) && open_edges(&b) && sky_above(&b);
 
     free(skip);
     for (int i = 0; i < b.nmaps; i++) free_map(&b.maps[i]);
     for (int i = 0; i < b.nsheet; i++) free(b.sheet[i]);
     free(b.maps); free(b.sheet);
-    hm_free(&b.sheet_ix); hm_free(&b.home_ix); hm_free(&b.done);
+    hm_free(&b.sheet_ix); hm_free(&b.home_ix); hm_free(&b.done); hm_free(&b.green_ix);
     cnt_free(&b.nb); cnt_free(&b.nb2); cnt_free(&b.ctx);
     if (!ok) { ef_free(b.t); return NULL; }
     return b.t;
@@ -2003,7 +2264,8 @@ void ef_free(ef_tables *t) {
     if (!t) return;
     free(t->obj); free(t->fill); free(t->block); free(t->chain); free(t->line);
     free(t->close);
-    hm_free(&t->obj_ix); hm_free(&t->fill_ix); hm_free(&t->back_ix); hm_free(&t->close_ix); hm_free(&t->ground_ix); hm_free(&t->partial_ix); hm_free(&t->stack_ix); hm_free(&t->recipe_ix);
+    for (int i = 0; i < COPIES; i++) free(t->copied[i]);
+    hm_free(&t->obj_ix); hm_free(&t->fill_ix); hm_free(&t->back_ix); hm_free(&t->close_ix); hm_free(&t->ground_ix); hm_free(&t->partial_ix); hm_free(&t->stack_ix); hm_free(&t->recipe_ix); hm_free(&t->kept_ix); hm_free(&t->open_ix); hm_free(&t->sky_ix); free(t->sky);
     free(t);
 }
 
@@ -2036,6 +2298,7 @@ uint16_t ef_cell(const ef_tables *t, int scen, int map, int layer, int side, int
     if (k <= f->n) return f->key[k - 1];
     return f->key[f->n - f->period + (k - f->n - 1) % f->period];
 }
+int ef_kept(const ef_tables *t, int scen, int map) { const int i = hm_get(&t->kept_ix, map_key(scen, map)); return i < 0 ? 0 : i; }
 int ef_backdrop(const ef_tables *t, int scen, int map) { return t && hm_get(&t->back_ix, map_key(scen, map)) >= 0; }
 
 /* a corner runs the side's edge line on; B90: not a line of whole trees (its crowns would stack): the game's outside there */
@@ -2054,6 +2317,10 @@ static uint16_t outside_of(const ef_tables *t, int scen, int map, int layer, int
         if (half && half->n && half->key[0] != EF_EMPTY) return half->key[0];
     }
     if (outx && v == EF_GAME) return side_run(t, scen, map, layer, sx, yc, kx, outy);
+    if (outx && row >= h && layer && v != EF_EMPTY) {  /* rock that ends beside the map ends below it, too: no block of it in the corner (8:708, 8:718) */
+        const ef_fill *side = ef_line(t, scen, map, layer, sx, yc);
+        if (side && side->n == 1 && side->key[0] == EF_EMPTY) return EF_EMPTY;
+    }
     if (outx && hm_get(&t->recipe_ix, map_key(scen, map)) >= 0) return v;
     if (outx && (v == EF_EMPTY || !built(v))) {
         /* a corner: copying the edge column into every column past it stripes a checkered fill, so follow the side's repeat */
@@ -2096,6 +2363,16 @@ static uint16_t outside_of(const ef_tables *t, int scen, int map, int layer, int
 
 /* a roof corner on the ground layer is partly see-through and would show black: the ground goes under it, the tile one layer up */
 uint16_t ef_outside(const ef_tables *t, int scen, int map, int layer, int w, int h, int col, int row) {
+    uint16_t c;
+    if (t && !layer && t->open_ix.n) {
+        const int outx = col < 0 || col >= w, side = outx ? col < 0 ? EF_L : EF_R : row < 0 ? EF_T : EF_B, pos = outx ? row < 0 ? 0 : row >= h ? h - 1 : row : col;
+        if ((outx || row < 0 || row >= h) && hm_get(&t->open_ix, obj_key(scen, map, 0, side, pos)) >= 0) return EF_EMPTY;
+    }
+    if (t && !layer && row < 0) {
+        const int at = hm_get(&t->sky_ix, map_key(scen, map));
+        if (at >= 0) return t->sky[at + ((row < -SKY_UP ? SKY_UP : -row) - 1) * w + ((col % w) + w) % w];
+    }
+    if (t && (row < 0 || row >= h || col < 0 || col >= w) && copied(t, scen, map, layer, col, row, &c)) return c;
     uint16_t v = outside_of(t, scen, map, layer, w, h, col, row);
     int st = t && hm_get(&t->recipe_ix, map_key(scen, map)) < 0 ? hm_get(&t->stack_ix, map_key(scen, map)) : -1;
     if (st < 0 || (layer != st >> 8 && layer != (st & 255))) return v;
@@ -2184,6 +2461,7 @@ int ef_dump_tsv(const ef_tables *t, const char *dir) {
         case FILL_SIDE: fputs("forest side", f); break;
         case FILL_DOWN: fputs("forest down", f); break;
         case FILL_BAND: fputs("band end", f); break;
+        case FILL_GROUND: fputs("ground on", f); break;
         default: fputs("edge cell", f); break;
         }
         fputc('\t', f);

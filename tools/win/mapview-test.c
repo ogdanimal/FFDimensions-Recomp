@@ -93,5 +93,62 @@ int main(void) {
         free(m);
     }
     check(in, "20,000 maps: always a tile of the map or none");
+    /* a map in pieces: whatever way the view goes, all it needs is there after a few turns, once each, and nothing in the view is thrown away */
+    int full = 1, twice = 1, kept = 1, first = 1, down = 1;
+    for (int i = -3000; i < 3000; i++) down &= mv_down(i, 256) * 256 <= i && (mv_down(i, 256) + 1) * 256 > i;
+    for (int i = 0; i < 300; i++) {
+        static mv_set s;
+        memset(&s, 0, sizeof s);
+        const int side = rnd(2) ? 256 : 512, w = 200 + rnd(2300), h = 200 + rnd(1500), W = w + rnd(9000), H = h + rnd(7000), x0 = rnd(3) ? 0 : -rnd(800), y0 = rnd(3) ? 0 : -rnd(800);
+        const int need = (w / side + 2) * (h / side + 2);
+        s.n = need + rnd(MV_PIECES - need + 1);
+        const mv_box all = mv_pieces(x0, y0, x0 + W, y0 + H, side);
+        int x = x0 + rnd(W - w + 1), y = y0 + rnd(H - h + 1);
+        for (int f = 0; f < 60; f++) {
+            x += rnd(161) - 80; y += rnd(161) - 80;
+            if (!rnd(20)) { x = x0 + rnd(W - w + 1); y = y0 + rnd(H - h + 1); }
+            x = x < x0 ? x0 : x > x0 + W - w ? x0 + W - w : x; y = y < y0 ? y0 : y > y0 + H - h ? y0 + H - h : y;
+            const mv_box v = mv_pieces(x, y, x + w, y + h, side);
+            s.now++;
+            for (int k = 0; k < s.n; k++) if (s.p[k].seen && s.p[k].x >= v.x0 && s.p[k].x < v.x1 && s.p[k].y >= v.y0 && s.p[k].y < v.y1) s.p[k].seen = s.now;
+            int a = 0, b = 0, is, more = 2, last = 2;
+            while ((is = mv_want(&s, v, all, &a, &b)) == 2 || (is && more-- > 0)) {
+                first &= is <= last; last = is;  /* those of the view come first */
+                twice &= mv_find(&s, a, b) < 0;
+                if (mv_place(&s, v, a, b) < 0) { kept = 0; break; }
+            }
+            for (int q = v.y0; q < v.y1; q++) for (int p = v.x0; p < v.x1; p++) { const int at = mv_find(&s, p, q); full &= at >= 0; kept &= at < 0 || s.p[at].seen == s.now; }
+        }
+    }
+    check(down && full, "a map in pieces: the view is always covered");
+    check(twice && kept && first, "none is drawn twice, none thrown away that is in the view, those of the view come first");
+    int glide = 1;
+    for (int i = 0; i < 20000; i++) {
+        const int a = rnd(4000) - 1000, b = rnd(4000) - 1000;
+        int last = mv_glide(a, b, -1);
+        glide &= last == a && mv_glide(a, b, MV_MOVE) == b && mv_glide(a, b, 1e9f) == b;
+        for (int ms = 0; ms <= MV_MOVE; ms += 8) { const int at = mv_glide(a, b, (float)ms); glide &= a <= b ? at >= last && at <= b : at <= last && at >= b; last = at; }
+    }
+    check(glide, "a move goes one way only and ends where it should");
+    int range = 1;
+    for (int i = 0; i < 20000; i++) {
+        const int all = 3 + rnd(120), a = rnd(all), b = a + 1 + rnd(all - a), t = 16 << rnd(3), W = 200 + rnd(2300);
+        int lo, hi;
+        const int dark = rnd(2);
+        mv_range(a, b, all, dark, t, W, &lo, &hi);
+        for (int k = 0; k < 8; k++) { float c = (float)rnd(all * 4) / 4; const int at = mv_at(&c, a, b, all, dark, t, W); range &= at >= lo && at <= hi; }
+    }
+    check(range, "nowhere can the window go past what was drawn");
+    map(33, 29, (mv_box){0, 0, 33, 29});
+    md_exit way = {.x = 16, .y = 10, .w = 1, .h = 1, .plain = 1};
+    g_m.exit = &way; g_m.nexit = 1;
+    g_m.layer[0].round = g_m.layer[1].round = 1;
+    check(mv_again(&g_m, 0) == 1 && mv_again(&g_m, 1) == 1, "a map that goes round, its way in the middle: begun again past its end");
+    way.x = 13;
+    check(!mv_again(&g_m, 0) && !mv_again(&g_m, 1), "a way that would be seen twice: not begun again");
+    way.plain = 0;
+    check(mv_again(&g_m, 0) == 1, "what is no way does not count");
+    way.plain = 1; g_m.layer[0].round = 3; g_m.layer[1].round = 0;
+    check(mv_again(&g_m, 0) == 3 && !mv_again(&g_m, 1), "the sky behind a ship goes on, the ship does not");
     return g_bad != 0;
 }

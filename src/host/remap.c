@@ -327,6 +327,14 @@ const char *remap_glyph_key(int ovg) {
     return remap_key_name(sc);
 }
 
+/* a direction's key on the keyboard: NULL = its arrow key, else the name of the key the player gave it (both of its keys may be the arrow) */
+const char *remap_dir_key(int dir) {
+    static const int arrow[4] = {SDL_SCANCODE_UP, SDL_SCANCODE_DOWN, SDL_SCANCODE_LEFT, SDL_SCANCODE_RIGHT};
+    if (dir < RM_UP || dir > RM_RIGHT) return NULL;
+    const int *k = remap_key[dir], sc = k[0] ? k[0] : k[1];
+    return !sc || k[0] == arrow[dir] || k[1] == arrow[dir] ? NULL : remap_key_name(sc);
+}
+
 /* ---- names for the player ---- */
 /* the back buttons, SDL's paddle1..4 (right upper, left upper, right lower, left lower; SDL_gamepad.h, SDL_hidapi_steamdeck.c), as each controller calls them: the long
  * name, the short one for the prompt lines */

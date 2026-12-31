@@ -362,6 +362,18 @@ static const char *const k_row_more[R_COUNT] = {
         "• 16:9: the usual place\n"
         "• Full width: at the edge of a very wide screen\n"
         "Only the mini map moves.",
+    [R_BSTSHOW] =
+        "Which monsters does your bestiary show?\n"
+        "• Defeated: the ones you have beaten\n"
+        "• Met: the ones you have met\n"
+        "• Met + story: also those your save's story proves\n"
+        "• All: every monster of the game\n"
+        "White names count for you, gray ones are only shown. You can change it at any time: your list stays the same.\n"
+        "With All you can mark a monster as defeated yourself.",
+    [R_BSTUNDO] =
+        "Brings back what Reset bestiary took.\n"
+        "• The monsters you met, how often you beat them, and your own marks\n"
+        "• What you met since the reset stays, and the counts are added up",
     [R_BSTNOTE] =
         "Do you want to hear about new monsters?\n"
         "• On: after a battle, a line at the top names them\n"
@@ -372,7 +384,7 @@ static const char *const k_row_more[R_COUNT] = {
         "• All the monsters you met are ??? again\n"
         "• It is one bestiary for all your saves\n"
         "• In a Rift, only that Rift's bestiary is emptied\n"
-        "It asks you first.",
+        "It asks you first, and you can undo it.",
     [R_MFACES] =
         "Do you want to see the heroes' faces in the menu?\n"
         "• On: the main menu, Status and Job show them\n"

@@ -46,6 +46,14 @@ void bp_view_keep(int back);  /* 0: remember the view (one), 1: take it back: fo
 /* not NULL: nothing is drawn, every drawing call below goes into this number instead (what, where, how). A page that is drawn each frame runs once
  * like that and is only drawn when the number is another one: nothing it shows can be forgotten. Measuring (bp_text_width ..) works as always */
 extern uint64_t *bp_sig;
+extern dirty_t *bp_dirty;   /* together with bp_sig: each shape's box, too, so that only what changed is drawn again (dirty.h; mk_page) */
+int bp_shape(char what, uint32_t a, uint32_t b, float x, float y, float w, float h);  /* a shape that is drawn elsewhere (menukit.c): 1 = noted, or not to be seen in the part that is drawn now. what: 'W' a window, 'a' an arrow with its middle at x, y, w high */
+void bp_solid(dirty_box_t b);  /* while noting: this part of the canvas will be covered for certain (a window), so it need not be cleared */
+/* A page that draws and sends only what changed on it (owner 12-28: never the whole page). `draw` draws all of it with bp_*, on the canvas it is given, and sets the
+ * view (bp_view) itself; it is called once to note the shapes and once for each part that changed (ov_clip). page: a number of all that changes everything (sizes, font).
+ * The canvas is c, w x h; slot: gl1_overlay_rgba_keep's. Gives back that call's `upload`: 1 = send all, 0 = the parts are sent, or nothing changed.
+ * Test builds: FFD_TEST_PARTS=1 compares each time with all of it drawn anew ("FAULT: parts"). FFD_PARTS_SLOW=ms: a line for each that took so long */
+int bp_parts(dirty_t *list, ov_canvas *c, int w, int h, int slot, uint64_t page, void (*draw)(void *user, ov_canvas *c), void *user);
 float bp_draw(const bp_page_t *p, float min_height, int focus);   /* returns the window's top (page units) */
 float bp_progress(const char *title, const char *phase, const char *note);  /* the progress page without its bar; returns the same */
 float bp_progress_cancel(const char *title, const char *phase, const char *note, const char *btn);  /* the same with a button (bp_at 0) */
@@ -59,6 +67,8 @@ void bp_keys_z(ov_canvas *c, float k, int style, const int *btn, const char *con
 /* the first-start look's pieces, in page units of bp_view's view (the settings menu's three windows) */
 void bp_window(float x, float y, float w, float h);                                  /* the window of our own pages, in the menu style and colour */
 void bp_window_rgb555(float x, float y, float w, float h, int rgb555);               /* the same in a menu colour (R, G, B 0..31) */
+void bp_window_under(float x, float y, float w, float h);  /* before a window that gets a solid picture (bp_image) there: its fill is left out below it. After the window: w = 0 */
+int bp_window_solid(float x, float y, float w, float h, dirty_box_t *o);  /* the canvas pixels bp_window_rgb555 covers for certain; 0 = none */
 /* pieces that follow the window: the line below a title, the dark box of a code, the row with the hand, a round spot */
 void bp_rule(float x, float y, float w);
 void bp_dark_box(float x, float y, float w, float h, float r);
@@ -67,6 +77,10 @@ void bp_dot(float x, float y, float d);
 void bp_window_colours(uint32_t *top, uint32_t *bottom);  /* what the settings menu's windows go from and to (0xAABBGGRR), in the player's menu colour */
 void bp_rect(float x, float y, float w, float h, float r, uint32_t top, uint32_t bottom, float alpha);  /* a rounded rectangle */
 void bp_image(float x, float y, float w, float h, const ov_canvas *im, uint32_t gen);  /* a picture without see-through parts, made to fit; gen: another number = another picture (for bp_sig) */
+void bp_hole_window(float x, float y, float w, float h);  /* the same for all the inside of the window that stands there: its rim and its round corners stay */
+void bp_hole(float x, float y, float w, float h);  /* see-through there, exactly where bp_image would stand: for a picture that lies below the page (what is drawn after it, a shadow too, falls on that) */
+void bp_covered(int x0, int y0, int x1, int y1);  /* the canvas pixels a solid shape will cover next: what is drawn now leaves them out; all 0 = none */
+void bp_sprite_exact(float cx, float cy, const ov_canvas *im, uint32_t gen);  /* a picture in its own size, dot for dot, its middle at cx, cy; what is see-through in it stays the page */
 void bp_sprite(float x, float y, float w, float h, const ov_canvas *im, int dots, uint32_t gen);  /* a picture with see-through parts, over what is there; dots: pixel art, each dot stays one colour */
 void bp_text(float x, float y, const char *s, float z, uint32_t c, int ax);          /* baseline y; ax 0 left, 1 centre, 2 right */
 void bp_text_vc(float x, float by, float bh, const char *s, float z, uint32_t c, int ax);  /* vertically centred by its ink in by..by+bh */

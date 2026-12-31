@@ -1,9 +1,23 @@
 /* bluepage.c: a click counts where the words stand, also when another page has set its own view since the page was drawn (the update's page is kept as a
  * picture and asked again after "What's new"). Asked is where the painter was told to write each word, not the page's own numbers. SDL's headers only.
  * cc -Ibuild/deps/sdl-src/include -Ibuild/gen -Isrc/runtime -o t tools/win/bluepage-test.c -lm && ./t */
+#include <stdlib.h>
+#define FFD_TESTHOOKS_H  /* (the build's ffd_testhooks.h is not here) */
+static const char *test_getenv(const char *n) { (void)n; return NULL; }
 #include "../../src/host/bluepage.c"
 
 ov_clip_t ov_clip;
+/* what only the drawing in parts asks for (bp_parts; tools/win/dirty-test.c looks at that) */
+Uint64 SDL_GetTicksNS(void) { return 0; }
+void *SDL_memset4(void *d, Uint32 v, size_t n) { for (Uint32 *q = d; n--;) *q++ = v; return d; }
+const char *remap_dir_key(int d) { (void)d; return NULL; }
+SDL_Surface *SDL_CreateSurfaceFrom(int w, int h, SDL_PixelFormat f, void *px, int pitch) { (void)w; (void)h; (void)f; (void)px; (void)pitch; return NULL; }
+void SDL_DestroySurface(SDL_Surface *f) { (void)f; }
+bool SDL_SaveBMP(SDL_Surface *f, const char *n) { (void)f; (void)n; return false; }
+void par_rows(int n, int run, void (*fn)(void *user, int from, int to), void *user) { (void)run; fn(user, 0, n); }
+void gl1_rows(void (*par)(int n, int run, void (*fn)(void *user, int from, int to), void *user)) { (void)par; }
+int gl1_overlay_rgba_part(const uint8_t *b, int w, int h, int slot, int x0, int y0, int x1, int y1) { (void)b; (void)w; (void)h; (void)slot; (void)x0; (void)y0; (void)x1; (void)y1; return 1; }
+void ov_begin(ov_canvas *c, int w, int h, uint32_t col) { (void)c; (void)w; (void)h; (void)col; }
 static struct { char s[200]; int x, y, w, h; } W[60];  /* the words of the page, canvas pixels */
 static int nw;
 int ov_text_width(float z, const char *s) { return (int)(z * (float)strlen(s) / 2); }

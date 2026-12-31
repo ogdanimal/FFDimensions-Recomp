@@ -10,7 +10,6 @@ int proto_bgm(void);
 int proto_se_level(void);  /* the game's Config: sound effects, 0..100 */
 int proto_chiptune(void);
 void proto_sound_update(void);        /* GameClass scene: 3 field, 4 battle */
-int proto_field_quiet(void);
 int proto_battle_state(void);  /* on the field with nothing open */
 void proto_lang_set_boot(int code);
 int proto_title_state(void);       /* rewards.h TITLE_* */

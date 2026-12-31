@@ -271,7 +271,6 @@ int game_battle_state(void) {  /* B 12-20 (SETTINGS-B.md "Battle messages and a 
     if (rd8g(b + 0x7c6c) || rd8g(b + 0x7d78)) return 0;
     return rd32g(b + 0x6de8) == 2 && rd32g(b + 0x6dfc) == 2 && rd8g(b + 0x6e0c) && rd8g(b + 0x6e0d) && !rd8g(b + 0x7c4c) && rd32g(b + 0x7df4) == 0 ? 2 : 1;
 }
-int game_field_quiet(void) { uint64_t app = rd64g(IMG(0x465268)), gc = app ? rd64g(app) : 0; return gc && lang_quiet(gc); }  /* savedpics */
 void rt_enhance_recompute(void);
 static void quiet_test(void) {  /* tests, FFD_TEST_QUIET: 1 = on every field frame field_sync_event against the game's own function (asked only while the
                                  * lists are there); "old" = the game's function always once a map was there, as before 12-22 (crashes on the first field frame after a battle) */

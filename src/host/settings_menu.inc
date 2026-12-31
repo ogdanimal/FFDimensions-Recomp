@@ -32,7 +32,7 @@ static const v2_cat_t k_cats[] = {  /* SETTINGS-REDESIGN-DRAFT.md: every existin
       {"Look", {R_MSTYLE, R_FONT, -1}}}},
     {"Interface", "The controller look, the menu colour, the turn marker, the battle and dialog windows, the portraits, the mini map and the bestiary.",
      {{"Look", {R_CUI, R_GLYPH, R_WINPOP, -1}}, {"Battle", {R_TURNMARK, -1}}, {"Battle windows", {R_BWIDTH, R_BPOS, R_BSIZE, -1}}, {"Dialog windows", {R_DWIDTH, R_DPOS, R_DSIZE, -1}},
-      {"Portraits", {R_MFACES, R_DFACES, -1}}, {"Mini map", {R_MMPLACE, R_MMSIZE, R_MMAREA, -1}}, {"Bestiary", {R_BSTNOTE, R_BSTRESET, -1}}}},  /* ORCH 12-26: the two face switches together (M's menu_portraits, B's dialog_portraits) */
+      {"Portraits", {R_MFACES, R_DFACES, -1}}, {"Mini map", {R_MMPLACE, R_MMSIZE, R_MMAREA, -1}}, {"Bestiary", {R_BSTSHOW, R_BSTNOTE, R_BSTRESET, R_BSTUNDO, -1}}}},  /* ORCH 12-26: the two face switches together (M's menu_portraits, B's dialog_portraits) */
     {"Controls", "Buttons and keys, fast-forward and the touch controls.",
      {{"Buttons", {R_REMAP, R_DEADZONE, -1}}, {"Fast-forward", {R_FF, R_FFMODE, -1}}, {"Touch", {R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, -1}}}},
     {"Sound", "Volume, menu sounds and music.", {{"", {R_VOLUME, R_SOUNDS, R_MUSRES, -1}}}},
@@ -88,7 +88,7 @@ static int v2_question(int r, char *q, size_t n) {
     case R_RESTORE: row_value(R_RESTORE, v, sizeof v); snprintf(q, n, "Restore the backup %s?", v); return 1;
     case R_CUSTRM: rmset_question(q, n); return 1;
     case R_KEEPRM: snprintf(q, n, "Remove the kept download?"); return 1;
-    case R_BSTRESET: snprintf(q, n, "%s You have found %d of %d. This can't be undone.", bst_in_run() ? "Empty this Rift's bestiary?" : "Empty your bestiary?", bst_met(), bst_count()); return 1;
+    case R_BSTRESET: snprintf(q, n, "%s You have found %d of %d. You can undo it.", bst_in_run() ? "Empty this Rift's bestiary?" : "Empty your bestiary?", bst_kept(), bst_count()); return 1;
     default: q[0] = 0; return 0;
     }
 }
@@ -143,14 +143,14 @@ static int v2_has_preview(int r) {
     if (!v2_preview_row(r)) return 0;
     if (r == R_TURNMARK) return v2_turn_pics();
     if (r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA) return !row_off(r);  /* the live map, else an example (v2_mm_draw) */
-    if (r == R_MFACES || r == R_DFACES) return 1;  /* their examples (settings_examples.inc), without an art pack too */
+    if (r == R_MFACES || r == R_DFACES || r == R_BSTSHOW) return 1;  /* their examples (settings_examples.inc), without an art pack too */
     if (r == R_BWIDTH || r == R_BPOS || r == R_BSIZE || r == R_DWIDTH || r == R_DPOS || r == R_DSIZE) return 1;  /* (their own condition, below) */
     if (v2_battle_row(r)) return padui_scene() == 4 || savedpics_replay_possible() || v2_saved_battle();
     return v2_live_scene();
 }
 static int v2_preview_row(int r) {  /* the rows that can show a picture */
     return r == R_WS || r == R_SCALING || r == R_FZOOM || r == R_TURNMARK || r == R_PIXEL || r == R_FONT || r == R_MSTYLE || r == R_PXPRESET || (r >= R_PXSRC0 && r <= R_PXVARIANTS && r != R_PXGRID && r != R_PXVARIANTS) ||
-           r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA || r == R_MFACES || r == R_DFACES ||
+           r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA || r == R_MFACES || r == R_DFACES || r == R_BSTSHOW ||
            ((r == R_BWIDTH || r == R_BPOS || r == R_BSIZE) && (padui_scene() == 4 || v2_winprev_has(r))) ||
            ((r == R_DWIDTH || r == R_DPOS || r == R_DSIZE) && ((rt_msg_shown() && !gl1_pixel_pending()) || v2_winprev_has(r)));  /* live, else the saved pictures (settings_winprev.inc); a Picture size that waits for the open message: its box is of the old size, not live */
 }
@@ -234,37 +234,73 @@ static int v2_style_load(int st) {
 static void v2_px(ov_canvas *c, int x, int y, const uint8_t *s) {  /* one source pixel over the canvas (straight alpha) */
     if (x < 0 || y < 0 || x >= c->w || y >= c->h || !s[3] || ov_clipped(x, y)) return;
     uint8_t *d = c->px + ((size_t)y * c->w + x) * 4;
+    if (s[3] == 255) { memcpy(d, s, 4); return; }  /* (solid: what the lines below come to) */
     float a = s[3] / 255.f, under = d[3] / 255.f * (1 - a), all = a + under;
     for (int i = 0; i < 3; i++) d[i] = (uint8_t)((s[i] * a + d[i] * under) / all + .5f);
     d[3] = (uint8_t)(all * 255 + .5f);
 }
+static void v2_run(ov_canvas *c, int x0, int x1, int y, const uint8_t *s) {  /* the same for a run of a row */
+    if (s[3] != 255) { if (s[3]) for (int x = x0; x < x1; x++) v2_px(c, x, y, s); return; }
+    const int lo = ov_clip.on && ov_clip.x0 > 0 ? ov_clip.x0 : 0, hi = ov_clip.on && ov_clip.x1 < c->w ? ov_clip.x1 : c->w;
+    if (y < 0 || y >= c->h || (ov_clip.on && (y < ov_clip.y0 || y >= ov_clip.y1))) return;
+    if (x0 < lo) x0 = lo;
+    if (x1 > hi) x1 = hi;
+    uint32_t v;
+    memcpy(&v, s, 4);
+    if (x0 < x1) SDL_memset4(c->px + ((size_t)y * (size_t)c->w + (size_t)x0) * 4, v, (size_t)(x1 - x0));
+}
 static int v2_scale(int v, int i) { static const int def[3] = {7, 10, 25}; int c = (g_settings.window_color >> (10 - 5 * i)) & 31, o = v * c / def[i]; return o > 255 ? 255 : o; }
+/* the canvas pixels a window of the selected style covers for certain; 0 = none. In the view set last (bp_view) */
+static int v2_window_solid(float k, float ox, float oy, float x, float y, float w, float h, dirty_box_t *o) {
+    const int st = v2_style_now();
+    if (!st || !v2_style_load(st)) return bp_window_solid(x, y, w, h, o);
+    int a = (int)(3 * k * g_v2_art_m + .5f);
+    a = a < 1 ? 1 : a;
+    const int in = a * ((g_v2s.cs == 16 ? 3 : 6) - 1);
+    *o = (dirty_box_t){(int)(ox + x * k + .5f) + in, (int)(oy + y * k + .5f) + in, (int)(ox + (x + w) * k + .5f) - in, (int)(oy + (y + h) * k + .5f) - in};
+    return o->x0 < o->x1 && o->y0 < o->y1;
+}
 /* a window of the selected style; page units */
 static void v2_window(ov_canvas *c, float x, float y, float w, float h) {
     int st = v2_style_now();
     if (!st || !v2_style_load(st)) { bp_window_rgb555(x, y, w, h, g_settings.window_color); return; }
+    if (bp_dirty) { dirty_box_t in; if (v2_window_solid(g_v2_k, g_v2_ox, g_v2_oy, x, y, w, h, &in)) bp_solid(in); }
+    if (bp_shape('W', (uint32_t)settings_ui_window_key(), (uint32_t)custom_art_gen(), x, y, w, h)) return;
     float k = g_v2_k;
     int X0 = (int)(g_v2_ox + x * k + .5f), Y0 = (int)(g_v2_oy + y * k + .5f), X1 = (int)(g_v2_ox + (x + w) * k + .5f), Y1 = (int)(g_v2_oy + (y + h) * k + .5f);
     int a = (int)(3 * k * g_v2_art_m + .5f), cs = g_v2s.cs, pc = cs / 2;
     if (ov_clip_misses(X0 - (int)(10 * k), Y0 - (int)(10 * k), X1 + (int)(10 * k) + 2, Y1 + (int)(16 * k) + 2)) return;  /* (its shadow included) */  /* screen pixels per art pixel (the game shows i-mode art at ~3x at 1080p) */
     if (a < 1) a = 1;
-    bp_rect(x + 6, y + 12, w, h, 4, 0xff000000u, 0xff000000u, .45f);  /* a plain shadow */
     int in = a * ((cs == 16 ? 3 : 6) - 1);  /* the fill starts under the frame's inner pixels, so the cell's clear outer corner stays clear */
+    /* This was most of the time of every page (W 12-29): so each dot is written once. The fill is solid: written by the row, and no shadow is drawn below it */
+    const int cx0 = ov_clip.on && ov_clip.x0 > 0 ? ov_clip.x0 : 0, cx1 = ov_clip.on && ov_clip.x1 < c->w ? ov_clip.x1 : c->w, cy0 = ov_clip.on && ov_clip.y0 > 0 ? ov_clip.y0 : 0, cy1 = ov_clip.on && ov_clip.y1 < c->h ? ov_clip.y1 : c->h;
+    const int fx0 = X0 + in > cx0 ? X0 + in : cx0, fx1 = X1 - in < cx1 ? X1 - in : cx1;
+    bp_covered(X0 + in, Y0 + in, X1 - in, Y1 - in);
+    bp_rect(x + 6, y + 12, w, h, 4, 0xff000000u, 0xff000000u, .45f);  /* a plain shadow */
+    bp_covered(0, 0, 0, 0);
     for (int b = 0; b < 8; b++) {  /* the eight bands, top first */
         int y0 = Y0 + (Y1 - Y0) * b / 8, y1 = Y0 + (Y1 - Y0) * (b + 1) / 8;
         uint8_t col[4] = {g_v2s.bands[b][0], g_v2s.bands[b][1], g_v2s.bands[b][2], 255};  /* the style's own bands, as the game draws them (owner 12-20 (a): no menu colour tint) */
-        for (int yy = y0 < Y0 + in ? Y0 + in : y0; yy < y1 && yy < Y1 - in; yy++) for (int xx = X0 + in; xx < X1 - in; xx++) v2_px(c, xx, yy, col);
+        uint32_t solid;
+        memcpy(&solid, col, 4);
+        for (int yy = y0 < Y0 + in ? Y0 + in : y0; yy < y1 && yy < Y1 - in; yy++) {
+            if (yy < cy0 || yy >= cy1) continue;
+            if (fx0 < fx1) SDL_memset4(c->px + ((size_t)yy * (size_t)c->w + (size_t)fx0) * 4, solid, (size_t)(fx1 - fx0));  /* (by the byte it took four times as long) */
+        }
     }
     /* the frame: the cell's four corners, its edges by repeating the corner pieces' inner row / column */
     int W = X1 - X0, H = Y1 - Y0, pw = pc * a;
-    for (int yy = 0; yy < H; yy++) {
+    for (int yy = cy0 > Y0 ? cy0 - Y0 : 0; yy < H && Y0 + yy < cy1; yy++) {
         int sy = yy < pw ? yy / a : yy >= H - pw ? pc + (yy - (H - pw)) / a : -1;
-        for (int xx = 0; xx < W; xx++) {
-            int sx = xx < pw ? xx / a : xx >= W - pw ? pc + (xx - (W - pw)) / a : -1;
-            if (sx < 0 && sy < 0) continue;  /* the inside */
-            if (sx < 0) sx = pc - 1;         /* top / bottom edge: the corners' inner column */
-            if (sy < 0) sy = pc - 1;         /* left / right edge: their inner row */
-            v2_px(c, X0 + xx, Y0 + yy, g_v2s.cell + ((size_t)sy * cs + sx) * 4);
+        const int n = sy < 0 ? 2 : 3, small = W < 2 * pw;  /* left, right, and at the top and bottom what lies between them */
+        for (int part = 0; part < n; part++) {
+            const int from = part == 1 ? (small ? pw : W - pw) : part ? pw : 0, to = part == 1 ? W : part ? W - pw : pw < W ? pw : W;
+            for (int xx = from, end; xx < to; xx = end) {
+                const int sx = part == 2 ? pc - 1 : part ? pc + (xx - (W - pw)) / a : xx / a;  /* between them: the corners' inner column; left and right edge: their inner row */
+                end = part == 2 ? to : part ? W - pw + (sx - pc + 1) * a : (sx + 1) * a;
+                if (end > to) end = to;
+                v2_run(c, X0 + xx, X0 + end, Y0 + yy, g_v2s.cell + ((size_t)(sy < 0 ? pc - 1 : sy) * cs + sx) * 4);
+            }
         }
     }
 }
@@ -495,6 +531,7 @@ static int v2_switch_only(int pb) {
 }
 static int v2t_hit(float x, float y);
 static void v2t_pointer_end(void);
+static void v2t_moved(float x, float y);
 static void v2_pointer_end(void) { g_v2_bigpress = g_v2_peek = 0; v2t_pointer_end(); }  /* a release that is no tap */
 static int v2_info_at(int r, float x, float y) {  /* on the "i" of row r: drawn on the row under the mouse only (v2_info_shown) */
     const int *rr = g_row_rect[r];
@@ -518,6 +555,7 @@ static int v2_hit(float x, float y, int at[4]) {
     return -1;
 }
 static void v2_pointer(float x, float y, int click) {
+    v2t_moved(x, y);
     if (g_v2_more) { if (click) g_v2_more = 0; return; }
     g_v2_mouse = 1;
     if (g_v2_bigpress) { if (click) g_v2_bigpress = 0; return; }  /* the hold on the preview: nothing under it acts */
@@ -630,7 +668,9 @@ static const char *v2_label(int r) {
     case R_MMPLACE: return "Place";  /* under the heading "Mini map" */
     case R_MMSIZE: return "Size";
     case R_MMAREA: return "Screen area";
-    case R_BSTNOTE: return "Notice";  /* under the heading "Bestiary" */
+    case R_BSTSHOW: return "Show";  /* under the heading "Bestiary" */
+    case R_BSTNOTE: return "Notice";
+    case R_BSTUNDO: return g_bst_failed == 2 ? row_label(r) : "Undo reset";
     case R_MFACES: return "Menus";  /* under the heading "Portraits" */
     case R_DFACES: return "Dialogue";
     case R_WINR: return "Red";
@@ -836,6 +876,7 @@ static void v2_row_at(int r, float x0, float w0, float y, float rh, int hand) { 
     v2_row_rects(r, x0, w0, y, rh);
     const float vx0 = x0 + w0 - 460, vx1 = x0 + w0 - 146, ah = 24;
     if (r == R_WINPOP) v2_swatch((vx0 + vx1) / 2 - 70, y + 10, 140, rh - 20);
+    if (r == R_PIXIMP && art_sign()[0]) bp_text_box(vx0 + ah / 2, y, vx1 - vx0 - ah, rh, art_sign(), 31, V2_NOTE);
     if (!value_row(r)) return;
     char v[96];
     row_value(r, v, sizeof v);
@@ -970,7 +1011,7 @@ static void v2_px_draw(ov_canvas *c, const uint8_t *px, int W, int H, float bx, 
         if (cy < 0 || cy >= c->h) continue;
         for (int x = 0; x < pw; x++) {
             int cxp = X0 + x, sx = (int)((x + .5f) * W / pw);
-            if (cxp < 0 || cxp >= c->w) continue;
+            if (cxp < 0 || cxp >= c->w || ov_clipped(cxp, cy)) continue;
             memcpy(c->px + ((size_t)cy * c->w + cxp) * 4, px + ((size_t)sy * W + sx) * 4, 4);
         }
     }
@@ -1007,6 +1048,35 @@ static int v2_mm_draw(ov_canvas *c, float bx, float by, float bw, float bh) {
     bp_rect(mx + .47f * side, my + .47f * side, .06f * side, .06f * side, 0, V2C(244, 226, 60), V2C(244, 226, 60), 1);  /* where the party is */
     return 1;
 }
+typedef struct { uint8_t *px; const uint8_t *cap; int pw, W, H; float un, uo, step; v2_geo n, o; } v2_mini_t;
+static void v2_mini_rows(void *user, int from, int to) {  /* rows of the copy of the frame, in the chosen layout (par_rows) */
+    const v2_mini_t *const m = user;
+    const uint8_t *const cap = m->cap;
+    const int pw = m->pw, W = m->W, H = m->H;
+    const float un = m->un, uo = m->uo, step = m->step;
+    const v2_geo n = m->n, o = m->o;
+    for (int y = from; y < to; y++) {
+        for (int x = 0; x < pw; x++) {
+            uint8_t *d = m->px + ((size_t)y * pw + x) * 4;
+            float wx = (x + .5f) * step, wy = (y + .5f) * step;  /* the window point in the chosen layout */
+            if (fabsf(wx - W / 2.f) > n.vw / 2 || fabsf(wy - H / 2.f) > n.vh / 2) { d[0] = d[1] = d[2] = 0; d[3] = 255; continue; }  /* bars */
+            float gx = (wx - W / 2.f) / un, gy = (wy - H / 2.f) / un;  /* game units from the centre */
+            float sx = W / 2.f + gx * uo, sy = H / 2.f + gy * uo, r = step * uo / un / 2;  /* the copy's point and footprint */
+            if (fabsf(sx - W / 2.f) > o.vw / 2 || fabsf(sy - H / 2.f) > o.vh / 2) { d[0] = 14; d[1] = 16; d[2] = 30; d[3] = 255; continue; }
+            int x0 = (int)(sx - r), x1 = (int)(sx + r), y0 = (int)(sy - r), y1 = (int)(sy + r), n2 = 0;
+            if (x1 < x0) x1 = x0;
+            if (y1 < y0) y1 = y0;
+            unsigned acc[3] = {0, 0, 0};
+            for (int yy = y0; yy <= y1; yy += 1 + (y1 - y0) / 4)
+                for (int xx = x0; xx <= x1; xx += 1 + (x1 - x0) / 4) {
+                    int qx = xx < 0 ? 0 : xx >= W ? W - 1 : xx, qy = yy < 0 ? 0 : yy >= H ? H - 1 : yy;
+                    const uint8_t *q = cap + ((size_t)qy * W + qx) * 4;
+                    acc[0] += q[0]; acc[1] += q[1]; acc[2] += q[2]; n2++;
+                }
+            d[0] = (uint8_t)(acc[0] / n2); d[1] = (uint8_t)(acc[1] / n2); d[2] = (uint8_t)(acc[2] / n2); d[3] = 255;
+        }
+    }
+}
 /* the picture in a box (page units): the window's shape fitted in it, centred, in a white frame */
 static void v2_mini(ov_canvas *c, float bx, float by, float bw, float bh) {
     if (v2_mm_draw(c, bx, by, bw, bh)) return;
@@ -1032,32 +1102,14 @@ static void v2_mini(ov_canvas *c, float bx, float by, float bw, float bh) {
         v2_geo n = v2_geo_of(&g_settings, W, H), o = v2_geo_of(&g_v2_cap_set, W, H);
         float un = n.s / n.zf, uo = o.s / o.zf;  /* window pixels per game unit: chosen, copy */
         float step = (float)W / pw;              /* window pixels per box pixel */
-        for (int y = 0; y < ph; y++) {
-            for (int x = 0; x < pw; x++) {
-                uint8_t *d = g_v2_pv.px + ((size_t)y * pw + x) * 4;
-                float wx = (x + .5f) * step, wy = (y + .5f) * step;  /* the window point in the chosen layout */
-                if (fabsf(wx - W / 2.f) > n.vw / 2 || fabsf(wy - H / 2.f) > n.vh / 2) { d[0] = d[1] = d[2] = 0; d[3] = 255; continue; }  /* bars */
-                float gx = (wx - W / 2.f) / un, gy = (wy - H / 2.f) / un;  /* game units from the centre */
-                float sx = W / 2.f + gx * uo, sy = H / 2.f + gy * uo, r = step * uo / un / 2;  /* the copy's point and footprint */
-                if (fabsf(sx - W / 2.f) > o.vw / 2 || fabsf(sy - H / 2.f) > o.vh / 2) { d[0] = 14; d[1] = 16; d[2] = 30; d[3] = 255; continue; }
-                int x0 = (int)(sx - r), x1 = (int)(sx + r), y0 = (int)(sy - r), y1 = (int)(sy + r), n2 = 0;
-                if (x1 < x0) x1 = x0;
-                if (y1 < y0) y1 = y0;
-                unsigned acc[3] = {0, 0, 0};
-                for (int yy = y0; yy <= y1; yy += 1 + (y1 - y0) / 4)
-                    for (int xx = x0; xx <= x1; xx += 1 + (x1 - x0) / 4) {
-                        int qx = xx < 0 ? 0 : xx >= W ? W - 1 : xx, qy = yy < 0 ? 0 : yy >= H ? H - 1 : yy;
-                        const uint8_t *q = cap + ((size_t)qy * W + qx) * 4;
-                        acc[0] += q[0]; acc[1] += q[1]; acc[2] += q[2]; n2++;
-                    }
-                d[0] = (uint8_t)(acc[0] / n2); d[1] = (uint8_t)(acc[1] / n2); d[2] = (uint8_t)(acc[2] / n2); d[3] = 255;
-            }
-        }
+        v2_mini_t m = {g_v2_pv.px, cap, pw, W, H, un, uo, step, n, o};
+        par_rows(ph, 16, v2_mini_rows, &m);
     }
     for (int y = 0; y < ph; y++) {
         int cy = Y0 + y;
-        if (cy < 0 || cy >= c->h) continue;
+        if (cy < 0 || cy >= c->h || (ov_clip.on && (cy < ov_clip.y0 || cy >= ov_clip.y1))) continue;
         int x0 = X0 < 0 ? -X0 : 0, x1 = X0 + pw > c->w ? c->w - X0 : pw;
+        if (ov_clip.on) { x0 = ov_clip.x0 - X0 > x0 ? ov_clip.x0 - X0 : x0; x1 = ov_clip.x1 - X0 < x1 ? ov_clip.x1 - X0 : x1; }
         if (x1 > x0) memcpy(c->px + ((size_t)cy * c->w + X0 + x0) * 4, g_v2_pv.px + ((size_t)y * pw + x0) * 4, (size_t)(x1 - x0) * 4);
     }
 }
@@ -1069,7 +1121,7 @@ static const char *v2_more_title(int r) {
     if (r == R_DATADIR) return "Data folder";  /* (its label is the path) */
     if (r == R_KEEPRM) return "Kept download";
     if (r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA) return row_label(r);
-    if (r == R_BSTNOTE) return row_label(r);
+    if (r == R_BSTNOTE || r == R_BSTSHOW || r == R_BSTUNDO) return row_label(r);
     if (r == R_MFACES) return "Menu portraits";  /* (their labels in the group are "Menus" and "Dialogue") */
     if (r == R_DFACES) return "Dialogue portraits";
     const char *const w = r == R_BWIDTH || r == R_BPOS || r == R_BSIZE ? "Battle windows: " : r == R_DWIDTH || r == R_DPOS || r == R_DSIZE ? "Dialog windows: " :
@@ -1110,20 +1162,40 @@ static int v2_info_shown(int r) { return g_v2_mouse && g_v2_col == 1 && r == g_s
 /* the "i" stands where the up arrow would be (the row under the mouse is the first one): it goes first */
 static int v2_info_near(float y) { return g_sel >= 0 && v2_info_shown(g_sel) && g_v2_oy + y * g_v2_k > (float)g_row_rect[g_sel][1] && g_row_rect[g_sel][3] > 0; }
 /* over either layout: a pop-up, the Yes / No window, the large preview (not cached: they change) */
-static void v2_overlays(ov_canvas *c, int w, int h, int pv) {
+static void v2_fill_all(ov_canvas *c, int w, int h, uint32_t col) {  /* the whole canvas */
+    if (!bp_shape('m', 0x46494c4cu, col, -g_v2_ox / g_v2_k, -g_v2_oy / g_v2_k, (float)w / g_v2_k, (float)h / g_v2_k)) ov_fill(c, 0, 0, w, h, col);
+}
+/* the Preview's picture as one shape; what: a number for all it is made of ('W': a message window in it casts its shadow over the edge) */
+static void v2_mini_shape(ov_canvas *c, uint64_t what, float x, float y, float w, float h) { if (!bp_shape('W', (uint32_t)what, (uint32_t)(what >> 32), x, y, w, h)) v2_mini(c, x, y, w, h); }
+static int g_wp_gen;  /* settings_winprev.inc: a window picture loaded or dropped */
+static int v2_glides(void);
+static uint64_t v2_mini_key(uint64_t h) {  /* a number for all the Preview's picture is made of */
+    int cw, ch, ser = 0;
+    gl1_capture(&cw, &ch, &ser);
+    const int which = v2_winprev_has(g_sel) || ex_row(g_sel) ? g_sel + 1 : v2_battle_row(g_sel) ? -1 : 0;  /* (most rows show the same one: v2_mini) */
+    /* (the examples: also when one of their pictures is ready, other faces are read, or the look changes. Owner 12-28: "Menus" kept its picture on "Dialogue") */
+    const int n[11] = {ser, (int)savedpics_gen(), (int)g_wp_gen, which, padui_scene(), g_pix_w, g_pix_h, cw, (int)g_ex_now, ex_row(g_sel) ? custom_art_gen() : 0, ex_row(g_sel) && ctrlui_active()};
+    const char *const saved = v2_saved_name();
+    return dirty_mix(dirty_mix(dirty_mix(h, n, sizeof n), &g_settings, sizeof g_settings), saved ? saved : "", saved ? strlen(saved) + 1 : 0);
+}
+static void v2_overlays(ov_canvas *c, int w, int h, int pv, uint64_t mini) {
     float k = g_v2_k;
     /* a pop-up over the menu (not cached: its rows change) */
     if (g_v2_pop) {
         const int *pr = k_pops[g_v2_pop].rows;
         int n = 0;
         while (pr[n] >= 0) n++;
-        const float pw = 1100, rh = 56, sample = g_v2_pop == 1 ? 110 : 0, ph = 160 + n * rh + sample + 40, px = (1920 - pw) / 2, py = (1030 - ph) / 2;
+        const float pw = 1100, rh = 56, sample = g_v2_pop == 1 ? 84 : 0, ph = 160 + n * rh + sample + 40, px = (1920 - pw) / 2, py = (1030 - ph) / 2;
         g_v2_pop_box[0] = px; g_v2_pop_box[1] = py; g_v2_pop_box[2] = pw; g_v2_pop_box[3] = ph;
         v2_window(c, px, py, pw, ph);
         bp_text_box(px, py + 20, pw, 92, k_pops[g_v2_pop].title, 44, V2_WHITE);
         bp_rect(px + 60, py + 112, pw - 120, 2, 0, V2_LINE, V2_LINE, 1);
         for (int i = 0; i < n; i++) v2_row_at(pr[i], px, pw, py + 132 + i * rh, rh, pr[i] == g_sel);
-        if (sample) v2_swatch(px + pw / 2 - 160, py + 140 + n * rh + 10, 320, sample - 30);  /* the colour as the menus show it */
+        if (sample) {  /* the colour as the menus show it: a row like the others, but only to look at. As wide as the sliders with their numbers */
+            const float sy = py + 132 + n * rh, x0 = px + pw - 460 + 36, x1 = px + pw - 146 - 24;
+            bp_text_vc(px + 118, sy, sample, "Preview", 34, V2_WHITE, 0);
+            v2_swatch(x0, sy + 14, x1 - x0, sample - 28);
+        }
     }
 
     if (g_v2_cf) {  /* the Yes / No window */
@@ -1148,8 +1220,8 @@ static void v2_overlays(ov_canvas *c, int w, int h, int pv) {
 
     if (g_v2_more) v2_more_draw(c, w, h, 0);
     if (g_v2_big && pv) {  /* X held (owner 12-20): the preview large over the menu, still following Left / Right */
-        ov_fill(c, 0, 0, w, h, 0xC0100806u);
-        v2_mini(c, 160, 60, 1600, 920);
+        v2_fill_all(c, w, h, 0xC0100806u);
+        v2_mini_shape(c, mini, 160, 60, 1600, 920);
     }
 }
 /* B ANDROID-SETTINGS-B.md 4: the page (1920 x 1080 units) fitted and centred inside the window's safe area (cutouts, gesture insets);
@@ -1441,8 +1513,8 @@ static void v2_keybar(ov_canvas *c, int style, int pv) {
 /* ---- the live menu in layers (12-23, the glide at 4K): drawing the whole page in software for every step of the glide took ~45 ms at 3840x2160. So every
  * piece (a window, a row, a line of help, the hand ..) is drawn once into a picture of its own, kept by the graphics card and drawn again only when what it
  * shows changes (its hash); a step of the glide only places the pictures. All positions are whole pixels: at rest the page is the one drawn in one piece */
-enum { VL_RIGHT, VL_KEYS, VL_TITLE = VL_KEYS + 2, VL_PWIN, VL_PIC, VL_HWIN, VL_LTXT = VL_HWIN + 3, VL_BAR = VL_LTXT + 2, VL_HAND, VL_MARK, VL_ARROWS = VL_MARK + 4, VL_RWIN = VL_ARROWS + V2_AR_N, VL_OVER = VL_RWIN + 2, VL_INFO, VL_HEAD, VL_ROW = VL_HEAD + NCATS * V2_NG, VL_N = VL_ROW + R_COUNT };
-_Static_assert(VL_N <= GL1_LAYERS, "gl1.h: more layers");
+enum { VL_RIGHT, VL_KEYS, VL_TITLE = VL_KEYS + 2, VL_PWIN, VL_PIC, VL_HWIN, VL_LTXT = VL_HWIN + 3, VL_BAR = VL_LTXT + 4 /* two for the help, two for the Preview's text: each always of one size */, VL_BAR1 /* (the bar beside a Preview, and without one) */, VL_HAND, VL_MARK, VL_ARROWS = VL_MARK + 4, VL_RWIN = VL_ARROWS + V2_AR_N, VL_OVER = VL_RWIN + 2, VL_INFO, VL_HEAD, VL_ROW = VL_HEAD + NCATS * V2_NG, VL_N = VL_ROW + R_COUNT };
+_Static_assert(VL_N <= GL1_LAYER_MAP, "gl1.h: more layers");
 static struct { int x, y, w, h; uint64_t hash; } g_vl[VL_N];  /* window pixels */
 static struct { int id; float x, y, w, h, u0, v0, u1, v1, a; } g_vq[128];  /* what the last page is made of */
 static int g_vqn, g_vq_w, g_vq_h, g_vl_drawn;  /* (g_vl_drawn: TEST, layers drawn anew) */
@@ -1453,11 +1525,13 @@ static uint64_t v2l_hs(uint64_t h, const char *s) { return s ? v2l_h(h, s, strle
 static uint64_t v2l_hi(uint64_t h, int v) { return v2l_h(h, &v, sizeof v); }
 static struct { ov_canvas c; float ox, oy; } g_vld;  /* the layer being drawn */
 /* a layer's place on the page; 1: it must be drawn now (to &g_vld.c, with the page's own coordinates), then v2l_end */
+static uint64_t g_vl_t;
 static int v2l_begin(int id, float x, float y, float w, float h, uint64_t hash) {
     const float k = g_v2_k;
     const int x0 = (int)floorf(g_v2_ox + x * k), y0 = (int)floorf(g_v2_oy + y * k), x1 = (int)ceilf(g_v2_ox + (x + w) * k), y1 = (int)ceilf(g_v2_oy + (y + h) * k);
     if (g_vl[id].hash == hash && g_vl[id].x == x0 && g_vl[id].y == y0 && g_vl[id].w == x1 - x0 && g_vl[id].h == y1 - y0 && gl1_overlay_layer_has(id, x1 - x0, y1 - y0)) return 0;
     g_vl[id].hash = hash; g_vl[id].x = x0; g_vl[id].y = y0; g_vl[id].w = x1 - x0; g_vl[id].h = y1 - y0;
+    g_vl_t = SDL_GetTicksNS();
     ov_begin(&g_vld.c, x1 - x0, y1 - y0, 0);
     g_vld.ox = g_v2_ox; g_vld.oy = g_v2_oy;
     g_v2_ox -= (float)x0; g_v2_oy -= (float)y0;
@@ -1469,8 +1543,13 @@ static void v2l_end(int id) {
     ov_over = 0;
     g_v2_ox = g_vld.ox; g_v2_oy = g_vld.oy;
     bp_view(&g_vld.c, g_v2_k, g_v2_ox, g_v2_oy);
+    const uint64_t t = SDL_GetTicksNS();
     gl1_overlay_layer_put(id, g_vld.c.px, g_vld.c.w, g_vld.c.h);
     g_vl_drawn++;
+    static int slow = -1;  /* FFD_PARTS_SLOW=ms, as bp_parts: a line for each piece that took so long */
+    if (slow < 0) { const char *e = getenv("FFD_PARTS_SLOW"); slow = e ? atoi(e) : 0; }
+    if (slow > 0 && SDL_GetTicksNS() - g_vl_t >= (uint64_t)slow * 1000000)
+        rt_log("parts: layer %d, %dx%d: drawn in %.1f ms, sent in %.1f (%s)\n", id, g_vld.c.w, g_vld.c.h, (double)(t - g_vl_t) / 1e6, (double)(SDL_GetTicksNS() - t) / 1e6, g_sel >= 0 && g_sel < R_COUNT ? row_label(g_sel) : "");
 }
 /* a layer moved by dx, dy pixels, only its part between the window's rows c0 and c1 */
 static void v2l_put(int id, int dx, int dy, int c0, int c1, float a) {
@@ -1493,21 +1572,45 @@ static void v2l_put_tall(int id, int h, int cap0, int cap1) {
     }
     g_vqn += 3;
 }
+/* what lies over the menu (a pop-up, Yes / No, More info, the large preview): not a layer but a kept overlay as large as the page, where bp_parts draws and sends only what changed */
+enum { OVER_SLOT = 3 };  /* gl1_overlay_rgba_keep's */
+static struct { ov_canvas c; dirty_t parts; int send; } g_vov;
+typedef struct { int w, h, pv; uint64_t mini; } v2l_over_t;
+static void v2l_over_draw(void *user, ov_canvas *c) {
+    const v2l_over_t *const o = user;
+    bp_view(c, g_v2_k, g_v2_ox, g_v2_oy);
+    v2_overlays(c, o->w, o->h, o->pv, o->mini);
+}
+static void v2l_over(int w, int h, uint64_t env, int pv, unsigned page) {
+    v2l_over_t o = {w, h, pv, v2l_hi(env, (int)page)};
+    ov_over = 1;
+    g_vov.send |= bp_parts(&g_vov.parts, &g_vov.c, w, h, OVER_SLOT, env, v2l_over_draw, &o);
+    ov_over = 0;
+    bp_view(&g_vld.c, g_v2_k, g_v2_ox, g_v2_oy);
+    if (g_vov.c.px && g_vqn < (int)(sizeof g_vq / sizeof g_vq[0])) g_vq[g_vqn++].id = VL_OVER;
+}
 static int v2l_show(void) {  /* the page as it was put together last; 0: a picture is gone (a new graphics device), draw again */
     if (!g_vqn) return 0;
-    for (int i = 0; i < g_vqn; i++) if (!gl1_overlay_layer_has(g_vq[i].id, g_vl[g_vq[i].id].w, g_vl[g_vq[i].id].h)) return 0;
+    for (int i = 0; i < g_vqn; i++) if (g_vq[i].id != VL_OVER && !gl1_overlay_layer_has(g_vq[i].id, g_vl[g_vq[i].id].w, g_vl[g_vq[i].id].h)) return 0;
     if (!g_v2_big) gl1_overlay_fill(0, 0, g_vq_w, g_vq_h, 11 / 255.f, 14 / 255.f, 34 / 255.f, 180 / 255.f);  /* the mockup's dark background */
     const int lit = v2_scroll_lit();
-    for (int i = 0; i < g_vqn; i++) gl1_overlay_layer_draw(g_vq[i].id + (g_vq[i].id == VL_MARK || g_vq[i].id == VL_MARK + 2 ? lit : 0), g_vq[i].x, g_vq[i].y, g_vq[i].w, g_vq[i].h, g_vq[i].u0, g_vq[i].v0, g_vq[i].u1, g_vq[i].v1, g_vq[i].a);
+    for (int i = 0; i < g_vqn; i++) if (g_vq[i].id == VL_OVER) { gl1_overlay_rgba_keep(g_vov.c.px, g_vov.c.w, g_vov.c.h, 0, 0, OVER_SLOT, g_vov.send); g_vov.send = 0; }
+    else gl1_overlay_layer_draw(g_vq[i].id + (g_vq[i].id == VL_MARK || g_vq[i].id == VL_MARK + 2 ? lit : 0), g_vq[i].x, g_vq[i].y, g_vq[i].w, g_vq[i].h, g_vq[i].u0, g_vq[i].v0, g_vq[i].u1, g_vq[i].v1, g_vq[i].a);
     return 1;
 }
 static void v2l_put_low(const v2l_low_t *s, int split, float a, float b) {  /* a lower window: alpha a above the row `split`, b from there down */
-    const int l[3] = {s->pv ? VL_PWIN : VL_HWIN + s->win, VL_LTXT + s->slot, VL_PIC};
+    const int l[3] = {s->pv ? VL_PWIN : VL_HWIN + s->win, VL_LTXT + s->slot + (s->pv ? 2 : 0), VL_PIC};
     for (int i = 0; i < (s->pv ? 3 : 2); i++) { v2l_put(l[i], 0, 0, -VL_FAR, split, a); v2l_put(l[i], 0, 0, split, VL_FAR, b); }
 }
 /* the windows, each at the size it has at rest; 1: it was drawn just now. RH: the rows' window over the help line is drawn once, at its usual height (a longer
  * help takes a little of it: stretched, v2l_put_tall) */
+static struct { unsigned turn; int only, late; } g_vlw;  /* only: just the colour changed, below a pop-up: the windows follow one a frame (turn); late: one of them still has to */
+static int v2l_later(int which, int id, uint64_t hash) {  /* which: 0 the right side, 1 the help's window, 2 the rows' window */
+    if (!g_vlw.only || g_vl[id].hash == hash || !gl1_overlay_layer_has(id, g_vl[id].w, g_vl[id].h) || g_vlw.turn % 3 == (unsigned)which) return 0;
+    return g_vlw.late = 1;
+}
 static int v2l_window(int id, float x, float y, float w, float h, uint64_t env) {
+    if (v2l_later(id >= VL_RWIN ? 2 : 1, id, env)) return 0;
     if (!v2l_begin(id, x - 34, y - 26, w + 68, h + 70, env)) return 0;
     v2_window(&g_vld.c, x, y, w, h);
     v2l_end(id);
@@ -1524,21 +1627,77 @@ static void v2l_mark(int down, float top, uint64_t env) {  /* a scroll arrow, da
         if (v2l_begin(id, v2_mark_x() - V2_SM_W / 2 - 2, top - 4, V2_SM_W + 4, V2_SM_H + 10, env)) { v2_scroll_mark(v2_mark_x(), top, down, lit); v2l_end(id); }
     }
 }
-static void v2l_ahead(int w, int h) {  /* the menu rests: one window that a later press may need, so that no press has to draw it */
-    const uint64_t env = v2l_env(w, h, 1);
-    if (v2l_window(VL_PWIN, PX, PY, PW, PH, env) || v2l_window(VL_RWIN, RX, RY, RW, RH_P, env) || v2l_window(VL_RWIN + 1, RX, RY, RW, RH_H, env)) return;
-    v2l_window(VL_HWIN, HX, HY, HW, HH, env);
+static unsigned g_vl_page;  /* a new number for every page that is not the last one */
+enum { VL_REST = 52 };  /* how high a row is drawn */
+static int v2l_row(int r, uint64_t env_t) {  /* a row as if it were the list's first; 1: drawn just now */
+    const float top = RY + 96;
+    char v[96] = "";
+    if (value_row(r)) row_value(r, v, sizeof v); else if (r == R_PIXIMP) snprintf(v, sizeof v, "%s", art_sign());
+    const int armed = (r == R_QUIT && g_quit_armed) || (r == R_REMOVE && g_remove_armed) || (r == R_RESTORE && g_bk_armed) || (r == R_REFILL && g_help_armed[0]) || (r == R_ADDGIL && g_help_armed[1]);
+    const int n[6] = {r, armed, value_row(r), row_off(r) != NULL, r == R_VOLUME ? g_settings.volume : r == R_WINPOP || r == R_WINR || r == R_WING || r == R_WINB ? g_settings.window_color : 0, r == R_DATADIR || r == R_RESTORE ? (int)g_vl_page : 0};
+    if (!v2l_begin(VL_ROW + r, RX + 100, top, RW - 130, VL_REST, v2l_hs(v2l_hs(v2l_h(env_t, n, sizeof n), v2_label(r)), v))) return 0;
+    int at[3][4];  /* where clicks on it count: v2_row_at notes that for the place it draws at, but the page shows it elsewhere or (v2l_ahead) not at all */
+    memcpy(at[0], g_row_rect[r], sizeof at[0]); memcpy(at[1], g_left_rect[r], sizeof at[1]); memcpy(at[2], g_right_rect[r], sizeof at[2]);
+    v2_row_at(r, RX, RW, top, VL_REST, -1);
+    memcpy(g_row_rect[r], at[0], sizeof at[0]); memcpy(g_left_rect[r], at[1], sizeof at[1]); memcpy(g_right_rect[r], at[2], sizeof at[2]);
+    v2l_end(VL_ROW + r);
+    return 1;
+}
+static int v2l_head(int id, const v2_item_t *it, uint64_t env_t) {  /* a group's heading, the same way */
+    const float top = RY + 96;
+    if (!v2l_begin(id, RX + 60, top, RW - 80, 52, v2l_hs(env_t, it->head))) return 0;
+    bp_text(RX + 68, top + 46 - 6, it->head, it->row == -2 ? 24 : 27, it->row == -2 ? V2_DIM : V2_GROUP, 0);
+    v2l_end(id);
+    return 1;
+}
+static void v2l_rows_drop(void) {  /* the menu closes: the rows' pictures go (the windows stay for the next time: they are what makes opening it long) */
+    size_t all = 0, rows = 0;
+    int n = 0;
+    for (int id = 0; id < VL_N; id++) {
+        if (g_vl[id].w < 1 || !gl1_overlay_layer_has(id, g_vl[id].w, g_vl[id].h)) continue;
+        const size_t b = (size_t)g_vl[id].w * (size_t)g_vl[id].h * 4;
+        all += b;
+        if (id < VL_HEAD) continue;
+        rows += b; n++;
+        gl1_overlay_layer_put(id, (const uint8_t[4]){0}, 1, 1);
+        g_vl[id].w = g_vl[id].h = 0;
+    }
+    if (all) rt_log("settings: %.1f MB of pictures were kept, %d rows of them given back with %.1f MB\n", (double)all / 1e6, n, (double)rows / 1e6);
+    g_vqn = 0;
+}
+static void v2l_ahead(int w, int h) {  /* the menu rests: one piece a frame that a later press may need, so that no press has to draw it */
+    static unsigned done;
+    if (g_v2_pop) return;  /* (the colour sliders: between two steps it would draw windows for a colour that is gone at the next) */
+    const uint64_t env = v2l_env(w, h, 1), env_t = v2l_env(w, h, 0);
+    if (v2l_window(VL_PWIN, PX, PY, PW, PH, env) || v2l_window(VL_RWIN, RX, RY, RW, RH_P, env) || v2l_window(VL_RWIN + 1, RX, RY, RW, RH_H, env) || v2l_window(VL_HWIN, HX, HY, HW, HH, env)) return;
+    if (done == g_vl_page) return;
+    const int cat = g_v2_cat;
+    int drew = 0;
+    bp_view(&g_vld.c, g_v2_k, g_v2_ox, g_v2_oy);
+    for (int d = 0; d < 3 && !drew; d++) {  /* the rows of this category, of the next one and of the one before */
+        int c = cat;
+        if (d) do c = (c + (d == 1 ? 1 : NCATS - 1)) % NCATS; while (!v2_cat_shown(c) && c != cat);
+        v2_item_t it[V2_ITEMS];
+        g_v2_cat = c;
+        const int ni = v2_items(it);
+        for (int i = 0, heads = 0; i < ni && !drew; i++) drew = it[i].row < 0 ? v2l_head(VL_HEAD + c * V2_NG + heads++, &it[i], env_t) : v2l_row(it[i].row, env_t);
+        g_v2_cat = cat;
+    }
+    if (!drew) done = g_vl_page;
 }
 static void v2l_draw(int w, int h, const v2_item_t *it, int ni, float RH, float rh, v2_low_t *L, int style, int same) {
     const float k = g_v2_k, top = RY + 96;
     const int pv = L->pv;
-    static unsigned page;  /* a new number for every page that is not the last one */
     static v2l_low_t lo, was;
-    if (!same) page++;
+    if (!same) g_vl_page++;
+    const unsigned page = g_vl_page;
     if (g_vq_w != w || g_vq_h != h) g_gl.on = 0;
     g_vq_w = w; g_vq_h = h; g_vqn = 0;
     const uint64_t env = v2l_env(w, h, 1), env_t = v2l_env(w, h, 0);  /* (the texts do not follow the menu colour) */
     const Uint64 t0 = SDL_GetTicksNS();
+    static uint64_t last_t;
+    g_vlw.turn++; g_vlw.late = 0; g_vlw.only = g_v2_pop && last_t == env_t;
+    last_t = env_t;
 
     for (int r = 0; r < R_COUNT; r++) { memset(g_row_rect[r], 0, sizeof g_row_rect[r]); memset(g_left_rect[r], 0, sizeof g_left_rect[r]); memset(g_right_rect[r], 0, sizeof g_right_rect[r]); }
     memset(g_v2_cat_rect, 0, sizeof g_v2_cat_rect);
@@ -1557,33 +1716,25 @@ static void v2l_draw(int w, int h, const v2_item_t *it, int ni, float RH, float 
 #define VPX(units) ((int)lroundf((units) * k))
 
     if (g_v2_big && pv) {  /* X held: only the large picture and the key bar */
-        if (v2l_begin(VL_OVER, -g_v2_ox / k, -g_v2_oy / k, w / k, h / k, v2l_hi(env, (int)page))) { v2_overlays(&g_vld.c, g_vld.c.w, g_vld.c.h, pv); v2l_end(VL_OVER); }
-        v2l_put_all(VL_OVER);
+        v2l_over(w, h, env_t, pv, page);
     } else {
         {   /* the title window and the categories */
             uint64_t q = v2l_hi(env, g_quit_armed);
             for (int c = 0; c < NCATS; c++) if (v2_cat_shown(c)) q = v2l_hs(v2l_hi(q, c), k_cats[c].name);
             q = v2l_hi(v2l_hs(v2l_hs(q, row_label(R_BACK)), row_label(R_QUIT)), !row_visible(R_TITLE_B) ? 0 : row_off(R_TITLE_B) ? 1 : 2);
-            if (v2l_begin(VL_RIGHT, LX - 34, TY - 26, LW + 68, LY + LH + 44 - (TY - 26), q)) { v2_window(&g_vld.c, TX, TY, TW, TH); v2_window(&g_vld.c, LX, LY, LW, LH); v2_right(1); v2l_end(VL_RIGHT); }
+            if (!v2l_later(0, VL_RIGHT, q) && v2l_begin(VL_RIGHT, LX - 34, TY - 26, LW + 68, LY + LH + 44 - (TY - 26), q)) { v2_window(&g_vld.c, TX, TY, TW, TH); v2_window(&g_vld.c, LX, LY, LW, LH); v2_right(1); v2l_end(VL_RIGHT); }
             v2l_put_all(VL_RIGHT);
         }
         {   /* the lower window */
-            float tw = 0;  /* the widest line */
-            for (int i = 0; i < L->hn; i++) tw = fmaxf(tw, bp_text_width(L->hl[i], L->hz));
             uint64_t q = v2l_hs(v2l_hi(v2l_hi(env_t, L->shownote), (int)(L->hz * 16)), L->note);
             for (int i = 0; i < L->hn; i++) q = v2l_hs(q, L->hl[i]);
             if (pv) {
                 v2l_window(VL_PWIN, PX, PY, PW, PH, env);
-                if (v2l_begin(VL_LTXT + lo.slot, PX + 40, PY + 26, fminf(fmaxf(tw, fmaxf(160, L->shownote ? bp_text_width(L->note[0] ? L->note : v2_pv_note(), 25) : 0)) + 20, BOXX - 10 - (PX + 40)), PH - 30, v2l_hs(q, v2_pv_note()))) { v2_low_draw(&g_vld.c, L, 1); v2l_end(VL_LTXT + lo.slot); }
-                int cw, ch, ser = 0;
-                gl1_capture(&cw, &ch, &ser);
-                const int which = v2_winprev_has(g_sel) || ex_row(g_sel) ? g_sel + 1 : v2_battle_row(g_sel) ? -1 : 0;  /* (most rows show the same one: v2_mini) */
-                /* (the examples: also when one of their pictures is ready, other faces are read, or the look changes. Owner 12-28: "Menus" kept its picture on "Dialogue") */
-                const int n[11] = {ser, (int)savedpics_gen(), (int)g_wp_gen, which, padui_scene(), g_pix_w, g_pix_h, cw, (int)g_ex_now, ex_row(g_sel) ? custom_art_gen() : 0, ex_row(g_sel) && ctrlui_active()};
-                if (v2l_begin(VL_PIC, BOXX - 6, BOXY - 6, BOXW + 12, BOXH + 12, v2l_hs(v2l_h(v2l_h(env_t, n, sizeof n), &g_settings, sizeof g_settings), v2_saved_name()))) { v2_low_draw(&g_vld.c, L, 2); v2l_end(VL_PIC); }
+                if (v2l_begin(VL_LTXT + 2 + lo.slot, PX + 40, PY + 26, BOXX - 10 - (PX + 40) /* (always as wide: a texture of another size has to be made first, that takes longer than to send this one) */, PH - 30, v2l_hs(q, v2_pv_note()))) { v2_low_draw(&g_vld.c, L, 1); v2l_end(VL_LTXT + 2 + lo.slot); }
+                if (v2l_begin(VL_PIC, BOXX - 6, BOXY - 6, BOXW + 12, BOXH + 12, v2_mini_key(env_t))) { v2_low_draw(&g_vld.c, L, 2); v2l_end(VL_PIC); }
             } else {
                 v2l_window(VL_HWIN + lo.win, HX, L->HYv, HW, L->HHv, env);
-                if (v2l_begin(VL_LTXT + lo.slot, HX + 40, L->HYv + 4, L->note[0] ? HW - 60 : fminf(tw + 20, HW - 60), L->HHv - 6, q)) { v2_low_draw(&g_vld.c, L, 1); v2l_end(VL_LTXT + lo.slot); }
+                if (v2l_begin(VL_LTXT + lo.slot, HX + 40, L->HYv + 4, HW - 60, L->HHv - 6, q)) { v2_low_draw(&g_vld.c, L, 1); v2l_end(VL_LTXT + lo.slot); }
             }
             const float m = g_gl.now[GL_MIX], b = m < .5f ? 1 : 2 * (1 - m);  /* where both windows are, the old one stays whole under the new one until it covers it: no dip */
             const int split = (int)lroundf(g_v2_oy + (lo.top > was.top ? lo.top : was.top) * k);
@@ -1603,26 +1754,23 @@ static void v2l_draw(int w, int h, const v2_item_t *it, int ni, float RH, float 
             v2l_put_all(VL_TITLE);
         }
         {   /* the rows: each drawn as if it were the list's first, then moved; kept when another category is shown */
-            const float avail = RHn - 96 - 34, rest = 52;
+            const float avail = RHn - 96 - 34, rest = VL_REST;
             const int c0 = (int)(g_v2_oy + top * k) - 1, c1 = (int)(g_v2_oy + (top + avail + 22) * k) + 2;
             float yy = top - g_gl.scroll;
             for (int i = 0, heads = 0; i < ni; i++) {
                 const float ih = v2_item_h(it, i, rhn), al = g_gl.alpha[i];
                 const int r = it[i].row, id = r < 0 ? VL_HEAD + g_v2_cat * V2_NG + heads++ : VL_ROW + r;
                 if (al > 0 && r < 0) {
-                    if (v2l_begin(id, RX + 60, top, RW - 80, 52, v2l_hs(env_t, it[i].head))) { bp_text(RX + 68, top + 46 - 6, it[i].head, r == -2 ? 24 : 27, r == -2 ? V2_DIM : V2_GROUP, 0); v2l_end(id); }
+                    v2l_head(id, &it[i], env_t);
                     v2l_put(id, 0, VPX(yy + ih - 46 - top), c0, c1, al);
                 } else if (al > 0) {
                     const int sel = r == g_sel;
-                    char v[96] = "";
-                    if (value_row(r)) row_value(r, v, sizeof v);
-                    const int armed = (r == R_QUIT && g_quit_armed) || (r == R_REMOVE && g_remove_armed) || (r == R_RESTORE && g_bk_armed) || (r == R_REFILL && g_help_armed[0]) || (r == R_ADDGIL && g_help_armed[1]);
-                    const int n[6] = {r, armed, value_row(r), row_off(r) != NULL, r == R_VOLUME ? g_settings.volume : r == R_WINPOP || r == R_WINR || r == R_WING || r == R_WINB ? g_settings.window_color : 0, r == R_DATADIR || r == R_RESTORE ? (int)page : 0};
                     if (sel && g_v2_col == 1 && !g_v2_pop) {
-                        if (v2l_begin(VL_BAR, RX + 34, top, RW - 70, rh, env_t)) { v2_row_bar(RX, RW, top, rh); v2l_end(VL_BAR); }
-                        v2l_put(VL_BAR, 0, VPX(yy - top + (rhn - rh) / 2), c0, c1, al);
+                        const int bar = pv ? VL_BAR : VL_BAR1;
+                        if (v2l_begin(bar, RX + 34, top, RW - 70, rh, env_t)) { v2_row_bar(RX, RW, top, rh); v2l_end(bar); }
+                        v2l_put(bar, 0, VPX(yy - top + (rhn - rh) / 2), c0, c1, al);
                     }
-                    if (v2l_begin(id, RX + 100, top, RW - 130, rest, v2l_hs(v2l_hs(v2l_h(env_t, n, sizeof n), v2_label(r)), v))) { v2_row_at(r, RX, RW, top, rest, -1); v2l_end(id); }
+                    v2l_row(r, env_t);
                     const int dy = VPX(yy - top + (rhn - rest) / 2);
                     v2l_put(id, 0, dy, c0, c1, al);
                     if (value_row(r)) {
@@ -1650,8 +1798,7 @@ static void v2l_draw(int w, int h, const v2_item_t *it, int ni, float RH, float 
             if (g_gl.scroll > .5f && !v2_info_near(top + 34)) { v2l_mark(0, top, env_t); v2l_put(VL_MARK, 0, VPX(v2_mark_y(RHn, 0) - top), -VL_FAR, VL_FAR, 1); }
         }
         if (g_v2_pop || g_v2_cf || g_v2_more) {
-            if (v2l_begin(VL_OVER, -g_v2_ox / k, -g_v2_oy / k, w / k, h / k, v2l_hi(env, (int)page))) { v2_overlays(&g_vld.c, g_vld.c.w, g_vld.c.h, pv); v2l_end(VL_OVER); }
-            v2l_put_all(VL_OVER);
+            v2l_over(w, h, env_t, pv, page);
         }
     }
 #undef VPX
@@ -1739,7 +1886,7 @@ static void v2_draw_page(int w, int h) {
         key.sig = hsh;
         static unsigned char last[sizeof key];
         same = !g_v2d_stale && !memcmp(last, &key, sizeof key);
-        if (same && live && !g_gl.moving && v2l_show()) { v2l_ahead(w, h); return; }
+        if (same && live && !g_gl.moving && !g_vlw.late && v2l_show()) { v2l_ahead(w, h); return; }
         if (same && !live && cv.px && cv.w == w && cv.h == h) { gl1_overlay_rgba_keep(cv.px, w, h, 0, 0, 2, 0); return; }
         memcpy(last, &key, sizeof key);
         g_v2d_stale = 0;
@@ -1816,7 +1963,7 @@ static void v2_draw_page(int w, int h) {
     }
 
     v2_low_draw(&cv, &L, 3);
-    v2_overlays(&cv, w, h, pv);
+    v2_overlays(&cv, w, h, pv, 0);
 
     v2_keybar(&cv, kstyle, pv);
     gl1_overlay_rgba_keep(cv.px, w, h, 0, 0, 2, 1);

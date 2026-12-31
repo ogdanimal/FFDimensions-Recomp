@@ -24,6 +24,7 @@
 enum { VERSION = 1, CHAPTERS = 20, MAPS = 10000, WORDS = 1024, HEAD = 12, SUM = 8, FILE_MAX = HEAD + 8 * BS_RECS + 4 * WORDS + SUM };
 #define FILE_NAME "bestiary.bin"
 #define FILE_OLD "bestiary-old.bin"
+#define FILE_OLD_DAMAGED "bestiary-old-damaged.bin"
 
 typedef struct { uint8_t bits[BS_RECS], maps[CHAPTERS][MAPS / 8]; uint32_t when[BS_RECS], last; } list;
 static list g;
@@ -59,6 +60,11 @@ static int read_bytes(list *o, const uint8_t *b, size_t n) {  /* 1 = taken, 0 = 
     }
     return 1;
 }
+static void join(list *older, const list *l) {  /* what l has met comes after all that the older one has */
+    older->last += l->last;
+    for (int i = 0; i < BS_RECS; i++) { older->bits[i] |= l->bits[i]; if (l->when[i]) older->when[i] = older->last - l->last + l->when[i]; }
+    for (int c = 0; c < CHAPTERS; c++) for (int i = 0; i < MAPS / 8; i++) older->maps[c][i] |= l->maps[c][i];
+}
 static void ready(void) {  /* reads the file, once there is a save folder */
     static list in;
     char p[1100];
@@ -78,9 +84,7 @@ static void ready(void) {  /* reads the file, once there is a save folder */
     const int broken = !b || ferror(f), ok = broken ? 0 : read_bytes(&in, b, n);
     fclose(f);
     if (ok == 1) {  /* (what was noted before there was a folder stays) */
-        in.last += g.last;
-        for (int i = 0; i < BS_RECS; i++) { in.bits[i] |= g.bits[i]; if (g.when[i]) in.when[i] = in.last - g.last + g.when[i]; }
-        for (int c = 0; c < CHAPTERS; c++) for (int i = 0; i < MAPS / 8; i++) in.maps[c][i] |= g.maps[c][i];
+        join(&in, &g);
         g = in;
         int met = 0;
         for (int i = 0; i < BS_RECS; i++) met += g.bits[i] & BS_MET;
@@ -165,8 +169,31 @@ void bs_commit(void) {
     g_dirty = 0;
     if (stop) free(b); else saves_after(write_file);
 }
+static int read_old(list *o, int keep) {  /* what a reset put aside: 1 = o is filled (empty when there is no file), 0 = it must not be touched. keep: a damaged one goes to a name of its own */
+    char p[1100];
+    memset(o, 0, sizeof *o);
+    if (!saves_path(p, sizeof p, FILE_OLD)) return 0;
+    FILE *f = fopen(p, "rb");
+    if (!f) return errno == ENOENT;
+    uint8_t *b = malloc(FILE_MAX + 1);
+    const size_t n = b ? fread(b, 1, FILE_MAX + 1, f) : 0;
+    const int broken = !b || ferror(f), ok = broken ? -1 : read_bytes(o, b, n);
+    fclose(f);
+    int fine = ok >= 0;
+    if (ok < 0 && keep) rt_log("bestiary: %s %s: it is left alone\n", FILE_OLD, broken ? "cannot be read" : "is of a later version of the program");
+    if (!ok) {
+        memset(o, 0, sizeof *o);
+        if (keep) {
+            rt_log("bestiary: %s is damaged: it stays as %s\n", FILE_OLD, FILE_OLD_DAMAGED);
+            if (n <= FILE_MAX) fine = !saves_put(FILE_OLD_DAMAGED, b, n);
+        }
+    }
+    free(b);
+    return fine;
+}
 int bs_reset(void) {
     static const list empty;
+    static list old;
     int any = 0, err;
     size_t n;
     ready();
@@ -174,7 +201,9 @@ int bs_reset(void) {
     for (int i = 0; i < BS_RECS; i++) any |= g.bits[i];
     if (!any) return 1;  /* (a second press must not put an empty list over the old one) */
     saves_idle(0);
-    uint8_t *b = bytes_of(&g, &n);
+    if (!read_old(&old, 1)) return 0;
+    join(&old, &g);
+    uint8_t *b = bytes_of(&old, &n);
     if (!b) return 0;
     err = put(FILE_OLD, b, n);
     free(b);
@@ -185,6 +214,36 @@ int bs_reset(void) {
     if (err) { rt_log("bestiary: not emptied (%s)\n", strerror(err)); return 0; }
     g = empty;
     g_dirty = 0; g_change++;
-    rt_log("bestiary: emptied, the old list stays as %s\n", FILE_OLD);
+    rt_log("bestiary: emptied, the old list stays in %s\n", FILE_OLD);
+    return 1;
+}
+static int more(const list *o) {  /* o has something that the list in use hasn't */
+    for (int i = 0; i < BS_RECS; i++) if (o->bits[i] & ~g.bits[i]) return 1;
+    for (int c = 0; c < CHAPTERS; c++) for (int i = 0; i < MAPS / 8; i++) if (o->maps[c][i] & ~g.maps[c][i]) return 1;
+    return 0;
+}
+int bs_aside(void) {
+    static list old;
+    ready();
+    if (g_file != READY) return 0;
+    saves_idle(0);
+    return read_old(&old, 0) && more(&old);
+}
+int bs_undo(void) {
+    static list old;
+    size_t n;
+    ready();
+    if (g_file != READY) return 0;
+    saves_idle(0);
+    if (!read_old(&old, 1)) return 0;
+    if (!more(&old)) return 1;
+    join(&old, &g);
+    uint8_t *b = bytes_of(&old, &n);
+    const int err = b ? put(FILE_NAME, b, n) : ENOMEM;
+    free(b);
+    if (err) { rt_log("bestiary: the old list did not come back (%s)\n", strerror(err)); return 0; }
+    g = old;
+    g_dirty = 0; g_change++;
+    rt_log("bestiary: the old list is back\n");
     return 1;
 }

@@ -18,6 +18,7 @@
 #include <string.h>
 #include "testhooks.h"
 
+int statuspage_slots(ctx_t *c, int id, int dy);  /* statuspage.c */
 static float rdf(uint64_t a) { float v; memcpy(&v, (void *)(uintptr_t)a, 4); return v; }
 static uint8_t rd8(uint64_t a) { return *(const uint8_t *)(uintptr_t)a; }
 
@@ -58,6 +59,7 @@ enum { MAGIC_CAT_X = 0x37, MAGIC_CAT_END = 203 };
 
 void textfit_layout_entry(ctx_t *c) {
     g_lay_id = (int)(int32_t)c->x[2]; fit_clear();
+    if (g_lay_id == 0x10f || g_lay_id == 0x114) g_fit_set = statuspage_slots(c, g_lay_id, (int)(int32_t)c->x[4]);
     int ddx, ddy = (int32_t)c->x[4];  /* portraits: a record of a page laid out around the faces, at its place there (DrawLayoutData(gc, gfx, id, dx, dy)) */
     if (portraits_layout_delta(g_lay_id, &ddx, &ddy)) { c->x[3] = (uint64_t)(uint32_t)((int32_t)c->x[3] + ddx); c->x[4] = (uint64_t)(uint32_t)((int32_t)c->x[4] + ddy); }
 }

@@ -4,7 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { WORLD_MAPS = 100, HALF = 50, ALIKE = 80, OWN_NAMES = 11, TOP = 1000 };  /* maps below 100 are the worlds; ALIKE: per cent of the tiles; chapter 11 */
+enum { WORLD_MAPS = 100, HALF = 50, ALIKE = 80, OWN_NAMES = 11, TOP = 1000, OPEN = 1000,
+       ROOM = 19, ROOM2 = 3, STONE = 55, CAVE = 7 };  /* grounds (md_map set[0]): rooms in houses; the stone town, the same outdoors and in its houses; a cave that has houses */  /* maps below 100 are the worlds; ALIKE: per cent of the tiles; chapter 11 */
 
 /* ---- the names ---- */
 int mp_names_read(mp_names *o, md_read read, void *u) {
@@ -110,6 +111,7 @@ static uint8_t *walks(const ctx *c, int here, md_flag set, void *u) {
         const md_map *m = &c->all[st[--k]];
         for (int i = 0; i < m->nexit; i++) {
             const int j = m->exit[i].to == MD_BACK || !md_there(&m->exit[i].when, m == &c->all[here], set, u) ? -1 : find(c, m->exit[i].to);
+            if (j >= 0 && m->exit[i].world && !c->all[j].nexit) continue;  /* a scene on the way out to the world */
             if (j >= 0 && !to[j]) { to[j] = 1; st[k++] = j; }
         }
     }
@@ -117,11 +119,174 @@ static uint8_t *walks(const ctx *c, int here, md_flag set, void *u) {
     return to;
 }
 
-static const ctx *g_c;  /* (qsort has no argument of its own; one place is built at a time, on one thread) */
 typedef struct { mp_area a; int order, name, floor; } item;
+
+/* ---- the numbers ---- */
+static int area_of(const item *it, int k, int map) { for (int i = 0; i < k; i++) for (int q = 0; q < it[i].a.ncopy; q++) if (it[i].a.copy[q] == map) return i; return -1; }
+/* the first door from one area to another, on the first of its copies that has one: 0 = none, else the higher, the lower down, then the more to the right */
+static int door(const ctx *c, const item *from, const item *to) {
+    for (int q = 0; q < from->a.ncopy; q++) {
+        const md_map *m = &c->all[find(c, from->a.copy[q])];
+        int best = 0;
+        for (int i = 0; i < m->nexit; i++) {
+            const md_exit *e = &m->exit[i];
+            const int at = 1 + (e->y << 8 | e->x);
+            if (e->plain && !e->world && area_of(to, 1, e->to) == 0 && (!best || at < best)) best = at;
+        }
+        if (best) return best;
+    }
+    return 0;
+}
+static int ways(const ctx *c, const item *it, int world) {  /* how many plain ways it has, or how many to the world */
+    int n = 0;
+    for (int q = 0; q < it->a.ncopy; q++) { const md_map *m = &c->all[find(c, it->a.copy[q])]; for (int i = 0; i < m->nexit; i++) n += m->exit[i].plain && (m->exit[i].world || !world); }
+    return n;
+}
+static int inn(const ctx *c, const item *it) { for (int q = 0; q < it->a.ncopy; q++) if (c->all[find(c, it->a.copy[q])].inn) return 1; return 0; }
+static int entered(const ctx *c, const item *it) {  /* has it a way in or out at all? (else a room for a scene) */
+    if (ways(c, it, 0)) return 1;
+    for (int i = 0; i < c->n; i++) for (int j = 0; j < c->all[i].nexit; j++) if (c->all[i].exit[j].plain && !c->all[i].exit[j].world && area_of(it, 1, c->all[i].exit[j].to) == 0) return 1;
+    return 0;
+}
+static int leaves(const ctx *c, const item *it) { for (int q = 0; q < it->a.ncopy; q++) if (c->all[find(c, it->a.copy[q])].nexit) return 1; return 0; }  /* (no way out: a scene, no house) */
+static uint8_t small(int v) { return (uint8_t)(v > 255 ? 255 : v); }
+static void in_order(const ctx *c, item **r, int n) {
+    int next = 0;
+    for (int pass = 1; pass >= 0; pass--) for (int i = 0; i < n; i++) if (entered(c, r[i]) == pass) { r[i]->a.num = small(++next); r[i]->a.room = 0; r[i]->a.town = MP_AREAS; }
+}
+static void houses(const ctx *c, item **r, int n, int town) {  /* r: the areas of a row, by map number; town: its place has an inn */
+    int out = 0, best = -1, next = 0, k = 0, behind = 0;
+    for (int i = 0; i < n; i++) {  /* outdoors: a way to the world, else the most houses */
+        int v = ways(c, r[i], 1) ? OPEN : 0;
+        for (int j = 0; j < n; j++) v += j != i && door(c, r[i], r[j]);
+        if (v > best) { best = v; out = i; }
+    }
+    int doors = 0, rest = 0;
+    for (int j = 0; j < n; j++) if (j != out && leaves(c, r[j]) && door(c, r[out], r[j])) { if (r[j]->a.house) doors++; else rest++; }
+    if (!town && (r[out]->a.house || doors <= rest)) { in_order(c, r, n); return; }
+    int *st = malloc((size_t)n * sizeof *st), *rooms = calloc((size_t)n + 1, sizeof *rooms);
+    uint8_t *done = calloc((size_t)n, 1);
+    if (st && rooms && done) {
+        done[out] = 1; st[k++] = out;
+        for (int i = 0; i < k; i++)
+            for (;;) {  /* what lies behind it, by the doors */
+                int to = -1, at = 0;
+                for (int j = 0; j < n; j++) { const int d = done[j] || !leaves(c, r[j]) ? 0 : door(c, r[st[i]], r[j]); if (d && (to < 0 || d < at)) { to = j; at = d; } }
+                if (to < 0) break;
+                done[to] = 1; st[k++] = to;
+                if (!i) r[to]->a.num = small(++next);
+                else { behind++; r[to]->a.num = r[st[i]]->a.num; r[to]->a.room = small(++rooms[r[to]->a.num <= n ? r[to]->a.num : 0] + 1); }
+            }
+        const int front = next, ground = c->all[find(c, r[out]->a.copy[0])].set[0], stone = ground == STONE;
+        const uint8_t kind = best >= OPEN || (doors > rest && ground != CAVE) ? MP_TOWN : MP_INDOORS;
+        for (int i = 0; i < n; i++) { r[i]->a.town = done[i] ? kind : MP_INDOORS; r[i]->a.house |= stone && done[i] && i != out; if (!done[i]) r[i]->a.num = small(++next); }  /* no way in: the last ones */
+        if (front < behind) in_order(c, r, n);  /* a castle: one door, everything lies behind it */
+    }
+    free(st); free(rooms); free(done);
+}
+static void numbers(const ctx *c, item *it, int k) {
+    item **r = malloc(((size_t)k + 1) * sizeof *r);
+    int town = 0;
+    for (int i = 0; i < k; i++) town |= !it[i].floor && inn(c, &it[i]);
+    for (int i = 0; r && i < k; i++) {
+        int n = 0, first = 1;
+        for (int j = 0; j < k; j++) {
+            if (it[j].floor != it[i].floor || (!it[i].floor && it[j].name != it[i].name)) continue;
+            first &= j >= i;
+            int at = n++;
+            for (; at && r[at - 1]->a.copy[0] > it[j].a.copy[0]; at--) r[at] = r[at - 1];
+            r[at] = &it[j];
+        }
+        if (!first || n < 2) continue;
+        if (!it[i].floor) houses(c, r, n, town); else in_order(c, r, n);
+    }
+    free(r);
+}
+static int at_map(const mp_place *o, int map) { for (int i = 0; i < o->narea; i++) for (int q = 0; q < o->area[i].ncopy; q++) if (o->area[i].copy[q] == map) return i; return -1; }
+int mp_number(const mp_place *o, int from, const md_exit *e) {
+    const int a = at_map(o, from), b = e->world ? -1 : at_map(o, e->to);
+    int row = -1;
+    if (a < 0 || b < 0 || a == b) return 0;
+    for (int i = 0; i < o->nrow; i++) if (a >= o->row[i].first && a < o->row[i].first + o->row[i].n) row = i;
+    if (row < 0 || b < o->row[row].first || b >= o->row[row].first + o->row[row].n) return 0;
+    if (o->area[a].town == MP_TOWN && o->area[b].town != MP_TOWN) return 0;  /* a scene */
+    return o->area[b].town && o->area[b].num == o->area[a].num ? 0 : o->area[b].num;
+}
+int mp_house(const mp_place *o, int from, const md_exit *e) {
+    const int a = at_map(o, from), b = e->world ? -1 : at_map(o, e->to);
+    return a >= 0 && b >= 0 && o->area[b].house && !o->area[a].house;
+}
+
+void mp_short(char *o, size_t n, const mp_area *a) {
+    char room[16] = "";
+    if (a->room) snprintf(room, sizeof room, ", room %d", a->room);
+    if (a->num) snprintf(o, n, "%s%d%s", a->town == MP_TOWN ? "House #" : "Area ", a->num, room);
+    else snprintf(o, n, "%s", a->town == MP_TOWN ? "Outside" : a->town == MP_INDOORS ? "Main area" : "");
+}
+static int all_name(int map, const md_map *all, int nall) { for (int i = 0; i < nall; i++) if (all[i].id == map) return all[i].name; return -1; }  /* (its row) */
+/* what one finds in there: "Inn", "Inn / Shops", "Spells / Armor"; "" = nothing with a name */
+static void trades(char *o, size_t n, int map, const md_map *all, int nall, const char *(*text)(int entry)) {
+    const char *t[4];
+    int k = 0, inn = 0;
+    for (int i = 0; i < nall; i++) {
+        if (all[i].id != map) continue;
+        inn = all[i].inn;
+        for (int j = 0; j < all[i].nshop; j++) {
+            const char *s = text(all[i].shop[j]);
+            int twice = !s || !*s;
+            for (int q = 0; q < k && !twice; q++) twice = !strcmp(s, t[q]);
+            if (!twice) t[k++] = s;
+        }
+    }
+    if (k + inn > 2) snprintf(o, n, "%sShops", inn ? "Inn / " : "");
+    else snprintf(o, n, "%s%s%s%s%s", inn ? "Inn" : "", inn && k ? " / " : "", k ? t[0] : "", k > 1 ? " / " : "", k > 1 ? t[1] : "");
+}
+static void named(char *o, size_t n, const mp_place *p, int area, const md_map *all, int nall, const char *(*text)(int entry)) {
+    const mp_area *a = &p->area[area];
+    trades(o, n, a->map, all, nall, text);
+    for (int i = 0; i < p->narea && a->room && !o[0]; i++) {  /* the house in front of it, if the party has seen that */
+        const mp_area *b = &p->area[i];
+        if (b->num == a->num && !b->room && b->known && b->town == a->town && all_name(b->map, all, nall) == all_name(a->map, all, nall)) trades(o, n, b->map, all, nall, text);
+    }
+}
+void mp_cut(char *o, size_t n, float (*wide)(const char *), float room) {
+    char full[160], tail[24] = "";
+    if (wide(o) <= room) return;
+    snprintf(full, sizeof full, "%s", o);
+    char *t = strstr(full, ", room ");
+    if (t && strlen(t) < sizeof tail) {
+        strcpy(tail, t); *t = 0;
+        if (!strncmp(full, "House #", 7)) { snprintf(o, n, "%s%s", full + 6, tail); if (wide(o) <= room) return; }
+    }
+    for (size_t k = strlen(full); k && wide(o) > room;) {
+        do k--; while (k && (((unsigned char)full[k] & 0xc0) == 0x80 || full[k - 1] == ' '));  /* whole letters, no space before the dots */
+        snprintf(o, n, "%.*s...%s", (int)(k < 150 ? k : 150), full, tail);
+    }
+}
+void mp_label(char *o, size_t n, const mp_place *p, int area, const md_map *all, int nall, const char *(*text)(int entry)) {
+    const mp_area *a = &p->area[area];
+    char what[128], other[128], room[16] = "";
+    int twin = 0;
+    if (!a->num || a->town == MP_AREAS) { mp_short(o, n, a); return; }
+    if (!a->known) { snprintf(o, n, "%s%d: ???", a->town == MP_TOWN ? "House #" : "Area ", a->num); return; }
+    named(what, sizeof what, p, area, all, nall, text);
+    if (!what[0]) { mp_short(o, n, a); return; }  /* owner 12-29: "House #4", but only "Inn": that place has a name */
+    for (int i = 0; i < p->narea && !twin; i++) {  /* two of one name: with their numbers */
+        const mp_area *b = &p->area[i];
+        if (!b->known || !b->num || b->num == a->num || b->town != a->town || all_name(b->map, all, nall) != all_name(a->map, all, nall)) continue;
+        named(other, sizeof other, p, i, all, nall, text);
+        twin = !strcmp(what, other);
+    }
+    if (a->room) snprintf(room, sizeof room, ", room %d", a->room);
+    if (twin) snprintf(o, n, "%s #%d%s", what, a->num, room); else snprintf(o, n, "%s%s", what, room);
+}
+
+static const ctx *g_c;  /* (qsort has no argument of its own; one place is built at a time, on one thread) */
 static int by_row(const void *x, const void *y) {
     const item *a = x, *b = y;
     if (a->order != b->order) return a->order > b->order ? -1 : 1;  /* the highest floor first; names without a floor (order <= -10000) after them, by map number */
+    if (a->a.num != b->a.num) return a->a.num < b->a.num ? -1 : 1;
+    if (a->a.room != b->a.room) return a->a.room < b->a.room ? -1 : 1;
     return a->a.map != b->a.map && a->a.copy[0] != b->a.copy[0] ? (a->a.copy[0] < b->a.copy[0] ? -1 : 1) : 0;
 }
 int mp_build(mp_place *o, const md_map *all, int n, int here_id, const mp_names *names, int (*seen)(void *u, int map), md_flag set, void *u) {
@@ -147,6 +312,13 @@ int mp_build(mp_place *o, const md_map *all, int n, int here_id, const mp_names 
         if (j == k) k++;
         it[j].a.copy[it[j].a.ncopy++] = m->id;
     }
+    for (int j = 0; j < k; j++) {
+        const md_map *m = &all[find(&c, it[j].a.copy[0])];
+        int base;
+        it[j].floor = mp_floor(english(&c, m), &base); it[j].name = m->name; it[j].order = it[j].floor ? it[j].floor : -10000;
+        it[j].a.house = m->set[0] == ROOM || m->set[0] == ROOM2;
+    }
+    numbers(&c, it, k);
     int out = 0;
     for (int j = 0; j < k; j++) {
         mp_area *a = &it[j].a;
@@ -158,10 +330,6 @@ int mp_build(mp_place *o, const md_map *all, int n, int here_id, const mp_names 
         }
         if (is_here) a->known = 1;
         if (!a->known && !reach) continue;
-        const md_map *m = &all[find(&c, a->map)];
-        int base;
-        const int fl = mp_floor(english(&c, m), &base);
-        it[j].floor = fl; it[j].name = m->name; it[j].order = fl ? fl : -10000;
         it[out++] = it[j];
     }
     free(to);

@@ -99,6 +99,7 @@ int rt_host_replace(ctx_t *c, uint64_t off) {
     if (off == 0x37baf0) { c->x[0] = (uint32_t)utf8_size((const uint8_t *)(uintptr_t)c->x[0]); return 1; }
     if (off == 0x37bb6c) { c->x[0] = utf8_char((const uint8_t *)(uintptr_t)c->x[0]); return 1; }
     if (off == 0x3dd804) return langpack_hook(c);
+    if (off == 0x41a888 && c->x[30] == IMG(0x3f5e88) && (uint32_t)c->x[1] == 1 && padui_hero_tap()) return 1;  /* the list's own click (JobsMenuItemListControl::TouchUp): our A is a tap there */
     if (off == 0x41a888) return menu_se_off((int)(uint32_t)c->x[1], c->x[30] >= IMG(0x3d292c) && c->x[30] < IMG(0x3d5944));  /* ReserveSE (rewards_core.c) */
     if (off == 0x3f149c) { if (c->x[1]) mapseen_loaded((const uint8_t *)(uintptr_t)c->x[1]); return 0; }  /* GetGameData(bytes): a save is loaded */
     if (off == 0x3dfc50) { mapseen_new(); return 0; }  /* InitGameData */

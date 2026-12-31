@@ -32,7 +32,7 @@
 settings_t g_settings = {.custom_assets = 1, .language = -1, .window_mode = WM_WINDOWED, .width = 1280, .height = 720, .vsync = 1, .volume = 100,
                          .pause_unfocused = 1, .music_resume = 1, .dialog_portraits = 1, .menu_sounds = 1, .run_code = 1, .menu_portraits = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
                          .ff_speed = 2, .controller_ui = 0, .button_glyphs = BG_AUTO, .window_color = WINDOW_COLOR_DEFAULT, .upscale = UP_OFF,
-                         .bestiary_notice = 1, .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .encounter_back = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .mini_map_place = MM_STANDARD, .mini_map_size = 100, .mini_map_area = MM_AREA_16_9, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT, .frame_rate = 60};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
+                         .bestiary_show = 1, .bestiary_notice = 1, .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .encounter_back = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .mini_map_place = MM_STANDARD, .mini_map_size = 100, .mini_map_area = MM_AREA_16_9, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT, .frame_rate = 60};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
 
 int g_mm_place = MM_STANDARD, g_mm_size = 100, g_mm_area = MM_AREA_16_9, g_mm_pad, g_mm_prompt, g_mm_ncover;  /* runtime/minimap.h */
 float g_mm_cover[MM_COVERS][4];
@@ -293,6 +293,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "music_resume")) s->music_resume = tag_index(v, k_onoff_tags, 2, 1);
         else if (!strcmp(k, "menu_portraits")) s->menu_portraits = tag_index(v, k_onoff_tags, 2, 1);
         else if (!strcmp(k, "bestiary_view")) s->bestiary_view = !ci_cmp(v, "big");
+        else if (!strcmp(k, "bestiary_show")) s->bestiary_show = !ci_cmp(v, "defeated") ? 0 : !ci_cmp(v, "story") ? 2 : !ci_cmp(v, "all") ? 3 : 1;
         else if (!strcmp(k, "update_look")) s->update_look = !ci_cmp(v, "yes") ? 1 : !ci_cmp(v, "no") ? 2 : 0;
         else if (!strcmp(k, "update_last")) s->update_last = clampi(atoi(v), 0, 1000000);
         else if (!strcmp(k, "update_skip")) snprintf(s->update_skip, sizeof s->update_skip, "%s", update_ver_ok(v) ? v : "");
@@ -494,8 +495,10 @@ int settings_save(void) {
     fprintf(f, "# run_code: on (default: during a run of Dimensional Rifts its code stands small in the lower left corner), off\nrun_code=%s\n", k_onoff_tags[s->run_code != 0]);
     fprintf(f, "# menu_portraits: on (default: the members' portraits in the controller look's menu pages, when the art pack has them), off\n"
                "menu_portraits=%s\n", k_onoff_tags[s->menu_portraits != 0]);
-    fprintf(f, "# bestiary_view: compact (default), big: the one used last. bestiary_notice: on (default), off: a line after a battle with a new monster\n"
-               "bestiary_view=%s\nbestiary_notice=%s\n", s->bestiary_view ? "big" : "compact", s->bestiary_notice ? "on" : "off");
+    static const char *const show[4] = {"defeated", "met", "story", "all"};
+    fprintf(f, "# bestiary_show: which monsters it shows: defeated, met (default), story (met, and what the save proves), all\n"
+               "# bestiary_view: compact (default), big: the one used last. bestiary_notice: on (default), off: a line after a battle with a new monster\n"
+               "bestiary_show=%s\nbestiary_view=%s\nbestiary_notice=%s\n", show[s->bestiary_show & 3], s->bestiary_view ? "big" : "compact", s->bestiary_notice ? "on" : "off");
     fprintf(f, "# update_look: ask (default: the question comes on the title), yes (look for a new version once a day), no (never). The game writes the other three by itself\n"
                "update_look=%s\nupdate_last=%d\nupdate_skip=%s\nupdate_failed=%s\n", s->update_look == 1 ? "yes" : s->update_look == 2 ? "no" : "ask", s->update_last, s->update_skip, s->update_failed);
     fprintf(f, "# mini_map_place: standard (default: where the game puts it), top_left, top_right, bottom_left, bottom_right (the two lower ones only without touch controls)\n"

@@ -27,6 +27,7 @@
 #include "../runtime/dlgfaces.h"
 #include "../runtime/portraits.h"  /* the faces' folder: the Dialogue portraits row, and read again after an import */
 #include "savedpics.h"
+#include "par.h"
 #include "styleart.h"
 #include "../third_party/stb/stb_image.h"  /* declarations: the implementation is in jni.c */
 #include "promptbar.h"
@@ -67,8 +68,8 @@
 
 enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_VOLUME, R_PAUSE, R_MUSRES, R_SOUNDS, R_RUNCODE, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE, R_PIXEL, R_MSTYLE,
        R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE,  /* battle reward rates, encounter rate (owner 12-11) */
-       R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_ANYJOB, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_FFMODE, R_TURNMARK, R_MFACES, R_DFACES, R_MMPLACE, R_MMSIZE, R_MMAREA, R_BSTNOTE, R_WINR, R_WING, R_WINB, R_FONT, R_PXPRESET, R_PXSRC0, R_PXSRC_LAST = R_PXSRC0 + 9, R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS,  /* issue #17 (W 12-20): Pixel mode art source rows */  /* owner 12-18: custom font / art (value rows) */  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
-       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_PXCUST, R_PXRM, R_SHORTCUT, R_LOGDIR, R_UPD, R_UPDNOW, R_UPDPAGE, R_UPDNEWS, R_TITLE, R_FOLLY, R_REFILL, R_ADDGIL, R_REMAP, R_BSTRESET, R_WINRESET, R_WINPOP, R_CHEATS, R_BACK, R_TITLE_B, R_QUIT, R_COUNT };  /* R_TITLE_B: Return to title again, between Back and Quit (the owner, 12-23) */  /* R_WINPOP / R_CHEATS: the new menu's pop-ups (settings_menu.inc) */  /* R_IMPORT on: action rows */
+       R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_ANYJOB, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_FFMODE, R_TURNMARK, R_MFACES, R_DFACES, R_MMPLACE, R_MMSIZE, R_MMAREA, R_BSTSHOW, R_BSTNOTE, R_WINR, R_WING, R_WINB, R_FONT, R_PXPRESET, R_PXSRC0, R_PXSRC_LAST = R_PXSRC0 + 9, R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS,  /* issue #17 (W 12-20): Pixel mode art source rows */  /* owner 12-18: custom font / art (value rows) */  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
+       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_PXCUST, R_PXRM, R_SHORTCUT, R_LOGDIR, R_UPD, R_UPDNOW, R_UPDPAGE, R_UPDNEWS, R_TITLE, R_FOLLY, R_REFILL, R_ADDGIL, R_REMAP, R_BSTRESET, R_BSTUNDO, R_WINRESET, R_WINPOP, R_CHEATS, R_BACK, R_TITLE_B, R_QUIT, R_COUNT };  /* R_TITLE_B: Return to title again, between Back and Quit (the owner, 12-23) */  /* R_WINPOP / R_CHEATS: the new menu's pop-ups (settings_menu.inc) */  /* R_IMPORT on: action rows */
 
 static settings_host_t g_host;
 int settings_ui_save_file(const char *name, unsigned char *b, size_t *n, char *msg, size_t mn) { return g_host.run_file ? g_host.run_file(1, name, b, n, msg, mn) : -1; }
@@ -78,7 +79,10 @@ static datadir_backup_t g_bk[10];
 static int g_bk_n, g_bk_sel, g_bk_armed, g_bk_staged;
 static int px_no_diff(void);  /* settings_menu.inc: Pixel Mode's Pixel-perfect display gives the same picture On and Off here (0 = it does not) */
 static int g_pix_w, g_pix_h;  /* owner finding 21: the window's drawable size (settings_ui_draw), for the pixel-perfect note on the size row */
-static int g_bst_armed, g_bst_failed;  /* Reset bestiary */
+#include "../runtime/bestiary.h"
+static int g_bst_armed, g_bst_failed;  /* Reset bestiary; failed: 1 = that, 2 = Undo reset */
+static int g_bst_back = -1;  /* there is something for Undo reset: asked once when the menu opens (it reads a file), and after each of the two */
+static int bst_back(void) { if (g_bst_back < 0) g_bst_back = bst_can_undo(); return g_bst_back; }
 static int g_boot_lang, g_boot_ws, g_open, g_sel, g_title_armed, g_quit_armed, g_remove_armed, g_remove_failed, g_version;  /* g_version: the Game version row's choice */
 static int g_held[PB_COUNT];
 static int g_log_state;  /* the log row's last result (winlog_open_folder; 3 = it failed), shown as its help on Android */
@@ -93,6 +97,7 @@ static void rm_open(void) { g_rm = 1; g_rm_sel = 0; g_rm_col = 0; g_rm_wait = 0;
 static uint64_t g_next_repeat[PB_COUNT];
 static int g_fp_rep, g_fp_rep_n;  /* Dimensional Rifts: this press is a held one's repeat number .., 0 = a real press; how many so far (a number moves in fives after ten) */
 static ov_canvas g_cv;
+enum { KEEP_PG = 13, KEEP_PG_KEYS = 14, KEEP_PANEL = 15 };  /* gl1_overlay_rgba_keep's */
 static int g_px, g_py, g_pw, g_ph;       /* panel in window pixels (last draw) */
 static int g_row_rect[R_COUNT][4];        /* whole row, window pixels */
 static int g_left_rect[R_COUNT][4], g_right_rect[R_COUNT][4];  /* the < > arrows of value rows */
@@ -107,7 +112,7 @@ static int g_shortcut_state;  /* R_SHORTCUT: 0 not asked, 1 asked the launcher, 
 #pragma clang diagnostic push
 #pragma clang diagnostic error "-Wexcess-initializers"  /* a list too long would lose its end mark (gcc only warns) */
 #endif
-static const struct { const char *name; int rows[24]; } k_groups[] = {  /* rows + the -1 end mark */
+static const struct { const char *name; int rows[26]; } k_groups[] = {  /* rows + the -1 end mark */
     {"Game", {R_TITLE, R_VER, R_LANG, R_FOLLY, R_RUNCODE, R_FONT, R_DATADIR, R_IMPORT, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_SHORTCUT, R_LOGDIR, -1}},
     {"Gameplay", {R_EXP, R_GIL, R_JP, R_ENC, R_TURNMARK, R_BSPEED, R_INVINCIBLE, R_ANYJOB, R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_REFILL, R_ADDGIL, R_WINR, R_WING, R_WINB, R_WINRESET, -1}},  /* owner 12-15: the turn marker + menu colour moved here from Display */
 #ifdef __ANDROID__
@@ -115,7 +120,7 @@ static const struct { const char *name; int rows[24]; } k_groups[] = {  /* rows 
 #else
 #define PAUSE_MIN " A minimized game always pauses."  /* (main_sdl.c, v113/main_win.c: want_pause = minimized || ...) */
 #endif
-    {"Display", {R_MODE, R_SIZE, R_PAUSE, R_VSYNC, R_LOWLAT, R_FPS, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_MFACES, R_DFACES, R_MMPLACE, R_MMSIZE, R_MMAREA, R_FZOOM, R_BSTNOTE, R_BSTRESET, -1}},  /* owner 12-18: the dialog rows, a dup of the battle rows */
+    {"Display", {R_MODE, R_SIZE, R_PAUSE, R_VSYNC, R_LOWLAT, R_FPS, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_MFACES, R_DFACES, R_MMPLACE, R_MMSIZE, R_MMAREA, R_FZOOM, R_BSTSHOW, R_BSTNOTE, R_BSTRESET, R_BSTUNDO, -1}},  /* owner 12-18: the dialog rows, a dup of the battle rows */
     {"Picture", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_PIXEL, R_MSTYLE, R_MOTION, -1}},
     {"Controls", {R_CUI, R_GLYPH, R_FF, R_FFMODE, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_REMAP, -1}},
     {"Sound", {R_VOLUME, R_SOUNDS, R_MUSRES, -1}},  /* (owner 12-25: "Pause in background" is under Display) */
@@ -124,6 +129,7 @@ static const struct { const char *name; int rows[24]; } k_groups[] = {  /* rows 
 #pragma clang diagnostic pop
 #endif
 #define NGROUPS (int)(sizeof k_groups / sizeof k_groups[0])
+static void v2l_rows_drop(void);  /* settings_menu.inc */
 static int row_visible(int r);
 static int group_of(int r) {
     for (int g = 0; g < NGROUPS; g++) for (int i = 0; k_groups[g].rows[i] >= 0; i++) if (k_groups[g].rows[i] == r) return g;
@@ -182,7 +188,6 @@ static void v2_pointer_press(float x, float y, int down);
 static int row_visible(int r);
 static int g_fp_more;  /* its "More info" is up, about the row under the hand */
 #include "beastpage.h"
-#include "../runtime/bestiary.h"
 #include "../runtime/anyjob.h"  /* rt_field_idle */
 #include "runresult.h"
 static int g_fp;  /* the page of Dimensional Rifts shown (settings_folly.inc), 0 = none */
@@ -231,7 +236,8 @@ void settings_ui_open(void) {
     g_ui_inputs++;
     if (g_open) return;
     open_begin();
-    g_opened_once = 1;
+    g_opened_once++;
+    g_bst_back = -1;
     /* (what the pixel art holds is read again after an import or a removal, custom_art_gen; Fable 12-20: not at every opening, a hitch) */
     g_sel = R_LANG;
     for (int r = 0; r < R_LANG; r++) if (row_visible(r)) { g_sel = r; break; }  /* the top row */
@@ -276,6 +282,7 @@ void settings_ui_close(void) {
     moved_path();
     settings_save();
     rt_log("settings: menu closed, saved\n");
+    v2l_rows_drop();
     if (dd_state() == DM_DONE && g_host.quit) { rt_log("settings: data folder moved: closing the game\n"); g_host.quit(); }  /* its files are in the new folder */
 }
 
@@ -454,6 +461,7 @@ static int pls_shows(const char *name) {  /* the art chosen for its kind has thi
     const int mixed = !strcmp(id, PXSET_MIXED), i = pls_ix(mixed ? PXSET_FIRST : id), d = mixed ? pls_ix(g_pls.mixdef) : -1;
     return (i >= 0 && pinv_in(&g_pls.art[i], name)) || (d >= 0 && pinv_in(&g_pls.art[d], name)) || (mixed && pinv_in(&g_pls.mix, name));
 }
+static const char *art_sign(void);
 static const pinv_t *pinv(void) {
     static uint32_t hash;
     if (g_pinv.ok && g_pinv.gen == custom_art_gen() && hash == src_hash()) return &g_pinv;
@@ -733,7 +741,7 @@ static void btns_press(int pb), btns_fill(void), btns_poll(void);  /* settings_b
 static void map_press(int pb), map_draw(int w, int h), map_touch(int action, float x, float y), map_poll(void);  /* settings_map.inc */
 static void beasts_press(int pb), beasts_draw(int w, int h), beasts_touch(int action, float x, float y), beasts_poll(void);  /* settings_beasts.inc */
 static const bp_page_t *fl_page(void) { return g_pg == PG_UPD ? up_page() : af_page(); }  /* the page of a flow (PG_FLOW, PG_UPD); NULL: it is at work */
-static int g_upd_direct, g_offered;  /* opened from the title: no menu behind the page; another offer of ours came in this start */
+static int g_upd_direct;  /* opened from the title: no menu behind the page */
 static int pg_busy(void) {
     if (g_pg == PG_UPD && !up_page()) return 1;
     if (g_pg == PG_RUN && SDL_GetAtomicInt(&g_pix_state) == 1) return 1;
@@ -934,7 +942,17 @@ static void pg_poll(void) {
     settings_save();
     pg_show(PG_DONE, "Back to the game", 1);  /* 1: the game is running, its map stays as it is loaded */
 }
-enum { KEEP_PG = 13, KEEP_PG_KEYS = 14, KEEP_PG_BAR = 17 };  /* gl1_overlay_rgba_keep's */
+typedef struct { const bp_page_t *p; const char *title, *phase, *note, *cancel; int pct, tell, style; float k, ox, oy; } pg_in_t;  /* what a page shows now (p NULL: a flow at work); tell: the note is the page's text (the update's) */
+static void pg_all(void *user, ov_canvas *c) {  /* the windows, with the bar where something runs. bp_parts */
+    const pg_in_t *const q = user;
+    bp_view(c, q->k, q->ox, q->oy);
+    if (!q->phase) { bp_draw(q->p, 0, g_pg_focus); return; }
+    bp_bar(q->tell ? bp_progress_tell(q->title, q->phase, q->note, q->cancel) : q->cancel ? bp_progress_cancel(q->title, q->phase, q->note, q->cancel) : bp_progress(q->title, q->phase, q->note), q->pct);
+}
+static void pg_keys(const pg_in_t *q, ov_canvas *c) {
+    static const int bc = OVG_B;
+    if (q->phase) bp_keys(c, q->k, q->cancel ? q->style : 0, &bc, &q->cancel, q->cancel ? 1 : 0); else bp_page_keys(c, q->k, q->style, q->p);
+}
 static void pg_draw(int w, int h) {
     if (g_pg == PG_LOOK) { look_draw(w, h); return; }
     if (g_pg == PG_CUST) { cust_draw(w, h); return; }
@@ -945,64 +963,34 @@ static void pg_draw(int w, int h) {
     static ov_canvas box, keys;
     float k = (float)w / 1920 < (float)h / 1080 ? (float)w / 1920 : (float)h / 1080;
     const bp_page_t *fp = g_pg == PG_FLOW || g_pg == PG_UPD ? g_pg_pick ? NULL : fl_page() : &g_pgp;  /* NULL: the flow is at work */
-    const char *ft, *fph, *fn, *fc = NULL;
+    pg_in_t q = {.p = fp, .k = k};
 #ifdef __ANDROID__
-    const int fpc = g_pg_pick ? custom_android_progress(&ft, &fph, &fn) : g_pg == PG_UPD && !fp ? up_progress(&ft, &fph, &fn, &fc) : g_pg == PG_FLOW && !fp ? af_progress(&ft, &fph, &fn, &fc) : 0;
-#else
-    const int fpc = g_pg == PG_UPD && !fp ? up_progress(&ft, &fph, &fn, &fc) : g_pg == PG_FLOW && !fp ? af_progress(&ft, &fph, &fn, &fc) : 0;
+    if (g_pg_pick) q.pct = custom_android_progress(&q.title, &q.phase, &q.note);
+    else
 #endif
+    if (g_pg == PG_UPD && !fp) { q.pct = up_progress(&q.title, &q.phase, &q.note, &q.cancel); q.tell = 1; }
+    else if (g_pg == PG_FLOW && !fp) q.pct = af_progress(&q.title, &q.phase, &q.note, &q.cancel);
+    if (fp && g_pg == PG_RUN) { q.title = PIXP_TITLE; q.phase = PIXP_PHASE; q.note = PIXP_NOTE; q.pct = pix2010_progress(); }
     const int X0 = 330, tall = g_pg == PG_FLOW || g_pg == PG_BTNS || g_pg == PG_UPD, Y0 = tall ? 20 : 232, W = 1260, H = tall ? 1024 : 610;  /* the part of the 1920x1080 page the windows and their shadow are in (the custom summary is taller) */
-    const int style = g_pg_keys && !g_settings.button_glyphs ? CTRLUI_KEYBOARD : ctrlui_pad_style();
-    bp_way_style = v2t_on() ? BP_WAY_TOUCH : style;
-    bp_more_style = style;
-    static char was[160];
-    static int was_pct, piece_x = -1, piece_y;
-    static ov_canvas piece;
-    static float bar_top;
-    char key[sizeof was] = "";
-    if (g_pg == PG_UPD) {  /* drawn when something on it is another one; while the bar runs only the bar and its number */
-        snprintf(key, sizeof key, "%d|%d|%d|%d|%d|%d|%d|%d|%d|%s", w, h, up_serial(), fp ? g_pg_focus : -1, style, bp_way_style, font_gen, font_menu, settings_ui_window_key(), fp ? "" : fph);
-        g_pg_x = ((float)w - 1920 * k) / 2 + (float)X0 * k; g_pg_y = ((float)h - 1080 * k) / 2 + (float)Y0 * k;
-        const int same = !strcmp(key, was) && box.px && keys.px, bar = same && !fp && fpc != was_pct;
-        if (bar) {
-            const int x0 = (int)((float)(480 - X0) * k), x1 = (int)((float)(1440 - X0) * k) + 1, y0 = (int)((bar_top + 170 - (float)Y0) * k), y1 = (int)((bar_top + 280 - (float)Y0) * k) + 1;
-            ov_clip = (ov_clip_t){1, x0, y0 < 0 ? 0 : y0, x1 > box.w ? box.w : x1, y1 > box.h ? box.h : y1};
-            for (int y = ov_clip.y0; y < ov_clip.y1; y++) memset(box.px + ((size_t)y * (size_t)box.w + (size_t)ov_clip.x0) * 4, 0, (size_t)(ov_clip.x1 - ov_clip.x0) * 4);
-            bp_view(&box, k, (float)-X0 * k, (float)-Y0 * k);
-            bp_bar(bp_progress_tell(ft, fph, fn, fc), fpc);
-            /* only this piece is sent: it lies over the page's picture, which stays as it was */
-            ov_begin(&piece, ov_clip.x1 - ov_clip.x0, ov_clip.y1 - ov_clip.y0, 0);
-            for (int y = 0; y < piece.h; y++) memcpy(piece.px + (size_t)y * (size_t)piece.w * 4, box.px + ((size_t)(ov_clip.y0 + y) * (size_t)box.w + (size_t)ov_clip.x0) * 4, (size_t)piece.w * 4);
-            piece_x = ov_clip.x0; piece_y = ov_clip.y0;
-            ov_clip.on = 0;
-            was_pct = fpc;
-        }
-        if (same) {
-            gl1_overlay_rgba_keep(keys.px, keys.w, keys.h, 0, h - keys.h, KEEP_PG_KEYS, 0);
-            gl1_overlay_rgba_keep(box.px, box.w, box.h, (int)g_pg_x, (int)g_pg_y, KEEP_PG, 0);
-            if (piece_x >= 0) gl1_overlay_rgba_keep(piece.px, piece.w, piece.h, (int)g_pg_x + piece_x, (int)g_pg_y + piece_y, KEEP_PG_BAR, bar);
-            return;
-        }
-        piece_x = -1;
-    }
-    snprintf(was, sizeof was, "%s", key);
-    ov_begin(&box, (int)((float)W * k), (int)((float)H * k), 0);
-    bp_view(&box, k, (float)-X0 * k, (float)-Y0 * k);
-    if (!fp && g_pg == PG_UPD) { bar_top = bp_progress_tell(ft, fph, fn, fc); bp_bar(bar_top, fpc); was_pct = fpc; }
-    else if (!fp) bp_bar(fc ? bp_progress_cancel(ft, fph, fn, fc) : bp_progress(ft, fph, fn), fpc);
-    else if (g_pg == PG_RUN) bp_bar(bp_progress(PIXP_TITLE, PIXP_PHASE, PIXP_NOTE), pix2010_progress());
-    else bp_draw(fp, 0, g_pg_focus);
+    q.style = g_pg_keys && !g_settings.button_glyphs ? CTRLUI_KEYBOARD : ctrlui_pad_style();
+    q.ox = (float)-X0 * k; q.oy = (float)-Y0 * k;
+    bp_way_style = v2t_on() ? BP_WAY_TOUCH : q.style;
+    bp_more_style = q.style;
+    /* every frame the page is only noted; what is not as in the last one is drawn and sent alone: the hand's old and new place, the bar, its number (bp_parts, as all pages) */
+    static dirty_t parts;
+    static uint64_t shown_keys;
+    const int bw = (int)((float)W * k), bh = (int)((float)H * k), kh = (int)(54 * k + .5f), size[] = {w, h, Y0, font_gen, font_menu};
+    const uint64_t page = dirty_mix(DIRTY_H0, size, sizeof size);
+    const int send = bp_parts(&parts, &box, bw, bh, KEEP_PG, page, pg_all, &q);
+    uint64_t sig = page;
+    bp_sig = &sig;
+    pg_keys(&q, &keys);
+    bp_sig = NULL;
+    const int anew = sig != shown_keys || !keys.px;
+    if (anew) { ov_begin(&keys, w, kh, 0); pg_keys(&q, &keys); shown_keys = sig; }
     g_pg_x = ((float)w - 1920 * k) / 2 + (float)X0 * k; g_pg_y = ((float)h - 1080 * k) / 2 + (float)Y0 * k;
-    ov_begin(&keys, w, (int)(54 * k + .5f), 0);
-    static const int bc = OVG_B;
-    if (g_pg == PG_RUN || !fp) bp_keys(&keys, k, fc ? style : 0, &bc, &fc, fc ? 1 : 0); else bp_page_keys(&keys, k, style, fp);
-    if (g_pg == PG_UPD) {
-        gl1_overlay_rgba_keep(keys.px, keys.w, keys.h, 0, h - keys.h, KEEP_PG_KEYS, 1);
-        gl1_overlay_rgba_keep(box.px, box.w, box.h, (int)g_pg_x, (int)g_pg_y, KEEP_PG, 1);
-        return;
-    }
-    gl1_overlay_rgba(keys.px, keys.w, keys.h, 0, h - keys.h);
-    gl1_overlay_rgba(box.px, box.w, box.h, (int)g_pg_x, (int)g_pg_y);
+    gl1_overlay_rgba_keep(keys.px, keys.w, keys.h, 0, h - keys.h, KEEP_PG_KEYS, anew);
+    gl1_overlay_rgba_keep(box.px, box.w, box.h, (int)g_pg_x, (int)g_pg_y, KEEP_PG, send);
 }
 /* v0.7.6 (M's upgrade pass, 12-21): an i-mode conversion made by an older converter (pix2010.h PIX2010_CONVERTER) keeps the old pixel art, and
  * its source is not kept in the data folder (the import reads the player's folder or .zip), so it cannot be made again at start: once per
@@ -1014,7 +1002,7 @@ static void pg_draw(int w, int h) {
 static void first_open(int browser) {
     bp_page_t p = {.title = "Your game is ready"};
     p.foot = !datadir_ready(FFD_V120) ? "Version 1.1.3 was imported." : datadir_ready(FFD_V113) ? "Versions 1.2.0 and 1.1.3 were imported." : "Version 1.2.0 was imported.";
-    g_offered = 1;  /* the updater's question waits for the next start (update_ask_poll) */
+    up_offered();  /* the updater's question waits for the next start */
     settings_ui_open();
     pg_open(AF_FIRST);
     af_open(AF_FIRST, &p);
@@ -1023,16 +1011,31 @@ static void first_open(int browser) {
 #endif
 /* the updater's question, once, on the title: not over a page of ours, and not in a start in which the pixel art was offered (SPEC-UPDATE 12) */
 static void update_ask_poll(void) {
-    static int still, done;
-    if (done) return;
-    still = !g_open && !g_pg && !g_fp && !g_offered && rifts_on_title() && up_wants_ask() ? still + 1 : 0;
-    if (still < 300) return;  /* (the offers come within the first 240 frames) */
-    done = 1;
+    if (!up_ask_due(!g_open && !g_pg && !g_fp && rifts_on_title())) return;
     settings_ui_open();
     settings_ui_newver();
 }
+static int art_update_conv(char *mk, size_t n) {  /* 1 = the i-mode art is of an older converter, and its page was not shown yet; mk: the mark for it */
+    snprintf(mk, n, "%s/update-%d.txt", pix2010_dir(), PIX2010_CONVERTER);
+    return pix2010_converter() < PIX2010_CONVERTER && !SDL_GetPathInfo(mk, NULL);
+}
+/* the words on the row Import pixel art while newer pixel art waits there; "" = none. Until it is imported, also after the page was closed with Later. Looked up
+ * when the menu opens and after an import (custom_art_gen) */
+static const char *art_sign(void) {
+    static int gen = -1;
+    static const char *s = "";
+    if (af_running() || pk_running()) { gen = -1; return ""; }  /* an import, or the art is made again by itself from the kept zip: look again after it */
+    if (gen != custom_art_gen()) {
+        gen = custom_art_gen();
+        s = !pix2010_game_ready() ? "" : packnews_older() ? PACK_NEWS_TITLE : pix2010_ready() && pix2010_converter() < PIX2010_CONVERTER ? "Pixel art update" : "";
+    }
+    return s;
+}
+/* the page about newer pixel art. It waits for the title at "press start", nothing of ours over it and nothing pressed for ART_STILL frames (owner 12-30: it came over the
+ * logos): who presses at once gets it the next time the title is there. The updater's question, when it is due, comes first (up_ask_over) */
+enum { ART_STILL = 300 };  /* as the question: sooner, the press meant for the title went to the page */
 static void art_update_poll(void) {
-    static int frames, done;
+    static int frames, done, due, still;
     if (done) return;
 #ifdef __ANDROID__
     if (++frames == 60) custom_android_tidy();
@@ -1060,22 +1063,28 @@ static void art_update_poll(void) {
 #else
     if (++frames < 240) return;
 #endif
-    if (g_pg || g_fp) return;  /* a page of ours is open (the look question after a first import, frame 60): this one comes after it, not over it (B's review 12-24) */
-    done = 1;
-    if (!g_settings.pixel_mode || !pix2010_ready() || !pix2010_game_ready()) return;
     char mk[1400];
-    int have = pix2010_converter();
-    if (have < PIX2010_CONVERTER && pk_rebuild()) return;  /* made again from the kept zip, without a word (-1: a later start) */
-    snprintf(mk, sizeof mk, "%s/update-%d.txt", pix2010_dir(), PIX2010_CONVERTER);
-    pk_recolour();  /* (also for an art set without a kept zip: before the page, an import from it waits for this) */
-    const int conv = have < PIX2010_CONVERTER && !SDL_GetPathInfo(mk, NULL), news = packnews_due();  /* both: one page, the new pack's (its import renews the rest too) */
+    if (!due) {
+        if (g_pg || g_fp) return;  /* a page of ours is open (the look question after a first import, frame 60): this one comes after it, not over it (B's review 12-24) */
+        done = 1;
+        if (!g_settings.pixel_mode || !pix2010_ready() || !pix2010_game_ready()) return;
+        if (pix2010_converter() < PIX2010_CONVERTER && pk_rebuild()) return;  /* made again from the kept zip, without a word (-1: a later start) */
+        pk_recolour();  /* (also for an art set without a kept zip: before the page, an import from it waits for this) */
+        if (!art_update_conv(mk, sizeof mk) && !packnews_due()) return;
+        done = 0; due = 1;
+    }
+    still = !g_open && !g_pg && !g_fp && rifts_on_title() && padui_title_step() == 1 && up_ask_over() ? still + 1 : 0;
+    if (still < ART_STILL) return;
+    done = 1;
+    if (!g_settings.pixel_mode || !pix2010_ready() || !pix2010_game_ready()) return;  /* (the player may have changed something since) */
+    const int have = pix2010_converter(), conv = art_update_conv(mk, sizeof mk), news = packnews_due();  /* both: one page, the new pack's (its import renews the rest too) */
     if (!conv && !news) return;
     if (conv) {
         SDL_IOStream *f = SDL_IOFromFile(mk, "wb");
         if (f) { SDL_IOprintf(f, "the pixel art update page was shown (converter %d)\n", PIX2010_CONVERTER); SDL_CloseIO(f); }
     }
     if (news) packnews_asked();
-    g_offered = 1;
+    up_offered();
     settings_ui_open();
     pg_open(news ? AF_NEWS : AF_UPDATE);
     rt_log("settings: page \"%s\" (converter %d, now %d)\n", news ? PACK_NEWS_TITLE : "Pixel art update", have, PIX2010_CONVERTER);
@@ -1118,6 +1127,7 @@ static void mm_covers_poll(void) {
     if (turned) settings_apply_enhancements();  /* (whether the hooks run at all: enhance.c enh_recompute) */
 }
 void settings_ui_poll(void) {  /* every frame: on Android the import can end while the menu is closed */
+    gl1_own_edges(padui_scene() == 0);  /* the two logos (BootSceneDraw 0x3db7a0 / 0xbe164): one picture as large as the game's, a grey line at its right and lower edge */
     art_update_poll();
     update_ask_poll();
     map_poll();
@@ -1347,9 +1357,10 @@ static const char *row_off(int r) {
     }
     case R_MMPLACE: case R_MMSIZE: case R_MMAREA: return padui_minimap() ? NULL : "The mini map is off. Turn it on in the game's own menu: Config > Display minimap.";
     case R_MFACES: case R_DFACES: return portraits_dir() ? NULL : "You have no art pack with face pictures yet. This does nothing until you import one.";  /* ORCH 12-26: shown, and it says why */
-    case R_BSTRESET: return bst_met() ? NULL : bst_in_run() ? "You haven't met any monster in this Rift yet." : "You haven't met any monster yet.";
+    case R_BSTUNDO: return bst_back() ? NULL : "There is nothing to bring back.";
+    case R_BSTRESET: return bst_any() ? NULL : bst_in_run() ? "You haven't met any monster in this Rift yet." : "You haven't met any monster yet.";
     case R_WINPOP: case R_WINR: case R_WING: case R_WINB: case R_WINRESET:  /* owner 12-20 (a): the game draws an i-mode style's windows in its own bands */
-        return v2_style_now() ? "The i-mode menu style has its own colours." : NULL;
+        return v2_style_now() ? "The i-mode menu style has its own colours." : r == R_WINRESET && S->window_color == WINDOW_COLOR_DEFAULT ? "This is already the classic blue." : NULL;
     case R_RESTORE: return !sl_restore_ok() ? "Locked in this run." : g_bk_n ? NULL : "No backup yet: a copy of your save is kept at every start.";
     case R_PIXIMP: return dd_state() == DM_RUNNING || dd_state() == DM_DONE ? "The data folder is being moved." : NULL;  /* no import, no download meanwhile */
     case R_DATADIR: case R_REMOVE: case R_CUSTRM: case R_KEEPRM: case R_PXRM:  /* one thing at a time (packkeep.c) */
@@ -1508,6 +1519,7 @@ static void change(int d) {
         break; }
     case R_MMSIZE: { const int i = g_settings.mini_map_size / 25 - 3; g_settings.mini_map_size = 75 + (i + d + 4) % 4 * 25; apply_settings(); break; }
     case R_MMAREA: g_settings.mini_map_area = (g_settings.mini_map_area + d + MM_AREAS) % MM_AREAS; apply_settings(); break;
+    case R_BSTSHOW: g_settings.bestiary_show = (g_settings.bestiary_show + d + BST_SHOWS) % BST_SHOWS; break;
     case R_BSTNOTE: g_settings.bestiary_notice = !g_settings.bestiary_notice; break;
     case R_TURNMARK: g_settings.turn_marker = (g_settings.turn_marker + 2) % 3; apply_settings(); break;  /* auto -> side -> above -> auto */
     case R_WINR: case R_WING: case R_WINB: {  /* #11: 0..31 per component, as the classic games' window-colour Config */
@@ -1611,7 +1623,14 @@ static void change(int d) {
         if (!g_bst_armed) { g_bst_armed = 1; g_bst_failed = 0; break; }
         g_bst_armed = 0;
         g_bst_failed = !bst_reset();
+        g_bst_back = -1;
         rt_log("bestiary: reset%s\n", g_bst_failed ? " FAILED" : "");
+        break;
+    case R_BSTUNDO:
+        if (d <= 0) break;
+        g_bst_failed = bst_undo() ? 0 : 2;
+        g_bst_back = -1;
+        rt_log("bestiary: undo%s\n", g_bst_failed ? " FAILED" : "");
         break;
     case R_WINRESET: if (d > 0) { g_settings.window_color = WINDOW_COLOR_DEFAULT; apply_settings(); } break;
     case R_REFILL: case R_ADDGIL: {
@@ -1742,7 +1761,7 @@ static void ui_button(int pb, int down, uint64_t ms, int keyboard) {
     if (!down) { g_held[pb] = 0; return; }
     if (g_held[pb] || upd_held()) return;
     if (g_pg && g_pg != PG_CUST && g_pg != PG_MAP && g_pg != PG_BEASTS && g_pg != PG_NEWS) { pg_press(pb); return; }
-    if (dir || ((g_pg == PG_BEASTS || g_pg == PG_NEWS) && (pb == PB_L || pb == PB_R))) { g_held[pb] = 1; g_next_repeat[pb] = ms + 400; g_fp_rep_n = 0; }
+    if (dir || ((g_pg == PG_BEASTS || g_pg == PG_MAP || g_pg == PG_NEWS) && (pb == PB_L || pb == PB_R))) { g_held[pb] = 1; g_next_repeat[pb] = ms + 400; g_fp_rep_n = 0; }
     if (g_fp) { fp_press(pb); return; }
     if (g_pg) { pg_press(pb); return; }
     press(pb);
@@ -2054,8 +2073,10 @@ static const char *row_label(int r) {
     case R_MMPLACE: return "Mini map place";
     case R_MMSIZE: return "Mini map size";
     case R_MMAREA: return "Mini map screen area";
+    case R_BSTSHOW: return "Bestiary shows";
     case R_BSTNOTE: return "Bestiary notice";
-    case R_BSTRESET: return g_bst_armed ? "Empty the bestiary? Press again" : g_bst_failed ? "Could not empty the bestiary (see the log)" : "Reset bestiary";
+    case R_BSTUNDO: return g_bst_failed == 2 ? "Could not bring it back (see the log)" : "Undo bestiary reset";
+    case R_BSTRESET: return g_bst_armed ? "Empty the bestiary? Press again" : g_bst_failed == 1 ? "Could not empty the bestiary (see the log)" : "Reset bestiary";
     case R_TURNMARK: return "Active turn marker";
     case R_WINR: return "Menu colour: red";  /* owner 12-15: "Window" read as the PC window; these colour the in-game menus */
     case R_WING: return "Menu colour: green";
@@ -2236,6 +2257,7 @@ static void row_value(int r, char *out, size_t n) {
     case R_MMPLACE: { static const char *const v[MM_PLACES] = {"Standard", "Top left", "Top right", "Bottom left", "Bottom right"}; snprintf(out, n, "%s", v[mm_drawn(g_settings.mini_map_place, mm_touch())]); break; }
     case R_MMSIZE: snprintf(out, n, "%d%%", g_settings.mini_map_size); break;
     case R_MMAREA: snprintf(out, n, "%s", g_settings.mini_map_area == MM_AREA_4_3 ? "4:3" : g_settings.mini_map_area == MM_AREA_FULL ? "Full width" : "16:9"); break;
+    case R_BSTSHOW: { static const char *const v[BST_SHOWS] = {"Defeated", "Met", "Met + story", "All"}; snprintf(out, n, "%s", v[bst_show()]); break; }
     case R_BSTNOTE: snprintf(out, n, "%s", g_settings.bestiary_notice ? "On" : "Off"); break;
     case R_TURNMARK: snprintf(out, n, "%s", g_settings.turn_marker == 1 ? "Above head" : g_settings.turn_marker == 0 ? "Side" : "Auto"); break;
     case R_WINR: case R_WING: case R_WINB: snprintf(out, n, "%d", g_settings.window_color >> (r == R_WINR ? 10 : r == R_WING ? 5 : 0) & 31); break;
@@ -2354,8 +2376,10 @@ static const char *row_help(int r) {
     case R_MMPLACE: return mm_touch() ? "Where the mini map is on the world map. The lower corners need a controller: your thumbs are there." : "Where the mini map is on the world map: the usual place, or a corner you pick.";
     case R_MMSIZE: return "How big the mini map is on the world map.";
     case R_MMAREA: return "How far out the mini map is: closer to the middle, the usual place, or at the edge of a very wide screen.";
+    case R_BSTSHOW: return "Which monsters your bestiary shows. White names count for you, gray ones are only shown. Changing this never changes your list.";
+    case R_BSTUNDO: return "Brings back what a reset took: the monsters, the counts and your own marks. What came since stays.";
     case R_BSTNOTE: return "On: after a battle, a line at the top tells you which monsters are new in your bestiary. Off: no line.";
-    case R_BSTRESET: return bst_in_run() ? "Forgets the monsters you met in this Rift. Your other bestiary stays." : "Forgets all the monsters you met, for all your saves. It asks first.";
+    case R_BSTRESET: return bst_in_run() ? "Forgets the monsters you met in this Rift. Your other bestiary stays. You can undo it." : "Forgets all the monsters you met, for all your saves. It asks first, and you can undo it.";
     case R_TURNMARK: return "A small arrow shows whose turn it is in battle. Auto: above the head with a controller, at the side with touch. "
                              "Side: left of the member, as in the original. Above head: it points down, as in older Final Fantasy games.";
     case R_FZOOM: return "Shows more of towns, dungeons and the world map around you. Menus, battles and buttons keep their size.";
@@ -2598,6 +2622,9 @@ static const char *row_value_help(int r) {
     case R_MMAREA:
         if (S->mini_map_area == MM_AREA_FULL) return g_pix_w * 9 > g_pix_h * 16 + 16 ? "Full width: the mini map is at the edge of your screen." : "Full width: for very wide screens. On yours it looks like 16:9.";
         return S->mini_map_area == MM_AREA_4_3 ? "4:3: the mini map is closer to the middle." : "16:9: the usual place.";
+    case R_BSTSHOW: return S->bestiary_show == BST_SHOW_DEFEATED ? "Defeated: only the monsters you have beaten. The others are ???."
+                         : S->bestiary_show == BST_SHOW_STORY ? bst_story_off() ? "Met + story: in this Rift the monsters are mixed up, so it works like Met." : "Met + story: also the monsters that this save's story proves you met."
+                         : S->bestiary_show == BST_SHOW_ALL ? "All: every monster of the game. The ones you haven't met are gray. Here you can mark a monster as defeated yourself." : "Met: every monster you have met. The others are ???.";
     case R_BSTNOTE: return S->bestiary_notice ? "On: a line at the top after a battle, when a monster is new in your bestiary." : "Off: no line. Your bestiary still fills up.";
     case R_TURNMARK: return S->turn_marker == 1 ? "Above head: a small arrow points down at the member whose turn it is, as in older Final Fantasy games."
                           : S->turn_marker == 0 ? "Side: a small arrow stands left of the member whose turn it is, as in the original game."
@@ -2836,35 +2863,7 @@ void settings_ui_draw(int win_w, int win_h) {  /* owner 12-20: the menu's text i
     font_menu = 0;
     ui_log_state();
 }
-static void settings_ui_draw_in(int win_w, int win_h) {
-    if (!g_open) return;
-    g_pix_w = win_w; g_pix_h = win_h;
-    if (g_fp) { fp_draw(win_w, win_h); return; }
-    if (g_pg) { pg_draw(win_w, win_h); return; }
-    if (v2_on() && !g_rm) { v2_draw(win_w, win_h); return; }
-    /* keep the panel (its footer hint line) inside the window's safe area (cutouts, bottom inset on handhelds) */
-    int top = 0, bot = 0, n = 0;
-    SDL_Window **ws = SDL_GetWindows(&n);
-    if (ws && n > 0) {
-        SDL_Rect sa;
-        int ww = 0, wh = 0;
-        SDL_GetWindowSize(ws[0], &ww, &wh);
-        if (wh > 0 && SDL_GetWindowSafeArea(ws[0], &sa) && sa.h > 0) {
-            float k = (float)win_h / (float)wh;
-            top = (int)(sa.y * k);
-            bot = (int)((wh - sa.y - sa.h) * k);
-            if (top < 0) top = 0;
-            if (bot < 0) bot = 0;
-        }
-    }
-    SDL_free(ws);
-    int eh = win_h - top - bot;
-    float s = eh / 720.0f;
-    if (win_w / 1280.0f < s) s = win_w / 1280.0f;
-    g_pw = (int)(880 * s);
-    g_ph = (int)(700 * s);
-    g_px = (win_w - g_pw) / 2;
-    g_py = top + (eh - g_ph) / 2;
+static void panel_draw(float s) {  /* the old panel (Remap) into g_cv; after ov_note it is only noted, and the places of its rows are filled in */
     ov_begin(&g_cv, g_pw, g_ph, 0xf0302018u);  /* dark navy, as the name entry box */
     int t = (int)(2 * s) > 1 ? (int)(2 * s) : 1;
     ov_outline(&g_cv, 0, 0, g_pw, g_ph, t, 0xffe0e0e0u);
@@ -2927,7 +2926,43 @@ static void settings_ui_draw_in(int win_w, int win_h) {
     } else if ((g_host.features & SHF_WS_RESTART) && g_settings.widescreen != g_boot_ws)
         ov_text(&g_cv, mx, fy + (int)(44 * s), small, "Restart the game to apply the widescreen change.", 0x60d0ff);
     ov_text(&g_cv, mx, g_ph - (int)(34 * s), small, ctl, 0xa0a0a0);
-    gl1_overlay_rgba(g_cv.px, g_pw, g_ph, g_px, g_py);
+}
+static void settings_ui_draw_in(int win_w, int win_h) {
+    if (!g_open) return;
+    g_pix_w = win_w; g_pix_h = win_h;
+    if (g_fp) { fp_draw(win_w, win_h); return; }
+    if (g_pg) { pg_draw(win_w, win_h); return; }
+    if (v2_on() && !g_rm) { v2_draw(win_w, win_h); return; }
+    /* keep the panel (its footer hint line) inside the window's safe area (cutouts, bottom inset on handhelds) */
+    int top = 0, bot = 0, n = 0;
+    SDL_Window **ws = SDL_GetWindows(&n);
+    if (ws && n > 0) {
+        SDL_Rect sa;
+        int ww = 0, wh = 0;
+        SDL_GetWindowSize(ws[0], &ww, &wh);
+        if (wh > 0 && SDL_GetWindowSafeArea(ws[0], &sa) && sa.h > 0) {
+            float k = (float)win_h / (float)wh;
+            top = (int)(sa.y * k);
+            bot = (int)((wh - sa.y - sa.h) * k);
+            if (top < 0) top = 0;
+            if (bot < 0) bot = 0;
+        }
+    }
+    SDL_free(ws);
+    int eh = win_h - top - bot;
+    float s = eh / 720.0f;
+    if (win_w / 1280.0f < s) s = win_w / 1280.0f;
+    g_pw = (int)(880 * s);
+    g_ph = (int)(700 * s);
+    g_px = (win_w - g_pw) / 2;
+    g_py = top + (eh - g_ph) / 2;
+    static ov_notes notes;  /* only what is another one is drawn again: a row, a cell, the text below; all of it for another size */
+    ov_note(&notes);
+    panel_draw(s);
+    const int anew = ov_noted(&notes, &g_cv);
+    for (int i = 0; i < anew; i++) { ov_pass(&notes, i); panel_draw(s); }
+    ov_clip.on = 0;
+    gl1_overlay_rgba_keep(g_cv.px, g_cv.w, g_cv.h, g_px, g_py, KEEP_PANEL, anew > 0);
 }
 
 #include "settings_folly.inc"  /* Dimensional Rifts' pages */
@@ -3007,6 +3042,7 @@ static void ui_log_state(void) {
 }
 
 /* a window as the settings' own, for a page outside of them (namepage.c): the menu style and colour; page point (x, y) = pixel (ox + x * k, oy + y * k) */
+int settings_ui_window_solid(float k, float ox, float oy, float x, float y, float w, float h, dirty_box_t *o) { return v2_window_solid(k, ox, oy, x, y, w, h, o); }
 void settings_ui_window(ov_canvas *c, float k, float ox, float oy, float x, float y, float w, float h) {
     const float was[3] = {g_v2_k, g_v2_ox, g_v2_oy};
     g_v2_k = k; g_v2_ox = ox; g_v2_oy = oy;

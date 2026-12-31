@@ -209,7 +209,9 @@ void rifts_title_draw(int win_w, int win_h) {
     const datadir_run_t *r = datadir_run_info();
     if (!r) return;
     font_menu = font_custom_on;  /* the player's own font, as the title's own words and the pages (settings_ui_draw) */
+    gl1_overlay_fade(padui_title_fade());
     draw(win_w, win_h, r);
     sign(settings_ui_run_mode(&r->set));
+    gl1_overlay_fade(1);
     font_menu = 0;
 }

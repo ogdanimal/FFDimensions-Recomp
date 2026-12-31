@@ -4,6 +4,7 @@
 #include "twofinger.h"
 #include "../runtime/bstnote.h"
 #include "../runtime/mapseen.h"
+#include "../runtime/battlenext.h"
 
 int settings_ui_map_close(void) { if (!g_open || g_pg != PG_MAP) return 0; settings_ui_close(); return 1; }
 static void map_closed(void) { if (g_pg == PG_MAP) { g_pg = PG_NONE; mappage_close(); } }  /* settings_ui_close, by whatever way */
@@ -21,6 +22,7 @@ static int g_map_new;
 int settings_ui_map_new(void) { const int n = g_map_new; g_map_new = 0; return n; }
 static void map_poll(void) {
     mapseen_tick();
+    battlenext_tick();
     bst_tick();
     if (!padui_take_map()) return;
     if (g_open || !mappage_open()) { rt_log("map page: not now\n"); return; }

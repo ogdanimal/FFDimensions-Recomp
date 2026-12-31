@@ -48,8 +48,8 @@ concurrency:
 env:
   LLVM_VERSION: 20.1.8
   # RecompLauncher's manifest schema at a pinned commit and its SHA-256 (tools/ci/check-recomplauncher.py, docs/orch/RECOMPLAUNCHER-PLAN.md)
-  RL_SCHEMA_URL: https://raw.githubusercontent.com/elripalda/RecompLauncher/afdc0a040bc68972926d82bcc14b354b4441b34d/docs/recomplauncher.schema.json
-  RL_SCHEMA_SHA256: 475d28c99bf72580c8cd6d4904d338587fea9cce3f8d2ef1670e4e02ce47916f
+  RL_SCHEMA_URL: https://raw.githubusercontent.com/elripalda/RecompLauncher/42c5968701023d30cc0706d43994262b5e70b1b4/docs/recomplauncher.schema.json
+  RL_SCHEMA_SHA256: 854c42425fac4b1bb1b4fe203d93e2a27fbcb15f409bfac2b60824329c93960b
   # GitHub's published digest of the release asset (the same pin as the owner's Skies recomp)
   LLVM_WINDOWS_SHA256: f229769f11d6a6edc8ada599c0cda964b7dee6ab1a08c6cf9dd7f513e85b107f
   # glibc 2.34 (Rocky Linux 9.4 = the RHEL 9 baseline): the Linux package must load there (docs/PLATFORM-LINUX.md)

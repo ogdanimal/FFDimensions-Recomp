@@ -56,6 +56,7 @@ const char *remap_menu_key(void);                   /* what opens the settings n
 const char *remap_menu_pad(int style);              /* .. "View", another button, "" */
 int remap_pad_ovg(int button);  /* OVG_* drawing a physical pad button, -1 none (paddles, guide, ...) */
 const char *remap_glyph_key(int ovg);
+const char *remap_dir_key(int dir);  /* PB_UP .. PB_RIGHT on the keyboard: NULL = its arrow key does it, else the name of the key the player gave it */
 
 /* stick dead zone, percent 10..50 (default 25): walking and the stick as a d-pad in menus */
 extern int remap_deadzone_pct;

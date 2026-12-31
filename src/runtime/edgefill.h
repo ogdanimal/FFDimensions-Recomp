@@ -64,6 +64,7 @@ uint16_t ef_cell(const ef_tables *t, int scen, int map, int layer, int side, int
  * holds one belongs to tree_sides / lake_sides (the band closure leaves such lines alone) */
 int ef_tree_or_water(uint16_t key);
 
+int ef_kept(const ef_tables *t, int scen, int map);  /* the sides (1 << EF_L ..) that keep the game's own outside, our choice */
 int ef_backdrop(const ef_tables *t, int scen, int map);  /* step 7: only the game's own outside goes past this map's edges */
 
 /* TEST: the three tsvs of edgefill.py, byte for byte, into dir; 0 = ok */

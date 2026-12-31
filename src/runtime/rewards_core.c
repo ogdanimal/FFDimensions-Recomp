@@ -176,7 +176,15 @@ int howto_skip(int op, int scenario, int map, int event, int line) {
 }
 
 void (*battle_ended_note)(unsigned, unsigned, int);
+unsigned battles_ended;
+int test_battle_hp(int foe, int full) {
+    static int pct[2] = {-1, -1};
+    if (pct[0] < 0) { const char *e = test_getenv("FFD_TEST_BATTLE_HP"); if (!e || sscanf(e, "%d,%d", &pct[0], &pct[1]) != 2) pct[0] = pct[1] = 0; }
+    const int p = pct[!foe];
+    return p <= 0 || p >= 100 || full <= 0 ? 0 : full / 100 * p + full % 100 * p / 100 + !(full / 100 * p + full % 100 * p / 100);
+}
 void battle_ended(unsigned result, unsigned flags, int next) {  /* rewards.h */
+    battles_ended++;
     if (result & BATTLE_LOST) saves_over(next == BATTLE_NEXT_FIELD ? SAVES_ON : SAVES_OVER);  /* limited saving */
     rt_log("battle end: %s%s%s%s, result %#x flags %#x, next mode %d%s\n", result & BATTLE_WON ? "won" : "", result & BATTLE_LOST ? "lost" : "", result & BATTLE_ESCAPED ? "escaped" : "",
            result & (BATTLE_WON | BATTLE_LOST | BATTLE_ESCAPED) ? "" : "none", result, flags, next, result & BATTLE_LOST && next != BATTLE_NEXT_FIELD ? ": GAME OVER" : "");

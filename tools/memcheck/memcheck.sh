@@ -78,4 +78,6 @@ python3 "$HERE/sum.py" $DIRS || FAILS=$((FAILS + 1))
 for d in $DIRS; do  # the guard run: a crash there is a report
   if grep -a -q 'guardmalloc: signal' "$d/log" 2>/dev/null; then echo "  GUARD $(basename "$d"): fault, see $d/log (addr2line -e ffd -f -C)"; FAILS=$((FAILS + 1)); fi
 done
+for d in $DIRS; do [ -s "$d/nobattle" ] && { echo "  FAIL  $(cat "$d/nobattle")"; FAILS=$((FAILS + 1)); }; done
+for d in $DIRS; do grep -a -q 'download: request .* status 200' "$d/log" 2>/dev/null && { echo "  FAIL  $(basename "$d") fetched something from the internet"; FAILS=$((FAILS + 1)); }; done
 if [ $FAILS = 0 ]; then echo "PASS (runs in $OUT)"; else echo "FAIL: $FAILS problem(s) (runs in $OUT)"; exit 1; fi

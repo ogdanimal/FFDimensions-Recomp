@@ -27,6 +27,8 @@ void bp_line(bp_page_t *p, int kind, const char *l, const char *r) { (void)r; if
 int font_menu, font_custom_on, font_gen;
 static int pad_look = 1, step = 1; int ctrlui_active(void) { return pad_look; }
 int padui_title_step(void) { return step; }
+static float came = 1, strong = 1; float padui_title_fade(void) { return came; }  /* how far the title has come up; how strong the overlays are now */
+void gl1_overlay_fade(float a) { strong = a; }
 int padui_title_page(int r[4]) { r[0] = r[1] = 0; r[2] = 1280; r[3] = 720; return 720; }
 int ctrlui_glyph_style(void) { return 0; }
 int ov_over;
@@ -41,8 +43,9 @@ void bp_window(float x, float y, float w, float h) { (void)x; (void)y; (void)w; 
 int settings_ui_window_key(void) { return 0; }
 int remap_glyph_pad(int b) { return b; }
 const char *remap_glyph_key(int b) { (void)b; return "C"; }
+static float ms, vs;
 static int rx, ry, rw, rh, vx, vy, vw, vh, vsent;  /* the mark's picture; the version's */
-void gl1_overlay_rgba_keep(const uint8_t *p, int w, int h, int x, int y, int slot, int up) { (void)p; if (slot == VERSION_SLOT) { vx = x; vy = y; vw = w; vh = h; vsent += up; } else { rx = x; ry = y; rw = w; rh = h; } }
+void gl1_overlay_rgba_keep(const uint8_t *p, int w, int h, int x, int y, int slot, int up) { (void)p; if (slot == VERSION_SLOT) { vx = x; vy = y; vw = w; vh = h; vs = strong; vsent += up; } else { rx = x; ry = y; rw = w; rh = h; ms = strong; } }
 
 static int bad;
 static void ok(int c, const char *what) { printf("%s %s\n", c ? "PASS" : "FAIL", what); bad |= !c; }
@@ -56,6 +59,20 @@ int main(void) {
     at(UPDATE_ASK, UPDATE_FINE, 0); up_open(UP_ASK);
     ok(title_is(T_ASK) && up_wants_ask() && up_rows() && !up_looks(), "not answered: the question, rows there, the row says Off");
     ok(up_do(0) == UP_CLOSE && !strcmp(did, "yes"), "Yes"); up_open(UP_ASK); ok(up_back() == UP_CLOSE && !strcmp(did, "no"), "B at the question = No");
+    /* when it comes: once, after 300 quiet frames on the title, and not in a start in which another offer of ours came */
+#define START() memset(&g_q, 0, sizeof g_q)
+    static int asked, when; asked = 0;
+#define RUN(from, n, free) for (int f_ = (from); f_ < (from) + (n); f_++) if (up_ask_due(free)) { asked++; when = f_; }
+    unsetenv(UP_OFFERED); START(); at(UPDATE_ASK, UPDATE_FINE, 0); RUN(1, 2000, 1) ok(asked == 1 && when == 300, "no other offer: asked once, after 300 frames");
+    START(); asked = 0; RUN(1, 200, 1) RUN(201, 50, 0) RUN(251, 1000, 1) ok(asked == 1 && when == 550, "a page of ours in between: 300 frames from its end");
+    setenv(UP_OFFERED, "1", 1); START(); asked = 0; RUN(1, 100000, 1) ok(!asked, "the pixel art page came before the game: not in this start"); ok(!getenv(UP_OFFERED), "the mark is gone: a game that opens itself again doesn't inherit it");
+    START(); asked = 0; RUN(1, 1000, 1) ok(asked == 1, "the second start always asks");
+    START(); asked = 0; RUN(1, 240, 1) up_offered(); RUN(241, 5000, 1) ok(!asked, "an offer over the title at frame 240: not in this start"); START(); RUN(1, 1000, 1) ok(asked == 1, "and the start after it asks");
+    START(); asked = 0; at(UPDATE_OFF, UPDATE_FINE, 0); RUN(1, 5000, 1) ok(!asked, "answered before: never again"); at(UPDATE_ASK, UPDATE_FINE, 0);
+    /* the page about newer pixel art waits for it (settings_ui.c art_update_poll) */
+    START(); RUN(1, 299, 1) ok(!up_ask_over(), "the question is due: another page waits"); RUN(300, 1, 1) ok(up_ask_over(), "it was there: another page may come after it");
+    START(); up_offered(); ok(up_ask_over(), "it waits for the next start: another page may come"); START(); at(UPDATE_WENT_BACK, UPDATE_FINE, 0); ok(!up_ask_over(), "\"The update didn't work\" is due: another page waits");
+    START(); at(UPDATE_FOUND, UPDATE_FINE, 0); ok(up_ask_over(), "nothing to ask: another page may come at once"); START(); at(UPDATE_ASK, UPDATE_FINE, 0);
     /* the first moment of the question: nothing counts before half a second of quiet */
 #define PRESS(t) (!up_held(t))
     up_hold(1000); up_down(0, 1016); ok(!PRESS(1100) && !PRESS(1300), "a press in the first moment doesn't count"); up_down(0, 1700); ok(!PRESS(1700), "a player who presses on and on: half a second counts from the last press");
@@ -134,6 +151,8 @@ int main(void) {
     ok(good, "the version: inside the window, right of Square's line, above the mark, eight window sizes"); C.quiet = 0;
     vsent = 0; upmark_draw(1280, 720); upmark_draw(1280, 720); C.quiet = 1; upmark_draw(1280, 720); C.quiet = 0; ok(vsent == 1, "the version: made once, only moved when the mark goes");
     vsent = 0; pad_look = 0; upmark_draw(1280, 720); const int black = vsent; step = 2; upmark_draw(1280, 720); step = 3; upmark_draw(1280, 720); ok(!black && vsent == 1, "the version: other letters once, when the touch look's page turns white"); pad_look = 1; step = 1;
+    upmark_draw(1280, 720); vsent = 0; int even = 1; for (int i = 0; i <= 30; i++) { came = (float)i / 30; upmark_draw(1280, 720); even &= ms == came && vs == came && strong == 1; }
+    ok(even && !vsent, "the version and the mark come up with the title, nothing is made anew for it, and what is drawn after them is at full strength"); came = 1;
     on_title = 0; vw = 0; upmark_draw(1280, 720); ok(!vw, "the version: only on the title"); on_title = 1; upmark_draw(1280, 720);
     ok(upmark_button(PB_X, 1) && !upmark_button(PB_Y, 1) && upmark_pointer(0, g_m.x + 3, g_m.y + 3) == 1 && upmark_pointer(2, g_m.x + 3, g_m.y + 3) == 2, "the mark: X, and a click on it");
     ok(upmark_pointer(0, g_m.x + 3, g_m.y + 3) == 1 && upmark_pointer(1, 5, 5) == 1 && upmark_pointer(2, 5, 5) == 1 && !upmark_pointer(0, 5, 5), "let go beside it: nothing; a click elsewhere is the game's");

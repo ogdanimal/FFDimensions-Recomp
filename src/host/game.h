@@ -20,7 +20,6 @@ int game_se_level(void);       /* the game's Config: sound effects, 0..100 */
 int game_bgm(void);            /* the game's current BGM id (1 = the Prelude) */
 int game_chiptune(void);       /* the chiptune music setting */
 void game_sound_update(void);  /* SoundCtrlClass::Update: refills the music stream (the Prelude at the title, menu open) */        /* GameClass scene: 3 field, 4 battle; -1 before init */
-int game_field_quiet(void);
 int game_battle_state(void);  /* 2 waiting for a command (a clean picture), 1 no message, 0 a message / not a battle */  /* on the field with nothing open (the language change's quiet moment) */
 void game_lang_set_boot(int code);  /* the settings language code this run started with */
 int game_title_state(void);         /* rewards.h TITLE_* */

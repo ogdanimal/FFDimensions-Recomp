@@ -1,6 +1,6 @@
 /* Test of src/runtime/sheetahead.c. For every map of an archive: the map's data goes to sheetahead_map as the game's hook does it, then every sheet it names is asked for
  * in the game's order, and both pictures must be, byte for byte, what stb makes of the files directly. Now and then the asking is slow, leaves sheets out, or stops
- * half way, as the next map comes.
+ * half way, as the next map comes. Every third map's sheets come again as a battle's: loaded, called off, cut short by another battle, a stop or the next map.
  *   cc -O1 -Wall -Werror -o sheetahead-test tools/win/sheetahead-test.c -lm && ./sheetahead-test        an archive made up here, in <program>.d (tools/ci/host-checks.sh)
  *   ./sheetahead-test MAIN.OBB PIXELFOLDER [EVERY N-TH MAP]                                              the player's own files (never in CI)
  *   the same with -g -fsanitize=thread or address,undefined: no report */
@@ -26,6 +26,7 @@ static const char *test_getenv(const char *n) { return getenv(n); }
 #undef g_lock
 #undef g_round
 #undef g_room
+#define BATTLE_MS 20  /* (500 in the program) */
 #include "../../src/runtime/sheetahead.c"
 #undef OBB_KEY
 #undef near  /* (windows.h takes both words; edgefill.c has names like that) */
@@ -56,13 +57,77 @@ static int same(const uint8_t *a, int w, int h, const uint8_t *file, size_t n) {
     stbi_image_free(b);
     return ok;
 }
+static long n_sheets, n_own, n_kept, n_begun, n_cut;
+static unsigned g_x = 1;
+static void ask(list_t *l, void *obb, int s, int id, long maps) {  /* every sheet of the list, as the game would */
+    char names[JOBS][32];
+    const int n = l->n;
+    for (int i = 0; i < n; i++) snprintf(names[i], sizeof names[i], "%s", l->job[i].name);  /* (the names do not change) */
+    for (int i = 0; i < n; i++) {
+        g_x = g_x * 1103515245u + 12345u;
+        if (g_x >> 16 & 1 && maps % 7 == 0) usleep(g_x >> 16 & 2047);
+        if ((g_x >> 16) % 23 == 0) continue;   /* not asked for */
+        if ((g_x >> 16) % 97 == 0) break;      /* the next map comes */
+        size_t bn, on = 0;
+        sheetahead_want(names[i]);
+        uint8_t *b = ffobb_read(obb, names[i], &bn);
+        const size_t head = !memcmp(b, "ICP", 3) ? 12 : 4;
+        int w = 0, hh = 0, t = 0;
+        void *held = NULL;
+        artkeep_key k;
+        artkeep_key_bytes(&k, b + head, bn - head);
+        const uint8_t *px = artkeep_take(&k, &w, &hh, &held);
+        pthread_mutex_lock(&g_m);
+        const int done = l->job[i].state == OURS || l->job[i].state == DONE;
+        pthread_mutex_unlock(&g_m);
+        if (done && !px) { printf("FAIL %d-%d %s: unpacked, but not to be found\n", s, id, names[i]); g_fail = 1; }
+        if (px) n_kept++; else px = artkeep_png(&k, b + head, bn - head, &w, &hh, &held);
+        if (!same(px, w, hh, b + head, bn - head)) { printf("FAIL %d-%d %s: the game's\n", s, id, names[i]); g_fail = 1; }
+        artkeep_give_back(held);
+        free(b);
+        n_sheets++;
+        char p[PIXPACK_TRIES][PIXPACK_PATH];
+        const int np = pixpack_paths(names[i], s, id, 0, p);
+        held = NULL;
+        if (!sheetahead_ours(names[i], p[0], sizeof p[0], np, &t, &px, &w, &hh, &held)) continue;
+        uint8_t *o = whole(p[1], &on);
+        if (t != 1 || !o || !same(px, w, hh, o, on)) { printf("FAIL %d-%d %s: ours\n", s, id, names[i]); g_fail = 1; }
+        free(o);
+        artkeep_give_back(held);
+        n_own++;
+    }
+}
+static int held_now(void) { int n = 0; pthread_mutex_lock(&g_m); for (int i = 0; i < g_battle.n; i++) n += g_battle.job[i].held != NULL; pthread_mutex_unlock(&g_m); return n; }
+static void battle(void *obb, int s, int id, long maps) {  /* the map's own sheets again, as a battle's, and what may come in between */
+    sheetahead_sheet want[12];
+    char kind[12][16];
+    int n = 0;
+    for (int i = 0; i < g_map.n && n < 12; i++) if (sscanf(g_map.job[i].name, "%15[a-z]%d_%d", kind[n], &want[n].a, &want[n].b) == 3) { want[n].kind = kind[n]; n++; }
+    for (int i = 0; i < 4 || g_map.n; i++) { sheetahead_frame(); if (i > 3) usleep(500); }  /* the map's list goes */
+    artkeep_forget();
+    sheetahead_battle(s, id, want, n);
+    if (!g_battle.n) { if (n) { printf("FAIL %d-%d: no list for the battle\n", s, id); g_fail = 1; } return; }
+    n_begun++;
+    for (int i = 0; i < 40; i++) { sheetahead_battle_comes(); sheetahead_frame(); if (i % 8 == 0) usleep(1000); }
+    if (!g_battle.n) { printf("FAIL %d-%d: the list went while the battle was coming\n", s, id); g_fail = 1; }
+    const double step = now_ms();
+    for (int i = 0; i < 4 * BATTLE_FRAMES; i++) sheetahead_frame();  /* the step before the battle loads, on a very fast screen */
+    if (!g_battle.n && now_ms() - step < BATTLE_MS / 2) { printf("FAIL %d-%d: the list went before the battle loaded\n", s, id); g_fail = 1; }
+    switch (maps / 3 % 5) {
+    case 0: case 1: ask(&g_battle, obb, s, id, 1); break;
+    case 2: sheetahead_battle(s, id, want, n); n_cut++; break;  /* another one at once */
+    case 3: sheetahead_stop(); n_cut++; if (g_battle.n || g_battle.busy) { printf("FAIL %d-%d: not stopped\n", s, id); g_fail = 1; } break;
+    case 4: n_cut++; return;                                    /* the next map comes */
+    }
+    for (int i = 0; i < 2000 && g_battle.n; i++) { sheetahead_frame(); if (i > BATTLE_FRAMES) usleep(500); }
+    if (g_battle.n || held_now()) { printf("FAIL %d-%d: the battle's list stays\n", s, id); g_fail = 1; }
+}
 static int all_maps(const char *path, const char *art, int every, int rounds) {
     void *obb = ffobb_open(path);
     g_art = art; g_loud = getenv("LOUD") != NULL;
     if (!obb) { printf("FAIL no archive\n"); return 1; }
     sheetahead_open(path);
-    long maps = 0, sheets = 0, own = 0, kept = 0, seen = 0;
-    unsigned x = 1;
+    long maps = 0, seen = 0;
     for (int s = 0; s < 15 * rounds; s++) {
         char nm[40];
         size_t hn;
@@ -84,42 +149,8 @@ static int all_maps(const char *path, const char *art, int every, int rounds) {
                 if (maps % 2) artkeep_forget();  /* nothing from the maps before: what is there then comes from the threads */
                 sheetahead_map(s, id, blob + 4);
                 maps++;
-                char names[JOBS][32];
-                const int n = g_n;
-                for (int i = 0; i < n; i++) snprintf(names[i], sizeof names[i], "%s", g_job[i].name);  /* (the names do not change) */
-                for (int i = 0; i < n; i++) {
-                    x = x * 1103515245u + 12345u;
-                    if (x >> 16 & 1 && maps % 7 == 0) usleep(x >> 16 & 2047);
-                    if ((x >> 16) % 23 == 0) continue;   /* not asked for */
-                    if ((x >> 16) % 97 == 0) break;      /* the next map comes */
-                    size_t bn, on = 0;
-                    sheetahead_want(names[i]);
-                    uint8_t *b = ffobb_read(obb, names[i], &bn);
-                    const size_t head = !memcmp(b, "ICP", 3) ? 12 : 4;
-                    int w = 0, hh = 0, t = 0;
-                    void *held = NULL;
-                    artkeep_key k;
-                    artkeep_key_bytes(&k, b + head, bn - head);
-                    const uint8_t *px = artkeep_take(&k, &w, &hh, &held);
-                    pthread_mutex_lock(&g_m);
-                    const int done = g_job[i].state == OURS || g_job[i].state == DONE;
-                    pthread_mutex_unlock(&g_m);
-                    if (done && !px) { printf("FAIL %d-%d %s: unpacked, but not to be found\n", s, id, names[i]); g_fail = 1; }
-                    if (px) kept++; else px = artkeep_png(&k, b + head, bn - head, &w, &hh, &held);
-                    if (!same(px, w, hh, b + head, bn - head)) { printf("FAIL %d-%d %s: the game's\n", s, id, names[i]); g_fail = 1; }
-                    artkeep_give_back(held);
-                    free(b);
-                    sheets++;
-                    char p[PIXPACK_TRIES][PIXPACK_PATH];
-                    const int np = pixpack_paths(names[i], s, id, 0, p);
-                    held = NULL;
-                    if (!sheetahead_ours(names[i], p[0], sizeof p[0], np, &t, &px, &w, &hh, &held)) continue;
-                    uint8_t *o = whole(p[1], &on);
-                    if (t != 1 || !o || !same(px, w, hh, o, on)) { printf("FAIL %d-%d %s: ours\n", s, id, names[i]); g_fail = 1; }
-                    free(o);
-                    artkeep_give_back(held);
-                    own++;
-                }
+                ask(&g_map, obb, s, id, maps);
+                if (maps % 3 == 0) battle(obb, s, id, maps);
                 if (maps % 5 == 0) for (int i = 0; i < 4; i++) sheetahead_frame();
                 if (maps % 301 == 0) artkeep_forget();
             }
@@ -129,8 +160,9 @@ static int all_maps(const char *path, const char *art, int every, int rounds) {
     }
     sheetahead_stop();
     ffobb_close(obb);
-    printf("%s %ld maps, %ld sheets (%ld from the store), %ld of ours handed over by a thread\n", g_fail || !kept || !own ? "FAIL" : "PASS", maps, sheets, kept, own);
-    return g_fail || !kept || !own;
+    const int bad = g_fail || !n_kept || !n_own || !n_begun || !n_cut;
+    printf("%s %ld maps, %ld battles (%ld cut short), %ld sheets (%ld from the store), %ld of ours handed over by a thread\n", bad ? "FAIL" : "PASS", maps, n_begun, n_cut, n_sheets, n_kept, n_own);
+    return bad;
 }
 
 /* ---- the made-up archive: one scenario, 40 maps with one to eighteen sheets, noise for pictures */

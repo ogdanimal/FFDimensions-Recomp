@@ -35,6 +35,8 @@
 #include "remap.h"  /* buttons / keys (owner 12-12) */
 #include "../gfx/gl1.h"
 #include "../runtime/audio.h"
+#include "../runtime/oggkeep.h"
+#include "../runtime/artkeep.h"
 #include "titlemusic.h"
 #include "reopen.h"
 #include "rifts_title.h"
@@ -121,6 +123,13 @@ static float g_stick_x, g_stick_y;
 static void menu_stick_button(int pb, int down, void *user) { (void)user; settings_ui_button(pb, down, SDL_GetTicks()); }
 static int g_stick_dir[4];  /* settings menu: the stick as d-pad buttons (PB_UP..PB_RIGHT held) */
 static int g_stick_moved;
+/* a page of ours has closed: a stick still held there is no new push for the game. Asked before the stick's next movement counts, and once a frame */
+static void stick_after_page(void) {
+    static int was;
+    const int on = settings_ui_active();
+    if (was && !on) padui_stick_held(g_stick_x, g_stick_y);
+    was = on;
+}
 
 /* FFD_VIRTUAL_PAD=1: an SDL virtual gamepad (no pad needs to be plugged in), driven by script keys */
 static SDL_Joystick *g_vpad;
@@ -494,7 +503,7 @@ static void pause_game(void) {
     if (g_audio) SDL_PauseAudioStreamDevice(g_audio);
     titlemusic_pause(1);
 }
-static void lifecycle_background(void) { settings_ui_flush(); pause_game(); saves_last(3000); }  /* Android: the app goes to the background; the system may end it there */
+static void lifecycle_background(void) { settings_ui_flush(); pause_game(); saves_last(3000); oggkeep_forget(); }  /* Android: the app goes to the background; the system may end it there */
 static void resume_game(void) {
     if (!g_paused) return;
     g_paused = 0;
@@ -1161,6 +1170,7 @@ static int app_main(int argc, char **argv) {
                     if (!settings_ui_active()) padui_stick2(rx < -1 ? -1 : rx, ry < -1 ? -1 : ry);
                     break;
                 }
+                stick_after_page();
                 if (ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX || ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY)  /* per pad (two pads, owner 12-12) */
                     winopts_pad_stick((unsigned)ev.gaxis.which, ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY, ev.gaxis.value / 32767.0f, &g_stick_x, &g_stick_y);
                 else break;
@@ -1248,6 +1258,7 @@ static int app_main(int argc, char **argv) {
         winopts_fit_poll();  /* a display / scale fit held back during a drag */
         if (g_stick_moved && settings_ui_active()) winopts_stick_as_dpad(g_stick_x, g_stick_y, g_stick_dir, menu_stick_button, NULL);  /* both axes of a push are known now */
         g_stick_moved = 0;
+        stick_after_page();
         {
             float lx, ly;
             if (longpress_poll(SDL_GetTicks(), settings_ui_active() || textbox_active(), &lx, &ly) && down) {  /* the game's touch: cancelled (longpress.h) */
@@ -1325,7 +1336,7 @@ static int app_main(int argc, char **argv) {
         uint64_t t1 = SDL_GetTicksNS();
         gl1_gpu_end_frame();
         gl_frame_end();
-        savedpics_after_frame(game_scene(), game_field_quiet, game_battle_state, rt_msg_shown(), game_redraw);  /* the settings Preview's saved pictures */
+        savedpics_after_frame(game_scene(), game_battle_state, rt_msg_shown(), game_redraw);  /* the settings Preview's saved pictures */
         uint64_t t2 = SDL_GetTicksNS();
         feed_audio();
         titlemusic_poll();
@@ -1368,6 +1379,7 @@ static int app_main(int argc, char **argv) {
     update_end();
     SDL_DestroyWindow(win);
     SDL_Quit();
+    artkeep_forget(); oggkeep_forget();  /* after an update on Windows this process sleeps on beside the new version, as its guard: it needs none of this */
     return 0;
 }
 

@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include "mapview.h"
+#include "par.h"
+#include "../runtime/edgefill.h"
 #include "../runtime/edgeload.h"
 #include "../runtime/jobart.h"
 #include "../runtime/pixpack.h"
@@ -18,6 +20,7 @@ static struct {
     unsigned key;
     struct { char name[24]; uint8_t *px; int pixel; } sheet[2];
     int dark; uint8_t past[3];       /* ends_dark, once a map */
+    int again[8];                    /* mv_again, by layer */
     int t;                           /* the size of the tiles below */
     uint8_t *tile[2][256];           /* t x t, colours times their alpha */
 } P;
@@ -58,6 +61,7 @@ int mappic_step(void) {
         return 0;
     }
     P.dark = ends_dark(P.past);
+    for (int l = 0; l < P.m->nlayers; l++) P.again[l] = mv_again(P.m, l);
     return P.state = P.sheet[0].px || P.sheet[1].px ? 1 : 2;
 }
 
@@ -151,39 +155,42 @@ int mappic_dark(void) { return P.state != 1 || P.dark; }
  * the tile the game itself draws there (often one that has nothing to do with the map: rock around an island), if it is one that can be seen (not lost) */
 static unsigned past(int l, const uint16_t *cell, int cx, int cy, int lost) {
     const md_map *m = P.m;
+    if (P.again[l] & 1) cx = (cx % m->w + m->w) % m->w;  /* the game begins the map again there, and it fits together */
+    if (P.again[l] & 2) cy = (cy % m->h + m->h) % m->h;
+    if (cx >= 0 && cy >= 0 && cx < m->w && cy < m->h) return cell[(size_t)cy * (size_t)m->w + (size_t)cx];
     const int upper = m->layer[l].index > 0, right = cx >= m->w, low = cy >= m->h, side = right || cx < 0, ends = low || cy < 0;
     uint32_t v = 0;
     int go = 0;  /* 1 = a corner's tile that is no ground: not carried on */
     if (!upper && ((side && (cy <= 0 || cy >= m->h - 1)) || (ends && (cx <= 0 || cx >= m->w - 1))) && mv_odd(cell, m->w, m->h, cx >= m->w - 1, cy >= m->h - 1)) go = 1;
     if (!go && edge_cell(m->scen, m->id, m->layer[l].index, m->w, m->h, cx, cy, m->set[0], m->set[1], &v) == 1) return v;
     if (upper) return 0;
+    if (!go && edge_kept(m->scen, m->id, ends ? low ? EF_B : EF_T : right ? EF_R : EF_L)) return m->outside;
     go = mv_carry(cell, m->w, m->h, cx, cy);
     if (go >= 0) return (unsigned)go;
     return lost ? cell[(size_t)(cy < 0 ? 0 : low ? m->h - 1 : cy) * (size_t)m->w + (size_t)(cx < 0 ? 0 : right ? m->w - 1 : cx)] : m->outside;
 }
 
-void mappic_draw(uint8_t *out, int w, int h, int t, int ox, int oy, const uint16_t *const *live) {
+typedef struct { uint8_t *out; int w, h, t, ox, oy, cx0, cy0, nx, ny; uint16_t *cell; } draw_t;  /* cell: the tiles of the picture, nx x ny a layer; NO_TILE = nothing there */
+enum { NO_TILE = 0xffff };
+static void draw_rows(void *user, int from, int to) {  /* rows from .. to - 1 of the picture (par_rows): only reads the cells and the tiles, all made before */
+    const draw_t *const dr = user;
     const md_map *m = P.m;
-    const int end = mappic_dark();
+    uint8_t *const out = dr->out;
+    const int w = dr->w, t = dr->t, ox = dr->ox, oy = dr->oy;
     const uint8_t *c = P.past;
-    for (int i = 0; i < w * h; i++) { memcpy(out + (size_t)i * 4, c, 3); out[(size_t)i * 4 + 3] = 255; }
-    if (P.state != 1 || t < 1) return;
-    if (P.t != t) { tiles_free(); P.t = t; }
-    for (int y = oy < 0 ? -oy : 0; y < h && y < m->h * t - oy; y++)  /* behind see-through ground: black */
+    for (int i = from * w; i < to * w; i++) { memcpy(out + (size_t)i * 4, c, 3); out[(size_t)i * 4 + 3] = 255; }
+    if (!dr->cell) return;
+    for (int y = -oy > from ? -oy : from; y < to && y < m->h * t - oy; y++)  /* behind see-through ground: black */
         for (int x = ox < 0 ? -ox : 0; x < w && x < m->w * t - ox; x++) memset(out + ((size_t)y * (size_t)w + (size_t)x) * 4, 0, 3);
-    uint8_t none[3];
-    const int lost = dark(m->outside, none);
-    const int cx0 = end ? ox > 0 ? ox / t : 0 : (int)floorf((float)ox / (float)t), cy0 = end ? oy > 0 ? oy / t : 0 : (int)floorf((float)oy / (float)t);
-    for (int l = 0; l < m->nlayers; l++) {
-        const uint16_t *cell = live && live[l] ? live[l] : m->layer[l].cell;
-        for (int cy = cy0; (cy < m->h || !end) && cy * t - oy < h; cy++)
-            for (int cx = cx0; (cx < m->w || !end) && cx * t - ox < w; cx++) {
-                const int in = cx >= 0 && cy >= 0 && cx < m->w && cy < m->h;
-                const unsigned v = in ? cell[(size_t)cy * (size_t)m->w + (size_t)cx] : past(l, cell, cx, cy, lost), s = v >> 8;
-                if (s > 1 || !P.sheet[s].px || (m->layer[l].index && !(v & 255))) continue;
-                const uint8_t *q = tile((int)s, v & 255, t);
+    const uint16_t *v = dr->cell;
+    for (int l = 0; l < m->nlayers; l++)
+        for (int j = 0; j < dr->ny; j++) {
+            const int y = (dr->cy0 + j) * t - oy, y0 = y < from ? from - y : 0, y1 = y + t > to ? to - y : t;
+            if (y0 >= y1) { v += dr->nx; continue; }
+            for (int i = 0; i < dr->nx; i++, v++) {
+                const uint8_t *q = *v == NO_TILE ? NULL : P.tile[*v >> 8][*v & 255];
                 if (!q) continue;
-                const int x = cx * t - ox, y = cy * t - oy, x0 = x < 0 ? -x : 0, y0 = y < 0 ? -y : 0, x1 = x + t > w ? w - x : t, y1 = y + t > h ? h - y : t;
+                const int x = (dr->cx0 + i) * t - ox, x0 = x < 0 ? -x : 0, x1 = x + t > w ? w - x : t;
                 for (int b = y0; b < y1; b++) {
                     uint8_t *d = out + ((size_t)(y + b) * (size_t)w + (size_t)(x + x0)) * 4;
                     const uint8_t *p = q + ((size_t)b * (size_t)t + (size_t)x0) * 4;
@@ -193,6 +200,44 @@ void mappic_draw(uint8_t *out, int w, int h, int t, int ox, int oy, const uint16
                     }
                 }
             }
+        }
+    for (int i = from * w; i < to * w; i++) for (int k = 0; k < 3; k++) out[(size_t)i * 4 + (size_t)k] = (uint8_t)(out[(size_t)i * 4 + (size_t)k] * DIM >> 8);
+}
+typedef struct { int t, n; uint16_t v[512]; } todo_t;
+static void make_tiles(void *user, int from, int to) { const todo_t *const d = user; for (int i = from; i < to; i++) tile(d->v[i] >> 8, d->v[i] & 255, d->t); }
+static int cells(int first, int o, int t, int most, int size, int end) {  /* how many from `first` on lie in the picture */
+    int n = 0;
+    while ((first + n < most || !end) && (first + n) * t - o < size) n++;
+    return n;
+}
+void mappic_draw(uint8_t *out, int w, int h, int t, int ox, int oy, const uint16_t *const *live) {
+    const md_map *m = P.m;
+    const int end = mappic_dark();
+    draw_t d = {.out = out, .w = w, .h = h, .t = t, .ox = ox, .oy = oy};
+    if (P.state == 1 && t >= 1) {
+        static todo_t todo;
+        uint8_t want[2][256] = {{0}}, none[3];
+        const int lost = dark(m->outside, none);
+        if (P.t != t) { tiles_free(); P.t = t; }
+        d.cx0 = end ? ox > 0 ? ox / t : 0 : (int)floorf((float)ox / (float)t); d.cy0 = end ? oy > 0 ? oy / t : 0 : (int)floorf((float)oy / (float)t);
+        d.nx = cells(d.cx0, ox, t, m->w, w, end); d.ny = cells(d.cy0, oy, t, m->h, h, end);
+        uint16_t *to = d.cell = malloc(((size_t)d.nx * (size_t)d.ny * (size_t)m->nlayers + 1) * sizeof *d.cell);
+        todo.t = t; todo.n = 0;
+        for (int l = 0; to && l < m->nlayers; l++) {
+            const uint16_t *cell = live && live[l] ? live[l] : m->layer[l].cell;
+            for (int cy = d.cy0; cy < d.cy0 + d.ny; cy++)
+                for (int cx = d.cx0; cx < d.cx0 + d.nx; cx++) {
+                    const int in = cx >= 0 && cy >= 0 && cx < m->w && cy < m->h;
+                    const unsigned v = in ? cell[(size_t)cy * (size_t)m->w + (size_t)cx] : past(l, cell, cx, cy, lost), s = v >> 8;
+                    const int no = s > 1 || !P.sheet[s].px || (m->layer[l].index && !(v & 255));
+                    *to++ = no ? NO_TILE : (uint16_t)v;
+                    if (no || P.tile[s][v & 255] || want[s][v & 255]) continue;
+                    want[s][v & 255] = 1;
+                    todo.v[todo.n++] = (uint16_t)v;
+                }
+        }
+        par_rows(todo.n, 4, make_tiles, &todo);
     }
-    for (int i = 0; i < w * h; i++) for (int k = 0; k < 3; k++) out[(size_t)i * 4 + (size_t)k] = (uint8_t)(out[(size_t)i * 4 + (size_t)k] * DIM >> 8);
+    par_rows(h, 32, draw_rows, &d);
+    free(d.cell);
 }

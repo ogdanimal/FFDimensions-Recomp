@@ -1,0 +1,38 @@
+- The big update: a better bestiary, a clearer map, smoother play.
+- The bestiary counts how often you beat each monster.
+- The map shows real chests and numbers on the doors.
+- Your saves, runs and settings stay as they are.
+
+Bestiary
+- You choose what it shows: Settings > Interface > Bestiary > Show.
+  - Defeated: only monsters you have beaten.
+  - Met: every monster you have met. This is how it starts.
+  - Met + story: also the ones your story proves you met.
+  - All: every monster in the game.
+- It counts how often you beat each monster, starting now.
+- With All, you can mark a monster as defeated yourself.
+- Emptied it by mistake? You can bring everything back.
+
+Map
+- Real chests, open or closed, and your party's leader.
+- Doors have numbers, like House #4. Inns and shops go by name.
+- LB and RB go through the floors and areas.
+- The map glides when you move it close up.
+
+Menus
+- New Status and Battle Setup pages with a controller.
+- The game asks before it takes off all your gear.
+- In shops, LB and RB go one screen up or down.
+- B and Start close messages with one button, too.
+- After a healing spell, the hand stays on the same hero.
+- Menu colour has a Preview, and Reset is easier to find.
+
+Smoother play
+- Shorter hitches when a battle starts and ends.
+- Menus, bestiary and map run smoother, above all in 4K.
+- A new song no longer makes the game stutter.
+- Hold the sprint button: you still run after a message or battle.
+
+Wide screens
+- Many map edges are fixed. The great ship is whole.
+- The end credits fill a wide window.

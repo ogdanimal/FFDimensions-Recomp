@@ -235,6 +235,7 @@ static void font_init(void) {
 /* the game language's CJK font, then the other three (host menus show every language's name; the region subsets
  * lack each other's scripts, e.g. the JP font has no Hangul) */
 static font_t *cjk_font(uint32_t cp, int *glyph) {
+    if (cp < 0x20) return NULL;  /* a control character is in no font: the first line break in a two-line text loaded the other three files (18.7 MB) in one frame */
     for (int k = 0; k < 4; k++) {
         int i = g_cjk_order[k];
         if (!g_cjk_tried[i]) {

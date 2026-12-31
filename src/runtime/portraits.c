@@ -258,7 +258,15 @@ static int equip_rec(int id, int *x, int *y) {
 /* .. and in the touch look the Job page's text on a job: its third line (Spanish) is where "Equip OK" stands (ORCH 12-26): it goes on after the second */
 int portraits_low_rec(int id) { return id == 0x5c && cmdlay_menu_mode() == 1 ? (portraits_rows_on() ? 2 : 3) : id == 0xcd && equip_page() ? 1 : 0; }
 static int g_equip_w;  /* the Job page's "Equip OK" at the top, as wide as it was just drawn */
-int portraits_wants_width(int id) { return (id == 0x7e && job_cmp()) || ((id == 0x4e || id == 0x53) && job_page()) || ((id == 1 || id == 3) && portraits_rows_on()) || (id == 0x17 && g_cast_rows) || (id >= 0xaa && id <= 0xbe && equip_page()); }
+static int status_value(int id) {  /* the right-aligned values of the Status page and the page beside it: the job, and the records with flag 4 (a number's x is its right edge) */
+    if (!status_page()) return 0;
+    return id == 0xdd || id == 0xd6 || id == 0xd8 || id == 0xda || id == 0xdc || id == 0xdf || id == 0xe1 || id == 0xe2 || id == 0xe4 || id == 0xe6 || id == 0xe8 || id == 0xea || id == 0xec || id == 0xee ||
+           id == 0xf0 || id == 0x107 || (id >= 0xf2 && id <= 0x104 && !(id & 1));
+}
+static int g_four_w;  /* Status: how wide four digits are (portraits_status_digits) */
+void portraits_status_digits(int w) { g_four_w = w; }
+static int status_slash(int id) { return (id == 0xeb || id == 0xef || id == 0xe0 || id == 0xe5) && status_page(); }
+int portraits_wants_width(int id) { return status_slash(id) || (id == 0x7e && job_cmp()) || ((id == 0x4e || id == 0x53) && job_page()) || ((id == 1 || id == 3) && portraits_rows_on()) || (id == 0x17 && g_cast_rows) || (id >= 0xaa && id <= 0xbe && equip_page()) || (id >= 0x10f && id <= 0x113 && status_page()) || status_value(id); }
 int portraits_layout_delta(int id, int *ddx, int *ddy) {
     if ((id == 1 || id == 3 || id == 4) && portraits_save_rows()) { *ddx = PT_SAVE_TEXT; *ddy = 0; return 1; }
     static const struct { int id, x, y; } k[] = {
@@ -333,6 +341,14 @@ int portraits_layout_delta(int id, int *ddx, int *ddy) {
         *ddx = x - rx; *ddy = y - ry;
         return *ddx || *ddy;
     }
+    if (id >= 0x10f && id <= 0x114 && status_page()) {  /* the page beside Status: the slots' labels, and an item (its row comes in the call's dy, 20 a row) */
+        int rx, ry;
+        if (!cmdlay_rec_xy(id, &rx, &ry)) return 0;
+        const int item = id == 0x114, row = item ? *ddy / 20 : id - 0x10f;
+        *ddx = (item ? PT_ST2_ITEM_X : PT_ST2_SLOT_X) - rx;
+        *ddy = (int)lroundf((float)(PT_ST_TOP_Y0 + PT_ST_TOP_STEP * row) / 1.875f - (item ? PT_ST2_ITEM_DY : PT_ST2_SLOT_DY)) - ry - (item ? *ddy : 0);
+        return 1;
+    }
     if (id < 0xd3 || id > 0x107 || !status_page()) return 0;
     for (size_t i = 0; i < sizeof k / sizeof k[0]; i++)
         if (k[i].id == id) {
@@ -349,9 +365,8 @@ int portraits_rec_box(int id, const int own[4], int want[4]) {
         for (int k = 0; k < 4; k++) want[k] = box[k];
         return 1;
     }
-    if (status_page()) {  /* the second view: the Command window right of the face, the equipment window and its rows further right; sizes kept */
-        if (id == 0x116) { want[0] = (int)(PT_ST2_CMD_X_PX / 1.875f - 21.3f + 0.5f); want[1] = PT_ST2_CMD_Y; return 1; }
-        if (id == 0x115 || id == 0x114 || (id >= 0x10f && id <= 0x113)) { want[0] = own[0] + (int)(PT_ST2_RIGHT_PX / 1.875f + 0.5f); return 1; }
+    if (status_page()) {  /* the page beside Status: the game's windows */
+        if (id == 0x115 || id == 0x116) { want[1] = PT_ST2_OFF; return 1; }
     }
     if (ability_page()) {
         static const int top[4] = PT_JOB_TOP_BOX, list[4] = PT_AB_LIST_BOX, low[4] = PT_AB_LOW_BOX;
@@ -426,7 +441,30 @@ int portraits_title_box(int id, int *x, int *y, int *w, int *h) {
     return 0;
 }
 int cmdlay_status_view(void);
+int langpack_active(void);
 uint64_t cmdlay_rec_string(int id);
+const char *portraits_status_word(int k, int *id) {
+    /* The game's own strings where it has them: 23 "Job", 466 (in every language but English and Spanish it says "job abilities"), 24 "Ability", 90 "Command".
+     * The title is ours in all of them: nothing in the game names a page with equipment, abilities and commands */
+    static const char *const title[] = {
+        "\u6226\u95d8\u6e96\u5099",                         /* ja */
+        "Battle Setup",
+        "Pr\u00e9paration",                                  /* fr */
+        "\u6218\u6597\u51c6\u5907", "\u6230\u9b25\u6e96\u5099",  /* zh-Hans, zh-Hant */
+        "\uc804\ud22c \uc900\ube44",                       /* ko */
+        "Preparaci\u00f3n",                                  /* es */
+    };
+    const int l = font_language == 0 ? 0 : font_language == 2 ? 2 : font_language == 6 ? 3 : font_language == 7 ? 4 : font_language == 8 ? 5 : langpack_active() ? 6 : 1;
+    const int en = l == 1, es = l == 6;
+    *id = 0;
+    switch (k) {
+    case PT_SW_TITLE: return title[l];
+    case PT_SW_JOB: *id = 23; return l == 2 ? "Classe" : 0;  /* (the game's French word there is the plural) */
+    case PT_SW_JOB_ABIL: *id = 466; return en ? "Job abilities" : es ? "Habilidades de trabajo" : 0;
+    case PT_SW_OWN_ABIL: *id = 24; return en ? "Your abilities" : es ? "Tus habilidades" : 0;
+    default: *id = en || es ? 466 : 90; return 0;
+    }
+}
 uint64_t portraits_title_str(int id) {
     if (id == 0x99 && magic_page()) return cmdlay_rec_string(0x36);  /* the Magic page: in every step the entry's name (the game: the kind, and the caster) */
     return id == 0xd2 && status_page() && !cmdlay_status_view() ? cmdlay_rec_string(0x38) : 0;  /* record 0x38: the main menu's entry "Status" */
@@ -477,11 +515,27 @@ int portraits_row_text(int id, int w, int *dx) {
         else if (dx) *dx = w / 2;
         return 1;
     }
+    if (id >= 0x10f && id <= 0x113 && status_page()) {  /* the page beside Status: a slot's label, light blue as the others (grey: the game's, for a slot that cannot be used) */
+        static const float rgb[3] = {PT_LABEL_RGB};
+        float s = font_custom_started > 0 ? 1 : PT_ROW_LABEL_PX / PT_FONT_PX;
+        if ((float)w * s > PT_ST2_LABEL_ROOM) s = PT_ST2_LABEL_ROOM / (float)w;
+        gl1_text_fit(s, s, 0);
+        gl1_text_tint(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255);
+        if (dx) *dx = w / 2;  /* (the record centres it by the full width) */
+        return 1;
+    }
+    if (status_slash(id) && w > 0 && g_four_w > 0) {  /* "/" in the middle between the two numbers: the left one ends 8 units before its place, the right one starts four digits before its end, 40 after */
+        gl1_text_fit(1, 1, 0);
+        gl1_text_right((float)(32 - g_four_w + w + 1) / 2);
+        return 1;
+    }
+    if (id != 0xdd && status_value(id)) { gl1_text_fit(1, 1, 0); gl1_text_right((float)w); return 1; }
     const int st = status_text(id), low = id >= 0x5a && id <= 0x63 && job_page();  /* low: the Job page's bottom window, one text size on every page */
     if (st || low) {
         static const float rgb[3] = {PT_LABEL_RGB};
         const float s = font_custom_started > 0 ? 1 : low ? PT_LOW_BIG : (st == 1 ? PT_ROW_LABEL_PX : st == 2 ? PT_STATUS_NAME_PX : PT_STATUS_JOB_PX) / PT_FONT_PX;
         gl1_text_fit(s, s, 0);
+        if (id == 0xdd && st == 3) { if (dx) *dx = -(int)lroundf((float)w * s); gl1_text_right((float)w); }  /* Status: the job, its right edge on the values' */
         if (st == 1) gl1_text_tint(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255);
         return 1;
     }

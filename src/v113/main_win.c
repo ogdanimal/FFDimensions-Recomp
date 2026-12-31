@@ -45,6 +45,7 @@ int rt_msg_shown(void);  /* enhance113.c */
 #include "../host/mapbtn.h"
 #include "../host/beastnote.h"
 #include "../runtime/rewards.h"  /* run_hold (owner 12-12) */
+#include "../runtime/artkeep.h"
 #include "../host/packdl.h"  /* dl_args */
 #include "../host/remap.h"  /* buttons / keys (owner 12-12) */
 
@@ -106,6 +107,13 @@ static int g_running = 1;
 static float g_stick_x, g_stick_y;
 static int g_stick_dir[4];  /* F1 menu: the stick as d-pad buttons */
 static int g_stick_moved;
+/* a page of ours has closed: a stick still held there is no new push for the game. Asked before the stick's next movement counts, and once a frame */
+static void stick_after_page(void) {
+    static int was;
+    const int on = settings_ui_active();
+    if (was && !on) padui_stick_held(g_stick_x, g_stick_y);
+    was = on;
+}
 static void menu_stick_button(int pb, int down, void *user) { (void)user; settings_ui_button(pb, down, SDL_GetTicks()); }
 static void host_quit(void) { g_running = 0; }
 /* Android: the app goes to the background (gpu_surface.c drops the surface; the event pump then blocks until it comes back): pause now,
@@ -564,8 +572,10 @@ int main(int argc, char **argv) {
                     if (on >= 0) { g_touch_src = ev.gaxis.which == (SDL_JoystickID)REMAP_TOUCH_PAD_ID; pad_input(t ? RM_PAD_RT : RM_PAD_LT, on); g_touch_src = 0; }
                     break;
                 }
-                else if (ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX || ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY)  /* per pad (owner 12-12) */
+                else if (ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX || ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY) {  /* per pad (owner 12-12) */
+                    stick_after_page();
                     winopts_pad_stick((unsigned)ev.gaxis.which, ev.gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY, ev.gaxis.value / 32767.0f, &g_stick_x, &g_stick_y);
+                }
                 else if (ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTX || ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTY) {  /* right stick: world-map viewer pan (step 6h) */
                     if (ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTX) g_rstick_x = ev.gaxis.value / 32767.0f; else g_rstick_y = ev.gaxis.value / 32767.0f;
                     if (!settings_ui_active()) padui_stick2(g_rstick_x < -1 ? -1 : g_rstick_x, g_rstick_y < -1 ? -1 : g_rstick_y);
@@ -641,6 +651,7 @@ int main(int argc, char **argv) {
         }
         if (g_stick_moved && settings_ui_active()) winopts_stick_as_dpad(g_stick_x, g_stick_y, g_stick_dir, menu_stick_button, NULL);  /* both axes of a push are known now */
         g_stick_moved = 0;
+        stick_after_page();
         {
             float lx, ly;
             if (longpress_poll(SDL_GetTicks(), settings_ui_active() || textbox_active(), &lx, &ly) && down) {  /* the game's touch: cancelled (longpress.h) */
@@ -741,7 +752,7 @@ int main(int argc, char **argv) {
             g_opening.shown = NULL;
             g32_log("first run: its window is closed, frame %d\n", frame);
         }
-        savedpics_after_frame(proto_scene(), proto_field_quiet, proto_battle_state, rt_msg_shown(), proto_redraw);  /* the settings Preview's saved pictures */
+        savedpics_after_frame(proto_scene(), proto_battle_state, rt_msg_shown(), proto_redraw);  /* the settings Preview's saved pictures */
         if (slow_ms > 0 && proto_now_ms() - fs > slow_ms) {  /* FFD113_SLOW=ms: per-frame hitch log (the 1.1.3 headless host's, split by phase) */
             slow_snap_t s1;
             slow_snap(&s1);
@@ -788,6 +799,7 @@ int main(int argc, char **argv) {
     mouse_idle_end();
     update_end();
     SDL_Quit();
+    artkeep_forget();  /* after an update on Windows this process sleeps on beside the new version, as its guard: it needs none of this */
     return 0;
 }
 

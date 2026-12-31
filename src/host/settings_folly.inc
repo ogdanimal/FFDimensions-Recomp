@@ -912,11 +912,14 @@ static void fp_draw_in(void) {
     fp_buttons(yn, yt, 2, y + 450);
 }
 enum { FP_X0 = 330, FP_Y0 = 20, FP_W = 1260, FP_H = 1000 };  /* the part of the page the windows are in */
-static void fp_draw_all(ov_canvas *box, ov_canvas *keys, float k) {  /* the page and its key line; while bp_sig is set they are only noted. Fills the buttons' places */
+static void fp_draw_box(void *user, ov_canvas *box) {  /* the page; fills the buttons' places. bp_parts */
+    const float k = *(const float *)user;
     bp_view(box, k, (float)-FP_X0 * k, (float)-FP_Y0 * k);
     g_fp_nb = 0;
     fp_draw_in();
     if (g_fp_focus >= g_fp_nb) g_fp_focus = 0;
+}
+static void fp_draw_keys(ov_canvas *keys, float k) {  /* its key line, after the page; while bp_sig is set it is only noted */
     static const int kb2[2] = {OVG_A, OVG_B}, kb5[5] = {OVG_DPAD_LR, OVG_L, OVG_R, OVG_A, OVG_B};
     static const char *const kl2[2] = {"Select", "Back"}, *const kl5[5] = {"Change", "", "Page", "Select", "Back"};
     static const int kbm[1] = {OVG_B}, kb6[6] = {OVG_DPAD_LR, OVG_L, OVG_R, OVG_X, OVG_A, OVG_B};
@@ -933,24 +936,23 @@ static void fp_draw_all(ov_canvas *box, ov_canvas *keys, float k) {  /* the page
 }
 static void fp_draw(int w, int h) {
     static ov_canvas box, keys;
+    static dirty_t list;
     static uint64_t shown;
     static int keys_new;  /* the key line drawn last is not on the graphics card yet */
-    const float k = (float)w / 1920 < (float)h / 1080 ? (float)w / 1920 : (float)h / 1080;
+    float k = (float)w / 1920 < (float)h / 1080 ? (float)w / 1920 : (float)h / 1080;
     const float ox = ((float)w - 1920 * k) / 2, oy = ((float)h - 1080 * k) / 2;
     g_fp_k = k; g_fp_x = ox / k; g_fp_y = oy / k;
-    /* drawing and sending the page took 13 ms a frame on an RP5: every frame it is only noted (bp_sig), and drawn when something in it is not as in
-     * the picture shown last; otherwise the graphics card still has that picture */
-    uint64_t sig = 14695981039346656037ull;
-    bp_sig = &sig;
-    fp_draw_all(&box, &keys, k);
-    bp_sig = NULL;
+    /* drawing and sending the page took 13 ms a frame on an RP5: every frame it is only noted, and what is not as in the picture shown last is drawn and sent */
     const int in[4] = {w, h, font_gen, font_menu};
-    for (int i = 0; i < 4; i++) sig = (sig ^ (unsigned)in[i]) * 1099511628211ull;
-    const int anew = sig != shown || !box.px || !keys.px;
-    if (anew) {
-        ov_begin(&box, (int)((float)FP_W * k), (int)((float)FP_H * k), 0);
+    const uint64_t page = dirty_mix(DIRTY_H0, in, sizeof in);
+    const int send = bp_parts(&list, &box, (int)((float)FP_W * k), (int)((float)FP_H * k), 4, page, fp_draw_box, &k);
+    uint64_t sig = page;
+    bp_sig = &sig;
+    fp_draw_keys(&keys, k);
+    bp_sig = NULL;
+    if (sig != shown || !keys.px) {
         ov_begin(&keys, w, (int)(54 * k + .5f), 0);
-        fp_draw_all(&box, &keys, k);
+        fp_draw_keys(&keys, k);
         shown = sig;
         keys_new = 1;
     }
@@ -964,6 +966,6 @@ static void fp_draw(int w, int h) {
         gl1_overlay_fill(bx + box.w, by, w - bx - box.w, below - by, 0, 0, 0, a);
         gl1_overlay_fill(bx, by + box.h, box.w, below - by - box.h, 0, 0, 0, a);
     }
-    gl1_overlay_rgba_keep(box.px, box.w, box.h, bx, by, 4, anew);
+    gl1_overlay_rgba_keep(box.px, box.w, box.h, bx, by, 4, send);
     if (g_fp_type) textbox_draw(w, h, 0);
 }

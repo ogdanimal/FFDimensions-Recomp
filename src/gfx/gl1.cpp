@@ -9,6 +9,8 @@
 // does its own matrix maths, about 200 small draws per frame.
 #include "gl1.h"
 #include "../runtime/pixpack.h"
+extern "C" unsigned artkeep_round(void);  // runtime/artkeep.h
+extern "C" size_t artkeep_limit(void);
 #include "upscale.h"
 #include "titleword.h"
 #include "../runtime/wsaxis.h"  // ws_pixel_k (pixel-perfect prototype)
@@ -19,6 +21,9 @@
 #include <webgpu/webgpu_cpp.h>
 
 #include <algorithm>
+#ifdef __aarch64__
+#include <arm_neon.h>  // shelf_key
+#endif
 #include <atomic>
 #include <chrono>
 #include <cstdarg>
@@ -44,7 +49,7 @@
 extern "C" int g_fixed_clock;  // runtime: deterministic runs (imports_libc.c)
 extern "C" int padui_scene(void);  // the game's scene: 1 = the title screen
 extern "C" int padui_menu_off_px(int win_w, int win_h);  // BACKLOG #9: the controller look's menu pages move down (wsaxis.h ws_menu_off_px)
-static struct { bool on, anchored; float sx, sy, ax, ay; int halign; bool tint; float tr, tg, tb; } g_fit;  // text fit (gl1_text_fit), with a colour for the string (gl1_text_tint)
+static struct { bool on, anchored; float sx, sy, ax, ay; int halign; bool tint; float tr, tg, tb, right, dx; } g_fit;  // text fit (gl1_text_fit), with a colour for the string (gl1_text_tint)
 static struct { bool on, anchored; float dx, w; } g_tc;  // text centre (gl1_text_centre): finding 8, the game's centre anchor uses a wider measure
 // owner finding 13 (option D): an inactive list's text grey. gl1_grey_capture: the next draw (the game's dim FillRect over a waiting list) is not
 // drawn; its box (target clip space) greys, in the next frame, every font-atlas draw (GL_ALPHA texture) centred inside it: colour min(c, 0x80).
@@ -138,6 +143,7 @@ struct MatStack {
 struct Tex {
     uint32_t w = 0, h = 0;         // logical size: what the game and the GL state see
     uint32_t gw = 0, gh = 0;       // GPU size: w, h times the upscale factor (sprite upscaler, upscale.h)
+    std::vector<uint8_t> letters;  // a sheet of letters (alpha only) as the game sent it last, w x h bytes: the next time only what is new goes out (letters_again)
     std::vector<uint8_t> src;      // RGBA source of an upscale candidate (kept so a setting change can redo the upload)
     uint64_t up_hash = 0;          // hash of the source the GPU texture holds, when upscaled
     int up_k = 1;                  // upscale factor of the GPU texture
@@ -158,6 +164,9 @@ struct Tex {
     uint8_t pack_kind = 0, pack_auto = 0;  // its kind (pixpack.h PIX_*) and whether it is a half-size 1.2.0 version (rule B only)
     uint8_t pack_layout = 0;       // a battle background's layout (wsaxis.h PIXBG_*: pixpack_bg_layout at its upload) and, for PIXBG_OWN, its size
     uint16_t pack_iw = 0, pack_ih = 0;
+    uint64_t key[2] = {0, 0};      // what the GPU texture holds, for the shelf (shelf_key); 0, 0 = not known, never on the shelf
+    bool kept = false;             // on the shelf: from an earlier battle, for the next one
+    bool shared = false;           // came back from the shelf: never written again (a kept frame may show it), other pixels get a texture of their own
     uint32_t top_avg = 0;          // mean colour (0xRRGGBBAA) of the opaque texels of rows 0..3 (gl1_tex_top_avg), 0 = none
 };
 
@@ -283,6 +292,7 @@ float g_wide = 0;             // >1: game draws use the GL viewport widened abou
 float g_canvas = 0;           // >1: game draws are clipped to that widened viewport but mapped as before (gl1_set_canvas)
 float g_wide_y = 0;           // the same two on the y axis (order B: windows narrower than 5:3), about the centre
 float g_canvas_y = 0;
+bool g_own_edges = false;     // gl1_own_edges
 bool g_drop = false;          // drop the game's draws until the frame ends (gl1_drop_game_draws)
 int g_fitbox = 0;             // gl1_set_fitbox: game draws in the game's own fit box (Large battle windows)
 float g_fitbox_f = 1.0f;      // ... scaled by this about the target's centre (gl1_set_fitbox_scale: Large's margin)
@@ -829,6 +839,27 @@ void title_word(const std::vector<Vtx> &tv, const DrawCmd &d, bool pixel_art) {
     g_draws.push_back(w);
 }
 
+// S.vp of a draw of the game's: its box as it is put on the picture (true: moved or scaled)
+bool game_box(bool game, bool &in_box, int &moff) {
+    // the game's own letterbox box (the viewport MainScene::SetViewPort sets, +-2 px)
+    double box_s = std::min((double)g_tw / 640.0, (double)g_th / 384.0);
+    in_box = std::abs(S.vp.w - (int)std::lround(640 * box_s)) <= 2 && std::abs(S.vp.h - (int)std::lround(384 * box_s)) <= 2;
+    // Widescreen (order A / B): the margins dx / dy (src/runtime/wsaxis.h) are the exact (window - box) / 2 in canvas units, so the
+    // fills, the wide pass and the edge-anchored items reach the window edge only when the box sits in the middle. The game truncates
+    // its box and its origin separately: at 1024x768 it is y 76, h 614 (exact 76.8, 614.4), 78 px above and 76 below, and dy = 48 units
+    // = 76.75 px left the top row black (12-11, W). Re-centre the box on whole pixels (77 / 77): same size and scale, moved by at most 1 px.
+    // BACKLOG #9 (owner 12-13): the controller look's menu pages move down by moff window pixels, centred above the prompt bar; the clip
+    // below reaches the whole window height so the FillRect edge rule's strips cover the top
+    moff = game && in_box ? padui_menu_off_px(g_tw, g_th) : 0;
+    if (((g_canvas > 1.0f || g_canvas_y > 1.0f) && game && in_box) || moff) {
+        if (int pk = g_fitbox ? 0 : ws_pixel_k(g_tw, g_th)) { S.vp.w = 640 * pk; S.vp.h = 384 * pk; }  // pixel-perfect prototype: whole-scale box (wsaxis.h)
+        else if (g_fitbox) { S.vp.w = (int)std::lround(640 * box_s * g_fitbox_f); S.vp.h = (int)std::lround(384 * box_s * g_fitbox_f); }  // Large: the game's own fit box (x f: the margin)
+        S.vp.x = (g_tw - S.vp.w) / 2;
+        S.vp.y = (g_th - S.vp.h) / 2 - moff;  // GL y is bottom-up
+        return true;
+    }
+    return false;
+}
 void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16, const uint8_t *idx8, int first) {
     if (!S.vtx.on || !S.vtx.ptr || count <= 0) return;
     // Pixel mode: a texture with a pack version draws it when the rule says so for this draw (pixpack_use: the field map's rule, battles)
@@ -845,23 +876,9 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
     // widescreen pass (gl1_set_wide): the GL viewport grows about its centre, so the pass's own projection fills more
     // of the window; restored when this draw is recorded
     struct VpRestore { Viewport v; bool on; ~VpRestore() { if (on) S.vp = v; } } vp_restore{S.vp, false};
-    // the game's own letterbox box (the viewport MainScene::SetViewPort sets, +-2 px)
-    double box_s = std::min((double)g_tw / 640.0, (double)g_th / 384.0);
-    bool in_box = std::abs(S.vp.w - (int)std::lround(640 * box_s)) <= 2 && std::abs(S.vp.h - (int)std::lround(384 * box_s)) <= 2;
-    // Widescreen (order A / B): the margins dx / dy (src/runtime/wsaxis.h) are the exact (window - box) / 2 in canvas units, so the
-    // fills, the wide pass and the edge-anchored items reach the window edge only when the box sits in the middle. The game truncates
-    // its box and its origin separately: at 1024x768 it is y 76, h 614 (exact 76.8, 614.4), 78 px above and 76 below, and dy = 48 units
-    // = 76.75 px left the top row black (12-11, W). Re-centre the box on whole pixels (77 / 77): same size and scale, moved by at most 1 px.
-    // BACKLOG #9 (owner 12-13): the controller look's menu pages move down by moff window pixels, centred above the prompt bar; the clip
-    // below reaches the whole window height so the FillRect edge rule's strips cover the top
-    int moff = game && in_box ? padui_menu_off_px(g_tw, g_th) : 0;
-    if (((g_canvas > 1.0f || g_canvas_y > 1.0f) && game && in_box) || moff) {
-        if (int pk = g_fitbox ? 0 : ws_pixel_k(g_tw, g_th)) { S.vp.w = 640 * pk; S.vp.h = 384 * pk; }  // pixel-perfect prototype: whole-scale box (wsaxis.h)
-        else if (g_fitbox) { S.vp.w = (int)std::lround(640 * box_s * g_fitbox_f); S.vp.h = (int)std::lround(384 * box_s * g_fitbox_f); }  // Large: the game's own fit box (x f: the margin)
-        S.vp.x = (g_tw - S.vp.w) / 2;
-        S.vp.y = (g_th - S.vp.h) / 2 - moff;  // GL y is bottom-up
-        vp_restore.on = true;
-    }
+    bool in_box;
+    int moff;
+    if (game_box(game, in_box, moff)) vp_restore.on = true;
     bool wide_pass = false;
     if ((g_wide > 1.0f || g_wide_y > 1.0f) && game) {
         wide_pass = true;
@@ -913,6 +930,10 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
         }
         g_fit.ax = g_fit.halign == 1 ? (x0 + x1) * 0.5f : g_fit.halign == 2 ? x1 : x0;
         g_fit.ay = (y0 + y1) * 0.5f;
+        if (g_fit.right > 0) {  // gl1_text_right: the game placed the string's left edge `right` units before that edge, but its glyphs are drawn a little narrower or wider
+            const float m5 = std::fabs(S.proj.cur().m[5]), k = m5 != 0.0f ? 2.0f / m5 / 384.0f : 0.0f;  // (the text's projection: surface pixels, 384 units tall)
+            g_fit.dx = std::floor(g_fit.sx * (g_fit.right * k - (x1 - x0)) + 0.5f);
+        }
         g_fit.anchored = true;
     }
     for (int i = 0; i < count; i++) {
@@ -920,7 +941,7 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
         float p[4] = {0, 0, 0, 1}, c[4], t[4] = {0, 0, 0, 1}, clip[4];
         fetch(S.vtx, k, p, false);
         if (tc) p[0] += g_tc.dx;
-        if (fit) { p[0] = g_fit.ax + (p[0] - g_fit.ax) * g_fit.sx; p[1] = g_fit.ay + (p[1] - g_fit.ay) * g_fit.sy; }
+        if (fit) { p[0] = g_fit.ax + (p[0] - g_fit.ax) * g_fit.sx + g_fit.dx; p[1] = g_fit.ay + (p[1] - g_fit.ay) * g_fit.sy; }
         xform(mvp, p, clip);
         Vtx &v = tv[i];
         v.pos[0] = clip[0] * sx + clip[3] * ox;
@@ -949,6 +970,11 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
             v.fog = std::clamp(f, 0.0f, 1.0f);
         }
         v.pad = 0;
+    }
+    if (g_own_edges && game && S.enabled_tex2d && count >= 4 && count <= 6) {
+        float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
+        for (const Vtx &v : tv) for (int a = 0; a < 2; a++) { lo[a] = std::min(lo[a], v.uv[a]); hi[a] = std::max(hi[a], v.uv[a]); }
+        if (hi[0] > lo[0] && hi[1] > lo[1]) for (Vtx &v : tv) { v.mc[0] = lo[0]; v.mc[1] = lo[1]; v.mc[2] = hi[0]; v.mc[3] = hi[1]; }
     }
     if (bind_restore.on && count > 0 && g_tex[S.bound].hand) {  // issue #25: a draw of the hand's cell only (161, 113 .. 191, 143)
         bool hand = true;
@@ -1109,6 +1135,9 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
 }
 
 // ------------------------------------------------------------------ textures
+static inline void letters_rgba(const uint8_t *a, int n, uint8_t *o) {  // white with that alpha
+    for (int x = 0; x < n; x++) { const uint32_t v = 0x00ffffffu | (uint32_t)a[x] << 24; memcpy(o + (size_t)x * 4, &v, 4); }
+}
 // Convert a GL upload to RGBA8. Returns false for formats we don't handle.
 bool to_rgba(uint32_t fmt, uint32_t type, int w, int h, const uint8_t *src, std::vector<uint8_t> &out) {
     out.resize((size_t)w * h * 4);
@@ -1119,6 +1148,10 @@ bool to_rgba(uint32_t fmt, uint32_t type, int w, int h, const uint8_t *src, std:
         // GL_UNPACK_ALIGNMENT defaults to 4: rows of RGB/LA/A uploads are padded
         int ch = fmt == GL_RGBA ? 4 : fmt == GL_RGB ? 3 : fmt == GL_LUMINANCE_ALPHA ? 2 : 1;
         size_t row = ((size_t)w * ch + 3) & ~(size_t)3;
+        if (fmt == GL_ALPHA) {  // (a loop of its own: the sheets of letters are the largest uploads of the game)
+            for (int y = 0; y < h; y++) letters_rgba(src + row * y, w, o + (size_t)y * w * 4);
+            return true;
+        }
         for (int y = 0; y < h; y++) {
             const uint8_t *s = src + row * y;
             uint8_t *d = o + (size_t)y * w * 4;
@@ -1126,7 +1159,6 @@ bool to_rgba(uint32_t fmt, uint32_t type, int w, int h, const uint8_t *src, std:
                 switch (fmt) {
                 case GL_RGBA: memcpy(d, s, 4); break;
                 case GL_RGB: d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = 255; break;
-                case GL_ALPHA: d[0] = d[1] = d[2] = 255; d[3] = s[0]; break;
                 case GL_LUMINANCE: d[0] = d[1] = d[2] = s[0]; d[3] = 255; break;
                 case GL_LUMINANCE_ALPHA: d[0] = d[1] = d[2] = s[0]; d[3] = s[1]; break;
                 default: return false;
@@ -1216,9 +1248,164 @@ void log_upscale_run(int w, int h, int k, uint64_t hash, double ms, bool cell) {
     log_msg("upscale: %dx%d -> %dx%d mode %s%s hash %08x ms %.3f\n", w, h, w * k, h * k, g_up_algo ? (k == 3 ? "xbrz3x" : "xbrz4x") : k == 2 ? "scale2x" : k == 3 ? "scale3x" : "xbr4x", cell ? " cell32" : "", (unsigned)hash, ms);
 }
 
+// ---- The shelf (M 12-29). A battle throws the field's textures away, and after it the game loads the same map and sends every sheet again, each twice in
+// Pixel Mode, all in one frame: 9 of its 21 ms on a handheld, most of it fresh memory. A texture the game deletes stays here, and a later upload of the same
+// pixels takes it instead of sending them. "The same": size and 128 bits over all of them (of the game's own sheets: over its palette and
+// indices, before they are made into pixels). Only the game's own RGBA pictures and their pack versions; never
+// letters (ALPHA), the port's own pictures or upscaled copies. A few frames after each map load (gl1_shelf_map) what is left goes, but for what a battle
+// left (its background, the party, the windows' art): that stays for the next battle, whose first frame sends it all again otherwise; at most half of the
+// room, the oldest go first. All goes at any change of art, Pixel Mode, filter or scaling, in the background, and with the device.
+// Android: only the LAST battle's stay, not every battle's since the start (the next one is nearly always in the same place); and with less than 3 GB of
+// memory there is no shelf. A game in front is hardly told any more that memory is short (since Android 14), so it has to be small from the start.
+// 18 battles on 8 backgrounds on the Retroid Pocket Nova, the driver's memory: no shelf 151 MB, every battle's 199, the last one's 165; the longest frame
+// after a battle 22.4, 16.6 and 16.2 ms.
+#ifdef __ANDROID__
+constexpr size_t kShelfMost = 48u << 20;
+constexpr bool kShelfLast = true;
+#else
+constexpr size_t kShelfMost = 96u << 20;
+constexpr bool kShelfLast = false;  // only the last battle's stay for the next one
+#endif
+std::vector<Tex> g_shelf;
+size_t g_shelf_bytes = 0;
+int g_shelf_left = 0;            // frames until it is tidied after a map load, 0 = no load since
+bool g_shelf_fight = false;      // .. and that load came after a battle
+struct { int put, full, took, sent; size_t bytes; double hash_ms; } g_shelf_n;  // since the last map load (log)
+uint64_t g_shelf_src[2] = {0, 0};  // gl1_compressed_tex_image_2d: the key of the upload under way, from the game's bytes
+// (asked for at the first use: Android's test settings are read after the library's globals are made)
+bool shelf_off() {
+#ifdef __ANDROID__
+    static const bool v = test_getenv("FFD_TEST_NO_SHELF") || getenv("FFD_TEXDUMP") || artkeep_limit() < 32u << 20;  // (artkeep.c: 16 MB = a device with less than 3 GB)
+#else
+    static const bool v = test_getenv("FFD_TEST_NO_SHELF") || getenv("FFD_TEXDUMP");  // TEST: as before
+#endif
+    return v;
+}
+bool shelf_log() { static const bool v = test_getenv("FFD_SHELF_LOG") != nullptr; return v; }
+
+void shelf_key(const uint8_t *px, size_t n, uint64_t key[2]) {  // 32 x 32 bit products in lanes, as XXH3 does it: written so that the compiler makes vectors of them
+    const uint64_t M = 0x9E3779B97F4A7C15ull, N = 0xC2B2AE3D27D4EB4Full;
+    typedef uint64_t v8 __attribute__((vector_size(64)));
+    typedef uint64_t at_any __attribute__((vector_size(64), aligned(1), may_alias));
+    v8 a, c, v;
+    for (int j = 0; j < 8; j++) { a[j] = (n + 1) * M ^ (uint64_t)(j + 1) * N; c[j] = (uint64_t)(2 * j + 1) * N; }
+    auto add = [&] {
+        const v8 d = v ^ c;
+        v8 p;
+#ifdef __aarch64__
+        uint64x2_t q[4];  // (Android's compiler takes the products apart by itself: three times slower)
+        memcpy(q, &d, 64);
+        for (int j = 0; j < 4; j++) q[j] = vmull_u32(vmovn_u64(q[j]), vshrn_n_u64(q[j], 32));
+        memcpy(&p, q, 64);
+#else
+        p = (d & 0xffffffffull) * (d >> 32);
+#endif
+        a += p + __builtin_shufflevector(v, v, 1, 0, 3, 2, 5, 4, 7, 6);
+        c += M;  // (another place, other bits)
+    };
+    auto stir = [&] { a ^= a >> 47 ^ c; for (int j = 0; j < 8; j++) a[j] *= M; };
+    size_t i = 0;
+    for (; i + 64 <= n; i += 64) {
+        v = *(const at_any *)(px + i);
+        add();
+        if (i % 1024 == 960) stir();
+    }
+    if (i < n) { v = v8{}; memcpy(&v, px + i, n - i); add(); }
+    stir();
+    key[0] = key[1] = n;
+    for (int j = 0; j < 8; j++) {
+        key[0] = (key[0] ^ a[j]) * M; key[0] ^= key[0] >> 32;
+        key[1] = (key[1] ^ a[7 - j]) * N; key[1] ^= key[1] >> 31;
+    }
+    key[1] |= 1;  // never 0, 0
+}
+void shelf_look(const uint8_t *px, size_t n, uint64_t key[2]) {
+    const auto t0 = std::chrono::steady_clock::now();
+    shelf_key(px, n, key);
+    g_shelf_n.bytes += n;
+    if (shelf_log()) g_shelf_n.hash_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+void shelf_clear(const char *why) {
+    if (shelf_log() && !g_shelf.empty()) log_msg("shelf: %zu textures, %zu KB given back (%s)\n", g_shelf.size(), g_shelf_bytes >> 10, why);
+    g_shelf.clear();
+    g_shelf_bytes = 0;
+}
+size_t shelf_size(const Tex &t) { return (size_t)t.gw * t.gh * 4 + t.src.size(); }
+void shelf_drop(size_t most, bool map) {  // map: everything goes that is not from a battle; then the earliest battles' until it is `most` bytes
+    size_t out = 0, n = 0;
+    auto sweep = [&](bool kept) {
+        for (size_t i = 0; i < g_shelf.size();) {
+            if (g_shelf[i].kept != kept || (kept && g_shelf_bytes <= most)) { i++; continue; }
+            const size_t b = shelf_size(g_shelf[i]);
+            g_shelf_bytes -= b; out += b; n++;
+            g_shelf.erase(g_shelf.begin() + (long)i);
+        }
+    };
+    if (map) sweep(false);
+    sweep(true);
+    if (n && shelf_log()) log_msg("shelf: %zu textures, %zu KB given back, %zu with %zu KB stay\n", n, out >> 10, g_shelf.size(), g_shelf_bytes >> 10);
+}
+void shelf_put(Tex &t) {  // the game deletes this one: it moves over
+    if (shelf_off() || !G.ready || !t.tex || !t.key[1] || t.host) return;
+    const size_t n = shelf_size(t);
+    if (n > kShelfMost) return;
+    if (g_shelf_bytes + n > kShelfMost) shelf_drop(kShelfMost - n, false);
+    if (g_shelf_bytes + n > kShelfMost) { g_shelf_n.full++; return; }
+    g_shelf.push_back(std::move(t));
+    g_shelf_bytes += n;
+    g_shelf_n.put++;
+}
+bool shelf_take(Tex &t, const uint64_t key[2], uint32_t w, uint32_t h, bool all) {  // all: what upload() found out about it as well
+    for (size_t i = 0; i < g_shelf.size(); i++) {
+        Tex &s = g_shelf[i];
+        if (s.key[0] != key[0] || s.key[1] != key[1] || s.gw != w || s.gh != h) continue;
+        g_shelf_bytes -= shelf_size(s);
+        s.kept = false;
+        if (all) {
+            s.min_f = t.min_f; s.mag_f = t.mag_f; s.wrap_s = t.wrap_s; s.wrap_t = t.wrap_t;
+            s.alt = 0; s.hand = false;
+            t = std::move(s);
+        } else {
+            t.tex = s.tex; t.view = s.view; t.gw = w; t.gh = h;
+            t.key[0] = key[0]; t.key[1] = key[1];
+            t.up_k = 1; t.up_hash = 0;
+        }
+        t.bg = nullptr;
+        t.shared = true;
+        g_shelf.erase(g_shelf.begin() + (long)i);
+        g_shelf_n.took++;
+        return true;
+    }
+    return false;
+}
+void shelf_frame(void) {  // each frame's end
+    static unsigned round;
+    static int pack = -1, up = -1, filter = -1;
+    const unsigned r = artkeep_round();  // other art, an import, the system is short of memory
+    const int p = pixpack_on(), u = g_upscale * 2 + g_up_algo, f = (int)g_filter;
+    if (r != round || p != pack || u != up || f != filter) { shelf_clear("other art or settings"); round = r; pack = p; up = u; filter = f; }
+    if (g_shelf_left > 0 && --g_shelf_left == 0) {
+        if (shelf_log()) log_msg("shelf: frame %d, since the last map: %d put, %d too many, %d taken back, %d sent, looking at %zu KB %.2f ms\n", g_frame_no, g_shelf_n.put, g_shelf_n.full, g_shelf_n.took,
+                                 g_shelf_n.sent, g_shelf_n.bytes >> 10, g_shelf_n.hash_ms);
+        g_shelf_n = {};
+        if (g_shelf_fight) for (Tex &t : g_shelf) t.kept = !(kShelfLast && t.kept);  // (still kept: from an earlier battle, and this one did not want it)
+        g_shelf_fight = false;
+        shelf_drop(kShelfMost / 2, true);
+    }
+}
+
 // Write px (gw x gh = w*k x h*k RGBA) to t's GPU texture.
 void write_gpu(Tex &t, const uint8_t *px, int k, uint64_t hash) {
     const int gw = (int)t.w * k, gh = (int)t.h * k;
+    uint64_t key[2] = {0, 0};
+    if (!shelf_off() && k == 1 && t.base_fmt == GL_RGBA && !t.host && !g_host_upload) {
+        if (g_shelf_src[1]) { key[0] = g_shelf_src[0]; key[1] = g_shelf_src[1]; }
+        else shelf_look(px, (size_t)gw * gh * 4, key);
+        if (shelf_take(t, key, (uint32_t)gw, (uint32_t)gh, false)) return;
+        g_shelf_n.sent++;
+    }
+    if (t.shared) { t.tex = nullptr; t.shared = false; }
+    t.key[0] = key[0]; t.key[1] = key[1];
     if (!t.tex || t.gw != (uint32_t)gw || t.gh != (uint32_t)gh) {
         wgpu::TextureDescriptor td{};
         td.size = {(uint32_t)gw, (uint32_t)gh, 1};
@@ -1369,6 +1556,7 @@ void upload(Tex &t, uint32_t name, int w, int h, uint32_t base_fmt, const uint8_
                     (unsigned long long)upscale::hash_pixels(rgba, w, h));
         }
     }
+    std::vector<uint8_t>().swap(t.letters);
     if (cand) t.src.assign(rgba, rgba + (size_t)w * h * 4);
     else std::vector<uint8_t>().swap(t.src);
     upload_pixels(t, rgba, name);
@@ -1556,6 +1744,24 @@ struct VO { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
 }
 )";
 
+// gl1_capture_async_small: each dot the mean of the frame's dots below it, all in whole numbers (rounded down)
+const char *kSmall = R"(
+struct S { from_: vec2u, to_: vec2u };
+@group(0) @binding(0) var tex: texture_2d<f32>;
+@group(0) @binding(1) var<uniform> s: S;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  var q = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  return vec4f(q[i], 0.0, 1.0);
+}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let d = vec2u(pos.xy);
+  let a = d * s.from_ / s.to_;
+  let b = max((d + 1u) * s.from_ / s.to_, a + 1u);
+  var sum = vec3u(0u);
+  for (var y = a.y; y < b.y; y++) { for (var x = a.x; x < b.x; x++) { sum += vec3u(round(textureLoad(tex, vec2u(x, y), 0).rgb * 255.0)); } }
+  return vec4f(vec3f(sum / ((b.x - a.x) * (b.y - a.y))) / 255.0, 1.0);
+}
+)";
 wgpu::ShaderModule make_shader(const char *src) {
     wgpu::ShaderSourceWGSL w{};
     w.code = src;
@@ -1846,9 +2052,10 @@ static int g_n_hidden, g_n_shown, g_n_wrong;  // counted for the log
 extern "C" void gl1_hidden_next(void) { g_hidden = true; }
 // W 12-20 (ORCH: no hitch in battles): an asynchronous copy of the game picture. The frame copies G.out into a buffer of its own and asks
 // for the mapping without waiting; gl1_capture_async_get finds it done a frame or more later (instance.ProcessEvents runs the callback)
-struct AsyncCap { int ticket = 0, w = 0, h = 0; uint32_t row = 0; wgpu::Buffer buf; int state = 0; bool gone = false; std::vector<uint8_t> px; };  // state 0 waiting 1 done 2 failed; gone: released while waiting
+struct AsyncCap { int ticket = 0, w = 0, h = 0, fw = 0, fh = 0; uint32_t row = 0; wgpu::Buffer buf; int state = 0; bool gone = false; std::vector<uint8_t> px; };  // state 0 waiting 1 done 2 failed; gone: released while waiting
 static std::vector<std::unique_ptr<AsyncCap>> g_acaps;
-static std::vector<int> g_acap_wants;  // Fable 12-20: one ticket per request (two in a frame shared one: a job never completed)
+struct AcapWant { int ticket; bool small; int keep; };
+static std::vector<AcapWant> g_acap_wants;  // Fable 12-20: one ticket per request (two in a frame shared one: a job never completed)
 static int g_acap_next = 1;
 // The mapping's callback frees nothing: Dawn still holds the buffer's lock when it calls it, and dropping the last reference there let Dawn
 // unlock freed memory (M 12-22, a freed-memory trap on opening the settings). The buffers go here, outside of any callback
@@ -1871,7 +2078,109 @@ static void acaps_poll(void) {  // not from a callback
     if (G.instance) G.instance.ProcessEvents();
     acaps_sweep();
 }
-extern "C" int gl1_capture_async(void) { g_acap_wants.push_back(g_acap_next); return g_acap_next++; }
+extern "C" int gl1_capture_async(void) { g_acap_wants.push_back({g_acap_next, false, -1}); return g_acap_next++; }
+// The same made small on the graphics card, SMALL_W x SMALL_H, so that 2 MB come back and not 33 (4K): each dot the mean of those below it, in whole numbers, as
+// savedpics.c worked it out before. keep 0 / 1: the frame itself also stays on the card, for gl1_kept_part
+enum { SMALL_W = 960, SMALL_H = 540 };
+static struct { wgpu::RenderPipeline pipe; wgpu::Buffer size; wgpu::Texture tex, keep[2]; int kw[2], kh[2]; bool used; } g_small;
+extern "C" int gl1_capture_async_small(int keep) { g_acap_wants.push_back({g_acap_next, true, keep}); return g_acap_next++; }
+extern "C" void gl1_capture_async_full(int ticket, int *w, int *h) { *w = *h = 0; for (auto &c : g_acaps) if (c->ticket == ticket) { *w = c->fw; *h = c->fh; } }  // the size of the frame it is from
+static void acap_map(AsyncCap *c);
+extern "C" int gl1_kept_part(int which, int x, int y, int w, int h) {  // a part of a kept frame, 0 = not there
+    which &= 1;
+    if (!G.ready || !g_small.keep[which] || x < 0 || y < 0 || w < 1 || h < 1 || x + w > g_small.kw[which] || y + h > g_small.kh[which]) return 0;
+    auto c = std::make_unique<AsyncCap>();
+    c->ticket = g_acap_next++; c->w = w; c->h = h; c->fw = g_small.kw[which]; c->fh = g_small.kh[which]; c->row = ((uint32_t)w * 4 + 255) & ~255u;
+    wgpu::BufferDescriptor bd{};
+    bd.size = (uint64_t)c->row * h;
+    bd.usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst;
+    c->buf = G.device.CreateBuffer(&bd);
+    wgpu::TexelCopyTextureInfo src{};
+    src.texture = g_small.keep[which];
+    src.origin = {(uint32_t)x, (uint32_t)y, 0};
+    wgpu::TexelCopyBufferInfo dst{};
+    dst.buffer = c->buf;
+    dst.layout.bytesPerRow = c->row;
+    dst.layout.rowsPerImage = (uint32_t)h;
+    wgpu::Extent3D ext{(uint32_t)w, (uint32_t)h, 1};
+    wgpu::CommandEncoder enc = G.device.CreateCommandEncoder();
+    enc.CopyTextureToBuffer(&src, &dst, &ext);
+    wgpu::CommandBuffer cb = enc.Finish();
+    G.queue.Submit(1, &cb);
+    const int t = c->ticket;
+    acap_map(c.get());
+    g_acaps.push_back(std::move(c));
+    return t;
+}
+extern "C" void gl1_kept_parts_drop(void) { g_small.keep[0] = nullptr; g_small.keep[1] = nullptr; }
+static void acap_map(AsyncCap *c) {  // the mapping, without waiting
+    c->buf.MapAsync(wgpu::MapMode::Read, 0, (uint64_t)c->row * c->h, wgpu::CallbackMode::AllowProcessEvents,
+                    [c](wgpu::MapAsyncStatus st, wgpu::StringView) {
+                        if (st != wgpu::MapAsyncStatus::Success) { c->state = 2; return; }
+                        const uint8_t *p = (const uint8_t *)c->buf.GetConstMappedRange(0, (size_t)c->row * c->h);
+                        c->px.resize((size_t)c->w * c->h * 4);
+                        for (int y = 0; y < c->h; y++) memcpy(&c->px[(size_t)y * c->w * 4], p + (size_t)y * c->row, (size_t)c->w * 4);
+                        c->state = 1;  // (unmapped and dropped in acaps_sweep)
+                    });
+    if (acap_test() & 1) c->buf.Unmap();
+}
+static void small_make() {
+    wgpu::TextureDescriptor td{};
+    td.size = {SMALL_W, SMALL_H, 1};
+    td.format = wgpu::TextureFormat::RGBA8Unorm;
+    td.usage = wgpu::TextureUsage::RenderAttachment | wgpu::TextureUsage::CopySrc;
+    g_small.tex = G.device.CreateTexture(&td);
+    wgpu::BufferDescriptor bd{};
+    bd.size = 16;
+    bd.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
+    g_small.size = G.device.CreateBuffer(&bd);
+}
+static void small_pass(wgpu::CommandEncoder &enc) {  // G.out -> g_small.tex
+    const uint32_t size[4] = {(uint32_t)g_tw, (uint32_t)g_th, SMALL_W, SMALL_H};
+    if (!g_small.tex) small_make();
+    G.queue.WriteBuffer(g_small.size, 0, size, sizeof size);
+    wgpu::BindGroupEntry e[2]{};
+    e[0].binding = 0; e[0].textureView = G.out_view;
+    e[1].binding = 1; e[1].buffer = g_small.size; e[1].size = sizeof size;
+    wgpu::BindGroupDescriptor bd{};
+    bd.layout = g_small.pipe.GetBindGroupLayout(0);
+    bd.entryCount = 2; bd.entries = e;
+    wgpu::RenderPassColorAttachment ca{};
+    ca.view = g_small.tex.CreateView();
+    ca.loadOp = wgpu::LoadOp::Clear;
+    ca.storeOp = wgpu::StoreOp::Store;
+    wgpu::RenderPassDescriptor rp{};
+    rp.colorAttachmentCount = 1;
+    rp.colorAttachments = &ca;
+    wgpu::RenderPassEncoder pass = enc.BeginRenderPass(&rp);
+    pass.SetPipeline(g_small.pipe);
+    pass.SetBindGroup(0, G.device.CreateBindGroup(&bd));
+    pass.Draw(3);
+    pass.End();
+}
+static bool small_keep_ready(int k) { return g_small.keep[k] && g_small.kw[k] == g_tw && g_small.kh[k] == g_th; }
+static void small_keep_make(int k) {
+    wgpu::TextureDescriptor td{};
+    td.size = {(uint32_t)g_tw, (uint32_t)g_th, 1};
+    td.format = wgpu::TextureFormat::RGBA8Unorm;
+    td.usage = wgpu::TextureUsage::CopyDst | wgpu::TextureUsage::CopySrc;
+    g_small.keep[k] = G.device.CreateTexture(&td);
+    g_small.kw[k] = g_tw; g_small.kh[k] = g_th;
+}
+extern "C" int gl1_capture_small_prepare(int keep) {
+    if (!G.ready) return 0;
+    if (!g_small.tex) { small_make(); return 1; }
+    if (!g_small.used) {  // (one pass: the first use of a pipeline takes its time)
+        g_small.used = true;
+        wgpu::CommandEncoder enc = G.device.CreateCommandEncoder();
+        small_pass(enc);
+        wgpu::CommandBuffer cb = enc.Finish();
+        G.queue.Submit(1, &cb);
+        return 1;
+    }
+    for (int k = 0; keep && k < 2; k++) if (!small_keep_ready(k)) { small_keep_make(k); return 1; }
+    return 0;
+}
 extern "C" const uint8_t *gl1_capture_async_get(int ticket, int *w, int *h, int *failed) {
     acaps_poll();
     for (auto &c : g_acaps) if (c->ticket == ticket) {
@@ -1881,11 +2190,11 @@ extern "C" const uint8_t *gl1_capture_async_get(int ticket, int *w, int *h, int 
         if (h) *h = c->h;
         return c->px.data();
     }
-    if (failed) *failed = std::find(g_acap_wants.begin(), g_acap_wants.end(), ticket) == g_acap_wants.end();  // unknown (and not the next frame's): gone
+    if (failed) *failed = std::none_of(g_acap_wants.begin(), g_acap_wants.end(), [&](const AcapWant &a) { return a.ticket == ticket; });  // unknown (and not the next frame's): gone
     return nullptr;
 }
 extern "C" void gl1_capture_async_release(int ticket) {
-    g_acap_wants.erase(std::remove(g_acap_wants.begin(), g_acap_wants.end(), ticket), g_acap_wants.end());  // released before its frame: no copy
+    g_acap_wants.erase(std::remove_if(g_acap_wants.begin(), g_acap_wants.end(), [&](const AcapWant &a) { return a.ticket == ticket; }), g_acap_wants.end());  // released before its frame: no copy
     for (auto &c : g_acaps) if (c->ticket == ticket) c->gone = true;  // one still waiting: its callback holds the pointer, it goes when that has run
     acaps_sweep();
 }
@@ -2036,6 +2345,7 @@ void gl1_delete_textures(int n, const uint32_t *names) {
     for (int i = 0; i < n; i++) {
         if (names[i] == 0) continue;
         drop_alt(names[i]);
+        if (auto it = g_tex.find(names[i]); it != g_tex.end()) shelf_put(it->second);
         g_tex.erase(names[i]);
         if (S.bound == names[i]) S.bound = 0;
     }
@@ -2056,8 +2366,55 @@ void gl1_tex_parameteri(GLenum1, GLenum1 p, int v) {
     }
     t.bg = nullptr;
 }
+// The game sends its whole sheet of letters again whenever a letter shows for the first time: at 4K some 10 ms (M 12-29). It is compared with the one sent last, and
+// only the part of the changed rows that is new goes to the graphics card, into the same texture as a whole one would. false = not such a sheet, or the first time:
+// all of it. FFD_LETTER_LOG=1: a line for each
+static bool letters_again(Tex &t, int w, int h, const uint8_t *px) {
+    const size_t row = ((size_t)w + 3) & ~(size_t)3;  // (GL_UNPACK_ALIGNMENT 4)
+    if (t.letters.size() != (size_t)w * h || t.w != (uint32_t)w || t.h != (uint32_t)h || t.gw != t.w || t.gh != t.h || !t.tex || !G.ready || t.host || t.pack || t.map_sheet || t.alt) return false;
+    std::vector<uint8_t> part;
+    int writes = 0;
+    size_t sent = 0;
+    for (int y = 0; y < h;) {
+        if (!memcmp(&t.letters[(size_t)y * w], px + row * y, (size_t)w)) { y++; continue; }
+        const int y0 = y;
+        int x0 = w, x1 = 0;
+        for (int same = 0; y < h && same < 8; y++) {  // (rows that are the same between two that are not: one piece)
+            const uint8_t *a = &t.letters[(size_t)y * w], *b = px + row * y;
+            if (!memcmp(a, b, (size_t)w)) { same++; continue; }
+            same = 0;
+            int l = 0, r = w;
+            while (a[l] == b[l]) l++;
+            while (a[r - 1] == b[r - 1]) r--;
+            x0 = std::min(x0, l); x1 = std::max(x1, r);
+        }
+        const int pw = x1 - x0, ph = y - y0;
+        part.resize((size_t)pw * ph * 4);
+        for (int j = 0; j < ph; j++) {
+            letters_rgba(px + row * (y0 + j) + x0, pw, &part[(size_t)j * pw * 4]);
+            memcpy(&t.letters[(size_t)(y0 + j) * w + x0], px + row * (y0 + j) + x0, (size_t)pw);
+        }
+        wgpu::TexelCopyTextureInfo dst{};
+        dst.texture = t.tex;
+        dst.origin = {(uint32_t)x0, (uint32_t)y0, 0};
+        wgpu::TexelCopyBufferLayout lay{};
+        lay.bytesPerRow = (uint32_t)pw * 4;
+        lay.rowsPerImage = (uint32_t)ph;
+        wgpu::Extent3D ext{(uint32_t)pw, (uint32_t)ph, 1};
+        G.queue.WriteTexture(&dst, part.data(), part.size(), &lay, &ext);
+        writes++; sent += (size_t)pw * ph;
+    }
+    t.top_avg = 0;  // (upload's: white, or nothing in the first rows)
+    for (size_t i = 0; i < (size_t)w * std::min(h, 4) && !t.top_avg; i++) if (t.letters[i]) t.top_avg = 0xffffffffu;
+    static const bool lg = getenv("FFD_LETTER_LOG") != nullptr;
+    if (lg) log_msg("letters: sheet %dx%d frame %d, %d parts, %zu dots\n", w, h, g_frame_no, writes, sent);
+    return true;
+}
 void gl1_tex_image_2d(GLenum1, int level, int, int w, int h, GLenum1 fmt, GLenum1 type, const void *px) {
     if (level != 0 || w <= 0 || h <= 0) return;  // the game uploads level 0 only
+    static const bool all = getenv("FFD_TEXDUMP") != nullptr || test_getenv("FFD_LETTERS_ALL") != nullptr;  // TEST: as before, all of it each time
+    const bool letters = fmt == GL_ALPHA && type == GL_UNSIGNED_BYTE && px && (size_t)w * h >= 256 * 256 && !g_host_upload && !all;
+    if (letters && letters_again(g_tex[S.bound], w, h, (const uint8_t *)px)) return;
     std::vector<uint8_t> rgba;
     if (!to_rgba(fmt, type, w, h, (const uint8_t *)px, rgba)) {
         log_msg("glTexImage2D: unhandled format %#x type %#x\n", fmt, type);
@@ -2067,27 +2424,38 @@ void gl1_tex_image_2d(GLenum1, int level, int, int w, int h, GLenum1 fmt, GLenum
     g_tex[S.bound].map_sheet = false;  // a plain upload into a name that was a map sheet
     g_tex[S.bound].pack = false;
     drop_alt(S.bound);
-    upload(g_tex[S.bound], S.bound, w, h, base, rgba.data());
+    Tex &t = g_tex[S.bound];
+    upload(t, S.bound, w, h, base, rgba.data());
+    if (!letters) return;
+    const size_t row = ((size_t)w + 3) & ~(size_t)3;
+    t.letters.resize((size_t)w * h);
+    for (int y = 0; y < h; y++) memcpy(&t.letters[(size_t)y * w], (const uint8_t *)px + row * y, (size_t)w);
 }
 void gl1_compressed_tex_image_2d(GLenum1, int level, GLenum1 ifmt, int w, int h, int size, const void *data) {
     if (level != 0 || w <= 0 || h <= 0 || !data) return;
     if (ifmt != GL_PALETTE8_RGBA8_OES) { log_msg("glCompressedTexImage2D: unhandled format %#x\n", ifmt); return; }
     if (size < 1024 + w * h) { log_msg("glCompressedTexImage2D: short data (%d for %dx%d)\n", size, w, h); return; }
     const uint8_t *pal = (const uint8_t *)data, *idx = pal + 1024;
+    drop_alt(S.bound);
+    if (!shelf_off() && G.ready) {
+        shelf_look(pal, 1024 + (size_t)w * h, g_shelf_src);
+        g_shelf_src[0] ^= g_next_map ? 0x6d61702073686565ull : 0x70616c6574746564ull;  // (never the key of a picture that came as RGBA)
+        if (!g_upscale && shelf_take(g_tex[S.bound], g_shelf_src, (uint32_t)w, (uint32_t)h, true)) { g_shelf_src[0] = g_shelf_src[1] = 0; return; }
+    }
     std::vector<uint8_t> rgba((size_t)w * h * 4);
     for (size_t i = 0; i < (size_t)w * h; i++) memcpy(&rgba[4 * i], pal + 4 * idx[i], 4);
     g_tex[S.bound].map_sheet = g_next_map;  // before the upload: the upscaler picks the per-cell mode from it
     g_tex[S.bound].pack = false;
-    drop_alt(S.bound);
     upload(g_tex[S.bound], S.bound, w, h, GL_RGBA, rgba.data());
+    g_shelf_src[0] = g_shelf_src[1] = 0;
     if (g_next_map && getenv("FFD_MAPSEAM_LOG")) fprintf(stderr, "mapseam: map sheet tagged: tex %u %dx%d\n", S.bound, w, h);
 }
 void gl1_mark_next_upload_map(int on) { g_next_map = on != 0; }
 static void drop_alt(uint32_t name) {  // a texture re-uploaded or deleted: its pack version goes too
     auto it = g_tex.find(name);
     if (it == g_tex.end() || !it->second.alt) return;
-    g_tex.erase(it->second.alt | kHandBit);
-    g_tex.erase(it->second.alt);
+    for (uint32_t a : {it->second.alt | kHandBit, it->second.alt})
+        if (auto p = g_tex.find(a); p != g_tex.end()) { shelf_put(p->second); g_tex.erase(p); }
     it->second.alt = 0;
 }
 int gl1_tex_pack_active(uint32_t name) {
@@ -2169,7 +2537,12 @@ static void overlay_upload(const uint8_t *rgba, int w, int h, uint32_t kName) { 
     gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     gl1_tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     g_host_upload = true;  // known before the upload: host images are never upscaled
-    gl1_tex_image_2d(GL_TEXTURE_2D, 0, GL_RGBA, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    {   // straight to upload(): gl1_tex_image_2d would first make a copy of it all, 33 MB for a page at 4K
+        drop_alt(kName);
+        Tex &t = g_tex[kName];
+        t.map_sheet = t.pack = false;
+        upload(t, kName, w, h, GL_RGBA, rgba);
+    }
     g_host_upload = false;
 }
 static void overlay_quad(uint32_t kName, float x, float y, float w, float h, float u0, float v0, float u1, float v1, float alpha) {
@@ -2196,16 +2569,84 @@ static void overlay_quad(uint32_t kName, float x, float y, float w, float h, flo
     record(GL_TRIANGLE_STRIP, 4, nullptr, nullptr, nullptr, 0);
     S = saved;
 }
+/* Parts of kept pictures go to the graphics card through buffers of our own that are used again and again. queue.WriteTexture makes a new buffer, and clears it first,
+ * for whatever does not fit its 4 MB; at 4K that was half of the sending. The copies are recorded at the head of the frame (up_record), so they come before its draws */
+static void (*g_rows)(int n, int run, void (*fn)(void *, int, int), void *user);  // par_rows, when the program has it (without a window there is no SDL)
+void gl1_rows(void (*par)(int, int, void (*)(void *, int, int), void *)) { g_rows = par; }
+struct UpBuf { wgpu::Buffer b; uint8_t *p = nullptr; uint64_t used = 0; bool sent = false; };  // p: mapped, there is room
+struct UpCopy { std::shared_ptr<UpBuf> b; uint64_t at; uint32_t row; wgpu::Texture tex; uint32_t x, y, w, h; };
+static struct { std::vector<std::shared_ptr<UpBuf>> bufs; std::vector<UpCopy> copies; int idle = 0; } g_up;
+static constexpr uint64_t kUpSize = 4u << 20;
+static constexpr size_t kUpMost = 8;
+static std::shared_ptr<UpBuf> up_room(uint64_t least) {
+    for (int turn = 0; turn < 2; turn++) {
+        for (auto &b : g_up.bufs) if (b->p && !b->sent && kUpSize - b->used >= least) return b;
+        if (!turn) G.instance.ProcessEvents();  // (those the card is done with come back in here)
+    }
+    if (g_up.bufs.size() >= kUpMost || least > kUpSize) return nullptr;
+    wgpu::BufferDescriptor bd{};
+    bd.size = kUpSize;
+    bd.usage = wgpu::BufferUsage::MapWrite | wgpu::BufferUsage::CopySrc;
+    bd.mappedAtCreation = true;
+    auto b = std::make_shared<UpBuf>();
+    b->b = G.device.CreateBuffer(&bd);
+    b->p = b->b ? (uint8_t *)b->b.GetMappedRange(0, kUpSize) : nullptr;
+    if (!b->p) return nullptr;
+    g_up.bufs.push_back(b);
+    return b;
+}
+static void up_record(wgpu::CommandEncoder &enc) {
+    for (auto &b : g_up.bufs) if (b->used && !b->sent) { b->b.Unmap(); b->p = nullptr; }
+    for (const UpCopy &c : g_up.copies) {
+        wgpu::TexelCopyBufferInfo src{};
+        src.buffer = c.b->b;
+        src.layout.offset = c.at; src.layout.bytesPerRow = c.row; src.layout.rowsPerImage = c.h;
+        wgpu::TexelCopyTextureInfo dst{};
+        dst.texture = c.tex;
+        dst.origin = {c.x, c.y, 0};
+        wgpu::Extent3D ext{c.w, c.h, 1};
+        enc.CopyBufferToTexture(&src, &dst, &ext);
+    }
+    g_up.copies.clear();
+}
+static void up_sent() {  // after the submit: asks for the buffers back
+    int busy = 0;
+    for (auto &b : g_up.bufs) {
+        if (b->used && !b->sent) {
+            b->sent = true;
+            b->b.MapAsync(wgpu::MapMode::Write, 0, kUpSize, wgpu::CallbackMode::AllowProcessEvents, [b](wgpu::MapAsyncStatus st, wgpu::StringView) {
+                if (st == wgpu::MapAsyncStatus::Success) { b->p = (uint8_t *)b->b.GetMappedRange(0, kUpSize); b->used = 0; b->sent = false; }
+            });
+        }
+        busy += b->sent;
+    }
+    g_up.idle = busy ? 0 : g_up.idle + 1;
+    if (busy) G.instance.ProcessEvents();
+    if (g_up.idle > 600) { g_up.bufs.clear(); g_up.idle = 0; }  // ten quiet seconds: their memory goes back
+}
+static void up_flush() {  // now, not with the frame
+    if (g_up.copies.empty()) return;
+    wgpu::CommandEncoder enc = G.device.CreateCommandEncoder();
+    up_record(enc);
+    wgpu::CommandBuffer cb = enc.Finish();
+    G.queue.Submit(1, &cb);
+    up_sent();
+}
+static size_t g_sent;  // the dots of overlay pictures sent to the graphics card in this frame (sent_frame_end)
 static void overlay_put(const uint8_t *rgba, int w, int h, uint32_t kName) {
+    g_sent += (size_t)w * (size_t)h;
     State saved = S;
     S = State{};
     S.next_name = saved.next_name;
+    if (auto it = g_tex.find(kName); it != g_tex.end()) for (const UpCopy &c : g_up.copies) if (c.tex.Get() == it->second.tex.Get()) { up_flush(); break; }  // (what was sent before stays the earlier one)
     overlay_upload(rgba, w, h, kName);
     S = saved;
 }
+static float g_ov_fade = 1;
+void gl1_overlay_fade(float alpha) { g_ov_fade = alpha; }
 static void overlay_rgba_named(const uint8_t *rgba, int w, int h, int x, int y, uint32_t kName, bool upload) {
     if (upload) overlay_put(rgba, w, h, kName);
-    overlay_quad(kName, (float)x, (float)y, (float)w, (float)h, 0, 0, 1, 1, 1);
+    if (g_ov_fade > 0) overlay_quad(kName, (float)x, (float)y, (float)w, (float)h, 0, 0, 1, 1, g_ov_fade);
 }
 static uint32_t layer_name(int slot) { return 0xfffffd00u - (uint32_t)slot % GL1_LAYERS; }  // below the kept overlays' names
 int gl1_overlay_layer_has(int slot, int w, int h) { auto it = g_tex.find(layer_name(slot)); return it != g_tex.end() && it->second.tex && (int)it->second.w == w && (int)it->second.h == h; }
@@ -2232,6 +2673,42 @@ void gl1_overlay_rgba_keep(const uint8_t *rgba, int w, int h, int x, int y, int 
     overlay_rgba_named(rgba, w, h, x, y, kName, upload != 0);
 }
 
+static int part_put(uint32_t kName, const uint8_t *rgba, int w, int h, int x0, int y0, int x1, int y1) {
+    x0 = std::max(x0, 0); y0 = std::max(y0, 0); x1 = std::min(x1, w); y1 = std::min(y1, h);
+    auto it = g_tex.find(kName);
+    if (it == g_tex.end() || !it->second.tex || (int)it->second.w != w || (int)it->second.h != h || (int)it->second.gw != w || (int)it->second.gh != h) return 0;
+    if (x0 >= x1 || y0 >= y1) return 1;
+    Tex &t = it->second;
+    if (!t.src.empty()) t.src.clear();  // (it would be the picture before)
+    g_sent += (size_t)(x1 - x0) * (size_t)(y1 - y0);
+    if (!G.ready) return 1;
+    const uint32_t line = (uint32_t)(x1 - x0) * 4, row = (line + 255) & ~255u;
+    for (int y = y0; y < y1;) {
+        auto b = up_room((uint64_t)row * (uint64_t)std::min(y1 - y, 16));
+        if (!b) {  // all are on their way: the ordinary way, after what is noted already
+            up_flush();
+            wgpu::TexelCopyTextureInfo dst{};
+            dst.texture = t.tex;
+            dst.origin = {(uint32_t)x0, (uint32_t)y, 0};
+            wgpu::TexelCopyBufferLayout lay{};
+            lay.bytesPerRow = (uint32_t)w * 4;
+            lay.rowsPerImage = (uint32_t)(y1 - y);
+            wgpu::Extent3D ext{(uint32_t)(x1 - x0), (uint32_t)(y1 - y), 1};
+            G.queue.WriteTexture(&dst, rgba + ((size_t)y * (size_t)w + (size_t)x0) * 4, ((size_t)(y1 - y - 1) * (size_t)w + (size_t)(x1 - x0)) * 4, &lay, &ext);
+            break;
+        }
+        const int n = (int)std::min((uint64_t)(y1 - y), (kUpSize - b->used) / row);
+        struct Lines { uint8_t *to; const uint8_t *from; size_t row, step, line; } q{b->p + b->used, rgba + ((size_t)y * (size_t)w + (size_t)x0) * 4, row, (size_t)w * 4, line};
+        const auto copy = [](void *u, int i, int past) { const auto &c = *(const Lines *)u; for (; i < past; i++) memcpy(c.to + (size_t)i * c.row, c.from + (size_t)i * c.step, c.line); };
+        if (!g_rows || (uint64_t)row * (uint64_t)n < 500000) copy(&q, 0, n); else g_rows(n, std::max(16, 200000 / (int)row), copy, &q);
+        g_up.copies.push_back({b, b->used, row, t.tex, (uint32_t)x0, (uint32_t)y, (uint32_t)(x1 - x0), (uint32_t)n});
+        b->used += (uint64_t)row * (uint64_t)n;
+        y += n;
+    }
+    return 1;
+}
+int gl1_overlay_rgba_part(const uint8_t *rgba, int w, int h, int slot, int x0, int y0, int x1, int y1) { return slot < 0 || slot > 31 ? 0 : part_put(0xfffffe00u - (uint32_t)slot, rgba, w, h, x0, y0, x1, y1); }
+int gl1_overlay_layer_part(int slot, const uint8_t *rgba, int w, int h, int x0, int y0, int x1, int y1) { return part_put(layer_name(slot), rgba, w, h, x0, y0, x1, y1); }
 void gl1_overlay_fill(int x, int y, int w, int h, float r, float g, float b, float a) {
     if (w <= 0 || h <= 0) return;
     overlay_mark();
@@ -2396,8 +2873,24 @@ void gl1_discard_frame(void) {
     g_canvas_y = 0;
 }
 
+void gl1_place_px(float x, float y, float *px, float *py, float *unit) {
+    const Mat4 m = mul(S.proj.cur(), S.mv.cur());
+    const Viewport was = S.vp;
+    bool in_box;
+    int moff;
+    game_box(true, in_box, moff);
+    const Viewport v = S.vp;
+    S.vp = was;
+    float p[4] = {x, y, 0, 1}, c[4];
+    xform(m, p, c);
+    const float w = c[3] != 0 ? c[3] : 1;
+    *px = (float)v.x + (c[0] / w + 1) * 0.5f * (float)v.w;
+    *py = (float)(g_th - v.y) - (c[1] / w + 1) * 0.5f * (float)v.h;
+    *unit = std::fabs(m.m[0] / w) * 0.5f * (float)v.w;
+}
 void gl1_text_fit(float sx, float sy, int halign) { g_fit = {true, false, sx, sy, 0, 0, halign}; }
 void gl1_text_fit_off(void) { g_fit.on = false; }
+void gl1_text_right(float w) { if (g_fit.on) g_fit.right = w; }
 void gl1_text_tint(float r, float g, float b) { if (!g_fit.on) g_fit = {true, false, 1, 1, 0, 0, 0}; g_fit.tint = true; g_fit.tr = r; g_fit.tg = g; g_fit.tb = b; }
 void gl1_text_centre(int on) { if (on) g_tc = {true, false, 0.0f, 0.0f}; else g_tc.on = false; }
 float gl1_text_centre_w(void) { return g_tc.anchored ? g_tc.w : 0.0f; }
@@ -2448,6 +2941,7 @@ float gl1_field_zoom(void) { return g_field_zoom; }
 float gl1_map_ppu(void) { return g_map_ppu_last; }
 void gl1_window_size(int *w, int *h) { *w = g_tw; *h = g_th; }
 void gl1_drop_game_draws(int on) { g_drop = on != 0; }
+void gl1_own_edges(int on) { g_own_edges = on != 0; }
 
 void gl1_set_low_latency(int on) {
     if (g_low_latency == (on != 0)) return;
@@ -2662,6 +3156,21 @@ int gl1_gpu_init(const void *surface_desc, int width, int height) {
         bd.usage = wgpu::BufferUsage::Uniform | wgpu::BufferUsage::CopyDst;
         G.post_ubuf = G.device.CreateBuffer(&bd);
     }
+    {   // gl1_capture_async_small (made here: in a battle it would be a hitch of its own)
+        wgpu::ShaderModule sm = make_shader(kSmall);
+        wgpu::ColorTargetState cts{};
+        cts.format = wgpu::TextureFormat::RGBA8Unorm;
+        wgpu::FragmentState fs{};
+        fs.module = sm;
+        fs.entryPoint = "fs";
+        fs.targetCount = 1;
+        fs.targets = &cts;
+        wgpu::RenderPipelineDescriptor pd{};
+        pd.vertex.module = sm;
+        pd.vertex.entryPoint = "vs";
+        pd.fragment = &fs;
+        g_small.pipe = G.device.CreateRenderPipeline(&pd);
+    }
 
     G.ready = true;
     // the 1x1 white texture bound when texturing is off
@@ -2694,6 +3203,7 @@ void gl1_gpu_surface_lost(void) {
     if (G.surface_ok) G.surface.Unconfigure();
     G.surface_ok = false;
     G.surface = nullptr;
+    if (!g_shelf.empty()) { shelf_clear("in the background"); G.device.Tick(); }  // (Tick: Dawn gives the memory back)
 }
 
 int gl1_gpu_surface_new(const void *surface_desc, int width, int height) {
@@ -2721,8 +3231,23 @@ int gl1_gpu_screenshot(const char *png_path) {
     return 0;  // written at the end of the next frame
 }
 
+// FFD_SENT=25: a line for each frame that sends pictures of our pages as large as 25 % of the window or more. While something moves on a page (a map, a list, a
+// slider, the hand) only that part may be drawn anew, so no such line may come then (owner 12-28; tools/smoke/page-move.sh). All pages send through overlay_put
+static void sent_frame_end() {
+    static const int least = getenv("FFD_SENT") ? atoi(getenv("FFD_SENT")) : 0;
+    const size_t all = (size_t)g_tw * (size_t)g_th;
+    if (least > 0 && all && g_sent * 100 >= all * (size_t)least) log_msg("sent: %d%% of the window in frame %d\n", (int)(g_sent * 100 / all), g_frame_no);
+    g_sent = 0;
+}
+void gl1_shelf_map(unsigned battles) {
+    static unsigned had;
+    if (battles != had) g_shelf_fight = true;
+    had = battles;
+    g_shelf_left = 3;
+}
 void gl1_gpu_end_frame(void) {
     if (G.ready) collect_upscales();
+    shelf_frame();
     if (g_upscale_log) {
         auto now = std::chrono::steady_clock::now();
         if (g_have_prev_frame) {
@@ -2737,6 +3262,7 @@ void gl1_gpu_end_frame(void) {
     g_last_draws = (int)g_draws.size();
     g_grey.cur.swap(g_grey.next);  // this frame's waiting-list boxes grey the next frame's text
     tint_frame_end(g_tw, g_th, (int)g_frame_no);
+    sent_frame_end();
     g_grey.next.clear();
     g_grey.capture = false;
     g_grey.seq = 0;
@@ -2805,6 +3331,7 @@ void gl1_gpu_end_frame(void) {
     }
 
     wgpu::CommandEncoder enc = G.device.CreateCommandEncoder();
+    up_record(enc);
     size_t n_game = std::min(g_game_draws, g_draws.size());
     auto run_draws = [&](wgpu::RenderPassEncoder &pass, size_t from, size_t to, bool layer_pass = false, uint32_t only_ltex = 0) {
         pass.SetVertexBuffer(0, G.vbuf, 0, G.vbuf_size);
@@ -2978,20 +3505,30 @@ void gl1_gpu_end_frame(void) {
     }
     if (acap_test() & 2) gl1_capture_async();
     std::vector<AsyncCap *> acaps;  // gl1_capture_async: one copy per ticket asked for this frame
-    for (int want : g_acap_wants) {
+    if (std::any_of(g_acap_wants.begin(), g_acap_wants.end(), [](const AcapWant &a) { return a.small; })) small_pass(enc);
+    for (const AcapWant &want : g_acap_wants) {
         auto c = std::make_unique<AsyncCap>();
-        c->ticket = want; c->w = g_tw; c->h = g_th; c->row = cap_row;
+        c->ticket = want.ticket; c->fw = g_tw; c->fh = g_th;
+        c->w = want.small ? SMALL_W : g_tw; c->h = want.small ? SMALL_H : g_th; c->row = want.small ? ((uint32_t)SMALL_W * 4 + 255) & ~255u : cap_row;
+        if (want.small && want.keep >= 0) {
+            const int k = want.keep & 1;
+            if (!small_keep_ready(k)) small_keep_make(k);
+            wgpu::TexelCopyTextureInfo a{}, b{};
+            a.texture = G.out; b.texture = g_small.keep[k];
+            wgpu::Extent3D all{(uint32_t)g_tw, (uint32_t)g_th, 1};
+            enc.CopyTextureToTexture(&a, &b, &all);
+        }
         wgpu::BufferDescriptor bd{};
-        bd.size = (uint64_t)cap_row * g_th;
+        bd.size = (uint64_t)c->row * c->h;
         bd.usage = wgpu::BufferUsage::MapRead | wgpu::BufferUsage::CopyDst;
         c->buf = G.device.CreateBuffer(&bd);
         wgpu::TexelCopyTextureInfo src{};
-        src.texture = G.out;
+        src.texture = want.small ? g_small.tex : G.out;
         wgpu::TexelCopyBufferInfo dst{};
         dst.buffer = c->buf;
-        dst.layout.bytesPerRow = cap_row;
-        dst.layout.rowsPerImage = (uint32_t)g_th;
-        wgpu::Extent3D ext{(uint32_t)g_tw, (uint32_t)g_th, 1};
+        dst.layout.bytesPerRow = c->row;
+        dst.layout.rowsPerImage = (uint32_t)c->h;
+        wgpu::Extent3D ext{(uint32_t)c->w, (uint32_t)c->h, 1};
         enc.CopyTextureToBuffer(&src, &dst, &ext);
         acaps.push_back(c.get());
         g_acaps.push_back(std::move(c));
@@ -3077,6 +3614,7 @@ void gl1_gpu_end_frame(void) {
     }
     wgpu::CommandBuffer cb = enc.Finish();
     G.queue.Submit(1, &cb);
+    up_sent();
     {   // TEST FFD_GPU_WAIT=1: wait for this frame's GPU work before presenting, so the host's FFD_SLOW "gpu" phase holds the GPU's execution time
         static const bool gw = test_getenv("FFD_GPU_WAIT") != nullptr;
         if (gw) {
@@ -3136,17 +3674,7 @@ void gl1_gpu_end_frame(void) {
             cap_rb.Unmap();
         } else log_msg("capture: map failed\n");
     }
-    for (AsyncCap *c : acaps) {  // after the submit: the mapping, without waiting
-        c->buf.MapAsync(wgpu::MapMode::Read, 0, (uint64_t)c->row * c->h, wgpu::CallbackMode::AllowProcessEvents,
-                        [c](wgpu::MapAsyncStatus st, wgpu::StringView) {
-                            if (st != wgpu::MapAsyncStatus::Success) { c->state = 2; return; }
-                            const uint8_t *p = (const uint8_t *)c->buf.GetConstMappedRange(0, (size_t)c->row * c->h);
-                            c->px.resize((size_t)c->w * c->h * 4);
-                            for (int y = 0; y < c->h; y++) memcpy(&c->px[(size_t)y * c->w * 4], p + (size_t)y * c->row, (size_t)c->w * 4);
-                            c->state = 1;  // (unmapped and dropped in acaps_sweep)
-                        });
-        if (acap_test() & 1) c->buf.Unmap();
-    }
+    for (AsyncCap *c : acaps) acap_map(c);  // after the submit
     if (g_kept.want >= 0 && !g_replaying) kept_take(std::min(g_game_draws, g_draws.size()));
     kept_restore();
     G.device.Tick();
@@ -3191,6 +3719,7 @@ void gl1_gpu_shutdown(void) {
     // swapchain teardown uses the device's fenced deleter).
     if (G.surface && G.surface_ok) G.surface.Unconfigure();
     G.surface = nullptr;
+    shelf_clear("the end");
     g_tex.clear();
     G.white = Tex{};
     G.pipes.clear();
@@ -3209,6 +3738,8 @@ void gl1_gpu_shutdown(void) {
      * device lives: the kept battle frames (savedpics' Preview) and the async capture copies. A copy still waiting for its map:
      * Unmap cancels it and its callback runs with a failure; if it has not run even then, the copy stays allocated (leaked), as the
      * callback holds its pointer */
+    g_up.copies.clear(); g_up.bufs.clear();
+    g_small = {};
     g_kept.f[0] = KeptFrame{};
     g_kept.f[1] = KeptFrame{};
     g_kept.saved.clear(); g_kept.absent.clear(); g_kept.swapped = false; g_kept.want = -1;

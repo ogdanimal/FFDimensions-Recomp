@@ -32,11 +32,13 @@ typedef struct {
     int drawx, drawy;    /* v0.5.1: the position this render draws (motion smoothing's blend); x / y / relx / rely and the camera are the game's real
                           * values (interp_core_real32), so the decisions are the same with smoothing on or off; only the slide's fraction follows the
                           * drawn position, so the slide stays as smooth as the walk */
+    int kind;            /* its kind of animation (+0xac): 1 people, 14 / 41 fire, 19 a ship's propeller ... */
+    int nowhere;         /* its cell has no tile at all, or only the moving sky's */
 } ent_in;
 
 typedef struct { int skip, dx, dy, alpha; } ent_out;  /* alpha 0..256 (256 = as the game) */
 
-typedef struct { int mode, seen, lx, ly, sx, sy, dirx, diry, e, n1, t0, before, why, walk, a0; } ent_slot;  /* why: TEST, the last rejected candidate's reason */
+typedef struct { int mode, seen, lx, ly, sx, sy, dirx, diry, e, n1, t0, before, why, walk, a0, shown; } ent_slot;  /* why: TEST, the last rejected candidate's reason */
 /* mode 0 none, 1 hidden, 2 slide, 3 fade in (from alpha a0), 4 done, 5 walked out (B97: fading out, then hidden while outside the original view) */
 /* frame = field renders (seen / newly: one draw per render). tick = 60-per-second steps while the field draws (Fable S2 12-15): every
  * duration (the fades, the 60 s reveal, the map-start windows, the camera window) counts ticks, so Frame rate 90-240 does not shorten
@@ -59,6 +61,13 @@ static inline void ent_new_frame(int map, int camx, int camy, int look) {
 static inline int ent_cam_still(void) { return g_ent.tick - g_ent.cam_moved > 20; }  /* ORCH 12-14: nothing starts during a camera move */
 
 static inline int ent_outside_orig(int relx, int rely) { return relx < -336 || relx > 336 || rely < -208 || rely > 208; }  /* half a cell past 320 x 192 */
+
+/* owner, 12-28 (the great ship's propellers and fires): what a scene walks in is of these kinds (all 66 walk-ins of the scripts); anything else, a thing, is never hidden */
+static inline int ent_walks_in(int kind) { return kind == 0 || kind == 1 || kind == 11 || kind == 28; }
+
+/* the great ship's third fire (chapter 0, map 2603, event 25) stands behind a solid piece of the deck; only its last row of dots shows below it, a flat orange line, in the
+ * original too (there paler). Not drawn (owner, 12-28: it looks wrong) */
+static inline int ent_flat_fire(int chapter, int map, int event) { return !chapter && map == 2603 && event == 25; }
 
 static inline ent_out ent_actor(const ent_in *a) {
     ent_out o = {0, 0, 0, 256};
@@ -96,13 +105,21 @@ static inline ent_out ent_actor(const ent_in *a) {
         return o;  /* this frame at full alpha; the fade runs from the next */
     }
     s->walk = walking;
+    /* owner, 12-28: soldiers stood in the sky beside the great ship. Scripts keep people the scene does not need in a corner of the map, on no ground at all; the original
+     * view never came near them. Such a one is not drawn until it walks or the original view has reached it; then it stays as the game has it, wherever the camera goes */
+    if (newly || jumped) s->shown = 0;
+    if (!early && !ent_outside_orig(a->relx, a->rely)) s->shown = 1;
+    if (a->nowhere && a->kind == 1 && !s->shown && a->idx != g_ent.look && ent_outside_orig(a->relx, a->rely)) {
+        if (!walking) { s->mode = 1; s->sx = a->x; s->sy = a->y; s->t0 = g_ent.tick; o.skip = 1; return o; }
+        s->shown = 1;  /* it sets out: a walk-in, below */
+    }
     if (s->mode == 0 || s->mode == 4) {
         int autorun = a->event && g_ent.tick - g_ent.first < 30 && s->mode == 0;  /* a scene running from the map's first frames: its cast stands there */
         if (!early && a->event && (newly || jumped || autorun) && ent_outside_orig(a->relx, a->rely) && (s->before || !ent_cam_still() || a->door))
             s->why = s->before ? 1 : a->door ? 3 : 2;
         int walking_in = newly && a->state == 4 && a->action == 2 &&  /* first drawn while walking, at the view's edge: it walks in by itself */
                          (abs(a->relx) > a->halfw - 48 || abs(a->rely) > a->halfh - 48);
-        if (!early && !s->before && !walking_in && !a->door && ent_cam_still() && a->event && (newly || jumped || autorun) && ent_outside_orig(a->relx, a->rely) &&
+        if (ent_walks_in(a->kind) && !early && !s->before && !walking_in && !a->door && ent_cam_still() && a->event && (newly || jumped || autorun) && ent_outside_orig(a->relx, a->rely) &&
             abs(a->relx) < a->halfw + 16 && abs(a->rely) < a->halfh + 16) {
             s->mode = 1; s->sx = a->x; s->sy = a->y; s->t0 = g_ent.tick;
         } else return o;

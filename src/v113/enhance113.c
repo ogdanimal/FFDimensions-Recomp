@@ -303,6 +303,8 @@ static int hk_bganime(g32 *c, gaddr pc, void *u) {  /* the drifting layer (part 
 }
 
 static int g_mapedge_pass;
+static const mapedge_page_t *g_credits_pass;  /* a page of the end credits in the wide pass (mapedge_credits) */
+static int g_credits_dx;  /* how far its names move into the middle of their half (mapedge_credits_dx) */
 static int g_nowrap_pass;  /* the slot game's map in the wide pass: its x wrap off (mapedge_nowrap_map; 1.2.0 enhance.c) */
 /* the map extends its edges (mapedge.h; 1.1.3 offsets from B62, far flag from DrawFar 0xb1660): as 1.2.0 mapedge_map_on */
 static int g_mapedge_kept;  /* the sides of the current map that keep the game's outside (mapedge_kept_sides) */
@@ -334,6 +336,12 @@ static int hk_chippos(g32 *c, gaddr pc, void *u) {
     gaddr f = c->r[0];
     int layer = (int)c->r[1], col = (int)c->r[2], row = (int)c->r[3];
     if (layer < 0 || layer >= (int)gld32(f + 0xbf28)) return G32_HOOK_CONTINUE;
+    if (g_credits_pass && layer == g_credits_pass->layer) {  /* the end credits: the plain area behind the text (mapedge_cover; 1.2.0 enhance.c) */
+        mapedge_cover(g_credits_pass, &col, &row);
+        c->r[2] = (uint32_t)col; c->r[3] = (uint32_t)row;
+        return G32_HOOK_CONTINUE;
+    }
+    if (g_credits_pass && mapedge_page_end(g_credits_pass, layer, &col, &row)) { c->r[2] = (uint32_t)col; c->r[3] = (uint32_t)row; }
     if (g_nowrap_pass) {  /* the slot game: past an edge or above / below the machine, its plain cells (mapedge_repeat; 1.2.0 enhance.c) */
         mapedge_repeat((int)gld32(f + 0xbf08), layer, &col, &row);
         c->r[2] = (uint32_t)col; c->r[3] = (uint32_t)row;
@@ -380,6 +388,8 @@ static int hk_drawchara(g32 *c, gaddr pc, void *u) {
             return G32_HOOK_RETURN;
         }
     }
+    {   gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
+        if (gc && ent_flat_fire((int)gld32(gc + 0x190c0), (int)gld32(f + 0xbf00), (int)gld32(ch))) return G32_HOOK_RETURN; }
     ent_out eo = {0, 0, 0, 256};
     {   /* B68 (runtime/entrance.h; 1.2.0 enhance.c 0x3bfed0): scripted walk-ins. 1.1.3: records f + 0xbc4 (200 each, same fields), a scene =
          * an event with stack depth *(f + 0xd2e0)[i] > 0 whose root frame **(*(f + 0xd2dc) + 4 i) is active (+0 = 1) and not parallel (+0x10 = 0),
@@ -400,7 +410,14 @@ static int hk_drawchara(g32 *c, gaddr pc, void *u) {
             int xr = ent_r32(ch + 0x34) + ent_r32(ch + 0x54), yr = ent_r32(ch + 0x58);  /* the real position (x / y may be motion-smoothed) */
             ent_in a = {idx, xr, yr, (int)gld32(ch + 0x74), (int)gld32(ch + 0x78), cmd, n1,
                         xr - ent_r32(lsa + (gaddr)L * 0x30) - (int)fx, yr - ent_r32(lsa + (gaddr)L * 0x30 + 4) - (int)fy, (int)fx, (int)fy,
-                        (int)gld32(f + 0xbf08) * 32, (int)gld32(f + 0xbf0c) * 32, ev, 0, 0, x, y};
+                        (int)gld32(f + 0xbf08) * 32, (int)gld32(f + 0xbf0c) * 32, ev, 0, 0, x, y, (int)gld32(ch + 0xac), 0};
+            {   int cx = xr / 32, cy = yr / 32, w = (int)gld32(f + 0xbf08), h = (int)gld32(f + 0xbf0c), n = (int)gld32(f + 0xbf28), any = 0;
+                gaddr rec = gld32(f + 0xbf2c);
+                for (int l = 0; rec && l < n && !any; l++) {  /* a layer that goes round both ways is the sky */
+                    gaddr r = rec + (gaddr)l * 0x1c, t = gld8(r) && !(gld8(r + 3) && gld8(r + 4)) ? gld32(r + 0x10) : 0;
+                    any = t && cx >= 0 && cy >= 0 && cx < w && cy < h && gld8(t + 2 * ((gaddr)cy * (gaddr)w + (gaddr)cx));
+                }
+                a.nowhere = rec && xr >= 0 && yr >= 0 && cx < w && cy < h && !any; }
             a.done = gld32(ch + 0x88) <= gld32(ch + 0x84) && gld32(ch + 0x68) <= gld32(ch + 0x44);  /* B97: MoveCharaEvent 0x0a5e8c's "walk over" */
             if (ev && (g_ent.s[idx].mode == 0 || g_ent.s[idx].mode == 4)) {  /* B86: a step-on event (boot 6) whose rect holds its cell: the map's
                                                                              * event headers (*(+0xd2c0), 4-byte pointers, count +0xd2bc) */
@@ -439,6 +456,10 @@ static int hk_drawchara(g32 *c, gaddr pc, void *u) {
     float fx = bitsf(gld32(f + 0xd898)), fy = bitsf(gld32(f + 0xd89c));
     int sx = gld8(rec + (gaddr)L * 0x1c + 3) ? mapedge_wrap_shift((int)fx, (int)gld32(f + 0xbf08) * 32) : 0;
     int sy = gld8(rec + (gaddr)L * 0x1c + 4) ? mapedge_wrap_shift((int)fy, (int)gld32(f + 0xbf0c) * 32) : 0;
+    {   int wx = 0, wy = 0, n = (int)gld32(f + 0xbf28);  /* layers that do not go round */
+        for (int l = 0; l < n; l++) if (gld8(rec + (gaddr)l * 0x1c)) { wx |= !gld8(rec + (gaddr)l * 0x1c + 3); wy |= !gld8(rec + (gaddr)l * 0x1c + 4); }
+        if ((wx && gld8(rec + (gaddr)L * 0x1c + 3) && mapedge_wrap_copy(x - (int)gld32(lsa + (gaddr)L * 0x30), (int)fx, (int)gld32(f + 0xbf08) * 32, 336)) ||
+            (wy && gld8(rec + (gaddr)L * 0x1c + 4) && mapedge_wrap_copy(y - (int)gld32(lsa + (gaddr)L * 0x30 + 4), (int)fy, (int)gld32(f + 0xbf0c) * 32, 208))) return G32_HOOK_RETURN; }
     if (!sx && !sy && !eo.dx && !eo.dy && eo.alpha >= 256) return G32_HOOK_CONTINUE;
     gaddr la = lsa + (gaddr)L * 0x30;
     uint32_t lx = gld32(la), ly = gld32(la + 4), px = gld32(ch + 0x54), py = gld32(ch + 0x58), al = gld32(ch + 0x6c);
@@ -450,9 +471,22 @@ static int hk_drawchara(g32 *c, gaddr pc, void *u) {
     return G32_HOOK_RETURN;
 }
 
+/* FieldClass::DrawSentence(field, gfx) 0xafbac: the end credits' names in the middle of their half (1.2.0 enhance.c 0x3c6f58); 16 slots of 0x48 from +0x574, x at +0x2c */
+static int hk_sentence(g32 *c, gaddr pc, void *u) {
+    static int in;
+    (void)pc; (void)u;
+    const gaddr f = c->r[0], app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
+    if (in || !g_credits_dx || !gc || !mapedge_credits((int)gld32(gc + 0x190c0), (int)gld32(f + 0xbf00))) return G32_HOOK_CONTINUE;
+    const uint32_t dx = (uint32_t)g_credits_dx;
+    for (gaddr i = 0, x = f + 0x574 + 0x2c; i < 16; i++, x += 0x48) gst32(x, gld32(x) + dx);
+    call_body(c, IMG32(0xafbad), 2, &in);
+    for (gaddr i = 0, x = f + 0x574 + 0x2c; i < 16; i++, x += 0x48) gst32(x, gld32(x) - dx);
+    return G32_HOOK_RETURN;
+}
 static int hk_mapfield(g32 *c, gaddr pc, void *u) {
     static int in, in_haze;
     (void)pc; (void)u;
+    if (!in) g_credits_dx = 0;
     if (!in && !in_haze) {  /* B154: the world map's haze (+0xd684, read by Set3DFog 0xaa150) in the colour of the i-mode Dusk sky (1.2.0 enhance.c) */
         gaddr fld = c->r[0];
         uint32_t was = gld32(fld + 0xd684), now = pixpack_haze(was);
@@ -512,7 +546,22 @@ static int hk_mapfield(g32 *c, gaddr pc, void *u) {
     uint8_t wx[8] = {0};
     g_nowrap_pass = lrec && mapedge_nowrap_map((int)gld32(fld + 0xbf00));  /* the slot game: no x wrap in this pass (mapedge.h) */
     for (int i = 0; g_nowrap_pass && i < nl && i < 8; i++) { wx[i] = (uint8_t)gld8(lrec + (gaddr)i * 0x1c + 3); *(uint8_t *)G2H(lrec + (gaddr)i * 0x1c + 3) = 0; }
+    const gaddr app_ = gld32(IMG32(0x28c808)), gc_ = app_ ? gld32(app_) : 0;
+    g_credits_pass = lrec && gc_ ? mapedge_credits((int)gld32(gc_ + 0x190c0), (int)gld32(fld + 0xbf00)) : NULL;
+    if (g_credits_pass && g_credits_pass->layer >= nl) g_credits_pass = NULL;
+    if (g_credits_pass) {
+        int dw = 0, dh = 0;
+        gl1_window_size(&dw, &dh);
+        g_credits_dx = mapedge_credits_dx(g_credits_pass, vw, zw, ws_side_inset_u(dw, dh, ws_pixel_k(dw, dh)));
+    }
+    uint8_t *const cx = g_credits_pass ? (uint8_t *)G2H(lrec + (gaddr)g_credits_pass->layer * 0x1c + 3) : NULL, cx_was = cx ? *cx : 0;
+    uint8_t *const ex = g_credits_pass && g_credits_pass->end ? (uint8_t *)G2H(lrec + 3) : NULL, ex_was = ex ? *ex : 0;  /* (its lowest layer; 1.2.0 enhance.c) */
+    if (cx) *cx = 0;
+    if (ex) *ex = 0;
     call_body(c, IMG32(0xa9ffd), 3, &in);
+    if (ex) *ex = ex_was;
+    if (cx) *cx = cx_was;
+    g_credits_pass = NULL;
     for (int i = 0; g_nowrap_pass && i < nl && i < 8; i++) *(uint8_t *)G2H(lrec + (gaddr)i * 0x1c + 3) = wx[i];
     g_nowrap_pass = 0;
     g_mapedge_pass = 0;
@@ -2206,6 +2255,11 @@ static int hk_fmsg(g32 *c, gaddr pc, void *u) {
         if (t) gl1_host_quad(t, (float)(g_fm_wx + DLGFACE_IN), (float)(g_fm_wy + DLGFACE_IN), DLGFACE_SIZE, DLGFACE_SIZE, 1, 1, 1, 1);
     }
     if (off == 0xaeae8 && g_fm_low_now) c->r[2] = (uint32_t)((int32_t)c->r[2] + g_fm_low_now);  /* the text clip follows Lower (M 12-19) */
+    if (off == 0xaed74 && ctrlui_active() && (gld8(c->r[0] + 0x314) & 8)) {  /* a question's last page: no "next" arrow for a step (enhance.c 0x3c527c) */
+        const gaddr gd = gld32(c->r[0] - 0x32c08u + 0x40474);  /* the field sits in the game class (rewards113.c) */
+        const int per = gd ? gld8(gd + 0x70) : 3;
+        if (((int)gld32(c->r[0] + 0x31c) + 1) * per >= (int)gld32(c->r[0] + 0x334)) { c->r[2] = (uint32_t)-2000; return G32_HOOK_CONTINUE; }
+    }
     if (g_fm_dx < 0) return G32_HOOK_CONTINUE;
     switch (off) {
     case 0xae950: case 0xaea54: case 0xaee30: c->r[2] = (uint32_t)((int32_t)c->r[2] + fm_shift()); break;  /* x: the wide box's left */
@@ -2362,6 +2416,7 @@ void enhance113_install(void) {
         static const uint32_t a[] = {0x8f18a, 0x8f1e0, 0x8f204, 0x8f208, 0x81696, 0x8174a};
         for (unsigned i = 0; i < sizeof a / sizeof a[0]; i++) ws_hook(IMG32(a[i]), hk_bmsg, "StartBottomMessage / BottomMsgDraw(wide text)");
     }
+    g32_hook_call(IMG32(0xafbad), hk_sentence, NULL, "FieldClass::DrawSentence(credits)");
     g32_hook_call(IMG32(0xa9ffd), hk_mapfield, NULL, "FieldClass::DrawMapField(ws, haze)");  /* (not gated: Pixel mode's haze with widescreen off) */
     ws_hook(IMG32(0xa9bed), hk_chippos, "FieldClass::GetUpdateChipIDOfPosition(map edges)");
     ws_hook(IMG32(0xaaf85), hk_drawchara, "FieldClass::DrawChara(map edges)");

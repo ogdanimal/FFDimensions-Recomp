@@ -68,11 +68,13 @@ static uint32_t guest_str(const char *s) {
     return a;
 }
 
+int statuspage_slots113(g32 *c, int id, int dy);  /* statuspage.c */
 static int hk_lay_entry(g32 *c, gaddr pc, void *u) {
     (void)pc; (void)u;
     g_gfx = c->r[1];
     g_lay_id = (int)c->r[2];
     hk_clear(c, 0, NULL);
+    if (g_lay_id == 0x10f || g_lay_id == 0x114) g_fit_set = statuspage_slots113(c, g_lay_id, (int32_t)gld32(c->r[13]));
     int ddx, ddy = (int32_t)gld32(c->r[13]);  /* portraits: a record of a page laid out around the faces (1.2.0 twin: textfit.c). DrawLayoutData(gc, gfx, id, dx r3, dy [sp]) */
     if (portraits_layout_delta(g_lay_id, &ddx, &ddy)) { c->r[3] = (uint32_t)((int32_t)c->r[3] + ddx); gst32(c->r[13], (uint32_t)((int32_t)gld32(c->r[13]) + ddy)); }
     return G32_HOOK_CONTINUE;

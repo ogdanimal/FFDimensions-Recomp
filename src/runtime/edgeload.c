@@ -156,6 +156,7 @@ void edge_start(const char *obb_path) {
     if (pthread_create(&th, NULL, build_main, NULL) != 0) rt_log("edgefill: no thread, map edges as before\n");
 }
 
+int edge_kept(int scen, int map, int side) { const ef_tables *t = atomic_load(&g_ef); return t && ef_kept(t, scen, map) >> side & 1; }
 int edge_cell(int scen, int map, int layer, int w, int h, int col, int row, int set0, int set1, uint32_t *cell) {
     const ef_tables *t = atomic_load(&g_ef);
     if (!t || w <= 0 || h <= 0) return 0;

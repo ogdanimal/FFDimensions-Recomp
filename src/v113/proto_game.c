@@ -281,7 +281,6 @@ int proto_battle_state(void) {  /* B 12-20: 2 waiting for a command, 1 no messag
     if (gld8(b + 0x721c) || gld8(b + 0x7328)) return 0;
     return gld32(b + 0x63c4) == 2 && gld32(b + 0x63d8) == 2 && gld8(b + 0x63e8) && gld8(b + 0x63e9) && !gld8(b + 0x7200) && gld32(b + 0x739c) == 0 ? 2 : 1;
 }
-int proto_field_quiet(void) { gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0; return gc && lang_quiet(gc); }  /* savedpics */
 void langpack_set(int on);  /* src/runtime/langpack.c */
 static void quiet_test(void) {  /* tests, FFD_TEST_QUIET: as 1.2.0 (src/host/game.c) */
     static const char *t; static int init, last = -9; static long n, none, bad, had;

@@ -5,10 +5,12 @@
 #include "g32.h"
 #include "proto_game.h"
 #include "../runtime/rewards.h"
+#include "../runtime/runtime.h"
 #include "../runtime/bstnote.h"
 #include "../runtime/interp_core.h"
 #include "../runtime/savelimit.h"
 #include "../runtime/sheetahead.h"
+#include "../gfx/gl1.h"
 #include "../runtime/testhooks.h"
 
 #include <stdlib.h>
@@ -100,20 +102,29 @@ static int hk_damage(g32 *c, gaddr pc, void *u) {
 }
 
 /* the bestiary (runtime/bstnote.h; rewards.c who_is_there): slots 5 .. 12, +0xc the monster, +0xb8 bit 26 = it began hidden, +0x5f8 what is drawn: byte +0x76 (BSC_SetDrawFlag 0x9d41c) */
-static void who_is_there(gaddr b, int moment) {
+static unsigned g_test_hp;  /* as in rewards.c */
+static void test_hp(gaddr b) {
+    for (uint32_t i = 0; i < 13; i++) {
+        const gaddr e = b + 0x180u + 0x780u * i;
+        const int hp = gld8(e) && !(g_test_hp >> i & 1) && (int)gld32(e + 0x2c) > 0 ? test_battle_hp(gld32(e + 0x10) == 1, (int)gld32(e + 0x28)) : 0;
+        if (hp) { gst32(e + 0x2c, (uint32_t)hp); g_test_hp |= 1u << i; }
+    }
+}
+static void who_is_there(gaddr b) {
     for (uint32_t i = 5; i < 13; i++) {
         const gaddr e = b + 0x180u + 0x780u * i, o = gld32(e + 0x5f8);
-        if (gld8(e) && gld32(e + 0x10) == 1) bst_saw((int)gld32(e + 0xc), gld32(e + 0xb8) >> 26 & 1, o && gld8(o + 0x76));
+        if (gld8(e) && gld32(e + 0x10) == 1) bst_saw((int)gld32(e + 0xc), gld32(e + 0xb8) >> 26 & 1, o && gld8(o + 0x76), (int)gld32(e + 0x2c), (int)gld32(e + 0x28));
     }
-    bst_battle(moment);
 }
 int rt_battle_look(void) {
     const gaddr gc = game_class();
     if (!gc || gld32(gc + 0x166dcu) != 4) return 0;
-    who_is_there(gc + 0x40518u, BST_GOES_ON);
+    test_hp(gc + 0x40518u);
+    who_is_there(gc + 0x40518u);
+    bst_battle(BST_GOES_ON);
     return 1;
 }  /* rewards.c */
-static void hk_battle_end(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; who_is_there(c->r[5], BST_ENDS); battle_ended(gld32(c->r[5] + 0x7394), gld32(c->r[5] + 0x737c), (int)c->r[1]); }  /* EndBattle: r5 = the battle, r1 = the mode after it */
+static void hk_battle_end(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; who_is_there(c->r[5]); bst_ended(gld32(c->r[5] + 0x7394), (int)gld32(c->r[5] + 0x8010)); battle_ended(gld32(c->r[5] + 0x7394), gld32(c->r[5] + 0x737c), (int)c->r[1]); }  /* EndBattle: r5 = the battle, r1 = the mode after it */
 static int hk_dead(g32 *c, gaddr pc, void *u) {  /* BattleClass::DeadBtlCharacter 0x83795: any KO path; 1.2.0 0x389d34 */
     (void)pc; (void)u;
     gaddr b = c->r[0], t = c->r[1];
@@ -141,7 +152,7 @@ static int hk_slow(g32 *c, gaddr pc, void *u) {  /* BattleClass::AddSlowlyStone 
  * the target's display / pending HP (+0xc4, read by the damage popup) is scaled; the enemies' HP (max +0x28, current +0x2c) once per battle
  * before its first hit. BTLACT side +0x10 (0 party, 1 enemy), slots +0x180 + i * 0x780 (13); battles meant to be lost (+0x737c bit 1) stay. */
 static int g_diff_done, g_hit_depth;
-static int hk_battle_init(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; g_diff_done = 0; who_is_there(c->r[0], BST_BEGINS); return G32_HOOK_CONTINUE; }
+static int hk_battle_init(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; g_diff_done = 0; g_test_hp = 0; who_is_there(c->r[0]); bst_battle(BST_BEGINS); return G32_HOOK_CONTINUE; }
 static void diff_battle_start(gaddr b) {
     if (g_diff_done) return;
     g_diff_done = 1;
@@ -314,6 +325,7 @@ static gaddr chara_of_event113(gaddr fc, int id) {
 static int hk_menu_se(g32 *c, gaddr pc, void *u) {
     (void)pc; (void)u;
     const gaddr lr = c->r[14] & ~1u;
+    if (lr == IMG32(0xd131e) && (int)c->r[1] == 1 && padui_hero_tap()) return G32_HOOK_RETURN;  /* as saves_rt.c: the list's own click for our tap */
     return menu_se_off((int)c->r[1], lr >= IMG32(0xb74e8) && lr < IMG32(0xb90d6)) ? G32_HOOK_RETURN : G32_HOOK_CONTINUE;
 }
 static int hk_guard_script(g32 *c, gaddr pc, void *u) {
@@ -347,6 +359,7 @@ static int hk_guard_mapinfo(g32 *c, gaddr pc, void *u) {  /* LoadMapInfo(this, d
     if (inside) return G32_HOOK_CONTINUE;  /* g32_call of the hooked function comes back here: let the body run */
     uint32_t args[3] = {c->r[0], c->r[1], c->r[2]};
     gaddr fc = c->r[0];
+    gl1_shelf_map(battles_ended);
     {   /* its sheets are unpacked ahead (runtime/sheetahead.c) */
         const gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
         if (args[1]) sheetahead_map(gc ? (int)gld32(gc + 0x190c0) : 0, (int)gld32(fc + 0xbf00), (const uint8_t *)G2H(args[1]));

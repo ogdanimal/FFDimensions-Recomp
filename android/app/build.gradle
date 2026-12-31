@@ -21,8 +21,8 @@ android {
         applicationId "com.ffdimensions.recomp"
         minSdk 29          // Dawn's Vulkan backend needs Vulkan 1.1 (Android 10+)
         targetSdk 35
-        versionCode 9062
-        versionName "0.9.6.2"
+        versionCode 9070
+        versionName "0.9.7"
         externalNativeBuild {
             cmake {
                 arguments "-DANDROID_PLATFORM=android-29", "-DANDROID_STL=c++_static",

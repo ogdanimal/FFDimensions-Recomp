@@ -31,7 +31,8 @@
   },
   "start": {
     "program": ["ffd.exe", "ffd", "FFDimensions.app"],
-    "env": { "FFD_DATA_DIR": "{data}" }
+    "env": { "FFD_DATA_DIR": "{data}" },
+    "opens": "game"
   },
   "saves": ["{data}/saves", "{data}/settings.ini"],
   "folders": {

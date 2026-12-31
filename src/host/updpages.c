@@ -1,6 +1,8 @@
 /* See updpages.h. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include "../runtime/win32.h"  /* Windows: unsetenv; before runtime.h */
 #include <SDL3/SDL_misc.h>
 #include "updpages.h"
 #include "update.h"
@@ -306,6 +308,19 @@ static int never(const update_info_t *i) { return i->state == UPDATE_OFF && (i->
 int up_rows(void) { update_info_t i; update_get(&i); return !never(&i); }
 int up_looks(void) { update_info_t i; update_get(&i); return i.yes; }
 int up_wants_ask(void) { update_info_t i; update_get(&i); return i.state == UPDATE_ASK || i.state == UPDATE_WENT_BACK; }
+static struct { int looked, offered, still, done; } g_q;
+void up_offered(void) { g_q.offered = 1; }
+int up_ask_over(void) { return g_q.done || g_q.offered || !up_wants_ask(); }
+int up_ask_due(int free) {
+    if (!g_q.looked) {  /* the mark is for this start only: a game that opens itself again must not inherit it */
+        g_q.looked = 1;
+        if (getenv(UP_OFFERED)) { g_q.offered = 1; unsetenv(UP_OFFERED); }
+    }
+    if (g_q.done) return 0;
+    g_q.still = free && !g_q.offered && up_wants_ask() ? g_q.still + 1 : 0;
+    if (g_q.still < 300) return 0;
+    return g_q.done = 1;
+}
 
 /* ---- the mark: a small window of ours in the lower right corner of the title. The lower left one is the run's (rifts_title.c), Square's line is in the
  * middle; its letters are about those of the title's menu (owner 12-29) */
@@ -389,7 +404,12 @@ static void version_draw(int win_w, int win_h) {
     font_menu = 0;
     if (w > 0) gl1_overlay_rgba_keep(cv.px, w, h, (int)right - w, (int)bottom - h, VERSION_SLOT, anew);
 }
-void upmark_draw(int win_w, int win_h) { mark_draw(win_w, win_h); version_draw(win_w, win_h); }
+void upmark_draw(int win_w, int win_h) {
+    gl1_overlay_fade(padui_title_fade());
+    mark_draw(win_w, win_h);
+    version_draw(win_w, win_h);
+    gl1_overlay_fade(1);
+}
 int upmark_button(int pb, int down) { char w[64]; return down && pb == M_BUTTON && due(w, sizeof w); }
 int upmark_pointer(int action, float x, float y) {
     const float near = g_m.h * .3f;

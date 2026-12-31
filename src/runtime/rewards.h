@@ -43,7 +43,9 @@ int encounter_scale(int ratio);
  * GetBattleResult reads its copy in place), flags: +0x7dd4 / +0x737c, next: the mode after it (+0x8bb0 / +0x8004): 1 = the title, the Game Over */
 enum { BATTLE_WON = 0x100, BATTLE_LOST = 0x200, BATTLE_ESCAPED = 0x400 };
 enum { BATTLE_NEXT_TITLE = 1, BATTLE_NEXT_FIELD = 3 };  /* next: lost, and not back to the field = a Game Over */
+int test_battle_hp(int foe, int full);  /* TEST FFD_TEST_BATTLE_HP=E,P: every battle begins with so many % of the enemies' and of the party's HP, at least 1 HP. The HP to begin with, 0 = as it is */
 void battle_ended(unsigned result, unsigned flags, int next);
+extern unsigned battles_ended;  /* how many since the start */
 extern void (*battle_ended_note)(unsigned result, unsigned flags, int next);  /* the host's (a run's counts); NULL = nobody asks */
 #define INVINCIBLE_STATUS_MASK 0x81c0u  /* Doom 0x8000 | Slow Petrify 0x100 | KO 0x80 | Petrify 0x40 */
 extern int g_invincible;

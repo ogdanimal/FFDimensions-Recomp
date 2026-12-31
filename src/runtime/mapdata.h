@@ -20,7 +20,8 @@ typedef struct { uint8_t kind, x, y, hides, moved, hx, hy; uint16_t event, flag,
  * Exits have no such thing: every one the game has switched on is in plain view (all 193 under an upper layer looked at, 12-28) */
 /* plain: a way the player can see as one (it gets a mark). 0 = a scene that ends on another map, a person who takes the party along, a chain or a lever that shows
  * what it opens: the party can get there by it, but it is no exit */
-typedef struct { uint8_t x, y, w, h, plain; uint16_t event, to; md_when when; } md_exit;     /* to: the map it leads to (same chapter), MD_BACK = where the party came from, or as the story has it */
+typedef struct { uint8_t x, y, w, h, plain, world; uint16_t event, to; md_when when; } md_exit;     /* to: the map it leads to (same chapter), MD_BACK = where the party came from, or as the story has it */
+/* world: it leads to a world map (below 100), maybe only once a scene is over: then `to` is the scene's map, the first one its script names */
 #define MD_BACK 0xffff
 typedef struct { uint16_t flag, old; uint8_t group; } md_copy;                        /* chapters 11 and 12: `flag` also counts as set when the old chapter's flag is */
 
@@ -30,10 +31,11 @@ typedef struct {
     int set[2], pal[2];            /* the two tile sheets, set -1 = none */
     uint16_t outside;              /* the tile the game draws past the map's end (as in a cell of layer 0) */
     int nlayers;
-    struct { uint8_t index; uint16_t *cell; } layer[8];  /* w * h: sheet (0, 1) << 8 | tile; tile 0 = empty but on layer 0 */
+    struct { uint8_t index, round; uint16_t *cell; } layer[8];  /* w * h: sheet (0, 1) << 8 | tile; tile 0 = empty but on layer 0. round: past its end the game begins it again: 1 sideways, 2 up and down */
     md_chest *chest; int nchest;
     md_exit *exit; int nexit;
     md_copy *copy; int ncopy;
+    uint16_t shop[4]; uint8_t nshop, inn;  /* its shops' titles: entries of the chapter's texts (mapnow_text), each once, at most four; an inn */
 } md_map;
 
 /* the maps lo..hi of a chapter, in the file's order, malloc'd; *n = how many. NULL = none or damaged files. A place = the hundred a map is in */

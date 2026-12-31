@@ -62,6 +62,7 @@ typedef struct {
     int always_run;      /* owner 12-12: 1 = walk at run speed without holding the run button (rewards.h run_*) */
     int field_zoom;      /* FZ_*: field zoom-out off / 1.25x / 1.5x (owner 12-12, docs/FIELD-ZOOM.md) */
     int bestiary_view;     /* 0 the compact view, 1 the big one: the one used last (beastpage.h) */
+    int bestiary_show;     /* what the bestiary's list shows: runtime/bestiary.h BST_SHOW_* (defeated, met, met + story, all); default met */
     int update_look;       /* "Look for updates": 0 not asked yet, 1 yes, 2 no. This and the next three are written by update.c only */
     int update_last;       /* the day of the last look (days since 1970); 0 = never */
     char update_skip[24], update_failed[24];  /* versions: the player skipped it; it did not work here (no mark on the title for either) */

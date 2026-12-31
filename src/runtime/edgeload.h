@@ -13,6 +13,7 @@ void edge_obb_hint(const char *obb_path);  /* before any engine runs (the first 
  * the map's two chip sheets (-1 = none). B83 (every edge; replaces the B65 clamp): 1 = draw *cell (slot << 8 | index; 0 = empty),
  * 3 = draw what the game draws outside (no clamp), 0 = no tables yet (the caller keeps the B65 rule). Not for 3D-view maps. */
 int edge_cell(int scen, int map, int layer, int w, int h, int col, int row, int set0, int set1, uint32_t *cell);
+int edge_kept(int scen, int map, int side);  /* past this side (EF_L ..) the game's own outside is the right one, by choice (edgefill.c, k_fallback) */
 
 /* the user's main.obb, read by name (pix2010.c): a malloc'd file, NULL if absent; the handle from ffobb_open */
 #include <stddef.h>

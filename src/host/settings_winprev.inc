@@ -181,7 +181,7 @@ static void wp_px_fill(ov_canvas *c, const uint8_t *px, int W, int H, float x, f
         if (cy < 0 || cy >= c->h) continue;
         for (int xx = 0; xx < pw; xx++) {
             int cx = X0 + xx, sx = (int)((xx + .5f) * W / pw);
-            if (cx >= 0 && cx < c->w) memcpy(c->px + ((size_t)cy * c->w + cx) * 4, px + ((size_t)sy * W + sx) * 4, 4);
+            if (cx >= 0 && cx < c->w && !ov_clipped(cx, cy)) memcpy(c->px + ((size_t)cy * c->w + cx) * 4, px + ((size_t)sy * W + sx) * 4, 4);
         }
     }
 }

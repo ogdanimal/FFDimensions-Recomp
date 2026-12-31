@@ -85,6 +85,8 @@ void ff_eng_set_playtime(int64_t ms) {
 static float g_ws_aspect;  /* 0 off, -1 = the window's shape, else width / height */
 static int g_ws_frame;     /* this frame's logical width when a screen opted in, else 0 */
 static int g_mapedge_pass; /* DrawMapField's wider / zoomed pass is drawing (map edges outdoors, mapedge.h) */
+static const mapedge_page_t *g_credits_pass;  /* ... on a page of the end credits (mapedge_credits) */
+static int g_credits_dx;   /* ... how far its names move into the middle of their half (mapedge_credits_dx) */
 static int g_nowrap_pass;  /* ... on the slot game's map, its x wrap off (mapedge_nowrap_map) */
 static float g_wide_now;   /* the factor last given to gl1_set_wide */
 static int g_ws_frame_h;   /* order B: this frame's field view height when narrower than 5:3, else 0 */
@@ -1029,6 +1031,13 @@ static int fm_hook(ctx_t *c, uint64_t addr) {
     }
     if (addr == 0x3c548c && g_fm_low_now)  /* M 12-19 (bug A): the message text's clip follows the Lower shift (the text vanished at 1920x1080) */
         c->x[2] = (uint64_t)(uint32_t)((int32_t)c->x[2] + g_fm_low_now);
+    /* the "next" arrow of a question: its message waits like any other for one step (state 3) before the Yes / No beside it takes the keys, so the arrow came up and went
+     * (owner 12-28: "the screen briefly flashes"). Not drawn on a question's last page */
+    if (addr == 0x3c527c && ctrlui_active() && (rd8(c->x[20] + 0x34c) & 8)) {
+        const uint64_t gd = rd64(c->x[0] + 0x44c90);
+        const int per = gd ? rd8(gd + 0x70) : 3;
+        if ((rd32(c->x[20] + 0x354) + 1) * per >= rd32(c->x[20] + 0x36c)) { c->v[0].f[0] = -2000.0f; return 1; }
+    }
     if (g_fm_dx < 0) return addr >= 0x3c4000 && addr < 0x3c6000;
     switch (addr) {
     case 0x3c5434: case 0x3c5818:  /* DrawWindow(x2 = x + 80, w4 = 480) */
@@ -1529,6 +1538,14 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         uint64_t f = c->x[0];
         int layer = (int)(uint32_t)c->x[1], col = (int)(uint32_t)c->x[2], row = (int)(uint32_t)c->x[3];
         if (layer < 0 || layer >= (int)rd32(f + 0xdc38)) return 0;
+        if (g_credits_pass) {  /* the end credits: the plain area behind the text (mapedge_cover); the other layers as everywhere */
+            if (layer == g_credits_pass->layer) {
+                mapedge_cover(g_credits_pass, &col, &row);
+                c->x[2] = (uint64_t)(uint32_t)col; c->x[3] = (uint64_t)(uint32_t)row;
+                return 0;
+            }
+            if (mapedge_page_end(g_credits_pass, layer, &col, &row)) { c->x[2] = (uint64_t)(uint32_t)col; c->x[3] = (uint64_t)(uint32_t)row; }
+        }
         if (g_nowrap_pass) {  /* the slot game: past an edge or above / below the machine, its plain cells (mapedge_repeat) */
             mapedge_repeat((int)rd32(f + 0xdc18), layer, &col, &row);
             c->x[2] = (uint64_t)(uint32_t)col; c->x[3] = (uint64_t)(uint32_t)row;
@@ -1580,6 +1597,7 @@ int rt_enhance(ctx_t *c, uint64_t off) {
                 return 1;
             }
         }
+        if (ent_flat_fire(game_class() ? (int)rd32(game_class() + 0x19fe0) : -1, (int)rd32(f + 0xdc10), (int)rd32(ch))) return 1;
         ent_out eo = {0, 0, 0, 256};
         {   /* B68 (entrance.h): scripted walk-ins. A scene: one of the map's events (count f + 0xf3d8, stack depth *(f + 0xf420), root frames
              * **(*(f + 0xf418) + 8 i), IsRootEventActive / IsEventSync) active and not parallel;
@@ -1600,7 +1618,14 @@ int rt_enhance(ctx_t *c, uint64_t off) {
                 int xr = ent_r32(ch + 0x34) + ent_r32(ch + 0x54), yr = ent_r32(ch + 0x58);  /* the real position (x / y may be motion-smoothed) */
                 ent_in a = {idx, xr, yr, (int)rd32(ch + 0x74), (int)rd32(ch + 0x78), cmd, n1,
                             xr - ent_r32(lsa + (uint64_t)L * 0x30) - (int)fx, yr - ent_r32(lsa + (uint64_t)L * 0x30 + 4) - (int)fy, (int)fx, (int)fy,
-                            (int)rd32(f + 0xdc18) * 32, (int)rd32(f + 0xdc1c) * 32, ev, 0, 0, x, y};
+                            (int)rd32(f + 0xdc18) * 32, (int)rd32(f + 0xdc1c) * 32, ev, 0, 0, x, y, (int)rd32(ch + 0xac), 0};
+                {   int cx = xr / 32, cy = yr / 32, w = (int)rd32(f + 0xdc18), h = (int)rd32(f + 0xdc1c), n = (int)rd32(f + 0xdc38), any = 0;
+                    uint64_t rec = rd64(f + 0xdc40);
+                    for (int l = 0; rec && l < n && !any; l++) {  /* a layer that goes round both ways is the sky */
+                        uint64_t r = rec + (uint64_t)l * 0x28, t = rd8(r) && !(rd8(r + 3) && rd8(r + 4)) ? rd64(r + 0x10) : 0;
+                        any = t && cx >= 0 && cy >= 0 && cx < w && cy < h && rd8(t + 2 * ((uint64_t)cy * (uint64_t)w + (uint64_t)cx));
+                    }
+                    a.nowhere = rec && xr >= 0 && yr >= 0 && cx < w && cy < h && !any; }
                 a.done = rd32(ch + 0x88) <= rd32(ch + 0x84) && rd32(ch + 0x68) <= rd32(ch + 0x44);  /* B97: MoveCharaEvent 0x3b7c84's "walk over" */
                 if (ev && (g_ent.s[idx].mode == 0 || g_ent.s[idx].mode == 4)) {  /* B86: a step-on event (boot 6) whose rect holds its cell: the map's
                                                                                  * event headers (*(FieldClass+0xf3e0), count +0xf3d8; id BE16 +0, rect +2..+5, boot +8) */
@@ -1638,6 +1663,10 @@ int rt_enhance(ctx_t *c, uint64_t off) {
             float fx = enh_f32(rd32(f + 0xfc14)), fy = enh_f32(rd32(f + 0xfc18));
             int sx = rd8(rec + (uint64_t)L * 0x28 + 3) ? mapedge_wrap_shift((int)fx, (int)rd32(f + 0xdc18) * 32) : 0;
             int sy = rd8(rec + (uint64_t)L * 0x28 + 4) ? mapedge_wrap_shift((int)fy, (int)rd32(f + 0xdc1c) * 32) : 0;
+            {   int wx = 0, wy = 0, n = (int)rd32(f + 0xdc38);  /* layers that do not go round */
+                for (int l = 0; l < n; l++) if (rd8(rec + (uint64_t)l * 0x28)) { wx |= !rd8(rec + (uint64_t)l * 0x28 + 3); wy |= !rd8(rec + (uint64_t)l * 0x28 + 4); }
+                if ((wx && rd8(rec + (uint64_t)L * 0x28 + 3) && mapedge_wrap_copy(x - (int)rd32(lsa + (uint64_t)L * 0x30), (int)fx, (int)rd32(f + 0xdc18) * 32, 336)) ||
+                    (wy && rd8(rec + (uint64_t)L * 0x28 + 4) && mapedge_wrap_copy(y - (int)rd32(lsa + (uint64_t)L * 0x30 + 4), (int)fy, (int)rd32(f + 0xdc1c) * 32, 208))) return 1; }
             if (!sx && !sy && !eo.dx && !eo.dy && eo.alpha >= 256) return 0;
             uint64_t la = lsa + (uint64_t)L * 0x30;
             int lx = (int)rd32(la), ly = (int)rd32(la + 4), px = (int)rd32(ch + 0x54), py = (int)rd32(ch + 0x58), al = (int)rd32(ch + 0x6c);
@@ -1680,7 +1709,18 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         g_ws_frame_h = dst ? ws_view_h(ws_axes(g_ws_aspect, rd32(dst), rd32(dst + 4)).fy) : 0;  /* order B: field rows */
         return 0;
     }
+    case 0x3c6f58: {  /* FieldClass::DrawSentence(field, gfx): the end credits' names in the middle of their half; 16 slots of 0x48 from +0x5bc, x at +0x2c (its clip box goes along) */
+        static int in_sentence;
+        const uint64_t f = c->x[0], gc = game_class();
+        if (in_sentence || !g_credits_dx || !gc || !mapedge_credits((int)rd32(gc + 0x19fe0), (int)rd32(f + 0xdc10))) return 0;
+        const uint32_t dx = (uint32_t)g_credits_dx;
+        for (uint64_t i = 0, x = f + 0x5bc + 0x2c; i < 16; i++, x += 0x48) wr32(x, rd32(x) + dx);
+        call_body(c, off, &in_sentence);
+        for (uint64_t i = 0, x = f + 0x5bc + 0x2c; i < 16; i++, x += 0x48) wr32(x, rd32(x) - dx);
+        return 1;
+    }
     case 0x3beb1c: {  /* FieldClass::DrawMapField(field, gfx, zoom): the field pass, at W */
+        if (!in_mapfield) g_credits_dx = 0;
         /* B154: the world map's haze (+0xf9d0, read by Set3DFog, called only from here) in the colour of the i-mode Dusk sky; the game's back after */
         static int in_haze;
         if (!in_haze && !in_mapfield) {
@@ -1734,7 +1774,22 @@ int rt_enhance(ctx_t *c, uint64_t off) {
         int nl = (int)rd32(field + 0xdc38);
         g_nowrap_pass = lrec && mapedge_nowrap_map((int)rd32(field + 0xdc10));  /* the slot game: no x wrap in this pass (mapedge.h) */
         for (int i = 0; g_nowrap_pass && i < nl && i < 8; i++) { wx[i] = (uint8_t)rd8(lrec + (uint64_t)i * 0x28 + 3); *(uint8_t *)(uintptr_t)(lrec + (uint64_t)i * 0x28 + 3) = 0; }
+        const uint64_t gc_ = game_class();
+        g_credits_pass = lrec && gc_ ? mapedge_credits((int)rd32(gc_ + 0x19fe0), (int)rd32(field + 0xdc10)) : NULL;
+        if (g_credits_pass && g_credits_pass->layer >= nl) g_credits_pass = NULL;
+        if (g_credits_pass) {
+            int dw = 0, dh = 0;
+            gl1_window_size(&dw, &dh);
+            g_credits_dx = mapedge_credits_dx(g_credits_pass, vw, zw, ws_side_inset_u(dw, dh, ws_pixel_k(dw, dh)));
+        }
+        uint8_t *const cx = g_credits_pass ? (uint8_t *)(uintptr_t)(lrec + (uint64_t)g_credits_pass->layer * 0x28 + 3) : NULL, cx_was = cx ? *cx : 0;
+        uint8_t *const ex = g_credits_pass && g_credits_pass->end ? (uint8_t *)(uintptr_t)(lrec + 3) : NULL, ex_was = ex ? *ex : 0;  /* (its lowest layer: mapedge_page_end needs the column before the repeat) */
+        if (cx) *cx = 0;
+        if (ex) *ex = 0;
         call_body(c, off, &in_mapfield);
+        if (ex) *ex = ex_was;
+        if (cx) *cx = cx_was;
+        g_credits_pass = NULL;
         for (int i = 0; g_nowrap_pass && i < nl && i < 8; i++) *(uint8_t *)(uintptr_t)(lrec + (uint64_t)i * 0x28 + 3) = wx[i];
         g_nowrap_pass = 0;
         g_mapedge_pass = 0;

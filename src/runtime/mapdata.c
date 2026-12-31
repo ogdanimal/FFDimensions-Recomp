@@ -18,7 +18,7 @@ static const uint8_t *take(rd *r, size_t n) {  /* n bytes, NULL = not there */
     return r->p - n;
 }
 
-enum { HEAD = 0x3f, OP_VARIABLE = 3, OP_FLAG = 4, OP_PUT = 0x20, OP_SHOW = 0x21, OP_IF = 0x3d, OP_MAP = 0x41, OP_CALL = 0x66, OP_VARLIST = 0x6b, CALL_CHEST = 259, CALL_MAP = 260, REG_FLAG = 12, REG_KIND = 13 };
+enum { HEAD = 0x3f, OP_VARIABLE = 3, OP_FLAG = 4, OP_PUT = 0x20, OP_SHOW = 0x21, OP_IF = 0x3d, OP_MAP = 0x41, OP_SHOP = 0x4f, OP_CALL = 0x66, OP_VARLIST = 0x6b, CALL_CHEST = 259, CALL_MAP = 260, CALL_INN = 264, REG_FLAG = 12, REG_KIND = 13 };
 typedef struct { const uint8_t *p; int n; } line_t;  /* p[0] = the command */
 
 static md_when when_of(const uint8_t *hd) {
@@ -87,6 +87,7 @@ static int plain_way(const uint8_t *hd, const line_t *ls, int n) {
 }
 static int exit_of(md_map *m, const uint8_t *hd, const line_t *ls, int n) {
     void *tmp;
+    md_exit *e = NULL;
     int to = -1;  /* register 0 of the running script: a map, MD_BACK = a number only the game knows, -1 = never given */
     if (hd[8] < 1 || hd[8] == 4 || hd[8] == 5 || hd[8] > 8) return 1;  /* only what the hero touches, stands on or talks to: no script that runs by itself */
     for (int j = 0; j < n; j++) {
@@ -101,11 +102,11 @@ static int exit_of(md_map *m, const uint8_t *hd, const line_t *ls, int n) {
         else if (l.n >= 4 && l.p[0] == OP_MAP && !(l.p[1] & 1)) go = (int)be(l.p + 2, 2);
         else if (calls(l, CALL_MAP)) go = to;
         if (go < 0 || go == m->id || go > MD_BACK) continue;
+        if (e) { e->world |= go < 100; continue; }
         for (int i = 0; i < m->nexit; i++) if (m->exit[i].x == hd[2] && m->exit[i].y == hd[3] && m->exit[i].event == be(hd, 2)) return 1;  /* one mark an event */
-        md_exit *e = ADD(m->exit, m->nexit);
+        e = ADD(m->exit, m->nexit);
         if (!e) return 0;
-        e->x = hd[2]; e->y = hd[3]; e->w = hd[4] ? hd[4] : 1; e->h = hd[5] ? hd[5] : 1; e->event = (uint16_t)be(hd, 2); e->to = (uint16_t)go; e->when = when_of(hd); e->plain = (uint8_t)plain_way(hd, ls, n);
-        return 1;
+        e->x = hd[2]; e->y = hd[3]; e->w = hd[4] ? hd[4] : 1; e->h = hd[5] ? hd[5] : 1; e->event = (uint16_t)be(hd, 2); e->to = (uint16_t)go; e->when = when_of(hd); e->plain = (uint8_t)plain_way(hd, ls, n); e->world = go < 100;
     }
     return 1;
 }
@@ -134,6 +135,17 @@ static int copies_of(md_map *m, const uint8_t *hd, const line_t *ls, int n) {
     return 1;
 }
 
+static void trade(md_map *m, line_t l) {  /* what one can do in there. SHOP: its kind, then the title's entry */
+    m->inn |= calls(l, CALL_INN);
+    if (l.n < 4 || l.p[0] != OP_SHOP || m->nshop == 4) return;
+    /* the counter in there lacks the mark (0x20) that lets one talk across it, and the seller stands closed in: nobody can use that shop, so the map must not name one. The inn beside it
+     * works, and in the map's copy 1610 the shop opens. The only one of the 174 shops and inns with a person to talk to; tried in both versions, 12-29 */
+    if (m->scen == 6 && m->id == 1600) return;
+    const uint16_t t = (uint16_t)be(l.p + 2, 2);
+    for (int i = 0; i < m->nshop; i++) if (m->shop[i] == t) return;
+    m->shop[m->nshop++] = t;
+}
+
 static int events(md_map *m, rd *r) {
     const int n = (int)num(r, 1);
     line_t *ls = NULL;
@@ -154,6 +166,7 @@ static int events(md_map *m, rd *r) {
         for (int j = 0; ok && j < nl; j++) if (calls(ls[j], CALL_CHEST)) ok = chest_line(m, hd, ls, j);
         for (int j = 0; j < nl; j++) {
             const uint8_t *p = ls[j].p;
+            trade(m, ls[j]);
             if (ls[j].n >= 3 && p[0] == OP_SHOW) shown[p[1]] = 1;
             if (ls[j].n < 7 || p[0] != OP_PUT || p[2]) continue;
             shown[p[3]] = 1;
@@ -200,6 +213,7 @@ static int map_read(const uint8_t *b, size_t size, md_map *m) {
         if (!d) return 0;
         for (size_t k = 0; k < cells; k++) d[k] = (uint16_t)(c[2 * k] | c[2 * k + 1] << 8);
         m->layer[m->nlayers].index = (uint8_t)i;
+        m->layer[m->nlayers].round = (uint8_t)((rec[5] != 0) | (rec[6] != 0) << 1);
         m->layer[m->nlayers++].cell = d;
     }
     take(&r, 6);

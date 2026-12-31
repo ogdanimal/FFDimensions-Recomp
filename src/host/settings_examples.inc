@@ -1,7 +1,7 @@
 /* Settings > Interface: the examples of the Portraits and Mini map rows (owner 12-27). Pictures of the game (lookpic.c: the player's own files, as the game
  * shows its art now) with the game's windows drawn over them; the faces are the player's art pack's (runtime/portraits.c), a plain head without one.
  * The line in the message window is made up. The battle and dialog window rows have the game's own saved pictures (settings_winprev.inc). */
-static int ex_row(int r) { return r == R_MFACES || r == R_DFACES || r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA; }
+static int ex_row(int r) { return r == R_MFACES || r == R_DFACES || r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA || r == R_BSTSHOW; }
 static const struct { const char *name; int id, lv, hp, mp; } k_ex_hero[3] = {{"Sol", 0, 3, 71, 21}, {"Diana", 6, 1, 38, 25}, {"Glaive", 7, 3, 81, 16}};
 
 /* the pictures the last drawing asked for: they are made between two frames, and the page is drawn again when one is ready */
@@ -16,6 +16,7 @@ static lookpic_t ex_pic(int kind, int w, int h) {
 }
 static unsigned ex_tick(int shown) {  /* every frame of the menu; another number = draw the page again */
     unsigned sum = 1;
+    if (shown && g_sel == R_BSTSHOW) return 1 + bst_change();  /* (the names are there as soon as the book is read) */
     if (!shown || !ex_row(g_sel) || g_ex_sel != g_sel) return 0;
     int wait = 0;
     for (int i = 0; i < g_ex_n; i++) wait |= lookpic_get(g_ex_ask[i].kind, 0, "", g_ex_ask[i].w, g_ex_ask[i].h).wait;
@@ -36,11 +37,14 @@ static const uint8_t *ex_face(int i) {
     return g_ex_face[i];
 }
 /* RGBA over what is there, stretched to a page rect: each pixel the part of the picture below it, averaged */
-static void ex_blit(ov_canvas *c, const uint8_t *px, int W, int H, float x, float y, float w, float h, float alpha) {
-    const float k = g_v2_k;
-    const int X0 = (int)(g_v2_ox + x * k + .5f), Y0 = (int)(g_v2_oy + y * k + .5f), pw = (int)(w * k + .5f), ph = (int)(h * k + .5f);
-    if (!px || pw < 1 || ph < 1) return;
-    for (int yy = 0; yy < ph; yy++) for (int xx = 0; xx < pw; xx++) {
+typedef struct { ov_canvas *c; const uint8_t *px; int W, H, X0, Y0, pw, ph; float alpha; } ex_blit_t;
+static void ex_blit_rows(void *user, int from, int to) {  /* (par_rows) */
+    const ex_blit_t *const b = user;
+    ov_canvas *const c = b->c;
+    const uint8_t *const px = b->px;
+    const int W = b->W, H = b->H, X0 = b->X0, Y0 = b->Y0, pw = b->pw, ph = b->ph;
+    const float alpha = b->alpha;
+    for (int yy = from; yy < to; yy++) for (int xx = 0; xx < pw; xx++) {
         const int cx = X0 + xx, cy = Y0 + yy;
         if (cx < 0 || cy < 0 || cx >= c->w || cy >= c->h || ov_clipped(cx, cy)) continue;
         int u0 = xx * W / pw, u1 = (xx + 1) * W / pw, v0 = yy * H / ph, v1 = (yy + 1) * H / ph;
@@ -58,6 +62,13 @@ static void ex_blit(ov_canvas *c, const uint8_t *px, int W, int H, float x, floa
         for (int i = 0; i < 3; i++) d[i] = (uint8_t)((float)sum[i] / (float)a * t + (float)d[i] * (1 - t) + .5f);
         d[3] = 255;
     }
+}
+static void ex_blit(ov_canvas *c, const uint8_t *px, int W, int H, float x, float y, float w, float h, float alpha) {
+    const float k = g_v2_k;
+    const int X0 = (int)(g_v2_ox + x * k + .5f), Y0 = (int)(g_v2_oy + y * k + .5f), pw = (int)(w * k + .5f), ph = (int)(h * k + .5f);
+    if (!px || pw < 1 || ph < 1) return;
+    ex_blit_t b = {c, px, W, H, X0, Y0, pw, ph, alpha};
+    par_rows(ph, 16, ex_blit_rows, &b);
 }
 static void ex_head(float x, float y, float s) {  /* no art pack: a plain head and shoulders in a square of s */
     const uint32_t col = V2C(126, 146, 214);
@@ -144,8 +155,34 @@ static void ex_menu(ov_canvas *c, float x, float y, float w, float h) {
         }
     }
 }
+/* four lines of the bestiary's list as its page draws them, with what is known about each: made up, not from the player's own list */
+static void ex_beasts(ov_canvas *c, float x, float y, float w, float h) {
+    static const char *const what[4] = {"beaten", "met", "in your story", "not met yet"};
+    static const uint8_t white[BST_SHOWS] = {1, 3, 7, 3};
+    const uint32_t gray = V2C(144, 154, 176);
+    const int show = bst_show();
+    const float row = h / 5, u = w / 715, z = 34 * u;
+    ex_window(c, x, y, w, h, 1);
+    float fit = z;  /* one size for all the names, beside the longest word at the right */
+    for (int i = 0; i < 4; i++) fit = fminf(fit, fp_fit(bst_example(i) ? bst_example(i) : "???", z, w - 160 * u - bp_text_width(what[2], 26 * u)));
+    for (int i = 0; i < 4; i++) {
+        const int own = white[show] >> i & 1, seen = own || show == BST_SHOW_ALL;
+        const float ry = y + row * ((float)i + .5f);
+        char t[8];
+        snprintf(t, sizeof t, "%d", i + 1);
+        bp_text_vc(x + 70 * u, ry, row, t, z, own ? V2_SOFT : gray, 2);
+        const char *s = seen ? bst_example(i) : "???";
+        bp_text_line(x + 100 * u, ry, row, s, fit, own ? V2_WHITE : gray);
+        bp_text_vc(x + w - 40 * u, ry, row, what[i], 26 * u, V2_GROUP, 2);
+    }
+}
 static int ex_draw(ov_canvas *c, float bx, float by, float bw, float bh) {
     const int W = g_pix_w, H = g_pix_h;
+    if (g_sel == R_BSTSHOW) {
+        const float w = fminf(bw - 6, (bh - 6) * 16 / 9), h = w * 9 / 16;
+        ex_beasts(c, bx + (bw - w) / 2, by + (bh - h) / 2, w, h);
+        return 1;
+    }
     if (g_sel != R_MFACES && g_sel != R_DFACES) return 0;
     if (W <= 0 || H <= 0) return 1;
     const float fr = 3;

@@ -124,6 +124,7 @@
     X(CUI_MENU_8A4, 0x8a4, 0x810)  /* the widget table (32 x 0x18: id, x, y, w, h, flags) */ \
     /* W #11 (ctrlui_w.c): the title */ \
     X(CUI_GAME_169F8, 0x169f8, 0x15da8)  /* the title logo position (x, y floats; 1.1.3 TitleSceneDraw literal pool) */ \
+    X(CUI_GAME_169E4, 0x169e4, 0x15d9c)  /* the title's clock: ticks since it began, 0 while the wipe before it runs (TitleScene 0x3daaf0 / 0xbd880) */ \
     X(CUI_GAME_17654, 0x17654, 0x16730)  /* the title menu entry count (SetTitleSceneSelectMode) */ \
     X(CUI_GAME_1766C, 0x1766c, 0x16748)  /* its entries' ids (2 Resume, 1 Load Game, 0 New Game, 6 Help) */ \
     X(CUI_GAME_17648, 0x17648, 0x16724)  /* the id of the entry chosen last (TitleScene, state 3) */ \
@@ -143,6 +144,7 @@
     X(CUI_GAME_4DE60, 0x4de60, 0x488dc)  /* 1 */ \
     X(CUI_GAME_4DEE8, 0x4dee8, 0x48934)  /* 1 */ \
     X(CUI_GAME_4DEF0, 0x4def0, 0x48938)  /* 14 */ \
+    X(CUI_GAME_4DF10, 0x4df10, 0x4894c)  /* the last window's answer: 100 = Yes or OK, 101 = No */ \
     X(CUI_GAME_4DEF4, 0x4def4, 0x4893c)  /* 1 (finding 18b: the dialog type, 1 = Yes / No) */ \
     X(CUI_GAME_4E0C8, 0x4e0c8, 0x48a58)  /* 14 */ \
     X(CUI_GAME_4E0EC, 0x4e0ec, 0x48a7c)  /* 4 */ \
@@ -290,7 +292,9 @@ enum { CUI_FN_HAND_DRAW, CUI_FN_SET_VIEW_ENABLE_ITEM, CUI_FN_RESERVE_SE, CUI_FN_
        CUI_FN_CREATE_JOB_LIST, CUI_FN_CHANGE_JOB, CUI_FN_EQUIP_FITS_BAG /* anyjob.c */,
        CUI_FN_ERR_ICONS, CUI_FN_ERR_WORD /* 0.9.2: a party row's ailments */,
        CUI_FN_PASSIVE_DATA, CUI_FN_ABILITY_DRAW, CUI_FN_KEY_SELECT /* abilpage.c */,
-       CUI_FN_MAGIC_HELP, CUI_FN_USE_SELECT_DRAW /* magicpage.c */, CUI_FN_COUNT };
+       CUI_FN_MAGIC_HELP, CUI_FN_USE_SELECT_DRAW /* magicpage.c */,
+       CUI_FN_USER_VALUE, CUI_FN_USER_MESSAGE, CUI_FN_JOB_DATA, CUI_FN_SYSTEM_MESSAGE, CUI_FN_FONT_SET_SIZE /* statuspage.c */,
+       CUI_FN_START_DIALOG /* equipask.c */, CUI_FN_COUNT };
 #ifdef FFD_V113
 /* ---- 1.1.3 side (guest = flat 32-bit map at g_base, hooks = g32 *; implementations of the non-inline parts: src/v113/cui_eng113.c) */
 /* TD_*: the vtable slot holds the Thumb function address (bit 0 set; hookmap rows, V) */
@@ -409,6 +413,12 @@ static const uint32_t cui_fn120[CUI_FN_COUNT] = {
     0x403720,  /* MenuClass::MenuKeySelect(menu, index, 1 = Up / Down or 0 = Left / Right, count, wrap): the index a key leads to */
     0x410cfc,  /* MenuClass::DrawMagicHelp(menu, gfx, spell, x, y) */
     0x4107f4,  /* MenuClass::DrawUseSelectChar(menu, gfx, -, -, -, all): the heroes a spell or an item can be used on */
+    0x3e7b50,  /* GameClass::SetUserValue(gc, i, v): the number a layout record shows */
+    0x3e7b64,  /* GameClass::SetUserMessage(gc, i, str): .. the string */
+    0x3e3930,  /* GameClass::GetJobData(gc, job): a job's record */
+    0x3e0f00,  /* GameClass::GetSystemMessage(gc, id) */
+    0x3701c0,  /* MtxFont::SetSize(font, size, true) */
+    0x3edbd0,  /* GameClass::StartDialog(gc, 1 = Yes / No, title or 0, text, -, -, bool): the game's message window; it copies the texts */
 };
 /* call a guest function on the current guest thread; cui_call_nested from inside a hook: the registers are restored afterwards */
 static inline uint64_t cui_call(int fn, int nargs, const uint64_t *args) { return guest_call(ctx_current(), IMG(cui_fn120[fn]), nargs, args); }

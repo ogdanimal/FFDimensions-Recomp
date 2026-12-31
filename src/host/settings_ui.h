@@ -73,7 +73,7 @@ int settings_ui_map_close(void);  /* 1 = the map page was up and is closed (sett
 void settings_ui_flush(void);  /* the app goes to the background: a choice that is not in the file yet is written */
 int settings_ui_active(void);
 int settings_ui_map(void);     /* what is open is the map page */
-int settings_ui_opened(void);  /* the menu was opened in this run (savedpics: the Preview pictures are taken then) */
+int settings_ui_opened(void);  /* how often the menu was opened in this run (savedpics: the Preview pictures are taken anew after that) */
 int settings_ui_new_menu(void);  /* the new settings menu is on (its Preview uses the saved pictures) */
 int settings_ui_peek(void);
 int settings_ui_take_redraw(void);  /* the new menu: a value that changes the game picture changed (once; the host draws the game anew) */   /* the new menu: Y held = "hold to see the game" (no dim, no menu) */
@@ -92,4 +92,5 @@ void settings_ui_draw(int win_w, int win_h);
 int settings_ui_capture_pad(int sdl_button_or_trigger);
 int settings_ui_capture_key(int sdl_scancode);
 void settings_ui_window(ov_canvas *c, float k, float ox, float oy, float x, float y, float w, float h);  /* a window in the player's menu style and colour (namepage.c) */
+int settings_ui_window_solid(float k, float ox, float oy, float x, float y, float w, float h, dirty_box_t *o);  /* the pixels it covers for certain; 0 = none */
 int settings_ui_window_key(void);                        /* another number = those windows look different */

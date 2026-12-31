@@ -74,6 +74,7 @@ int cmdlay_freed(uint64_t p, size_t n);       /* cmdlay.c: the main page's two l
 void padui_stick2(float x, float y);          /* right stick (step 6h): world-map viewer pan */
 void padui_stick2_key(int dir, int down);     /* keyboard I J K L = right stick up / left / down / right (dir = PB_UP..PB_RIGHT) */
 void padui_stick(float x, float y);           /* left stick: walking (keys_stick) and a d-pad for menus */
+void padui_stick_held(float x, float y);      /* where the stick is when a page of ours closes: still held, so no press for the game (the title began its slide) */
 void padui_release_all(void);                 /* focus lost */
 void padui_pointer(void);                     /* mouse/touch used: hide the focus frame until the next pad press */
 void padui_surface(int w, int h);             /* surface size in pixels (sizeChange) */
@@ -164,6 +165,7 @@ int ctrlui_wm_rect(int *L, int *W);  /* ctrlui_hooks.c: B69, the world-map panel
 int padui_worldmap_back(uint64_t item);                 /* controller UI step 6g: the world-map viewer's Back button (JobsMenuButton) */
 int padui_config_tab(uint64_t item);                      /* controller UI step 6h: config page tabs 1 2 3 (MenuWidget 0x18d..0x18f) */
 void padui_config_row(void *ctx, uint64_t item);          /* padui.c: config option values laid out by label width (controller mode), pristine when off */
+void padui_shop_page(void);                                /* padui.c: LB / RB in a shop's list: hands the game the row to go to */
 int padui_shop_choice(void);                               /* padui.c: a shop's hand is on Buy / Sell, not in the list (controller look) */
 int padui_shop_list(void);                                 /* padui.c: a shop's list has the hand: 1 buy, 2 sell, 0 = neither (controller look) */
 void padui_shop_tabs(float db, float ds, int wb, int ws);   /* padui.c: the shop Buy / Sell labels moved by db / ds (label widths wb / ws): zones follow */
@@ -221,6 +223,7 @@ int padui_title_pre(void *hook, int lay_id, int si, int xi, int yi, int ai);  /*
 void padui_title_post(void);
 int padui_title_menu_box(int r[4]);  /* the title's own menu in window pixels, 0 = not open */
 int padui_title_step(void);          /* TitleScene's step, 0..3 = start, touch, slide, menu; more: it fades, ends or shows something else; -1 = not the title */
+float padui_title_fade(void);        /* 0..1: what we show on the title comes up with the game's own line there */
 int padui_title_page(int r[4]);      /* the touch look's white title page in window pixels; returns where the game's own picture (its 384 units) ends in it */
 int padui_title_box(int r[4]);   /* the title window in window pixels, 0 = none this frame */
 int padui_title_fill(int x, int y, int w, int h);                      /* padui.c: "Character" (the LB / RB pair's word) in the game's language */
@@ -230,6 +233,8 @@ int padui_name_mode(void);                               /* 1 = the scene is up 
 int padui_name_soon(void);                               /* 1 = it is up and opens the text box by itself with its next tick (controller look) */
 int padui_name_info(padui_name_t *o);                    /* 0 = it is not */
 void padui_name_accept(void);                            /* the game's own Accept, as soon as it can be pressed */
+int padui_magic_whom(uint64_t menu);                      /* 1 = the Magic page asks for the hero: state 2, and 3 = the one tick after a cast in which the game builds its list anew */
+int padui_hero_tap(void);                                /* 1 = our own tap on a hero's row (Item) is under way: the game's list clicks for every tap */
 void padui_sound(int se);                                /* the game's sound on its next tick: 1 cursor, 3 not possible */
 const char *padui_sysmsg(int id);                        /* the game's own string in the running language, or NULL */
 /* language packs (langpack.c, GitHub issue #3): Spanish = the engine in English with the English column of each text table replaced */

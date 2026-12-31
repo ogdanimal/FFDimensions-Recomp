@@ -8,7 +8,7 @@
 #      exit 1 and the one-line "wrong-input game ..." the launcher shows
 #   5. the package's recomplauncher.json is the repository's (the launcher-json job checks that one against the schema)
 #   5b. "What's new in this version": the lines of release-notes/v<version>.short.txt are in the program
-#   6. unit tests (Linux only: pure C, the same on every platform): tools/win/obbfile-test.c, artkeep-test.c, newstext-test.c, winfit-test.c, ratelist-test.c, remap-test.c, tools/win/remap-places-test.c, padstate-test.c, fourjob-test.c, savelimit-test.c, rando-test.c, overlay-test.c, runfile-test.c, runcount-test.c, textsafe-test.c, savecheck-test.c, titleword-test.c, tilehole-test.c, mapsave-test.c, sheetahead-test.c,
+#   6. unit tests (Linux only: pure C, the same on every platform): tools/win/obbfile-test.c, artkeep-test.c, dirty-test.c, newstext-test.c, winfit-test.c, ratelist-test.c, remap-test.c, tools/win/remap-places-test.c, padstate-test.c, fourjob-test.c, savelimit-test.c, rando-test.c, overlay-test.c, runfile-test.c, runcount-test.c, textsafe-test.c, savecheck-test.c, titleword-test.c, tilehole-test.c, mapsave-test.c, sheetahead-test.c,
 #      tools/ci/hidewin-check.sh (no window past the guard of hidden runs),
 #      tools/ci/dl-rules.c (the download's rules), curl's numbers, tools/pack/test-pack-source.sh (wrong address files stop the build)
 #   7. ARCHIVE given: refuse-game + pathcheck on it (as release.yml does on the draft)
@@ -98,7 +98,7 @@ fi
 
 if [ "$EXE" = "$PKG/ffd" ]; then
     CC=${CC:-cc}
-    for t in newstext-test obbfile-test artkeep-test winfit-test padstate-test fourjob-test savelimit-test rando-test overlay-test runfile-test runcount-test textsafe-test savecheck-test titleword-test tilehole-test ratelist-test mapsave-test sheetahead-test mapdata-test bstdata-test bstseen-test mapplace-test mapseen-test mapview-test twofinger-test; do
+    for t in dirty-test newstext-test obbfile-test artkeep-test oggkeep-test winfit-test padstate-test fourjob-test savelimit-test rando-test overlay-test runfile-test runcount-test textsafe-test savecheck-test titleword-test tilehole-test ratelist-test mapsave-test sheetahead-test mapdata-test bstdata-test bstseen-test bstcount-test bstold-test mapplace-test mapseen-test mapview-test twofinger-test entrance-test; do
         if "$CC" -O1 -Wall -Werror -o "$T/$t" "$R/tools/win/$t.c" -lm && "$T/$t" > "$T/$t.txt"; then ok "unit $t ($(grep -c '^PASS ' "$T/$t.txt") cases)"
         else no "unit $t" "$(grep FAIL "$T/$t.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi
     done

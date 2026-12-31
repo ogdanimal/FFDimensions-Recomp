@@ -1,13 +1,19 @@
 /* The blue game window's pages, see bluepage.h. Positions are those of the approved mockups, a 1920x1080 page scaled to the view. */
 #include "bluepage.h"
+#include "par.h"
 #include "custom_assets.h"
 #include "remap.h"
 #include "settings.h"
 #include "settings_ui.h"
 #include "styleart.h"
+#include "../gfx/gl1.h"
 #include "../runtime/runtime.h"
+#include "../runtime/testhooks.h"
 
 #include <math.h>
+#include <SDL3/SDL_stdinc.h>
+#include <SDL3/SDL_surface.h>
+#include <SDL3/SDL_timer.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,16 +39,44 @@ void bp_view_keep(int back) {
 }
 
 uint64_t *bp_sig;
-static int sig(char what, const float *f, int n, const char *s, uint32_t a, uint32_t b) {  /* 1 = noted, do not draw */
-    if (!bp_sig) return 0;
-    uint64_t h = *bp_sig;
-#define MIX(p, len) for (size_t i_ = 0; i_ < (size_t)(len); i_++) h = (h ^ ((const uint8_t *)(p))[i_]) * 1099511628211ull
-    MIX(&what, 1); MIX(f, sizeof *f * (size_t)n); MIX(&a, sizeof a); MIX(&b, sizeof b);
-    if (s) MIX(s, strlen(s) + 1);
-#undef MIX
-    *bp_sig = h;
+dirty_t *bp_dirty;
+static int t_width(const char *s, float z);
+/* the pixels a shape may touch, generously; 0 = not known (dirty.h: then the whole page is drawn when it is another one). f: as in its SIG */
+static int shape_box(char what, const float *f, const char *s, uint32_t a, dirty_box_t *o) {
+    float x = f[0], y = f[1], w = 0, h = 0, g = 2;  /* g: pixels around it */
+    switch (what) {
+    case 'r': w = f[2]; h = f[3]; g += f[5] * K; break;
+    case 'w': case 'W': w = f[2]; h = f[3]; g += 44 * K; break;  /* (its shadow; the thick frames) */
+    case 'm': case 'o': case 's': w = f[2]; h = f[3]; break;
+    case 'e': w = f[2] / K; h = f[3] / K; x -= w / 2; y -= h / 2; break;
+    case 'a': w = h = f[2] * 3; x -= w / 2; y -= h / 2; break;
+    case 'h': case 'd': x -= 125 * f[2]; y -= 45 * f[2]; w = 150 * f[2]; h = 150 * f[2]; break;
+    case 't': case 'v': case 'b': {  /* a text: its line first, then its width (that costs more) */
+        const float z = what == 't' ? f[2] : what == 'v' ? f[3] : f[4], mid = what == 't' ? y - .35f * z : y + (what == 'v' ? f[2] : f[3]) / 2;
+        y = mid - z; h = 2 * z; g = z * K * .3f + 3;
+        if (ov_clip.on && !bp_dirty && ((int)floorf(OY + y * K - g) >= ov_clip.y1 || (int)ceilf(OY + (y + h) * K + g) <= ov_clip.y0)) { *o = (dirty_box_t){0, 0, 0, 0}; return 1; }
+        w = (float)t_width(s, z) / K;
+        if (what == 'b') x += (f[2] - w) / 2; else x -= a == 1 ? w / 2 : a == 2 ? w : 0;
+        break;
+    }
+    default: return 0;
+    }
+    *o = (dirty_box_t){(int)floorf(OX + x * K - g), (int)floorf(OY + y * K - g), (int)ceilf(OX + (x + w) * K + g), (int)ceilf(OY + (y + h) * K + g)};
     return 1;
 }
+static int sig(char what, const float *f, int n, const char *s, uint32_t a, uint32_t b) {  /* 1 = noted, do not draw (also: it lies outside the part that is drawn now) */
+    dirty_box_t o = {0, 0, 0, 0};
+    if (!bp_sig) return ov_clip.on && shape_box(what, f, s, b, &o) && ov_clip_misses(o.x0, o.y0, o.x1, o.y1);
+    uint64_t h = dirty_mix(DIRTY_H0, &what, 1);
+    h = dirty_mix(h, f, sizeof *f * (size_t)n); h = dirty_mix(h, &a, sizeof a); h = dirty_mix(h, &b, sizeof b);
+    if (s) h = dirty_mix(h, s, strlen(s) + 1);
+    *bp_sig = dirty_mix(*bp_sig, &h, sizeof h);
+    if (bp_dirty && !(s && !*s && strchr("tvb", what))) { shape_box(what, f, s, b, &o); dirty_add(bp_dirty, h, o.x0, o.y0, o.x1, o.y1); }  /* (an empty text draws nothing) */
+    return 1;
+}
+static struct { dirty_box_t b[24]; int n; } g_solid;
+void bp_solid(dirty_box_t b) { if (bp_dirty && g_solid.n < 24) g_solid.b[g_solid.n++] = b; }
+int bp_shape(char what, uint32_t a, uint32_t b, float x, float y, float w, float h) { const float f[4] = {x, y, w, h}; return sig(what, f, 4, NULL, a, b); }
 #define SIG(what, s, a, b, ...) sig(what, (const float[]){__VA_ARGS__}, (int)(sizeof((const float[]){__VA_ARGS__}) / sizeof(float)), s, a, b)
 
 static void blend(int x, int y, uint32_t col, float a) {
@@ -84,38 +118,27 @@ static void rr_fast_box(float x, float y, float w, float h, float r, int box[4])
     if (box[2] > V->w - 1) box[2] = V->w - 1;
 }
 /* a rounded rectangle in page units, colour a at its top to b at its bottom; soft > 0: a shadow that fades over that distance */
-static void rrect(float x, float y, float w, float h, float r, uint32_t a, uint32_t b, float soft, float alpha) {
-    if (SIG('r', NULL, a, b, x, y, w, h, r, soft, alpha)) return;
-    x = OX + x * K; y = OY + y * K; w *= K; h *= K; r *= K; soft *= K;
-    const float cx = x + w / 2, cy = y + h / 2;
-    int colcache = 0;
-    if (soft > 0) {  /* the column cache (below): sized to the canvas, a new generation for this shape (none: the per-pixel loop) */
-        if (g_colcap < V->w) {
-            float *a2 = realloc(g_colav, sizeof(float) * (size_t)V->w);
-            if (a2) g_colav = a2;
-            unsigned *o2 = a2 ? realloc(g_colok, sizeof(unsigned) * (size_t)V->w) : NULL;
-            if (o2) { g_colok = o2; memset(g_colok, 0, sizeof(unsigned) * (size_t)V->w); g_colcap = V->w; }
-        }
-        if (g_colcap >= V->w) {
-            colcache = 1;
-            if (++g_colgen == 0) { memset(g_colok, 0, sizeof(unsigned) * (size_t)g_colcap); g_colgen = 1; }
-        }
-    }
-    int ylo = (int)floorf(y - soft - 1), yhi = (int)ceilf(y + h + soft + 1);
-    if (ov_clip.on) { if (ylo < ov_clip.y0) ylo = ov_clip.y0; if (yhi > ov_clip.y1 - 1) yhi = ov_clip.y1 - 1; }  /* (only the clip's rows) */
-    const int cx0 = ov_clip.on ? ov_clip.x0 : 0, cx1 = ov_clip.on ? ov_clip.x1 - 1 : V->w - 1;  /* the columns written */
-    for (int py = ylo; py <= yhi; py++) {
+typedef struct { float x, y, w, h, r, soft, alpha, cx, cy; uint32_t a, b; int colcache, cx0, cx1, ylo; } rrect_t;
+static void rrect_rows(void *user, int from, int to) {  /* the rows ylo + from .. ylo + to - 1: each depends on nothing but itself (and, in a shadow, on the column cache) */
+    const rrect_t *const q = user;
+    const float x = q->x, y = q->y, w = q->w, h = q->h, r = q->r, soft = q->soft, alpha = q->alpha, cx = q->cx, cy = q->cy;
+    const uint32_t a = q->a, b = q->b;
+    const int colcache = q->colcache, cx0 = q->cx0, cx1 = q->cx1;
+    for (int py = q->ylo + from; py < q->ylo + to; py++) {
         if (py < 0 || py >= V->h) continue;
         uint32_t c = a == b ? a : mix(a, b, (py + .5f - y) / h);
         const int orow = g_occ.on && py >= g_occ.y0 && py <= g_occ.y1, ox0 = orow ? g_occ.x0 : 1, ox1 = orow ? g_occ.x1 : 0;  /* (this row's skipped pixels) */
+        if (orow && cx0 >= ox0 && cx1 <= ox1) continue;
         /* W 12-20 (M's RP5 pass: the touch menu took ~195 ms a frame in rrect / blend): an opaque fill's pixels well inside the shape are
          * written straight (blend at a = 1 gives exactly the colour); the edge pixels keep the distance and blend below. Inside: the row is
          * not in a corner band (|dy| <= h/2 - r) and |dx| <= w/2 - 0.5, |dy| <= h/2 - 0.5 (then the distance is <= -0.5: coverage 1) */
         int fx0 = 1, fx1 = 0;
         if (soft <= 0 && alpha >= 1) {
             float dy = fabsf(py + .5f - cy);
-            if (dy <= h / 2 - r && dy <= h / 2 - .5f) {
-                fx0 = (int)ceilf(cx - (w / 2 - .5f) - .5f); fx1 = (int)floorf(cx + (w / 2 - .5f) - .5f);
+            const int flat = dy <= h / 2 - r;  /* else a row of the corners: solid between them (W 12-29; it was the most of a window's time) */
+            if (flat ? dy <= h / 2 - .5f : dy <= h / 2 - .75f) {
+                const float half = flat ? w / 2 - .5f : w / 2 - (r > .5f ? r : .5f) - .25f;
+                fx0 = (int)ceilf(cx - half - .5f); fx1 = (int)floorf(cx + half - .5f);
                 if (fx0 < 0) fx0 = 0;
                 if (fx1 > V->w - 1) fx1 = V->w - 1;
                 const int f0 = fx0 < cx0 ? cx0 : fx0, f1 = fx1 > cx1 ? cx1 : fx1;  /* (written: inside the clip; skipped below: all of fx0..fx1) */
@@ -126,8 +149,8 @@ static void rrect(float x, float y, float w, float h, float r, uint32_t a, uint3
                     /* (two plain runs around the pixels a later fill writes, g_occ) */
                     int a1 = f1, b0 = f1 + 1;  /* f0..a1 and b0..f1 */
                     if (ox0 <= ox1) { a1 = ox0 - 1 < f1 ? ox0 - 1 : f1; b0 = ox1 + 1 > f0 ? ox1 + 1 : f0; }
-                    for (int px = f0; px <= a1; px++) memcpy(row + (size_t)px * 4, &cv, 4);
-                    for (int px = b0; px <= f1; px++) memcpy(row + (size_t)px * 4, &cv, 4);
+                    if (f0 <= a1) SDL_memset4(row + (size_t)f0 * 4, cv, (size_t)(a1 - f0 + 1));
+                    if (b0 <= f1) SDL_memset4(row + (size_t)b0 * 4, cv, (size_t)(f1 - b0 + 1));
                 }
             }
         }
@@ -143,8 +166,19 @@ static void rrect(float x, float y, float w, float h, float r, uint32_t a, uint3
                 if (sx1 > V->w - 1) sx1 = V->w - 1;
                 if (alpha > 0 && sx0 <= sx1) {
                     uint8_t in[4] = {0, 0, 0, 0}, out[4] = {0, 0, 0, 0};
-                    int have = 0;
-                    for (int px = sx0 < cx0 ? cx0 : sx0; px <= sx1 && px <= cx1; px++) {
+                    int have = 0, from = sx0 < cx0 ? cx0 : sx0;
+                    const int past = (sx1 < cx1 ? sx1 : cx1) + 1;
+                    if (ox0 > ox1 && from < past) {  /* one colour below all of it, as in a window's row: one colour above it */
+                        const uint32_t *const below = (const uint32_t *)(const void *)(V->px + ((size_t)py * (size_t)V->w + (size_t)from) * 4), first = *below;
+                        uint32_t other = 0;
+                        for (int i = 0; i < past - from; i++) other |= below[i] ^ first;
+                        if (!other) {
+                            blend(from, py, c, alpha > 1 ? 1 : alpha);
+                            SDL_memset4(V->px + ((size_t)py * (size_t)V->w + (size_t)from) * 4, *below, (size_t)(past - from));
+                            from = past;
+                        }
+                    }
+                    for (int px = from; px < past; px++) {
                         if (px >= ox0 && px <= ox1) { px = ox1; continue; }
                         uint8_t *d = V->px + ((size_t)py * V->w + px) * 4;
                         if (have && !memcmp(d, in, 4)) { memcpy(d, out, 4); continue; }
@@ -205,6 +239,50 @@ static void rrect(float x, float y, float w, float h, float r, uint32_t a, uint3
         }
     }
 }
+static void rrect(float x, float y, float w, float h, float r, uint32_t a, uint32_t b, float soft, float alpha) {
+    if (SIG('r', NULL, a, b, x, y, w, h, r, soft, alpha)) return;
+    x = OX + x * K; y = OY + y * K; w *= K; h *= K; r *= K; soft *= K;
+    const float cx = x + w / 2, cy = y + h / 2;
+    int colcache = 0;
+    if (soft > 0) {  /* the column cache (below): sized to the canvas, a new generation for this shape (none: the per-pixel loop) */
+        if (g_colcap < V->w) {
+            float *a2 = realloc(g_colav, sizeof(float) * (size_t)V->w);
+            if (a2) g_colav = a2;
+            unsigned *o2 = a2 ? realloc(g_colok, sizeof(unsigned) * (size_t)V->w) : NULL;
+            if (o2) { g_colok = o2; memset(g_colok, 0, sizeof(unsigned) * (size_t)V->w); g_colcap = V->w; }
+        }
+        if (g_colcap >= V->w) {
+            colcache = 1;
+            if (++g_colgen == 0) { memset(g_colok, 0, sizeof(unsigned) * (size_t)g_colcap); g_colgen = 1; }
+        }
+    }
+    int ylo = (int)floorf(y - soft - 1), yhi = (int)ceilf(y + h + soft + 1);
+    if (ov_clip.on) { if (ylo < ov_clip.y0) ylo = ov_clip.y0; if (yhi > ov_clip.y1 - 1) yhi = ov_clip.y1 - 1; }  /* (only the clip's rows) */
+    const int cx0 = ov_clip.on ? ov_clip.x0 : 0, cx1 = ov_clip.on ? ov_clip.x1 - 1 : V->w - 1;  /* the columns written */
+    if (ylo < 0) ylo = 0;
+    if (yhi > V->h - 1) yhi = V->h - 1;
+    if (ylo > yhi) return;
+    if (g_occ.on && cx0 >= g_occ.x0 && cx1 <= g_occ.x1 && ylo >= g_occ.y0 && yhi <= g_occ.y1) return;  /* (all of it lies below a later fill) */
+    rrect_t q = {x, y, w, h, r, soft, alpha, cx, cy, a, b, colcache, cx0, cx1, ylo};
+    const float wide = fminf(w, (float)(cx1 - cx0 + 1));
+    const float area = wide * (float)(yhi - ylo + 1);
+    if (area < (colcache ? 50000 : 200000)) { rrect_rows(&q, 0, yhi - ylo + 1); return; }
+    if (colcache) {  /* the whole column cache now, so that the threads only read it: in the middle row every column has the kind it has anywhere (qy is lowest there) */
+        const float qy = -h / 2 + r;
+        int xlo = (int)floorf(x - soft - 1), xhi = (int)ceilf(x + w + soft + 1);
+        for (int px = xlo < cx0 ? cx0 : xlo; px <= xhi && px <= cx1; px++) {
+            const float qx = fabsf(px + .5f - x - w / 2) - w / 2 + r;
+            if (!(qx > qy)) continue;
+            const float d = rr_dist(px + .5f, cy, x, y, w, h, r);
+            float t = (soft - d) / (2 * soft);
+            t = t < 0 ? 0 : t > 1 ? 1 : t;
+            const float cov = t * t * (3 - 2 * t);
+            g_colav[px] = (cov > 1 ? 1 : cov) * alpha; g_colok[px] = g_colgen;
+        }
+        if (qy > 0) { rrect_rows(&q, 0, yhi - ylo + 1); return; }  /* (no straight part) */
+    }
+    par_rows(yhi - ylo + 1, 32, rrect_rows, &q);  /* (a large one: below that the threads' waking up costs more than it saves) */
+}
 /* text with its baseline at y (page units); ax 0 = left, 1 = centre, 2 = right edge at x */
 static int t_width(const char *s, float z) { return ov_text_width(z * K, s); }
 static void text(float x, float y, const char *s, float z, uint32_t c, int ax) {
@@ -251,12 +329,31 @@ static void hand(float tx, float ty, float k) {
         return;
     }
     float x0 = OX + tx * K - 105 * s, y0 = OY + ty * K - 22 * s;
+    /* how far each pixel is from the hand, and from its shadow: kept, for a hand that goes down a list moves by whole pixels (it was a quarter of the step's time) */
+    static struct { float s, k, x0, fy, *d; int w, h; size_t cap; } g;
+    const int hx0 = (int)(x0 - 8 * s), hx1 = (int)(x0 + 118 * s), hy0 = (int)(y0 - 8 * s), hy1 = (int)(y0 + 84 * s), gw = hx1 - hx0, gh = hy1 - hy0;
+    const float fy = y0 - (float)hy0;
+    if (gw < 1 || gh < 1) return;
+    if (!g.d || g.s != s || g.k != k || g.x0 != x0 || g.fy != fy || g.w != gw || g.h != gh) {
+        const size_t need = (size_t)gw * (size_t)gh * 2;
+        g.w = 0;
+        if (need > g.cap) { float *const m = realloc(g.d, need * sizeof *m); if (!m) return; g.d = m; g.cap = need; }
+        for (int j = 0; j < gh; j++) for (int i = 0; i < gw; i++) {
+            const float hx = (float)((float)(hx0 + i) + .5f - x0) / s, hy = (float)((float)(hy0 + j) + .5f - y0) / s;
+            float *const o = g.d + ((size_t)j * (size_t)gw + (size_t)i) * 2;
+            o[0] = hand_dist(hx - 4 / k, hy - 5 / k); o[1] = hand_dist(hx, hy);
+        }
+        g.s = s; g.k = k; g.x0 = x0; g.fy = fy; g.w = gw; g.h = gh;
+    }
+    const int cx0 = ov_clip.on && ov_clip.x0 > hx0 ? ov_clip.x0 : hx0, cx1 = ov_clip.on && ov_clip.x1 < hx1 ? ov_clip.x1 : hx1;
+    const int cy0 = ov_clip.on && ov_clip.y0 > hy0 ? ov_clip.y0 : hy0, cy1 = ov_clip.on && ov_clip.y1 < hy1 ? ov_clip.y1 : hy1;
     for (int pass = 0; pass < 2; pass++)
-        for (int py = (int)(y0 - 8 * s); py < (int)(y0 + 84 * s); py++)
-            for (int px = (int)(x0 - 8 * s); px < (int)(x0 + 118 * s); px++) {
-                float hx = (px + .5f - x0) / s, hy = (py + .5f - y0) / s;
-                if (!pass) { blend(px, py, 0xff000000u, .43f * fminf(1, .5f - (hand_dist(hx - 4 / k, hy - 5 / k) - 3) * s)); continue; }
-                float d = hand_dist(hx, hy);
+        for (int py = cy0; py < cy1; py++)
+            for (int px = cx0; px < cx1; px++) {
+                const float *const at = g.d + ((size_t)(py - hy0) * (size_t)gw + (size_t)(px - hx0)) * 2;
+                if (!pass) { blend(px, py, 0xff000000u, .43f * fminf(1, .5f - (at[0] - 3) * s)); continue; }
+                const float d = at[1], hx = (px + .5f - x0) / s, hy = (py + .5f - y0) / s;
+                if (.5f - (d - 3) * s <= 0) continue;  /* (outside the rim: none of these draws there) */
                 blend(px, py, RGBC(22, 24, 52), .5f - (d - 3) * s);
                 if (d * s > .5f) continue;
                 blend(px, py, RGBC(246, 247, 252), .5f - d * s);
@@ -266,17 +363,29 @@ static void hand(float tx, float ty, float k) {
                 for (int i = 0; i < 4; i++) blend(px, py, i < 3 ? RGBC(120, 128, 168) : RGBC(150, 158, 196), .5f - rr_dist(hx, hy, L[i][0] - 1, L[i][1] - 1, L[i][2] + 2, L[i][3] + 2, 1) * s);
             }
 }
+void bp_covered(int x0, int y0, int x1, int y1) { g_occ.on = x0 < x1 && y0 < y1; g_occ.x0 = x0; g_occ.y0 = y0; g_occ.x1 = x1 - 1; g_occ.y1 = y1 - 1; }
+/* the next window's fill leaves this part out: a solid picture will lie there, drawn right after it (bp_image, the same numbers); a width of 0: no longer */
+static struct { int on; float x, y, w, h; } g_under;
+void bp_window_under(float x, float y, float w, float h) { g_under.on = w > 0; g_under.x = x; g_under.y = y; g_under.w = w; g_under.h = h; }
 static void window_fill(float x, float y, float w, float h, uint32_t top, uint32_t bottom) {
+    const int under = g_under.on;
+    g_under.on = 0;
+    dirty_box_t covered;
+    if (bp_dirty && bp_window_solid(x, y, w, h, &covered)) bp_solid(covered);
     if (SIG('w', NULL, top, bottom, x, y, w, h)) return;
     int box[4];
-    rr_fast_box(x + 9, y + 9, w - 18, h - 18, 11, box);  /* the last fill's straight-copied pixels: the layers under it skip them */
-    g_occ.on = box[0] <= box[2] && box[1] <= box[3]; g_occ.x0 = box[0]; g_occ.y0 = box[1]; g_occ.x1 = box[2]; g_occ.y1 = box[3];
+    rr_fast_box(x, y, w, h, 20, box);  /* the shadow: not where the frame will be solid */
+    bp_covered(box[0], box[1], box[2] + 1, box[3] + 1);
     rrect(x, y + 10, w, h, 20, 0xff000000u, 0xff000000u, 30, .59f);
+    rr_fast_box(x + 9, y + 9, w - 18, h - 18, 11, box);  /* the last fill's straight-copied pixels: the layers under it skip them */
+    bp_covered(box[0], box[1], box[2] + 1, box[3] + 1);
     rrect(x, y, w, h, 20, RGBC(96, 104, 140), RGBC(96, 104, 140), 0, 1);
     rrect(x + 2, y + 2, w - 4, h - 4, 18, C_WHITE, C_WHITE, 0, 1);
     rrect(x + 7, y + 7, w - 14, h - 14, 13, RGBC(150, 158, 190), RGBC(150, 158, 190), 0, 1);
     g_occ.on = 0;
+    if (under) { const int px = (int)(OX + g_under.x * K + .5f), py = (int)(OY + g_under.y * K + .5f); bp_covered(px, py, px + (int)(g_under.w * K + .5f), py + (int)(g_under.h * K + .5f)); }
     rrect(x + 9, y + 9, w - 18, h - 18, 11, top, bottom, 0, 1);
+    g_occ.on = 0;
 }
 static void window_555(float x, float y, float w, float h, int rgb555, float most);
 #define MOST_LIGHT .15f  /* of 1: white text on it has 5 : 1, the green and the orange words more than 3 : 1 */
@@ -285,6 +394,8 @@ static void window_555(float x, float y, float w, float h, int rgb555, float mos
 static void blue_window(float x, float y, float w, float h) {
     const int key = settings_ui_window_key();
     if (!(key >> 16)) { window_555(x, y, w, h, key, MOST_LIGHT); return; }
+    dirty_box_t covered;
+    if (bp_dirty && settings_ui_window_solid(K, OX, OY, x, y, w, h, &covered)) bp_solid(covered);
     if (SIG('W', NULL, (uint32_t)key, (uint32_t)custom_art_gen(), x, y, w, h)) return;
     settings_ui_window(V, K, OX, OY, x, y, w, h);
 }
@@ -307,6 +418,12 @@ static void window_555(float x, float y, float w, float h, int rgb555, float mos
     window_fill(x, y, w, h, t, b);
 }
 void bp_window_colours(uint32_t *top, uint32_t *bottom) { colours_555(settings_ui_window_key() & 0xffff, 2, top, bottom); }  /* as the settings menu's windows, never darkened (owner 12-28) */
+int bp_window_solid(float x, float y, float w, float h, dirty_box_t *o) {
+    int box[4];
+    rr_fast_box(x, y, w, h, 20, box);
+    *o = (dirty_box_t){box[0], box[1], box[2] + 1, box[3] + 1};
+    return o->x0 < o->x1 && o->y0 < o->y1;
+}
 void bp_window_rgb555(float x, float y, float w, float h, int rgb555) { window_555(x, y, w, h, rgb555, 2); }
 /* the blue pieces on those pages: with a menu colour of the player's own they have none, only lighter or darker than the window */
 static int own_colour(void) { const int key = settings_ui_window_key(); return !(key >> 16) && key != WINDOW_COLOR_DEFAULT; }
@@ -316,11 +433,28 @@ void bp_row_mark(float x, float y, float w, float h, float r) { const int o = ow
 void bp_dot(float x, float y, float d) { const int o = own_colour(); const uint32_t c = o ? C_WHITE : RGBC(96, 110, 190); rrect(x, y, d, d, d / 2, c, c, 0, o ? .3f : 1); }
 void bp_rect(float x, float y, float w, float h, float r, uint32_t top, uint32_t bottom, float alpha) { rrect(x, y, w, h, r, top, bottom, 0, alpha); }
 void bp_text(float x, float y, const char *s, float z, uint32_t c, int ax) { text(x, y, s, z, c, ax); }
+typedef struct { const ov_canvas *im; int x, y, u, v, n; } copy_t;
+static void copy_rows(void *user, int from, int to) {
+    const copy_t *const q = user;
+    for (int j = from; j < to; j++) {
+        uint8_t *const o = V->px + ((size_t)(q->y + j) * (size_t)V->w + (size_t)q->x) * 4;
+        const uint8_t *const p = q->im->px + ((size_t)(q->v + j) * (size_t)q->im->w + (size_t)q->u) * 4;
+        for (int i = 0; i < q->n; i++) { uint32_t c; memcpy(&c, p + (size_t)i * 4, 4); c |= 0xff000000u; memcpy(o + (size_t)i * 4, &c, 4); }  /* (solid) */
+    }
+}
 void bp_image(float x, float y, float w, float h, const ov_canvas *im, uint32_t gen) {
     if (SIG('m', NULL, gen, 0, x, y, w, h)) return;
     const int x0 = (int)(OX + x * K + .5f), y0 = (int)(OY + y * K + .5f), dw = (int)(w * K + .5f), dh = (int)(h * K + .5f);
     if (!im->px || dw < 1 || dh < 1) return;
     const float sx = (float)im->w / (float)dw, sy = (float)im->h / (float)dh;
+    if (im->w == dw && im->h == dh) {  /* its own size: a copy */
+        int i0 = x0 < 0 ? -x0 : 0, i1 = V->w - x0 < dw ? V->w - x0 : dw, j0 = y0 < 0 ? -y0 : 0, j1 = V->h - y0 < dh ? V->h - y0 : dh;
+        if (ov_clip.on) { i0 = ov_clip.x0 - x0 > i0 ? ov_clip.x0 - x0 : i0; i1 = ov_clip.x1 - x0 < i1 ? ov_clip.x1 - x0 : i1; j0 = ov_clip.y0 - y0 > j0 ? ov_clip.y0 - y0 : j0; j1 = ov_clip.y1 - y0 < j1 ? ov_clip.y1 - y0 : j1; }
+        if (i0 >= i1 || j0 >= j1) return;
+        copy_t q = {im, x0 + i0, y0 + j0, i0, j0, i1 - i0};
+        if ((int64_t)(i1 - i0) * (j1 - j0) < 200000) copy_rows(&q, 0, j1 - j0); else par_rows(j1 - j0, 64, copy_rows, &q);
+        return;
+    }
     for (int j = 0; j < dh; j++) for (int i = 0; i < dw; i++) {  /* each pixel: the part of the picture below it, averaged */
         if (x0 + i < 0 || y0 + j < 0 || x0 + i >= V->w || y0 + j >= V->h || ov_clipped(x0 + i, y0 + j)) continue;
         const float a = (float)i * sx, b = a + sx, c = (float)j * sy, d = c + sy;
@@ -335,30 +469,129 @@ void bp_image(float x, float y, float w, float h, const ov_canvas *im, uint32_t 
         if (all > 0) { for (int k = 0; k < 3; k++) o[k] = (uint8_t)(sum[k] / all + .5f); o[3] = 255; }
     }
 }
+void bp_hole(float x, float y, float w, float h) {
+    if (SIG('o', NULL, 0, 0, x, y, w, h)) return;
+    const int x0 = (int)(OX + x * K + .5f), y0 = (int)(OY + y * K + .5f), dw = (int)(w * K + .5f), dh = (int)(h * K + .5f);
+    for (int j = 0; j < dh; j++) for (int i = 0; i < dw; i++) if (x0 + i >= 0 && y0 + j >= 0 && x0 + i < V->w && y0 + j < V->h && !ov_clipped(x0 + i, y0 + j)) memset(V->px + ((size_t)(y0 + j) * (size_t)V->w + (size_t)(x0 + i)) * 4, 0, 4);
+}
+/* the same with a window's round corners, inside its rim: the rim's own dots fade into what lies below */
+void bp_hole_window(float x, float y, float w, float h) {
+    if (SIG('O', NULL, 0, 0, x, y, w, h)) return;
+    const float X = OX + (x + 9) * K, Y = OY + (y + 9) * K, W = (w - 18) * K, H = (h - 18) * K, R = 11 * K;
+    int x0 = (int)floorf(X), y0 = (int)floorf(Y), x1 = (int)ceilf(X + W), y1 = (int)ceilf(Y + H);
+    if (ov_clip.on) { x0 = x0 > ov_clip.x0 ? x0 : ov_clip.x0; y0 = y0 > ov_clip.y0 ? y0 : ov_clip.y0; x1 = x1 < ov_clip.x1 ? x1 : ov_clip.x1; y1 = y1 < ov_clip.y1 ? y1 : ov_clip.y1; }
+    x0 = x0 < 0 ? 0 : x0; y0 = y0 < 0 ? 0 : y0; x1 = x1 > V->w ? V->w : x1; y1 = y1 > V->h ? V->h : y1;
+    for (int py = y0; py < y1; py++) {
+        const int band = (float)py >= Y + R + 1 && (float)py < Y + H - R - 2;  /* (no corner in this row: only its two ends are worked out) */
+        uint8_t *const o = V->px + (size_t)py * (size_t)V->w * 4;
+        for (int px = x0; px < x1; px++) {
+            const int to = band ? (int)(X + W) - 2 : (int)(X + W - R) - 2;
+            if ((band || ((float)py >= Y + 1 && (float)py < Y + H - 2)) && (float)px >= X + (band ? 1 : R + 1) && px < to) {
+                const int past = to < x1 ? to : x1;
+                memset(o + (size_t)px * 4, 0, (size_t)(past - px) * 4);
+                px = past - 1;
+                continue;
+            }
+            const float a = .5f - rr_dist((float)px + .5f, (float)py + .5f, X, Y, W, H, R);
+            if (a >= 1) memset(o + (size_t)px * 4, 0, 4);
+            else if (a > 0) o[(size_t)px * 4 + 3] = (uint8_t)((float)o[(size_t)px * 4 + 3] * (1 - a) + .5f);
+        }
+    }
+}
+void bp_sprite_exact(float cx, float cy, const ov_canvas *im, uint32_t gen) {
+    if (SIG('e', NULL, gen, 0, cx, cy, (float)im->w, (float)im->h)) return;
+    const int x0 = (int)floorf(OX + cx * K + .5f) - im->w / 2, y0 = (int)floorf(OY + cy * K + .5f) - im->h / 2;
+    for (int j = 0; j < im->h; j++) for (int i = 0; i < im->w; i++) {
+        const uint8_t *q = im->px + ((size_t)j * (size_t)im->w + (size_t)i) * 4;
+        if (q[3]) blend(x0 + i, y0 + j, RGBC(q[0], q[1], q[2]), (float)q[3] / 255);
+    }
+}
+typedef struct { const ov_canvas *im; int dots, x0, y0, i0, j0, cols, rows, most; float sx, sy, rx, ry; } sprite_t;
+static void sprite_rows(void *user, int first, int past) {
+    const sprite_t *const p = user;
+    const ov_canvas *const im = p->im;
+    const int dots = p->dots, x0 = p->x0, y0 = p->y0, i0 = p->i0, j0 = p->j0 + first, j1 = p->j0 + past, cols = p->cols, rows = p->rows, most = p->most;
+    const float sx = p->sx, sy = p->sy, rx = p->rx, ry = p->ry;
+    int *const from = malloc(sizeof *from * 2 * (size_t)cols);
+    /* for each column: how much of each dot, and all of it; then, for `rows` rows of the picture, its row already mixed across (r, g, b by alpha, alpha) */
+    float *const mem = malloc(sizeof *mem * (size_t)cols * ((size_t)most + 1 + 4 * (size_t)rows + 4));
+    int *const have = malloc(sizeof *have * (size_t)rows);
+    if (!from || !mem || !have) { free(from); free(mem); free(have); return; }
+    float *const part = mem, *const wide = part + (size_t)most * (size_t)cols, *const line = wide + cols, *const sum = line + 4 * (size_t)rows * (size_t)cols;
+    for (int r = 0; r < rows; r++) have[r] = -1;
+    for (int i = 0; i < cols; i++) {
+        const float mx = ((float)(i0 + i) + .5f) * sx;
+        const int u0 = (int)floorf(mx - rx), u1 = (int)floorf(mx + rx), n = u1 - u0 + 1 > most ? most : u1 - u0 + 1;
+        from[i * 2] = u0; from[i * 2 + 1] = n; wide[i] = 0;
+        for (int q = 0; q < n; q++) wide[i] += part[i * most + q] = dots ? 1 : fmaxf(0, fminf(mx + rx, (float)(u0 + q) + 1) - fmaxf(mx - rx, (float)(u0 + q)));
+    }
+    for (int j = j0; j < j1; j++) {
+        const float my = ((float)j + .5f) * sy;
+        const int v0 = (int)floorf(my - ry), end = (int)floorf(my + ry), v1 = end - v0 + 1 > rows ? v0 + rows - 1 : end;
+        uint8_t *o = V->px + ((size_t)(y0 + j) * (size_t)V->w + (size_t)(x0 + i0)) * 4;
+        if (dots) {  /* one dot of the picture: a solid one is copied, an empty one draws nothing */
+            const uint8_t *const row = v0 < 0 || v0 >= im->h ? NULL : im->px + (size_t)v0 * (size_t)im->w * 4;
+            for (int i = 0; row && i < cols; i++, o += 4) {
+                const int u = from[i * 2];
+                const uint8_t *const q = row + (size_t)(u < 0 ? 0 : u) * 4;
+                if (u < 0 || u >= im->w || !q[3]) continue;
+                if (q[3] == 255) { memcpy(o, q, 4); continue; }
+                const float a = (float)q[3] / 255, b = (float)o[3] / 255 * (1 - a), t = a + b;
+                for (int k = 0; k < 3; k++) o[k] = (uint8_t)(((float)q[k] * a + (float)o[k] * b) / t + .5f);
+                o[3] = (uint8_t)(t * 255 + .5f);
+            }
+            continue;
+        }
+        float tall = 0;
+        memset(sum, 0, sizeof *sum * 4 * (size_t)cols);
+        for (int v = v0; v <= v1; v++) {
+            const float g = fmaxf(0, fminf(my + ry, (float)v + 1) - fmaxf(my - ry, (float)v));
+            tall += g;
+            if (g <= 0 || v < 0 || v >= im->h) continue;
+            float *const l = line + 4 * (size_t)(v % rows) * (size_t)cols;
+            if (have[v % rows] != v) {
+                have[v % rows] = v;
+                const uint8_t *const row = im->px + (size_t)v * (size_t)im->w * 4;
+                for (int i = 0; i < cols; i++) {
+                    float m[4] = {0};
+                    for (int e = 0; e < from[i * 2 + 1]; e++) {
+                        const int u = from[i * 2] + e;
+                        if (u < 0 || u >= im->w) continue;
+                        const uint8_t *const q = row + (size_t)u * 4;
+                        const float f = part[i * most + e] * (float)q[3];
+                        m[0] += f * (float)q[0]; m[1] += f * (float)q[1]; m[2] += f * (float)q[2]; m[3] += f;
+                    }
+                    memcpy(l + i * 4, m, sizeof m);
+                }
+            }
+            for (int i = 0; i < 4 * cols; i++) sum[i] += g * l[i];
+        }
+        for (int i = 0; i < cols; i++, o += 4) {
+            const float *const m = sum + i * 4;
+            if (m[3] <= 0) continue;
+            const float a = m[3] / (tall * wide[i]) / 255, b = (float)o[3] / 255 * (1 - a), t = a + b, f = a / m[3];
+            for (int k = 0; k < 3; k++) o[k] = (uint8_t)((m[k] * f + (float)o[k] * b) / t + .5f);
+            o[3] = (uint8_t)(t * 255 + .5f);
+        }
+    }
+    free(from); free(mem); free(have);
+}
 void bp_sprite(float x, float y, float w, float h, const ov_canvas *im, int dots, uint32_t gen) {
     if (SIG('s', NULL, gen, (uint32_t)dots, x, y, w, h)) return;
     const int x0 = (int)(OX + x * K + .5f), y0 = (int)(OY + y * K + .5f), dw = (int)(w * K + .5f), dh = (int)(h * K + .5f);
     if (!im->px || dw < 1 || dh < 1) return;
     const float sx = (float)im->w / (float)dw, sy = (float)im->h / (float)dh;
-    for (int j = 0; j < dh; j++) for (int i = 0; i < dw; i++) {
-        if (x0 + i < 0 || y0 + j < 0 || x0 + i >= V->w || y0 + j >= V->h || ov_clipped(x0 + i, y0 + j)) continue;
-        /* smooth: the part of the picture below the pixel, at least as wide as one of its dots, so a larger one is a mix of two */
-        const float mx = ((float)i + .5f) * sx, my = ((float)j + .5f) * sy, rx = dots ? 0 : fmaxf(sx, 1) / 2, ry = dots ? 0 : fmaxf(sy, 1) / 2;
-        float sum[4] = {0}, all = 0;
-        for (int v = (int)floorf(my - ry); v <= (int)floorf(my + ry); v++) for (int u = (int)floorf(mx - rx); u <= (int)floorf(mx + rx); u++) {
-            const float g = dots ? 1 : fmaxf(0, fminf(mx + rx, (float)u + 1) - fmaxf(mx - rx, (float)u)) * fmaxf(0, fminf(my + ry, (float)v + 1) - fmaxf(my - ry, (float)v));
-            all += g;
-            if (u < 0 || v < 0 || u >= im->w || v >= im->h) continue;
-            const uint8_t *q = im->px + ((size_t)v * (size_t)im->w + (size_t)u) * 4;
-            for (int k = 0; k < 3; k++) sum[k] += g * (float)q[k] * (float)q[3];
-            sum[3] += g * (float)q[3];
-        }
-        if (all <= 0 || sum[3] <= 0) continue;
-        uint8_t *o = V->px + ((size_t)(y0 + j) * (size_t)V->w + (size_t)(x0 + i)) * 4;
-        const float a = sum[3] / all / 255, b = (float)o[3] / 255 * (1 - a), t = a + b;
-        for (int k = 0; k < 3; k++) o[k] = (uint8_t)((sum[k] / sum[3] * a + (float)o[k] * b) / t + .5f);
-        o[3] = (uint8_t)(t * 255 + .5f);
-    }
+    /* smooth: the part of the picture below the pixel, at least as wide as one of its dots, so a larger one is a mix of two. How much of each dot: worked out once for
+     * a column and once for a row (it was most of the bestiary's time) */
+    int i0 = -x0, i1 = V->w - x0, j0 = -y0, j1 = V->h - y0;
+    if (ov_clip.on) { i0 = ov_clip.x0 - x0 > i0 ? ov_clip.x0 - x0 : i0; i1 = ov_clip.x1 - x0 < i1 ? ov_clip.x1 - x0 : i1; j0 = ov_clip.y0 - y0 > j0 ? ov_clip.y0 - y0 : j0; j1 = ov_clip.y1 - y0 < j1 ? ov_clip.y1 - y0 : j1; }
+    i0 = i0 < 0 ? 0 : i0; j0 = j0 < 0 ? 0 : j0; i1 = i1 > dw ? dw : i1; j1 = j1 > dh ? dh : j1;
+    if (i0 >= i1 || j0 >= j1) return;
+    const float rx = dots ? 0 : fmaxf(sx, 1) / 2, ry = dots ? 0 : fmaxf(sy, 1) / 2;
+    const int most = (int)(2 * rx) + 3;  /* dots of the picture a pixel can lie on, in one direction */
+    const int cols = i1 - i0, rows = (int)(2 * ry) + 3;  /* rows: as many of the picture's a row of pixels can lie on */
+    sprite_t q = {im, dots, x0, y0, i0, j0, cols, rows, most, sx, sy, rx, ry};
+    if ((int64_t)cols * (j1 - j0) < 40000) sprite_rows(&q, 0, j1 - j0); else par_rows(j1 - j0, 48, sprite_rows, &q);  /* (each run mixes its first rows of the picture anew) */
 }
 /* owner 12-20: a text centred in a box by its ink (the glyph pixels, not the advance width): horizontally on the ink, vertically on the
  * ink from its top to the baseline (descenders hang below, so the words of one row keep one baseline). FFD_CENTRE_LOG: each placement, its
@@ -432,6 +665,7 @@ void bp_keys_z(ov_canvas *c, float k, int style, const int *btn, const char *con
         for (int i = 0; i < n; i++) {
             SIG('g', label[i], (uint32_t)(bp_keys_mapped && style != CTRLUI_KEYBOARD ? remap_glyph_pad(btn[i]) : btn[i]), 0, 0);
             if (style == CTRLUI_KEYBOARD) SIG('n', remap_glyph_key(btn[i]), 0, 0, 0);
+            if (style == CTRLUI_KEYBOARD && btn[i] >= OVG_DPAD && btn[i] <= OVG_DPAD_LR) for (int d = 0; d < 4; d++) SIG('d', remap_dir_key(d), 0, 0, 0);
         }
         return;
     }
@@ -832,4 +1066,75 @@ void bp_info_text(const bp_info_t *b, const char *title, const char *why, const 
     const float w = bp_text_width("Close", 38);
     bp_text(960 - w / 2 + 25, y + h - 46, "Close", 38, C_WHITE, 0);
     bp_hand(960 - w / 2 + 11, y + h - 59, .88f);
+}
+
+static void clear(const ov_canvas *c, int x0, int y0, int x1, int y1) { if (x0 < x1) for (int y = y0; y < y1; y++) memset(c->px + ((size_t)y * (size_t)c->w + (size_t)x0) * 4, 0, (size_t)(x1 - x0) * 4); }
+static void clear_box(const ov_canvas *c, dirty_box_t b, int i) {  /* but not where a window will lie: at 4K that is a millisecond */
+    for (; i < g_solid.n; i++) {
+        const dirty_box_t s = g_solid.b[i], o = {s.x0 > b.x0 ? s.x0 : b.x0, s.y0 > b.y0 ? s.y0 : b.y0, s.x1 < b.x1 ? s.x1 : b.x1, s.y1 < b.y1 ? s.y1 : b.y1};
+        if (o.x0 >= o.x1 || o.y0 >= o.y1) continue;
+        i++;  /* what is left around it, without the windows after it */
+        if (b.y0 < o.y0) clear_box(c, (dirty_box_t){b.x0, b.y0, b.x1, o.y0}, i);
+        if (o.y1 < b.y1) clear_box(c, (dirty_box_t){b.x0, o.y1, b.x1, b.y1}, i);
+        if (b.x0 < o.x0) clear_box(c, (dirty_box_t){b.x0, o.y0, o.x0, o.y1}, i);
+        if (o.x1 < b.x1) clear_box(c, (dirty_box_t){o.x1, o.y0, b.x1, o.y1}, i);
+        return;
+    }
+    clear(c, b.x0, b.y0, b.x1, b.y1);
+}
+int bp_parts(dirty_t *list, ov_canvas *c, int w, int h, int slot, uint64_t page, void (*draw)(void *user, ov_canvas *c), void *user) {
+    static int test = -1, slow = 0;
+    dirty_box_t part[DIRTY_MAX];
+    uint64_t took[DIRTY_MAX];
+    if (test < 0) { gl1_rows(par_rows); test = test_getenv("FFD_TEST_PARTS") != NULL; const char *e = getenv("FFD_PARTS_SLOW"); slow = e ? atoi(e) : 0; }
+    ov_clip.on = 0;
+    const uint64_t t_note = SDL_GetTicksNS();
+    uint64_t sig = DIRTY_H0, sent = 0;
+    dirty_begin(list, dirty_mix(page, &(int[2]){w, h}, sizeof(int[2])));
+    g_solid.n = 0;
+    bp_sig = &sig; bp_dirty = list;
+    draw(user, c);
+    bp_dirty = NULL; bp_sig = NULL;
+    if (!c->px) dirty_reset(list);
+    const int n = dirty_end(list, w, h, part);
+    int send = n == DIRTY_ALL;
+    const uint64_t t0 = SDL_GetTicksNS();
+    if (n == DIRTY_ALL) { ov_begin(c, w, h, 0); draw(user, c); }
+    for (int i = 0; i < n; i++) {
+        const dirty_box_t b = part[i];
+        took[i] = SDL_GetTicksNS();
+        clear_box(c, b, 0);
+        ov_clip = (ov_clip_t){2, b.x0, b.y0, b.x1, b.y1};
+        draw(user, c);
+        ov_clip.on = 0;
+        const uint64_t t1 = SDL_GetTicksNS();
+        if (!send && !gl1_overlay_rgba_part(c->px, w, h, slot, b.x0, b.y0, b.x1, b.y1)) send = 1;
+        sent += SDL_GetTicksNS() - t1;
+        took[i] = t1 - took[i];  /* (the drawing alone) */
+    }
+    if (slow > 0 && SDL_GetTicksNS() - t0 >= (uint64_t)slow * 1000000) {
+        char t[DIRTY_MAX * 40] = "";
+        for (int i = 0; i < n; i++) snprintf(t + strlen(t), sizeof t - strlen(t), " %d,%d %dx%d (%.1f)", part[i].x0, part[i].y0, part[i].x1 - part[i].x0, part[i].y1 - part[i].y0, (double)took[i] / 1e6);
+        rt_log("parts: slot %d noted in %.1f ms, %d boxes in %.1f ms (%.1f to send them)%s\n", slot, (double)(t0 - t_note) / 1e6, n, (double)(SDL_GetTicksNS() - t0) / 1e6, (double)sent / 1e6, t);
+    }
+    if (test && n > 0) {
+        static ov_canvas whole;
+        int other = 0;
+        size_t area = 0;
+        ov_begin(&whole, w, h, 0);
+        draw(user, &whole);
+        for (size_t i = 0; i < (size_t)w * (size_t)h; i++) other += memcmp(c->px + i * 4, whole.px + i * 4, 4) != 0;
+        for (int i = 0; i < n; i++) area += (size_t)dirty_area(part[i]);
+        rt_log("%sparts: slot %d %d boxes, %d%% of the page, %d dots are not as in a whole page\n", other ? "FAULT: " : "", slot, n, (int)(area * 100 / ((size_t)w * (size_t)h)), other);
+        if (other && getenv("FFD_PARTS_DUMP")) {  /* TEST: both pictures (BMP) there */
+            char f[600];
+            for (int i = 0; i < 2; i++) {
+                snprintf(f, sizeof f, "%s/parts-%d-%s.bmp", getenv("FFD_PARTS_DUMP"), slot, i ? "whole" : "parts");
+                SDL_Surface *s = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_RGBA32, i ? whole.px : c->px, w * 4);
+                if (s) { SDL_SaveBMP(s, f); SDL_DestroySurface(s); }
+            }
+        }
+        bp_sig = &sig; draw(user, c); bp_sig = NULL;  /* (the view: the page's own canvas again) */
+    }
+    return send;
 }
