@@ -21,3 +21,6 @@ analysis/java/
 .venv/
 build/
 __pycache__/
+# Shared planning notes: they live in their own private repository
+ffd-shared-notes/
+FFDimensions-Recomp-notes/
