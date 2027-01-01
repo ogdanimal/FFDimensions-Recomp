@@ -14,13 +14,15 @@
 #define FC_SOFT FC(208, 217, 242)
 #define FC_GOOD FC(150, 232, 170)
 #define FC_BAD FC(255, 190, 120)
-enum { FP_NONE, FP_NEW, FP_LIST, FP_ONE, FP_DELETE, FP_RUN, FP_READY, FP_OPT, FP_FIVE, FP_PICK, FP_HOME, FP_SURE, FP_TWICE, FP_INFO, FP_PIC, FP_ASK, FP_FIN, FP_RESUME };
-enum { FB_START, FB_NEWCODE, FB_COPY, FB_PASTE, FB_TYPE, FB_LIST, FB_BACK, FB_CONTINUE, FB_DELETE, FB_NO, FB_YES, FB_LEAVE, FB_LATER, FB_OPT, FB_STD, FB_DONE, FB_TAB, FB_FIVE, FB_TAKE, FB_GO, FB_EXPORT, FB_IMPORT, FB_PAGE, FB_PIC, FB_FIN, FB_PIC_COPY, FB_PIC_FOLDER, FB_PIC_SHARE, FB_PIC_SAVE, FB_PLACE, FB_QUICK, FB_MODE0, FB_MODE2 = FB_MODE0 + 2,
+enum { FP_NONE, FP_NEW, FP_LIST, FP_ONE, FP_DELETE, FP_RUN, FP_READY, FP_OPT, FP_FIVE, FP_PICK, FP_HOME, FP_SURE, FP_TWICE, FP_INFO, FP_PIC, FP_ASK, FP_FIN, FP_RESUME, FP_TOPS, FP_TOPSEE };
+enum { FB_START, FB_NEWCODE, FB_COPY, FB_PASTE, FB_TYPE, FB_LIST, FB_BACK, FB_CONTINUE, FB_DELETE, FB_NO, FB_YES, FB_LEAVE, FB_LATER, FB_OPT, FB_STD, FB_DONE, FB_TAB, FB_FIVE, FB_TAKE, FB_GO, FB_EXPORT, FB_IMPORT, FB_PAGE, FB_TOPSEE, FB_PIC, FB_FIN, FB_PIC_COPY, FB_PIC_FOLDER, FB_PIC_SHARE, FB_PIC_SAVE, FB_PLACE, FB_QUICK, FB_MODE0, FB_MODE2 = FB_MODE0 + 2,
        FB_O0, FB_RUN0 = FB_O0 + FO_COUNT, FB_JOB0 = FB_RUN0 + 64 };  /* FB_O0 + o: option o; FB_RUN0 + i: run i of the list; FB_JOB0 + j: job id j */
 static uint32_t g_fp_five;  /* the choice on the Five jobs page and on Your jobs (bit = job id) */
 static int g_fp_pg, g_fp_pgs, g_fp_played;  /* a run's page: which one of how many; the details' play time */
 static int g_fp_back2;     /* the options page's row, for the way back from Your jobs */
 static int g_fp, g_fp_focus, g_fp_keys, g_fp_nb, g_fp_btn[80], g_fp_n, g_fp_one, g_fp_top, g_fp_bad, g_fp_tab, g_fp_back;
+static int fp_top_row(int b);
+static int g_fp_mid_no;  /* the click was on one of a row's arrows */
 static int g_fp_left;  /* the click was on a row's left arrow */
 static float g_fp_px, g_fp_hit[80][4], g_fp_x = -1, g_fp_y = -1, g_fp_k = 1;  /* button rects in page units */
 static fj_settings_t g_fp_set;  /* the setup on the New run page, as chosen (a greyed option keeps its choice); its code: */
@@ -117,14 +119,14 @@ static void fp_newcode(void) {  /* a new seed; the options stay as they are */
 }
 /* ---- the options pages: one row for each option this version can play (fjoptions.c) */
 static int fp_page_shown(int t) { for (int o = 0; o < FO_COUNT; o++) if (fo_page(o) == t && fo_shown(o, datadir_run_plays)) return 1; return 0; }
-enum { FT_JOBS, FT_WORLD, FT_FOES, FT_RULES, FT_SAVING, FT_COUNT };  /* g_fp_tab: what is shuffled has two pages, with the Preset on both */
+enum { FT_JOBS, FT_POINTS, FT_WORLD, FT_FOES, FT_RULES, FT_SAVING, FT_COUNT };  /* g_fp_tab: what is shuffled has two pages, with the Preset on both */
 static int fp_on_tab(int o, int t) {
     const int p = fo_page(o);
     if (!fo_shown(o, datadir_run_plays)) return 0;
-    return t == FT_JOBS ? p == FOP_JOBS : t == FT_RULES ? p == FOP_RULES : t == FT_SAVING ? p == FOP_SAVING : p == FOP_RANDOM && (o == FO_PRESET || (o >= FO_ORDER) == (t == FT_FOES));
+    return t == FT_JOBS ? p == FOP_JOBS : t == FT_POINTS ? p == FOP_POINTS : t == FT_RULES ? p == FOP_RULES : t == FT_SAVING ? p == FOP_SAVING : p == FOP_RANDOM && (o == FO_PRESET || (o >= FO_ORDER) == (t == FT_FOES));
 }
 static int fp_tab_used(int t) {
-    if (t == FT_JOBS ? g_fp_mode == FM_SHUFFLE : t < FT_RULES && g_fp_mode == FM_FIESTA) return 0;
+    if (t == FT_JOBS ? g_fp_mode == FM_SHUFFLE : (t == FT_WORLD || t == FT_FOES) && g_fp_mode == FM_FIESTA) return 0;
     for (int o = 0; o < FO_COUNT; o++) if (o != FO_PRESET && fp_on_tab(o, t)) return 1;
     return 0;
 }
@@ -135,12 +137,17 @@ static void fp_tab_step(int d) {
     }
     g_fp_focus = 0;
 }
+static void fp_changed(void) {  /* (a code that draws nothing has no seed) */
+    fj_settings_t n = g_fp_set;
+    fj_normal(&n);
+    if (fj_needs_seed(&n) && !g_fp_set.seed) fp_newcode(); else fp_recode();
+}
 static int fp_change(int b, int d) {  /* left / right on a row; 1 = it was one */
     if (g_fp != FP_OPT || (b != FB_TAB && (b < FB_O0 || b >= FB_O0 + FO_COUNT))) return 0;
     if (b == FB_TAB) { fp_tab_step(d); return 1; }
     if (fo_picks(&g_fp_set, b - FB_O0)) { g_fp_five = g_fp_set.jobs << 2; g_fp_back2 = g_fp_focus; fp_show(FP_PICK, 0); return 1; }
     fo_step(&g_fp_set, b - FB_O0, d * (!g_fp_rep ? 1 : g_fp_rep <= 10 ? 2 : 5), datadir_run_plays);
-    if (fj_has_draw(&g_fp_set) && !g_fp_set.seed) fp_newcode(); else fp_recode();  /* (a code without a draw has no seed) */
+    fp_changed();
     return 1;
 }
 static void fp_open(void) {
@@ -231,12 +238,15 @@ static void fp_pic_do(int b);  /* settings_runpic.inc: the picture of a run */
 static void fp_pic_close(void);
 static void fp_pic_entry(float y);
 static void fp_pic_draw(void);
+static int g_fp_see, g_fp_see_pg, g_fp_see_pgs;  /* what "Top job levels" of a run was opened from: FP_RUN, FP_INFO, and its page */
 static void fp_do(int b) {
     char id[24];
     switch (b) {
     case FB_NEWCODE: fp_newcode(); fp_say("", 0); break;
     case FB_OPT: g_fp_back = g_fp_focus; if (!fp_tab_used(g_fp_tab)) fp_tab_step(1); fp_show(FP_OPT, 0); break;
-    case FB_STD: fp_standard(); fp_say("All options are back to the standard.", 0); break;
+    case FB_STD:
+        if (g_fp == FP_TOPS) { memset(g_fp_set.top, JP_TOP, sizeof g_fp_set.top); fp_changed(); break; }
+        fp_standard(); fp_say("All options are back to the standard.", 0); break;
     case FB_DONE: fp_show(FP_NEW, g_fp_back); break;
     case FB_COPY: if (fp_clip_put(g_fp == FP_RUN ? datadir_run_info()->code : g_fp_code)) fp_say("Code copied.", 0); else fp_say("The code could not be copied.", 1); break;
     case FB_TYPE: fp_type_open(); break;
@@ -259,6 +269,7 @@ static void fp_do(int b) {
     }
     case FB_FIVE: g_fp_five = 0; fp_show(FP_FIVE, 0); break;
     case FB_TAKE:
+        if (g_fp == FP_TOPS) { fp_changed(); fp_show(FP_OPT, g_fp_back2); break; }
         if (g_fp == FP_PICK) {
             if (!g_fp_five) { fp_say("Pick at least one job.", 1); break; }
             g_fp_set.jobs = g_fp_five >> 2;
@@ -295,7 +306,8 @@ static void fp_do(int b) {
     case FB_CONTINUE: fp_ready(FG_CONTINUE); break;
     case FB_DELETE: fp_show(FP_DELETE, 0); break;
     case FB_LEAVE: fp_ready(FG_LEAVE); break;
-    case FB_BACK: if (g_fp == FP_PIC) fp_pic_close(); else if (g_fp == FP_INFO) fp_show(FP_LIST, g_fp_one); else if (g_fp == FP_ONE) fp_show(FP_LIST, 0); else if (g_fp == FP_LIST || g_fp == FP_FIN) fp_show(FP_HOME, g_fp_back); else if (g_fp == FP_NEW) fp_show(FP_HOME, g_fp_mode); else if (g_fp == FP_FIVE) fp_show(FP_RUN, 0); else if (g_fp == FP_PICK) fp_show(FP_OPT, g_fp_back2); else g_fp = FP_NONE; break;
+    case FB_TOPSEE: g_fp_see = g_fp; g_fp_back2 = g_fp_focus; g_fp_see_pg = g_fp_pg; g_fp_see_pgs = g_fp_pgs; fp_show(FP_TOPSEE, 0); break;
+    case FB_BACK: if (g_fp == FP_PIC) fp_pic_close(); else if (g_fp == FP_TOPSEE) { fp_show(g_fp_see, g_fp_back2); g_fp_pg = g_fp_see_pg; g_fp_pgs = g_fp_see_pgs; } else if (g_fp == FP_INFO) fp_show(FP_LIST, g_fp_one); else if (g_fp == FP_ONE) fp_show(FP_LIST, 0); else if (g_fp == FP_LIST || g_fp == FP_FIN) fp_show(FP_HOME, g_fp_back); else if (g_fp == FP_NEW) fp_show(FP_HOME, g_fp_mode); else if (g_fp == FP_FIVE) fp_show(FP_RUN, 0); else if (g_fp == FP_PICK) fp_show(FP_OPT, g_fp_back2); else g_fp = FP_NONE; break;
     case FB_LATER: if (g_fp_go == FG_LEAVE) fp_show(FP_RUN, 0); else if (g_fp_go == FG_NEW) fp_show(FP_NEW, 0); else fp_show_one(); break;
     default:
         if (b >= FB_JOB0) {
@@ -330,7 +342,23 @@ static void fp_press(int pb) {
         g_fp_left = 0;
         if (pb == PB_L || pb == PB_R) { fp_tab_step(pb == PB_L ? -1 : 1); return; }
         if (pb == PB_UP || pb == PB_DOWN || pb == PB_LEFT || pb == PB_RIGHT || pb == PB_A) fp_say("", 0);
+        if (pb == PB_A && !g_fp_mid_no && b == FB_O0 + FO_TOPS && g_fp_set.tops == FJ_TOPS_OWN && !fo_grey(&g_fp_set, FO_TOPS)) { g_fp_back2 = g_fp_focus; fp_show(FP_TOPS, 0); return; }
         if ((pb == PB_LEFT || pb == PB_RIGHT || pb == PB_A) && fp_change(b, pb == PB_LEFT || left ? -1 : 1)) return;
+    }
+    if (g_fp == FP_TOPS) {
+        const int b = g_fp_btn[g_fp_focus], left = g_fp_left;
+        g_fp_left = 0;
+        if (fp_top_row(b)) {
+            const int k = b - FB_JOB0 - JP_FIRST;
+            if (pb == PB_LEFT || pb == PB_RIGHT || pb == PB_A) {
+                const int v = g_fp_set.top[k], up = pb != PB_LEFT && !left;
+                g_fp_set.top[k] = (uint8_t)(g_fp_rep > 10 ? (up ? (v < 20 ? v + 1 : 20) : (v ? v - 1 : 0)) : up ? (v + 1) % 21 : (v + 20) % 21);
+                fp_changed();
+                return;
+            }
+            if (pb == PB_L || pb == PB_R) { g_fp_focus = k < 9 ? (k == 8 ? 16 : k + 9) : k - 9; return; }
+        }
+        if (pb == PB_B || pb == PB_START) { fp_do(FB_TAKE); return; }
     }
     if (pb == PB_UP || pb == PB_LEFT) g_fp_focus = (g_fp_focus + g_fp_nb - 1) % g_fp_nb;
     else if (pb == PB_DOWN || pb == PB_RIGHT) g_fp_focus = (g_fp_focus + 1) % g_fp_nb;
@@ -346,6 +374,7 @@ static int fp_at(float x, float y) {
     return -1;
 }
 static int fp_arrow(float x, float y, int *row) {  /* on an option's arrow, which repeats while held: -1 / 1, and its button */
+    if (g_fp == FP_TOPS && (*row = fp_at(x, y)) >= 0 && fp_top_row(g_fp_btn[*row])) { const float u = g_fp_px - g_fp_hit[*row][0]; return u >= 295 && u < 375 ? -1 : u >= 427 ? 1 : 0; }
     if (g_fp != FP_OPT || g_fp_more || g_fp_type || (*row = fp_at(x, y)) < 0 || !fp_opt_row(g_fp_btn[*row])) return 0;
     const int o = g_fp_btn[*row] - FB_O0;
     if (fo_grey(&g_fp_set, o) || fo_picks(&g_fp_set, o)) return 0;
@@ -356,8 +385,10 @@ static void fp_click(int b) {  /* the pointer on button b: an option's left arro
     if (g_fp == FP_OPT && g_fp_px >= FP_INFO_X && fp_opt_row(g_fp_btn[b])) { g_fp_more = 1; return; }
     if (g_fp == FP_LIST && g_fp_px >= FP_INFO_X && fp_run_row(g_fp_btn[b])) { fp_details(g_fp_btn[b] - FB_RUN0); return; }
     g_fp_left = g_fp == FP_OPT && g_fp_px >= 1040 && g_fp_px < 1130;
+    g_fp_mid_no = g_fp == FP_OPT && (g_fp_left || (g_fp_px >= 1410 && g_fp_px < FP_INFO_X));
+    if (fp_top_row(g_fp_btn[b])) g_fp_left = g_fp_px - g_fp_hit[b][0] < 375;
     fp_press(PB_A);
-    g_fp_left = 0;
+    g_fp_left = g_fp_mid_no = 0;
 }
 static int g_fp_grey;  /* fp_buttons: the first one is grey, the hand never stands on it */
 static void fp_button(int b, float x, float base, const char *t, float z) {  /* one button, its text's left end at x */
@@ -399,21 +430,38 @@ static float fp_window_beside(const char *title, float h, float side) {  /* side
 static float fp_window(const char *title, float h) { return fp_window_beside(title, h, 0); }
 static float fp_fit(const char *t, float z, float w) { while (z > 18 && bp_text_width(t, z) > w) z--; return z; }  /* a code has 12 to 28 characters */
 static void fp_codebox(float y, const char *code, const fj_settings_t *s) {
-    char c[FJ_CHECK_SIZE] = "", t[40];
+    char c[FJ_CHECK_SIZE] = "", t[40], l[FJ_CODE_SIZE] = "";
     fj_check(s, c);
-    bp_dark_box(440, y, 1040, 92, 14);
     snprintf(t, sizeof t, "Check %s", c);
     const float room = c[0] ? fminf(730, 960 - 30 - bp_text_width(t, 34)) : 730, z = fp_fit(code, 42, room);  /* (a clear gap before the check) */
     const size_t L = strlen(code), half = 4 + 5 * ((L / 5 + 1) / 2);
-    if (bp_text_width(code, z) <= room + 10 || half >= L) bp_text_vc(480, y, 92, code, z, FC_WHITE, 0);
-    else {  /* a long code in a font that cannot get smaller: two lines */
-        char l[FJ_CODE_SIZE];
+    const int one = (z >= 26 && bp_text_width(code, z) <= room + 10) || half >= L;
+    float zl = 30, x = 480, x1 = 1440;
+    int wide = 0;
+    if (!one) {  /* a long code: two lines, before it gets too small to read (a pixel font can't get smaller at all) */
         snprintf(l, sizeof l, "%.*s", (int)half, code);
-        bp_text(480, y + 40, l, 26, FC_WHITE, 0);
-        bp_text(480, y + 76, code + half, 26, FC_WHITE, 0);
+        zl = fminf(fp_fit(l, 30, room), fp_fit(code + half, 30, room));
+        wide = bp_text_width(l, zl) > room + 10 || bp_text_width(code + half, zl) > room + 10;
+    }
+    if (wide) {  /* still too wide beside the check: a wider box, the first line over all of it, the check without its word at the end of the second */
+        x = 440; x1 = 1480;
+        size_t n = 4;
+        for (size_t m = 9; m < L; m += 5) { snprintf(l, sizeof l, "%.*s", (int)m, code); if (bp_text_width(l, zl) > x1 - x) break; n = m; }
+        snprintf(l, sizeof l, "%.*s", (int)n, code);
+        bp_dark_box(416, y, 1088, 92, 14);
+        bp_text(x, y + 40, l, zl, FC_WHITE, 0);
+        bp_text(x, y + 78, code + n, zl, FC_WHITE, 0);
+        if (c[0]) bp_text(x1, y + 78, c, zl, FC_GOOD, 2);
+        return;
+    }
+    bp_dark_box(440, y, 1040, 92, 14);
+    if (one) bp_text_vc(x, y, 92, code, z, FC_WHITE, 0);
+    else {
+        bp_text(x, y + 40, l, zl, FC_WHITE, 0);
+        bp_text(x, y + 76, code + half, zl, FC_WHITE, 0);
     }
     if (!c[0]) return;  /* a setup that cannot be drawn */
-    bp_text_vc(1440, y, 92, t, 34, FC_GOOD, 2);
+    bp_text_vc(x1, y, 92, t, 34, FC_GOOD, 2);
 }
 /* a text made at run time, on as many lines as it needs (a pixel font cannot shrink); returns the y of the next line */
 static float fp_wrap(float y, const char *t, float z, float step, uint32_t c) {
@@ -457,10 +505,11 @@ static int fp_specs(const fj_settings_t *s, fp_spec_t *o) {
     fj_settings_t d;
     int n = 0;
     fj_defaults(&d);
-    for (int part = 0; part < 4; part++)
+    static const int page[] = {FOP_RANDOM, FOP_JOBS, FOP_POINTS, FOP_RULES, FOP_SAVING};
+    for (int part = 0; part < 5; part++)
         for (int k = 0; k < FO_COUNT; k++) {
             const int p = fo_page(k);
-            if (p != (part == 0 ? FOP_RANDOM : part == 1 ? FOP_JOBS : part == 2 ? FOP_RULES : FOP_SAVING) || (k == FO_DRAW && s->nodraw == FJ_ANY_JOB && fp_mode_of(s) == FM_SHUFFLE)) continue;
+            if (p != page[part] || (k == FO_DRAW && s->nodraw == FJ_ANY_JOB && fp_mode_of(s) == FM_SHUFFLE)) continue;
             snprintf(text[k], sizeof text[k], "%s", fo_value(s, k));
             if (!strcmp(text[k], fo_value(&d, k))) continue;
             if (k == FO_GAMEOVER) snprintf(text[k], sizeof text[k], "Last map");  /* (half a page wide: the long ones ran into each other in a pixel font) */
@@ -476,7 +525,7 @@ static void fp_info_dot(int i, float base) {  /* the "i" at the right end of row
     bp_text_box(1506, base - 26, 32, 32, "i", 28, on ? FC(8, 12, 52) : FC_WHITE);
 }
 /* from b down to end; with too little room there: all of it on the pages after this one, whose room starts at top. Sets g_fp_pgs */
-static void fp_spec_list(const fj_settings_t *s, float b, float top, float end) {
+static void fp_spec_list(const fj_settings_t *s, float b, float top, float end, float hint) {
     fp_spec_t o[FO_COUNT];
     const int n = fp_specs(s, o);
     static const char rest[] = "Everything else is standard.";
@@ -490,7 +539,7 @@ static void fp_spec_list(const fj_settings_t *s, float b, float top, float end) 
         for (row = 44; row > 32 && top + row * (float)rows + 8 > end; ) row -= 1;
         if (top + row * (float)rows + 8 > end) per = (int)((end - 8 - top) / row);
         g_fp_pgs = 1 + (rows + per - 1) / per;
-        if (!g_fp_pg) { if (!g_fp_msg[0]) bp_text(960, end - 8, "Options and rules: next page", 28, FC_SOFT, 1); return; }  /* (an answer stands there) */
+        if (!g_fp_pg) { if (!g_fp_msg[0]) bp_text(960, hint - 8, "Options and rules: next page", 28, FC_SOFT, 1); return; }  /* (an answer stands there) */
         b = top;
     }
     const int first = g_fp_pgs == 1 ? 0 : (g_fp_pg - 1) * per * 2, last = first + per * 2 < n ? first + per * 2 : n, h = (last - first + 1) / 2;
@@ -510,6 +559,9 @@ static void fp_draw_run(const datadir_run_t *r, int live) {
     if (!r || fj_draw(&r->set, &d) != 0) { g_fp = FP_NONE; return; }
     const int in = live && g_host.folly_state && g_host.folly_state(&g_fp_st) && g_fp_st.in_game;
     const int tall = d.n > 4;
+    fj_settings_t what_top;
+    fj_shuffle(&r->set, &what_top);
+    const int tops = what_top.tops != FJ_TOPS_STANDARD;  /* "Top job levels..." stands under the list of options, on whatever page that is */
     const float line = tall ? 44 : 50, foot = tall ? 60 : 0;
     float y = fp_window_beside(k_fp_mode[fp_mode_of(&r->set)], 900 + foot, 24 + fmaxf(live ? 60 + bp_text_width("Results", 28) : 0, bp_text_width("Page 1 of 2", 28)));
     fp_codebox(y + 138, r->code, &r->set);
@@ -584,13 +636,14 @@ static void fp_draw_run(const datadir_run_t *r, int live) {
     }
     { char t[120]; if (sl_left_text(&r->set, &r->used, !live ? -1 : in ? g_fp_st.chapter : g_fp_resume_scn, t, sizeof t)) { bp_text(960, b, t, fp_fit(t, 30, 1080), FC_GOOD, 1); b += 44; } }
 list:
-    fp_spec_list(&r->set, g_fp_pg ? 0 : b, y + 316, end);
+    fp_spec_list(&r->set, g_fp_pg ? 0 : b, y + 316, end - (tops ? 76 : 0), end);
     fp_message(y + 770 + foot);
     static const int back[1] = {FB_BACK};
     static const char *const backt[1] = {"Back"};
     const int id[4] = {choose ? FB_FIVE : FB_COPY, FB_EXPORT, FB_LEAVE, FB_BACK};  /* (four fit: while the five jobs wait, they take the place of the copy) */
     const char *const tx[4] = {choose ? "Five jobs..." : "Copy code", "Export this run", "Leave the rift", "Keep playing"};  /* owner 12-23: "Back" beside "Leave the rift" asked what the difference is */
     if (live) fp_buttons(id, tx, 4, y + 840 + foot); else fp_buttons(back, backt, 1, y + 840 + foot);
+    if (tops && (g_fp_pg || g_fp_pgs == 1)) fp_button(FB_TOPSEE, 960 - bp_text_width("Top job levels...", 34) / 2, y + 724 + foot, "Top job levels...", 34);
     if (live) fp_pic_entry(y);
     if (g_fp_pgs > 1) { char t[40]; snprintf(t, sizeof t, "Page %d of %d", g_fp_pg + 1, g_fp_pgs); fp_button(FB_PAGE, 1480 - bp_text_width(t, 28), y + 90, t, 28); }
 }
@@ -641,6 +694,53 @@ static void fp_draw_sure(void) {  /* the five cannot be changed again: asked onc
     static const char *const tx[2] = {"No", "Yes"};
     fp_buttons(id, tx, 2, y + 450);
 }
+/* the page with a top level for each job: 17 rows in two columns, Left / Right changes it (held: in fives after a while) */
+static int fp_top_row(int b) { return g_fp == FP_TOPS && b >= FB_JOB0 + JP_FIRST && b <= FB_JOB0 + JP_LAST; }
+static void fp_draw_tops(void) {
+    const float y = fp_window("Top job levels", 940), step = 62, x0[2] = {456, 990};
+    bp_text(960, y + 164, "How high can each job go? From 0 to 20.", fp_fit("How high can each job go? From 0 to 20.", 28, 1060), FC_SOFT, 1);
+    for (int k = 0; k < 17; k++) {
+        const int i = g_fp_nb++, on = i == g_fp_focus, col = k >= 9;
+        const float x = x0[col], base = y + 226 + step * (float)(col ? k - 9 : k);
+        const uint32_t c = on ? FC_WHITE : FC_SOFT;
+        char t[8];
+        g_fp_btn[i] = FB_JOB0 + JP_FIRST + k;
+        if (on) bp_row_mark(x, base - 32, 490, 44, 8);
+        bp_text(x + 40, base, fp_job(JP_FIRST + k), fp_fit(fp_job(JP_FIRST + k), 33, 250), c, 0);
+        snprintf(t, sizeof t, "%d", g_fp_set.top[k]);
+        bp_text(x + 400, base, t, 33, g_fp_set.top[k] == JP_TOP ? c : FC_GOOD, 1);
+        if (!(bp_arrow_art(x + 334, base - 11, 24, 'l', c) && bp_arrow_art(x + 466, base - 11, 24, 'r', c))) { bp_text(x + 334, base, "<", 33, c, 1); bp_text(x + 466, base, ">", 33, c, 1); }
+        if (on) bp_hand(x + 26, base - 10, .74f);
+        float *r = g_fp_hit[i];
+        r[0] = x; r[1] = base - 42; r[2] = x + 500; r[3] = base + 20;
+    }
+    fj_settings_t s = g_fp_set;
+    fj_normal(&s);
+    const char *t = fj_low(&s) ? "Careful: no job can go very high, so this run will be really hard." : "Jobs that the run doesn't have don't matter.";
+    bp_text(960, y + 826, t, fp_fit(t, 28, 1080), fj_low(&s) ? FC_BAD : FC_SOFT, 1);
+    static const int id[2] = {FB_TAKE, FB_STD};
+    static const char *const tx[2] = {"Done", "All to 20"};
+    fp_buttons(id, tx, 2, y + 896);
+}
+/* the top levels a run has, only to read: also what its game has not shown yet (a player has to know which job is worth the points) */
+static void fp_draw_topsee(const datadir_run_t *r) {
+    const float y = fp_window("Top job levels", 940), step = 62, x0[2] = {486, 1010};
+    fj_draw_t d;
+    uint8_t top[JP_JOBS];
+    if (!r || fj_draw(&r->set, &d) != 0) { g_fp = FP_NONE; return; }
+    fj_tops(&r->set, &d, top);
+    bp_text(960, y + 164, "How high each job can go in this run.", fp_fit("How high each job can go in this run.", 28, 1060), FC_SOFT, 1);
+    for (int k = 0; k < 17; k++) {
+        const float x = x0[k >= 9], base = y + 226 + step * (float)(k >= 9 ? k - 9 : k);
+        char t[8];
+        bp_text(x, base, fp_job(JP_FIRST + k), fp_fit(fp_job(JP_FIRST + k), 33, 280), FC_WHITE, 0);
+        snprintf(t, sizeof t, "%d", top[JP_FIRST + k]);
+        bp_text(x + 400, base, t, 33, FC_WHITE, 2);
+    }
+    static const int id[1] = {FB_BACK};
+    static const char *const tx[1] = {"Back"};
+    fp_buttons(id, tx, 1, y + 896);
+}
 static void fp_draw_pick(void) {  /* own choice: which jobs the run has */
     uint32_t side[2] = {0x1fcu, 0x1fcu};
     for (int j = 9; j <= 18; j++) { if (j & 1 || g_fp_set.cross) side[0] |= 1u << j; if (!(j & 1) || g_fp_set.cross) side[1] |= 1u << j; }
@@ -669,8 +769,9 @@ static void fp_row(int b, float base, const char *name, const char *value, int g
     r[0] = 400; r[1] = base - 29; r[2] = 1490; r[3] = base + 9;
     if (g_fp == FP_OPT && fp_opt_row(b)) fp_info_dot(i, base);
 }
+static int fp_long(void) { int n = 0; for (const char *c = g_fp_code[0] ? g_fp_code + 3 : ""; *c; c++) n += *c != '-'; return n > FJ_CODE_OLD; }  /* an older version calls such a code "not a valid code" */
 static void fp_draw_opt(void) {
-    static const char *const title[FT_COUNT] = {"Jobs", "World", "Jobs and monsters", "Rules", "Saving"};
+    static const char *const title[FT_COUNT] = {"Jobs", "Job points", "World", "Jobs and monsters", "Rules", "Saving"};
     float y = fp_window("Run options", 972), b = y + 288;
     int n = 0, at = 0;
     for (int t = 0; t < FT_COUNT; t++) if (fp_tab_used(t)) { n++; if (t <= g_fp_tab) at++; }
@@ -693,8 +794,9 @@ static void fp_draw_opt(void) {
         const int o = f - FB_O0;
         const char *grey = fo_grey(&g_fp_set, o);
         help = fo_help(&g_fp_set, o);
-        if (grey) small = fo_page(o) == FOP_RANDOM && s.preset ? "Choose Own mix to change these." : grey;
+        if (grey) small = fo_page(o) == FOP_RANDOM && s.preset ? "Choose Custom to change these." : grey;
         else if ((small = fo_note(&g_fp_set, o))) {}
+        else if (o == FO_TOPS && fp_long()) small = "Friends need version 0.9.7.5 or newer.";
         else if (fo_page(o) == FOP_RANDOM && o != FO_SHOPS && o != FO_SPELLS && !strcmp(fo_value(&g_fp_set, o), "Wild")) small = "Some runs can be very hard.";
     }
     if (f == FB_STD) help = "All options back to the standard. The random part of the code stays.";
@@ -702,8 +804,8 @@ static void fp_draw_opt(void) {
     if (fj_validate(&s)) bp_text(960, y + 884, fj_validate(&s), 28, FC_BAD, 1);
     else if (g_fp_msg[0]) fp_message(y + 884);
     else {
-        bp_text(960, y + (small ? 856 : 884), help, fp_fit(help, 30, 1080), FC_SOFT, 1);
-        if (small) bp_text(960, y + 889, small, fp_fit(small, 28, 1080), FC_WHITE, 1);
+        bp_text(960, y + (small ? 850 : 884), help, fp_fit(help, 30, 1080), FC_SOFT, 1);
+        if (small) bp_text(960, y + 892, small, fp_fit(small, 28, 1080), FC_WHITE, 1);  /* (42 apart: a pixel font's letters are tall) */
     }
     static const int id[2] = {FB_STD, FB_DONE};
     static const char *const tx[2] = {"Back to standard", "Done"};
@@ -784,6 +886,8 @@ static void fp_draw_in(void) {
     if (g_fp == FP_PIC) { fp_pic_draw(); return; }
     if (g_fp == FP_ASK) { fp_pic_ask(); return; }
     if (g_fp == FP_PICK) { fp_draw_pick(); return; }
+    if (g_fp == FP_TOPS) { fp_draw_tops(); return; }
+    if (g_fp == FP_TOPSEE) { fp_draw_topsee(g_fp_see == FP_RUN ? datadir_run_info() : &g_fp_run[g_fp_one]); return; }
     if (g_fp == FP_SURE) { fp_draw_sure(); return; }
     if (g_fp == FP_NEW) {
         float y = fp_window(k_fp_mode[g_fp_mode], 956), b = y + 496;
@@ -791,7 +895,7 @@ static void fp_draw_in(void) {
         fj_settings_t s = g_fp_set;
         fj_normal(&s);
         const char *why = fj_validate(&s);
-        char t[900], jobs[480], rules[240], saves[200];
+        char t[1100], jobs[480], rules[400], saves[200];
         if (g_fp_mode == FM_SHUFFLE && s.nodraw == FJ_ANY_JOB) snprintf(t, sizeof t, "Play through the game in a shuffled world.");
         else if (s.nodraw == FJ_OWN_CHOICE) { const int n = fj_jobs_count(s.jobs); snprintf(t, sizeof t, "Play through the game with the %s you picked.", n == 1 ? "one job" : "jobs"); }
         else if (s.nodraw) snprintf(t, sizeof t, "Play through the game with your own rules. The story gives you the jobs.");
@@ -812,17 +916,18 @@ static void fp_draw_in(void) {
             snprintf(t, sizeof t, "Options: %s%s%s%s%s", jobs, jobs[0] && !std ? ", " : "", std ? "" : rules, saves[0] && (jobs[0] || !std) ? ", " : "", saves);
             float z = fp_fit(t, 26, 1060);
             if (bp_text_width(t, z) > 1060) { snprintf(t, sizeof t, "Options: many are changed, see Run options."); z = 26; }
-            bp_text(960, y + 396, t, z, FC_SOFT, 1);
+            bp_text(960, y + 400, t, z, FC_SOFT, 1);
         }
         int same = -1;
         for (int i = 0; i < g_fp_n && same < 0; i++) if (g_fp_run[i].state == DATADIR_RUN_OK && !strcmp(g_fp_run[i].code, g_fp_code)) same = i;
-        if (g_fp_msg[0] && g_fp_bad) fp_message(y + 436);
-        else if (why) bp_text(960, y + 436, why, 28, FC_BAD, 1);
-        else if (same >= 0) { snprintf(t, sizeof t, "You already have a run with this code (%s): see Continue a run.", g_fp_run[same].created); bp_text(960, y + 436, t, fp_fit(t, 28, 1080), FC_BAD, 1); }
-        else if (g_fp_msg[0]) fp_message(y + 436);
+        if (g_fp_msg[0] && g_fp_bad) fp_message(y + 444);
+        else if (why) bp_text(960, y + 444, why, 28, FC_BAD, 1);
+        else if (same >= 0) { snprintf(t, sizeof t, "You already have a run with this code (%s): see Continue a run.", g_fp_run[same].created); bp_text(960, y + 444, t, fp_fit(t, 28, 1080), FC_BAD, 1); }
+        else if (g_fp_msg[0]) fp_message(y + 444);
+        else if (fp_long()) { static const char l[] = "Friends need version 0.9.7.5 or newer for this long code."; bp_text(960, y + 444, l, fp_fit(l, 28, 1080), FC_SOFT, 1); }
         else if (fo_no_healer(&s)) {
             static const char none[] = "One side gets no White Mage and no Red Mage in this draw.";
-            bp_text(960, y + 436, none, fp_fit(none, 28, 1120), FC_SOFT, 1);
+            bp_text(960, y + 444, none, fp_fit(none, 28, 1120), FC_SOFT, 1);
         }
         fp_button(FB_START, 800, b, "Start this run", 38); b += 58;
         fp_button(FB_OPT, 800, b, "Run options...", 38); b += 58;
@@ -927,12 +1032,15 @@ static void fp_draw_keys(ov_canvas *keys, float k) {  /* its key line, after the
     const int opt = g_fp == FP_OPT && !g_fp_more, info = opt && g_fp_focus < g_fp_nb && fp_opt_row(g_fp_btn[g_fp_focus]);
     static const int kbd[3] = {OVG_A, OVG_X, OVG_B}, kbp[4] = {OVG_L, OVG_R, OVG_A, OVG_B};
     static const char *const kld[3] = {"Select", "Details", "Back"}, *const klp[4] = {"", "Page", "Select", "Back"};
+    static const int kbt[4] = {OVG_DPAD_LR, OVG_L, OVG_R, OVG_B};
+    static const char *const klt[4] = {"Change", "", "Column", "Back"};
+    const int top = g_fp_focus < g_fp_nb && fp_top_row(g_fp_btn[g_fp_focus]);  /* a job on "Top job levels" */
     const int det = g_fp == FP_LIST && g_fp_focus < g_fp_nb && fp_run_row(g_fp_btn[g_fp_focus]), pgs = (g_fp == FP_RUN || g_fp == FP_INFO) && g_fp_pgs > 1;
-    bp_keys(keys, k, g_fp_keys && !g_settings.button_glyphs ? CTRLUI_KEYBOARD : ctrlui_pad_style(), g_fp_more ? kbm : info ? kb6 : opt ? kb5 : det ? kbd : pgs ? kbp : kb2, g_fp_more ? klm : info ? kl6 : opt ? kl5 : det ? kld : pgs ? klp : kl2,
+    bp_keys(keys, k, g_fp_keys && !g_settings.button_glyphs ? CTRLUI_KEYBOARD : ctrlui_pad_style(), g_fp_more ? kbm : info ? kb6 : opt ? kb5 : det ? kbd : pgs ? kbp : top ? kbt : kb2, g_fp_more ? klm : info ? kl6 : opt ? kl5 : det ? kld : pgs ? klp : top ? klt : kl2,
 #ifdef __ANDROID__
             g_fp_keys == 2 ? 0 :  /* touch: the buttons are tapped */
 #endif
-            g_fp_more ? 1 : info ? 6 : opt ? 5 : det ? 3 : pgs ? 4 : 2);
+            g_fp_more ? 1 : info ? 6 : opt ? 5 : det ? 3 : pgs || top ? 4 : 2);
 }
 static void fp_draw(int w, int h) {
     static ov_canvas box, keys;

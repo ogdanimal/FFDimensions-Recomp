@@ -17,7 +17,7 @@
 
 static menusound_host_t H;
 static int g_off = 1;
-static struct { short *pcm; int bytes, ch, rate, tried; } g_snd[4];
+static struct { short *pcm; int bytes, ch, rate, tried; } g_snd[MS_IDS];
 static SDL_AudioStream *g_s;
 static int g_s_id;  /* the sound the stream's format is of */
 
@@ -51,7 +51,7 @@ void menusound_hold(int ms) { g_hold = SDL_GetTicks() + (Uint64)ms; }
 void menusound(int id) {
     static int log = -1;
     if (log < 0) log = test_getenv("FFD_LOG_MENU") != NULL;
-    if (!g_settings.menu_sounds || (id != MS_MOVE && id != MS_NO) || SDL_GetTicks() < g_hold) return;
+    if (!g_settings.menu_sounds || id < MS_MOVE || id >= MS_IDS || SDL_GetTicks() < g_hold) return;
     if (log) rt_log("sound: %d\n", id);
     const float g = g_off ? 0 : gain();
     if (g <= 0 || !load(id)) return;

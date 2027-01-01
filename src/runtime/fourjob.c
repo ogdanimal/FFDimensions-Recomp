@@ -18,6 +18,7 @@ void fj_defaults(fj_settings_t *s) {
 #define X(bits, name, std, max) s->name = std;
     FJ_JOB_FIELDS(X) FJ_RULE_FIELDS(X) FJ_WORLD_FIELDS(X) FJ_FOE_FIELDS(X) FJ_SAVE_FIELDS(X)
 #undef X
+    memset(s->top, JP_TOP, sizeof s->top);
 }
 static int job_part(const fj_settings_t *s) {  /* 1 = something is not standard */
 #define X(bits, name, std, max) || s->name != std
@@ -30,7 +31,7 @@ int fj_limits(const fj_settings_t *s) { return 0 FJ_SAVE_FIELDS(X); }  /* in the
 #undef X
 int fj_same(const fj_settings_t *a, const fj_settings_t *b) {
 #define X(bits, name, std, max) && a->name == b->name
-    return a->seed == b->seed FJ_JOB_FIELDS(X) FJ_RULE_FIELDS(X) FJ_WORLD_FIELDS(X) FJ_FOE_FIELDS(X) FJ_SAVE_FIELDS(X);
+    return a->seed == b->seed && !memcmp(a->top, b->top, sizeof a->top) FJ_JOB_FIELDS(X) FJ_RULE_FIELDS(X) FJ_WORLD_FIELDS(X) FJ_FOE_FIELDS(X) FJ_SAVE_FIELDS(X);
 #undef X
 }
 /* the randomizer options this version plays */
@@ -63,12 +64,16 @@ void fj_shuffle(const fj_settings_t *in, fj_settings_t *t) {
     fj_normal(t);
 }
 static int in_range(const fj_settings_t *s) {
+    for (int i = 0; i < (int)sizeof s->top; i++) if (s->top[i] > JP_TOP) return 0;
 #define X(bits, name, std, max) && s->name <= (max)
     return !(s->seed >> 40) && (s->nodraw == FJ_OWN_CHOICE ? s->jobs != 0 : s->jobs == FJ_ALL_JOBS || s->jobs == FJ_CLASSIC || s->jobs == FJ_MAGIC || s->jobs == FJ_NO_MAGIC)
         FJ_JOB_FIELDS(X) FJ_RULE_FIELDS(X) FJ_WORLD_FIELDS(X) FJ_FOE_FIELDS(X) FJ_SAVE_FIELDS(X);
 #undef X
 }
 int fj_has_draw(const fj_settings_t *s) { return !s->nodraw && s->njobs; }
+int fj_needs_seed(const fj_settings_t *s) {
+    return fj_has_draw(s) || world_part(s) || foe_part(s) || s->tops == FJ_TOPS_SHUFFLED || s->story == JP_STORY_SHUFFLED || s->story == JP_STORY_RANDOM;
+}
 void fj_normal(fj_settings_t *s) {
     if (s->nodraw == FJ_OWN_CHOICE && s->jobs == FJ_ALL_JOBS) s->nodraw = FJ_ANY_JOB;
     if (s->saves < 2) s->savesper = 0;                                  /* only a number of saves is counted */
@@ -84,13 +89,19 @@ void fj_normal(fj_settings_t *s) {
     }
     if (!s->chests) { s->collect = 0; if (s->boxes == 2) s->boxes = 1; }  /* they trade places with what the chests hold */
     if (!s->nodraw) s->order = 0;                                       /* the code gives the jobs */
-    if (!s->nodraw && !s->njobs) s->abils = s->growth = s->gear = 0;    /* nobody gets one */
+    if (!s->nodraw && !s->njobs) s->abils = s->growth = s->gear = s->tops = s->story = s->movejp = s->extrajp = 0;    /* nobody gets one */
+    if (s->tops == FJ_TOPS_OWN) {  /* 20 for all of them is the standard */
+        int low = 0;
+        for (int i = 0; i < (int)sizeof s->top; i++) low |= s->top[i] != JP_TOP;
+        if (!low) s->tops = FJ_TOPS_STANDARD;
+    }
+    if (s->tops != FJ_TOPS_OWN) memset(s->top, JP_TOP, sizeof s->top);
     if (!fj_has_draw(s)) {
         if (s->nodraw != FJ_OWN_CHOICE) { s->jobs = FJ_ALL_JOBS; s->freelancer = 0; s->rule = FJ_RULE_ANY; }
         if (s->nodraw) s->njobs = 4; else s->cross = 0;
         s->shared = s->late = s->reveal = s->dup = s->forbidden = s->last = s->split = 0;
         if (s->rule != FJ_RULE_ALL_USED) s->rule = FJ_RULE_ANY;
-        if (!world_part(s) && !foe_part(s)) s->seed = 0;  /* nothing uses it */
+        if (!fj_needs_seed(s)) s->seed = 0;  /* nothing uses it */
     }
     if ((s->njobs > 4 && (s->rule == FJ_RULE_ALL_USED || s->rule == FJ_RULE_FIXED)) || (s->njobs < 4 && s->rule == FJ_RULE_FIXED)) s->rule = FJ_RULE_ANY;
     if (s->njobs == 1 || s->rule == FJ_RULE_NEWEST) s->forbidden = 0;
@@ -100,7 +111,7 @@ void fj_normal(fj_settings_t *s) {
 }
 
 /* the code as bits, highest first */
-typedef struct { uint8_t b[32]; int at; } bits_t;
+typedef struct { uint8_t b[40]; int at; } bits_t;
 static void put_bits(bits_t *c, uint64_t v, int n) {
     while (n--) { if (v >> n & 1) c->b[c->at >> 3] |= (uint8_t)(0x80 >> (c->at & 7)); c->at++; }
 }
@@ -118,6 +129,21 @@ static unsigned crc12(const bits_t *c, int n) {  /* polynomial 0x80f, start 0xff
     return r;
 }
 
+/* the own top levels: one number of 75 bits, base 21, the job with the lowest id last; five bits 0 before it. As two halves of 40 bits: hi * 2^40 + lo */
+static void put_tops(bits_t *c, const uint8_t top[17]) {
+    uint64_t hi = 0, lo = 0;
+    for (int i = 16; i >= 0; i--) { lo = lo * 21 + top[i]; hi = hi * 21 + (lo >> 40); lo &= 0xffffffffffull; }
+    put_bits(c, hi, 40); put_bits(c, lo, 40);
+}
+static int get_tops(bits_t *c, uint8_t top[17]) {  /* 0 = the number is too big */
+    uint64_t hi = get_bits(c, 40), lo = get_bits(c, 40);
+    for (int i = 0; i < 17; i++) {
+        lo |= hi % 21 << 40; hi /= 21;
+        top[i] = (uint8_t)(lo % 21); lo /= 21;
+    }
+    return !hi && !lo;
+}
+
 int fj_encode(const fj_settings_t *in, char out[FJ_CODE_SIZE]) {
     fj_settings_t n = *in, *s = &n;
     out[0] = 0;
@@ -125,7 +151,7 @@ int fj_encode(const fj_settings_t *in, char out[FJ_CODE_SIZE]) {
     if (!in_range(s)) return -1;
     bits_t c = {{0}, 0};
     int jp = job_part(s), rp = rule_part(s), wp = world_part(s), ep = foe_part(s) || fj_limits(s);
-    put_bits(&c, FJ_FORM, 4);
+    put_bits(&c, s->tops == FJ_TOPS_OWN ? FJ_FORM_TOPS : FJ_FORM, 4);
     put_bits(&c, (uint64_t)(jp << 3 | rp << 2 | wp << 1 | ep), 4);
     put_bits(&c, s->seed, 40);
 #define X(bits, name, std, max) put_bits(&c, s->name, bits);
@@ -134,6 +160,7 @@ int fj_encode(const fj_settings_t *in, char out[FJ_CODE_SIZE]) {
     if (wp) { FJ_WORLD_FIELDS(X) }
     if (ep) { FJ_FOE_FIELDS(X) FJ_SAVE_FIELDS(X) }
 #undef X
+    if (s->tops == FJ_TOPS_OWN) put_tops(&c, s->top);
     put_bits(&c, crc12(&c, c.at), 12);
     int chars = c.at / 5;
     char *o = out;
@@ -148,7 +175,7 @@ int fj_encode(const fj_settings_t *in, char out[FJ_CODE_SIZE]) {
 }
 
 int fj_decode(const char *code, fj_settings_t *out) {
-    char t[44 + 3];
+    char t[FJ_CODE_CHARS + 3];
     int n = 0;
     for (; *code; code++) {
         char c = *code;
@@ -159,7 +186,7 @@ int fj_decode(const char *code, fj_settings_t *out) {
     }
     const char *p = t;
     if (n >= 3 && !memcmp(t, "FFD", 3)) { p += 3; n -= 3; }  /* a code itself never starts with F (FJ_FORM) */
-    if (n < 12 || n > FJ_CODE_CHARS || n % 8 != 4) return -1;  /* 48 bits + 40 for each part + 12 */
+    if (n < 12 || n > FJ_CODE_CHARS || n % 8 != 4) return -1;  /* 48 bits + 40 for each part + 80 for own top levels + 12 */
     bits_t c = {{0}, 0};
     for (int i = 0; i < n; i++) {
         const char *q = memchr(k_a32, p[i], 32);
@@ -170,8 +197,8 @@ int fj_decode(const char *code, fj_settings_t *out) {
     if (get_bits(&c, 12) != crc12(&c, 5 * n - 12)) return -1;
     c.at = 0;
     unsigned form = (unsigned)get_bits(&c, 4), f = (unsigned)get_bits(&c, 4);
-    if (form != FJ_FORM) return -2;
-    if (n != 12 + 8 * (int)(f >> 3) + 8 * (int)(f >> 2 & 1) + 8 * (int)(f >> 1 & 1) + 8 * (int)(f & 1)) return -1;
+    if (form != FJ_FORM && form != FJ_FORM_TOPS) return -2;
+    if (n != 12 + 16 * (form == FJ_FORM_TOPS) + 8 * (int)(f >> 3) + 8 * (int)(f >> 2 & 1) + 8 * (int)(f >> 1 & 1) + 8 * (int)(f & 1)) return -1;
     fj_settings_t r, w;
     fj_defaults(&r);
     r.seed = get_bits(&c, 40);
@@ -181,6 +208,7 @@ int fj_decode(const char *code, fj_settings_t *out) {
     if (f & 2) { FJ_WORLD_FIELDS(X) if (!world_part(&r)) return -2; }
     if (f & 1) { FJ_FOE_FIELDS(X) FJ_SAVE_FIELDS(X) if (!foe_part(&r) && !fj_limits(&r)) return -2; }
 #undef X
+    if ((form == FJ_FORM_TOPS) != (r.tops == FJ_TOPS_OWN) || (form == FJ_FORM_TOPS && !get_tops(&c, r.top))) return -2;
     w = r;
     fj_normal(&w);  /* .. and so is an option another one switches off */
     if (!in_range(&r) || !fj_same(&w, &r) || fj_validate(&r)) return -2;
@@ -270,6 +298,11 @@ int fj_check(const fj_settings_t *s, char out[FJ_CHECK_SIZE]) {
     for (int i = 0; i < f.n; i++) { if (i) h = fnv(h, ",", 1); h = fnv_num(h, f.extra[i]); }
     if (f.five) h = fnv(h, "|r:", 3);
     for (int j = 2, k = 0; f.five && j < 20; j++) if (f.five >> j & 1) { if (k++) h = fnv(h, ",", 1); h = fnv_num(h, (unsigned)j); }
+    uint8_t top[JP_JOBS];
+    if (s->tops == FJ_TOPS_SHUFFLED && fj_tops(s, &d, top)) {  /* and "|t:level,.." for the jobs 2 .. 18 */
+        h = fnv(h, "|t:", 3);
+        for (int j = JP_FIRST; j <= JP_LAST; j++) { if (j > JP_FIRST) h = fnv(h, ",", 1); h = fnv_num(h, top[j]); }
+    }
     for (int i = 0; i < 6; i++) out[i] = k_a32[h >> (5 * (5 - i)) & 31];
     out[6] = 0;
     return 0;
@@ -292,6 +325,48 @@ uint32_t fj_allowed(const fj_settings_t *s, const fj_draw_t *d, int side, uint32
     if (s->freelancer || !m) m |= 1u << 1;  /* Freelancer until a drawn job is usable */
     if (current >= 0 && current < 20) m |= 1u << current;  /* the member's own job: the game's list needs it */
     return m & learned;
+}
+
+static uint32_t side_can(const fj_settings_t *s, const fj_draw_t *d, int side) {  /* the jobs a side can have before the two join */
+    uint32_t m = 0;
+    for (int k = 0; k < d->n; k++) m |= 1u << d->job[side][k];
+    for (int j = JP_FIRST; s->nodraw && j <= JP_LAST; j++) if ((s->nodraw == FJ_ANY_JOB || s->jobs >> (j - 2) & 1) && can(s, side, j)) m |= 1u << j;
+    return m;
+}
+int fj_tops(const fj_settings_t *in, const fj_draw_t *d, uint8_t top[JP_JOBS]) {
+    static const uint8_t k_high[7] = {3, 5, 8, 10, 12, 15, 20};
+    fj_settings_t n = *in;
+    const fj_settings_t *s = &n;
+    memset(top, JP_TOP, JP_JOBS);
+    fj_normal(&n);
+    if (s->tops == FJ_TOPS_OWN) memcpy(top + JP_FIRST, s->top, sizeof s->top);
+    if (s->tops != FJ_TOPS_SHUFFLED) return s->tops != FJ_TOPS_STANDARD;
+    uint64_t x = s->seed | 6ull << 40;
+    for (int j = JP_FIRST; j <= JP_LAST; j++) top[j] = k_high[below(&x, 7)];
+    for (int side = 0; side < 2; side++) {
+        const uint32_t m = side_can(s, d, side);
+        const int want = d->n ? 1 : (fj_jobs_count(m) + 2) / 3;
+        int c[JP_JOBS], nc, got;
+        if (d->n && top[d->job[side][0]] < 10) top[d->job[side][0]] = k_high[3 + below(&x, 4)];
+        do {
+            nc = got = 0;
+            for (int j = JP_FIRST; j <= JP_LAST; j++) if (m >> j & 1) { if (top[j] == JP_TOP) got++; else c[nc++] = j; }
+            if (got < want && nc) top[c[below(&x, (uint32_t)nc)]] = JP_TOP;
+        } while (got < want && nc);
+    }
+    return 1;
+}
+int fj_low(const fj_settings_t *s) {
+    fj_draw_t d;
+    uint8_t top[JP_JOBS];
+    if (fj_draw(s, &d) || !fj_tops(s, &d, top)) return 0;
+    for (int side = 0; side < 2; side++) {
+        const uint32_t m = side_can(s, &d, side);
+        int high = 0;
+        for (int j = JP_FIRST; j <= JP_LAST; j++) if (m >> j & 1 && top[j] > high) high = top[j];
+        if (m && high <= 10) return 1;
+    }
+    return 0;
 }
 
 int fj_jobs_count(uint32_t jobs) { int n = 0; for (; jobs; jobs &= jobs - 1) n++; return n; }

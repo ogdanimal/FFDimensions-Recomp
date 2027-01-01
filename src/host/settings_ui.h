@@ -10,6 +10,7 @@
 int settings_win_canon(int battle, int combo, int dw, int dh);  /* the first combination that looks the same as combo here */
 void settings_win_values(int battle, int combo);                 /* the engines' values for combo (-1: the settings' own) */
 void settings_win_key(char *out, size_t n);
+void settings_talk_key(char *out, size_t n);  /* added to it for a dialog picture (settings_winprev.inc) */
 void settings_ui_from_pad(void);  /* the pad opens the menu now: in the controller look (before settings_ui_open) */
 void settings_ui_menu_button(uint64_t ms);  /* Select / F1 while the menu is open: closes it; on the Remap page one level back */
 void settings_ui_back(uint64_t ms);  /* Android Back / the menu handle: one level up (the menu's B), then close */                      /* look, Picture size, Widescreen */
@@ -59,6 +60,7 @@ void settings_ui_init(const settings_host_t *host, int boot_language);
 void settings_ui_open(void);
 int settings_ui_map_new(void);  /* 1, once: R opened the map page (the host then notes how the stick is held: winopts_stick_held) */
 void settings_ui_newver(void);  /* right after settings_ui_open, on the title: the update's question or its page (updpages.h); closing it closes the menu */
+void settings_ui_jobs(int hero);  /* right after settings_ui_open: "Job points", asked for on the game's Job page; leaving it closes the menu */
 void settings_ui_rifts(void);  /* right after settings_ui_open: the pages of Dimensional Rifts; closing the first one closes the menu (rifts_title.h) */
 void settings_ui_resume(int have, int quick_left);  /* the same way: "Where you were", "Quick Save (2 loads left)", "Back" (saves.h saves_resume_hook) */
 const char *settings_ui_run_mode(const fj_settings_t *s);  /* "Dimensional Job Fiesta", ... */
@@ -85,12 +87,21 @@ int settings_ui_type_key(int key, int mod, int repeat);  /* SDL key-down, offere
 void settings_ui_update(uint64_t ms);                    /* once per frame: repeats */
 void settings_ui_pointer(float x, float y, int click);  /* window pixels; click = left button released */
 void settings_ui_pointer_press(float x, float y, int down);  /* left button / finger down or up (before settings_ui_pointer) */
+void settings_ui_stick2(float y);                        /* the right stick, up and down */
+void settings_ui_stick2_key(int dir, int down);          /* its keys: PB_UP .. */
 void settings_ui_wheel(float x, float y, float dy, uint64_t ms);  /* the mouse wheel / a trackpad at (x, y), dy as SDL's (> 0 up) */
 void settings_ui_pointer_reset(void);                    /* the window changed size: next pointer event only notes */
 void settings_ui_draw(int win_w, int win_h);
 /* the "Remap buttons" page waits for a press (owner 12-12): the hosts offer it every pad button / key-down first; 1 = taken */
 int settings_ui_capture_pad(int sdl_button_or_trigger);
 int settings_ui_capture_key(int sdl_scancode);
+/* the parts of the touch look for a page of our own (jobpage.c; settings_touch.inc): the backdrop over the whole canvas (x, y, w, h: a window that will lie on it), a window, a row (its label's cell and its
+ * value's), a raised button on the window's colour (a tile), a button in a row, a pill, the small "i". state: 1 chosen (sunken), 2 held, 4 the Back arrow */
+enum { TP_PAGE, TP_WINDOW, TP_ROW, TP_TILE, TP_BUTTON, TP_PILL, TP_INFO };
+void settings_ui_touch(ov_canvas *c, float k, float ox, float oy, int part, float x, float y, float w, float h, int state);
+const char *settings_ui_cat(int i);  /* the categories shown, by their number from 0; NULL = no more */
+int settings_ui_cat_now(void);       /* the one that is open, as such a number */
+void settings_ui_cat_go(int i);      /* opens it; -1 = "Quit the game" and its question */
 void settings_ui_window(ov_canvas *c, float k, float ox, float oy, float x, float y, float w, float h);  /* a window in the player's menu style and colour (namepage.c) */
 int settings_ui_window_solid(float k, float ox, float oy, float x, float y, float w, float h, dirty_box_t *o);  /* the pixels it covers for certain; 0 = none */
 int settings_ui_window_key(void);                        /* another number = those windows look different */

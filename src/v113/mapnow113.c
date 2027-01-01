@@ -11,10 +11,15 @@
 
 static gaddr game(void) { const gaddr app = gld32(IMG32(0x28c808)); return app ? gld32(app) : 0; }
 
+int mapnow_script(void) { const gaddr gc = game(); return !gc || field113_sync_event(gc + 0x32c08u) != 0; }
+int mapnow_quiet(void) {  /* 1.2.0: mapnow.c */
+    const gaddr gc = game();
+    return gc && rt_field_idle() && rt_field_shown() == 1 && field113_sync_event(gc + 0x32c08u) == 0;
+}
 int mapnow_get(mapnow_t *o) {
     memset(o, 0, sizeof *o);
     const gaddr gc = game(), f = gc + 0x32c08u;
-    if (!gc || !rt_field_idle() || rt_field_shown() != 1 || field113_sync_event(f) != 0) return 0;  /* 1.2.0: mapnow.c */
+    if (!mapnow_quiet()) return 0;
     const gaddr hero = gld32(f + 0x8bc4), rec = gld32(f + 0xbf2c);
     const int n = (int)gld32(f + 0xbf28);
     o->scen = (int)gld32(gc + 0x190c0); o->map = (int)gld32(f + 0xbf00); o->w = (int)gld32(f + 0xbf08); o->h = (int)gld32(f + 0xbf0c); o->view3d = gld32(f + 0xa5c) == 1;

@@ -12,6 +12,22 @@
 const char *portraits_dir(void);
 uint32_t portraits_file(const char *name, int *w, int *h);  /* w, h may be NULL */
 uint32_t portraits_tex(int member);
+/* the same picture with soft edges (softface.h); kept while s stays the same, made anew when it changes */
+uint32_t portraits_file_soft(const char *name, const void *soft);  /* a soft_face_t */
+/* THE SMALL ONES (owner 12-30): menu/member-NN.png in the same folder, PT_SMALL x PT_SMALL, only for the menus. The setting menu_portraits: */
+enum { PT_SPRITES, PT_PIXEL, PT_HD };  /* the game's figures; the small ones; the large ones */
+#define PT_SMALL 40
+const uint8_t *portraits_small_px(int member);  /* RGBA, kept until portraits_forget, or NULL */
+int portraits_small_there(void);                /* the pack has some */
+void portraits_small_cut(const uint8_t *px, int n, int grey, uint8_t *out);  /* one of them n x n, RGBA: each pixel its exact share of the art under it (soft edges, unless n is a whole multiple) */
+/* THE HD HEADS (owner 12-31): menu-hd/member-NN.png, a square from PT_HEAD_MIN on (PowerPanda's: 80 x 80), only for the menus; the 160 x 160 ones stay for the talks and the naming page.
+ * A pack without them: the large ones in the menus too, as up to 0.9.7 */
+#define PT_HEAD_MIN 48
+#define PT_HEAD_MAX 240
+const uint8_t *portraits_head_px(int member, int *n);  /* RGBA, n x n, kept until portraits_forget, or NULL */
+int portraits_heads_there(void);
+void portraits_head_cut(const uint8_t *px, int m, int n, int grey, uint8_t *out);  /* one of them (m x m) smooth at n x n */
+int portraits_small_size(float px);             /* THE SIZE RULE: room for px pixels: the largest whole multiple of PT_SMALL in it, from twice up; less room: all of it */
 uint32_t portraits_file_grey(const char *name, int *w, int *h);  /* the same picture without colour */
 uint32_t portraits_tex_grey(int member);
 /* where something is drawn in the picture, as shares of its width (0 .. 1): the see-through margins differ from face to face, so pictures are
@@ -282,6 +298,52 @@ void portraits_job_zone(int i, int own[4], int r[4]);  /* the touch cell of job 
 /* the hero's face on such a page, or 0: there is no picture, or the player wants none. u0, v0: where a host picture's window pixel 0, 0 lies there (game units,
  * measured; with the slide of a hero coming in); mid_px: PT_MID_*. ko: grey; low: a little darker */
 int portraits_hero_face(int id, int ko, int low, float u0, float v0, float mid_px);
+/* THE PAGES WITH THE SMALL PORTRAITS AND THE HD HEADS (owner 12-31, sheets menu-1 .. 14): the picture's middle on the middle of the text beside it, a few texts moved so both stand in the middle of their
+ * window. Only while one of the two is shown (portraits_crop_on): with the sprites, or a pack that has only the large ones, every text stays where it was. Window pixels at 1280 x 720 */
+int portraits_pixel_on(void);  /* the small pixel ones are shown */
+int portraits_crop_on(void);   /* they or the HD heads */
+int portraits_crop_has(int member);
+int portraits_status_top(void);  /* PT_ST_TOP_Y0 or PT_PX_ST_TOP_Y0 */
+#define PT_PX_SIZES(X)  /* the room for the picture, and how much lower the text stands in the player's own font (measured with the pixel font) */ \
+    X(ROW, 120, 2)        /* the main menu's rows, and all the others like them */ \
+    X(STATUS, 160, 1.4f)  /* Status and the page beside it */ \
+    X(TOP, 120, 1.4f)     /* the top window of Job, Ability, Magic */ \
+    X(EQUIP, 160, 1.4f)   /* .. of Equipment */ \
+    X(ITEM, 80, 1.4f)     /* who gets the item */ \
+    X(CAST, 60, .7f)      /* whom the spell is cast on */
+enum {
+#define X(n, px, font) PT_AT_##n,
+    PT_PX_SIZES(X)
+#undef X
+    PT_AT_N
+};
+float portraits_font_dy(int where);  /* .. that, in game units; 0 with the game's own font */
+int portraits_crop_face(int id, int ko, int low, float mid_u, float mid_v, int where);  /* its middle at mid_u, mid_v (game units); a member without one: the large one, as high */
+#define PT_PX_ROW_MID 133.9f     /* a member row: the middle from the row's left, front row (the back row: PT_ROW_BACK further) .. */
+#define PT_PX_ROW_MID_Y 64.7f    /* .. and from its top */
+#define PT_PX_SAVE_MID 101.5f    /* the page that asks before a save is loaded or written over */
+#define PT_PX_SAVE_MID_Y 66.7f
+#define PT_PX_HERO_MID 150.0f    /* one hero's top, sideways: the middle of the room before the text */
+#define PT_PX_JOB_Y 102.4f       /* .. the text's middle: Job */
+#define PT_PX_AB_Y 104.0f        /* .. Ability, Magic */
+#define PT_PX_EQ_Y 145.3f        /* .. Equipment */
+#define PT_PX_ST_Y 158.7f        /* .. Status */
+#define PT_PX_ST_TOP_Y0 100      /* Status: PT_ST_TOP_Y0, and with it the rows of the upper part */
+#define PT_PX_EQ_NAME_DY 11.2f   /* Equipment: the name and the job so far below the lines of the slots (game units) */
+#define PT_PX_IT_MID 64.6f       /* Item, who gets it (game units): the middle, 305 px .. */
+#define PT_PX_IT_MID_Y 25.7f
+#define PT_PX_IT_TEXT_DX -21     /* .. the texts, and the ailment sign */
+#define PT_PX_CAST_MID 530.0f    /* Magic, on whom */
+#define PT_PX_CAST_MID_Y 17.65f  /* (game units) */
+/* THE LARGE ONES (owner 12-31): what they stand lower (window pixels at 1280 x 720) than up to 0.9.7, to be on the middle of the text beside them; texts, size and the place sideways as they were.
+ * Equipment and the naming page: not moved */
+#define PT_HD_ROW_DY 4.7f        /* the member rows */
+#define PT_HD_SAVE_DY 6.7f       /* .. on the page that asks before a save is loaded or written over */
+#define PT_HD_JOB_DY -4.5f
+#define PT_HD_AB_DY -2.5f        /* Ability, Magic */
+#define PT_HD_ST_DY 2.7f         /* Status and the page beside it */
+#define PT_HD_IT_DY 1.3f
+#define PT_HD_CAST_DY -0.7f
 int portraits_face_at(int id, int ko, int low, float left_u, float mid_v, float size_px);  /* any size: the drawn left edge and the middle, in game units */
 void portraits_no_face(int none);  /* the Equipment page: this hero has no face: the game's figure stands there */
 /* the bottom window's lines: portraits_low_next(big): the DrawStringMultiLine that comes now is one of them (big: the game's size is 16); ctrlui_w.c asks at the

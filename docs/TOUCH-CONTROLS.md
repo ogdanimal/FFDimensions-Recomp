@@ -92,7 +92,10 @@ apply; this file covers what is different in FFD.
   - The layout editor moves and sizes it. It is kept as `MAP=x,y,size,1,moved`; an older version skips that entry. Moved, it stays there with the pad up or not, and
     Reset brings it back. Moving a button of the pad does not pin it, nor the other way round.
   - Overlay -> game: SDL global properties `ffd.map_set_0..5` and `ffd.map_tap`; game -> overlay: `ffd.map_here`. TEST on a desktop:
-    `FFD_TEST_MAP_BUTTON="moved x y size editor pad"`.
+    `FFD_TEST_MAP_BUTTON="moved x y size editor pad"` (pad over 1: it comes up at that frame).
+  - The first touch after a controller was used brings the pad up, and it is the game's, not the pad's. When it is on the game's own Map button, that button still
+    takes it: it stays there unseen until the finger is up, and for 0.4 s in case the press comes after the pad (0.9.7.5; before, that first tap did nothing or
+    talked to whoever stood in front).
 - **The editor's bar** is at the bottom (0.9.4): at the top it lay on Sprint, the menu handle, START and FF. Its arrow takes it to the other side, and it is gone while
   something is dragged.
 

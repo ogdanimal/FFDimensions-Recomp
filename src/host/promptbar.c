@@ -6,6 +6,7 @@
 #include <string.h>
 #include "../runtime/portraits.h"
 #include "../runtime/anyjob.h"
+#include "../runtime/jobwork.h"
 #include "touchq.h"
 #include "overlay.h"
 #include "promptbar.h"
@@ -103,8 +104,15 @@ static int own_row_at(float x, float y) {
     const float s = ws_box(w, h, &ox, &oy);
     return s > 0 && cmdlay_own_at((x - ox) / s, (y - oy - (float)padui_menu_off_px(w, h)) / s);
 }
+static int g_jobs_r[4], g_jobs_on;  /* the touch look's button "Job points" on that page */
+static int in_box(const int r[4], float x, float y) { return x >= (float)r[0] && x < (float)r[2] && y >= (float)r[1] && y < (float)r[3]; }
 static int side_tap(int action, float x, float y) {
-    static int held, row;
+    static int held, row, jobs;
+    if (action == 0) jobs = g_jobs_on && in_box(g_jobs_r, x, y);
+    if (jobs) {
+        if (action == 2) { jobs = 0; if (g_jobs_on && in_box(g_jobs_r, x, y)) jobwork_ask(); }
+        return 1;
+    }
     if (action == 0 && (row = own_row_at(x, y))) { cmdlay_own_take(); return 1; }
     if (row) {
         if (action == 2) { row = 0; if (own_row_at(x, y)) padui_ask_beasts(); }
@@ -119,6 +127,18 @@ static int side_tap(int action, float x, float y) {
     if (action == 2) held = 0;
     return h;
 }
+/* the touch look: the size of the names on that row. The first hero at the right begins 420 units after the left edge (4:3; 442 in 16:9): long words (Spanish) are written smaller, all alike */
+static float head_size(float s) {
+    float ts = 13 * s;
+    if (ctrlui_active()) return ts;
+    const int pad = (int)(9 * s), two = anyjob_page() > 0, own = jobwork_page() >= 0;
+    for (; ts > 7 * s; ts -= .25f * s) {
+        int w = two ? ov_text_width(ts, anyjob_word(1)) + ov_text_width(ts, anyjob_word(2)) + 4 * pad : 0;
+        if (own) w += ov_text_width(ts, anyjob_points_word()) + 2 * pad + (two ? (int)(10 * s) : 0);
+        if ((float)w <= (414 - 96) * s) break;
+    }
+    return ts;
+}
 static void side_draw(int win_w, int win_h) {
     static ov_canvas cv;
     int now = anyjob_page();
@@ -127,7 +147,7 @@ static void side_draw(int win_w, int win_h) {
     if (now < 0) return;
     float oy, s = ws_box(win_w, win_h, NULL, &oy);  /* game units: the page starts at 24 */
     int th = (int)(22 * s), pad = (int)(9 * s), x = 0, bl, br;
-    float ts = 13 * s;
+    float ts = head_size(s);
     int w[2] = {ov_text_width(ts, anyjob_word(1)) + 2 * pad, ov_text_width(ts, anyjob_word(2)) + 2 * pad};
     const float room = 230 * s;  /* the page around the portraits: from the AP numbers to the page's name; longer words (Spanish) are written smaller */
     if (portraits_rows_on() && (float)(w[0] + w[1]) > room) {
@@ -150,13 +170,33 @@ static void side_draw(int win_w, int win_h) {
     g_side_r[0] = left - more; g_side_r[1] = top - more; g_side_r[2] = left + x + more; g_side_r[3] = top + th + more;
     g_side_on = 1;
 }
+/* the touch look: "Job points" on the Job page's header row, right of its title or of those two names (the controller look has it in the key line) */
+static void jobs_draw(int win_w, int win_h) {
+    static ov_canvas cv;
+    g_jobs_on = 0;
+    if (ctrlui_active() || jobwork_page() < 0) return;
+    float oy, s = ws_box(win_w, win_h, NULL, &oy);
+    const char *t = anyjob_points_word();
+    const float ts = head_size(s);
+    const int th = (int)(22 * s), pad = (int)(9 * s), w = ov_text_width(ts, t) + 2 * pad, more = (int)(6 * s);
+    int bl, br;
+    ui_box(win_w, win_h, &bl, &br);
+    const int left = g_side_on ? g_side_r[2] + (int)(4 * s) : bl + (int)(96 * s), top = (int)(oy + s);
+    ov_begin(&cv, w, th, 0xffd87040u);
+    ov_text(&cv, pad, (th - ov_font_height(ts)) / 2, ts, t, 0xffffff);
+    ov_outline(&cv, 0, 0, w, th, 1, 0xffe8e8e8u);
+    gl1_overlay_rgba(cv.px, cv.w, cv.h, left, top);
+    g_jobs_r[0] = left - (g_side_on ? 0 : more); g_jobs_r[1] = top - more; g_jobs_r[2] = left + w + more; g_jobs_r[3] = top + th + more;
+    g_jobs_on = 1;
+}
 /* one line at the top for eight seconds: what anyjob.c has to say (a hero became Jobless, a party rule). It waits while a menu, a scene or a battle is up */
 static void anyjob_note_draw(int win_w, int win_h) {
-    static int left;
+    static int left, menu;
     static ov_canvas cv;
     static char now[sizeof anyjob_note];
-    if (anyjob_note[0]) { snprintf(now, sizeof now, "%s", anyjob_note); anyjob_note[0] = 0; left = strcmp(now, "-") ? 480 : 0; if (left) rt_log("anyjob: told the player: %s\n", now); }
-    if (left <= 0 || !rt_field_idle()) return;
+    if (anyjob_note[0]) { snprintf(now, sizeof now, "%s", anyjob_note); anyjob_note[0] = 0; menu = anyjob_note_menu; anyjob_note_menu = 0; left = strcmp(now, "-") ? 480 : 0; if (left) rt_log("anyjob: told the player: %s\n", now); }
+    if (menu && rt_field_idle()) left = 0;  /* (that page is gone) */
+    if (left <= 0 || (!menu && !rt_field_idle())) return;
     left--;
     float ts = (float)win_h * 0.03f;
     if (ts < 13) ts = 13;
@@ -185,7 +225,7 @@ static void anyjob_note_draw(int win_w, int win_h) {
     ov_begin(&cv, w, h, 0xe0100c08u);
     ov_outline(&cv, 0, 0, w, h, 1, 0xff806050u);
     for (int i = 0; i < n; i++) ov_text(&cv, (w - ov_text_width(ts, line[i])) / 2, pad / 2 + i * fh, ts, line[i], 0xffffff);
-    gl1_overlay_rgba(cv.px, w, h, (win_w - w) / 2, win_h / 20);
+    gl1_overlay_rgba(cv.px, w, h, (win_w - w) / 2, menu ? 0 : win_h / 20);
 }
 
 /* one line at the top for two seconds: what a button changed (placebtn.c) */
@@ -278,6 +318,7 @@ void promptbar_draw(int win_w, int win_h) {
     anyjob_note_draw(win_w, win_h);
     button_note_draw(win_w, win_h);
     side_draw(win_w, win_h);
+    jobs_draw(win_w, win_h);
     padui_glyph_width = ov_glyph_width;  /* the title prompt's layout (ctrlui_hooks.c title_prompt) measures the glyph with it */
     g_mm_prompt = 0;
     if (!ctrlui_active() || padui_modal || textbox_active()) { int r[4]; padui_title_glyph(win_w, win_h, r); return; }  /* (a stale slot never shows later) */
@@ -422,6 +463,7 @@ void promptbar_draw(int win_w, int win_h) {
     float mr, mb, mu = battle ? 0.0f : rt_msg_edges(win_w, win_h, &mr, &mb);
     if (mu > 0.0f && (float)(top + bh * 7 / 8) > mb - 2.0f * mu && (float)(top + bh / 8) < mb) {  /* a question (owner 12-23, Lower): the line would cross the
                                                                                                 * message window's frame, so it goes inside its corner */
+        if (rt_msg_tight()) return;  /* (the Low window of Settings > Talks: its last line stands there) */
         top = (int)(mb - 4.0f * mu) - bh * 7 / 8;
         if ((float)right > mr - 4.0f * mu) right = (int)(mr - 4.0f * mu);
     }

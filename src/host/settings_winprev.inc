@@ -85,6 +85,12 @@ void settings_win_values(int battle, int combo) {
     else { g_dlg_full = a.dialog_full != 0; g_dlg_lower = a.dialog_lower != 0; g_dlg_large = a.dialog_large != 0; }
 }
 void settings_win_key(char *out, size_t n) { snprintf(out, n, "look %d scaling %d ws %d", ctrlui_active(), settings_scaling(&g_settings), g_settings.widescreen); }
+/* .. and of a dialog picture: the rows of "Talks" on top (their start values add nothing: pictures saved before 0.9.7.5 stay good) */
+void settings_talk_key(char *out, size_t n) {
+    const settings_t *const s = &g_settings;
+    const size_t l = strlen(out);
+    if (l < n && (s->talk_inside || s->talk_outside || s->dialog_portraits > TALK_FACE_SMALL)) snprintf(out + l, n - l, " talk %d%d%d%d", s->talk_inside, s->dialog_portraits, s->talk_outside, s->talk_height);
+}
 
 /* the two values of the row give the same windows on this screen (B: Width without pixel scaling, Size where Large is not larger,
  * Position for the touch look's battle windows) */
@@ -105,7 +111,8 @@ static int wp_large_works(int battle, int dw, int dh) {
     return pk > 0 && fabsf(wp_layout(&a, battle, dw, dh, 1).s - (float)pk) > .001f;
 }
 static const char *v2_pv_note(void) {  /* the line under the Preview's help */
-    if ((g_sel == R_MFACES || g_sel == R_DFACES) && !portraits_dir()) return "This is how it looks with faces.";
+    if ((g_sel == R_DFACES || g_sel == R_TPLACE || (g_sel == R_MFACES && g_settings.menu_portraits)) && !portraits_dir()) return "This is how it looks with faces.";
+    if (g_sel == R_MFACES && !portraits_dir()) return "";
     if (row_off(g_sel)) return "";  /* greyed: the help says why */
     /* the battle art rows before a battle of this run (no replay): the saved battle as it was drawn then (settings_menu.inc v2_saved_name) */
     if (v2_battle_row(g_sel) && g_sel != R_PXSRC0 + PXC_BTLBG - 1 && padui_scene() != 4 && !savedpics_replay_possible()) {
@@ -141,6 +148,7 @@ static const uint8_t *wp_pic(int r, int *W, int *H) {
     char name[16], want[96], key[64];
     snprintf(name, sizeof name, "%s-%d", battle ? "bwin" : "dwin", settings_win_canon(battle, wp_combo_now(battle), dw, dh));
     settings_win_key(key, sizeof key);
+    if (!battle) settings_talk_key(key, sizeof key);
     snprintf(want, sizeof want, "%d %d %s%s", dw, dh, key, battle ? "" : SAVEDPICS_DWIN_WORD);  /* (dialog pictures of v0.9.0 / v0.9.1 lack the word: not used) */
     if (strcmp(g_wp_pic.name, name) || g_wp_pic.age++ >= 60) {
         g_wp_pic.age = 0;

@@ -1,5 +1,6 @@
 /* 1.2.0 entry point of the shared save rules (saves.c): the generator's HOST_REPLACE of loadSaveFile 0x38123c. */
 #include "dlgfaces.h"
+#include "jobwork.h"
 #include "runtime.h"
 #include "saves.h"
 #include "savelimit.h"
@@ -30,7 +31,10 @@ static int langpack_hook(ctx_t *c) {
          * ours here, at its callee's first instruction. Not that buffer: no names, so no faces, and the log says so */
         const uint64_t sp = c->sp, buf = *(uint64_t *)(uintptr_t)(sp + 0x18), len = *(uint32_t *)(uintptr_t)(sp + 0x20), off = (uint32_t)c->x[2];
         if (buf == c->x[1] && len > off && len <= ((uint64_t)64 << 20))
+        {
             dlgfaces_table((const uint8_t *)(uintptr_t)(c->x[1] + off), (size_t)(len - off), (int)(int32_t)c->x[4], (int)(int32_t)c->x[5]);
+            jobwork_table((const uint8_t *)(uintptr_t)(c->x[1] + off), (size_t)(len - off), (int)(int32_t)c->x[4], (int)(int32_t)c->x[5]);
+        }
         else rt_log("dlgfaces: the story file's buffer is not where it is expected: no speaker names\n");
     }
     if (!text_patch_on() || !c->x[1]) return 0;
@@ -101,8 +105,10 @@ int rt_host_replace(ctx_t *c, uint64_t off) {
     if (off == 0x3dd804) return langpack_hook(c);
     if (off == 0x41a888 && c->x[30] == IMG(0x3f5e88) && (uint32_t)c->x[1] == 1 && padui_hero_tap()) return 1;  /* the list's own click (JobsMenuItemListControl::TouchUp): our A is a tap there */
     if (off == 0x41a888) return menu_se_off((int)(uint32_t)c->x[1], c->x[30] >= IMG(0x3d292c) && c->x[30] < IMG(0x3d5944));  /* ReserveSE (rewards_core.c) */
-    if (off == 0x3f149c) { if (c->x[1]) mapseen_loaded((const uint8_t *)(uintptr_t)c->x[1]); return 0; }  /* GetGameData(bytes): a save is loaded */
+    if (off == 0x3f149c) { jobwork_drop(); if (c->x[1]) mapseen_loaded((const uint8_t *)(uintptr_t)c->x[1]); return 0; }  /* GetGameData(bytes): a save is loaded */
     if (off == 0x3dfc50) { mapseen_new(); return 0; }  /* InitGameData */
+    if (off == 0x3dffac) { jobwork_new_game(); return 0; }  /* ReadStartData */
+    if (off == 0x3e7024) { c->x[2] = (uint64_t)(uint32_t)jobwork_gift((int)(int32_t)c->x[1], (int)(int32_t)c->x[2]); return 0; }  /* AddJp(member, amount) */
     if (rewards_is_hook(off)) return rewards_hook(c, off);
     { int done = limit_hook(c, off); if (done >= 0) return done; }
     if (off == 0x3ad700) {  /* saveData(name, offset, bytes, length) from SaveSuspendData (0x3f1d70) or SaveGameData (0x3ede74) */

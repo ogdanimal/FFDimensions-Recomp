@@ -187,7 +187,7 @@ static const struct { int r; const char *v[5]; } k_tseg[] = {
     {R_PIXEL, {"On", "Off"}}, {R_LOWLAT, {"On", "Off"}}, {R_PXVARIANTS, {"On", "Off"}}, {R_PXCOLOURS, {"i-mode", V2_HD " colours"}},
     {R_MUSRES, {"Continue", "Restart"}}, {R_SS, {"Off", "2x"}}, {R_SCALING, {"Fit", "Pixel-perfect"}},
     {R_BWIDTH, {"Compact", "Full"}}, {R_BPOS, {"Standard", "Lower"}}, {R_BSIZE, {"Standard", "Large"}},
-    {R_DWIDTH, {"Compact", "Full"}}, {R_DPOS, {"Standard", "Lower"}}, {R_DSIZE, {"Standard", "Large"}}, {R_MFACES, {"On", "Off"}}, {R_DFACES, {"On", "Off"}}, {R_BSTSHOW, {"Defeated", "Met", "Met + story", "All"}}, {R_BSTNOTE, {"On", "Off"}},
+    {R_DWIDTH, {"Compact", "Full"}}, {R_DPOS, {"Standard", "Lower"}}, {R_DSIZE, {"Standard", "Large"}}, {R_MFACES, {"Sprites", "Pixel art", "HD art"}}, {R_MTEXT, {"Instant", "Slow", "Normal", "Fast"}}, {R_TNAME, {"Own box", "Inside"}}, {R_DFACES, {"Off", "Small", "Medium", "Large"}}, {R_TPLACE, {"Inside", "Outside"}}, {R_THEIGHT, {"Low", "Middle", "High"}}, {R_BSTSHOW, {"Defeated", "Met", "Met + story", "All"}}, {R_BSTNOTE, {"On", "Off"}},
     {R_MMSIZE, {"75%", "100%", "125%", "150%"}}, {R_MMAREA, {"4:3", "16:9", "Full width"}},
     {R_FONT, {"Game", "Custom"}}, {R_FFMODE, {"Hold", "Toggle"}}, {R_TMOVE, {"Stick", "D-pad"}}, {R_TBATTLE, {"Auto", "All"}}, {R_TMENUS, {"Auto", "All"}},
     {R_PXMISSING, {V2_HD " as is", "Half size"}}, {R_PXGRID, {"Sharp", "Smooth"}}, {R_PXZOOM, {"Off", "1.25x", "1.5x"}}, {R_PXPERFECT, {"Off", "On"}},
@@ -301,14 +301,17 @@ static const char *v2t_split(const char *o, float z) {
     }
     return best;
 }
+static void v2t_band(float x, float y, float w, float h) {  /* a row's own fill, as the game's Config rows */
+    if (v2_style_now() && v2_style_load(v2_style_now()))  /* an i-mode style: its own band colours (owner 12-20 (a): no menu colour tint) */
+        bp_rect(x, y, w, h, 0, V2C(g_v2s.bands[1][0], g_v2s.bands[1][1], g_v2s.bands[1][2]), V2C(g_v2s.bands[5][0], g_v2s.bands[5][1], g_v2s.bands[5][2]), 1);
+    else bp_rect(x, y, w, h, 0, V2C(v2_scale(60, 0), v2_scale(66, 1), v2_scale(150, 2)), V2C(v2_scale(36, 0), v2_scale(40, 1), v2_scale(108, 2)), 1);
+}
 static void v2t_row(ov_canvas *c, int slot, int r, float X, float RW, float y, float bh, int sel) {
     const float LW = 360, x0 = X + 14 + LW + 18, x1 = X + RW - 22, lx = X + 14 + 16;  /* lx: the label's room starts (the whole cell, owner 12-20) */
     if (slot >= 0) g_v2t_rowof[slot] = r;
     v2t_rect(g_row_rect[r], X, y, RW, bh);
     /* each band its own fill (as the game's Config rows), so the last row is not darker than the first: the menu colour */
-    if (v2_style_now() && v2_style_load(v2_style_now()))  /* an i-mode style: its own band colours (owner 12-20 (a): no menu colour tint) */
-        bp_rect(X + 14, y, RW - 28, bh, 0, V2C(g_v2s.bands[1][0], g_v2s.bands[1][1], g_v2s.bands[1][2]), V2C(g_v2s.bands[5][0], g_v2s.bands[5][1], g_v2s.bands[5][2]), 1);
-    else bp_rect(X + 14, y, RW - 28, bh, 0, V2C(v2_scale(60, 0), v2_scale(66, 1), v2_scale(150, 2)), V2C(v2_scale(36, 0), v2_scale(40, 1), v2_scale(108, 2)), 1);
+    v2t_band(X + 14, y, RW - 28, bh);
     v2t_pieces(c, X + 14, y, LW, bh, k_lblframe, 4);
     v2t_pieces(c, X + 14 + LW + 4, y, RW - LW - 32, bh, k_lblframe, 4);
     const char *lab = v2t_label(r);
@@ -338,7 +341,7 @@ static void v2t_row(ov_canvas *c, int slot, int r, float X, float RW, float y, f
     float ch = bh - 34, cyy = y + 17;
     char cur[96];
     row_value(r, cur, sizeof cur);
-    const int equal = r == R_BSTSHOW;  /* four equal buttons, or < value > where the words don't fit in them (a pixel font has whole sizes only) */
+    const int equal = r == R_BSTSHOW || r == R_MFACES;  /* these have equal buttons, or < value > where their words don't fit in them (a pixel font has whole sizes only) */
     for (int j = 0; equal && j < n; j++) {
         const char *o = opt[j], *sp = v2t_split(o, 31);
         const float room = (x1 - x0 - 12 * (float)(n - 1)) / (float)n - 16;
@@ -552,7 +555,7 @@ static void v2t_page_draw(void *user, ov_canvas *c) {
         float px = T_RX, pw = T_PW, bx = px + 26, bwid = pw - 52, bht = bwid * 9 / 16;
         (void)pw;
         v2t_rect(g_v2t_pic, bx, top + 74, bwid, bht);
-        if (!g_v2_big) v2_mini_shape(c, v2_mini_key(DIRTY_H0), bx, top + 74, bwid, bht);
+        if (!g_v2_big) { v2_mini_shape(c, v2_mini_key(DIRTY_H0), bx, top + 74, bwid, bht); ex_type_draw(c, bx, top + 74, bwid, bht); }
         const char *pn = v2_pv_note();
         char pl[3][640];
         float pz = 26;
@@ -651,7 +654,7 @@ static void v2t_draw(int w, int h) {
      * page shows changed: an input to the menu, a setting, the window, the menu style or font, a held button, the texts (help, note, row
      * labels and values: an import's progress, a timer's message), a preview picture (a game frame copied, a replay or a window picture
      * read). Else last frame's texture, not sent again */
-    typedef struct { unsigned in, sig, held, ex; int w, h, st, fg, ser, sg, wg, pop, cf, cfy, more, sel, cat, col, left, page, big, peek, slide, back, art; settings_t set; } v2t_key;
+    typedef struct { unsigned in, sig, held, ex; int ty, w, h, st, fg, ser, sg, wg, pop, cf, cfy, more, sel, cat, col, left, page, big, peek, slide, back, art; settings_t set; } v2t_key;
     static v2t_key last;
     static int have;
     v2t_key key;
@@ -660,7 +663,7 @@ static void v2t_draw(int w, int h) {
         int cw, ch;
         key.in = g_ui_inputs; key.w = w; key.h = h; key.st = v2_style_now(); key.art = custom_art_gen(); key.fg = font_gen * 2 + font_menu; gl1_capture(&cw, &ch, &key.ser);
         key.sg = savedpics_gen(); key.wg = g_wp_gen; key.ex = ex_tick(pv); key.pop = g_v2_pop; key.cf = g_v2_cf; key.cfy = g_v2_cf_yes; key.sel = g_sel; key.cat = g_v2_cat;
-        key.col = g_v2_col; key.left = g_v2_left; key.page = g_v2t_page; key.big = g_v2_big; key.peek = g_v2_peek; key.slide = g_v2t_sliding; key.more = g_v2_more; g_ex_now = key.ex;
+        key.col = g_v2_col; key.left = g_v2_left; key.page = g_v2t_page; key.big = g_v2_big; key.peek = g_v2_peek; key.slide = g_v2t_sliding; key.more = g_v2_more; g_ex_now = key.ex; key.ty = ex_type_tick(pv);
         memcpy(&key.set, &g_settings, sizeof g_settings);
         unsigned hsh = 2166136261u;
 #define V2T_SIG(str) do { const char *s_ = (str); for (; s_ && *s_; s_++) hsh = (hsh ^ (unsigned char)*s_) * 16777619u; hsh = (hsh ^ 0xff) * 16777619u; } while (0)

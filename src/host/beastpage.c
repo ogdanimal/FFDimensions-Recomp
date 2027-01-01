@@ -8,9 +8,11 @@
 #include <SDL3/SDL_atomic.h>
 #include <SDL3/SDL_thread.h>
 #include <SDL3/SDL_timer.h>
+#include "holdbtn.h"
 #include "menukit.h"
 #include "par.h"
 #include "settings.h"
+#include "winopts.h"
 #include "../gfx/gl1.h"
 #include "../runtime/bestiary.h"
 #include "../runtime/cmdlay.h"
@@ -64,6 +66,9 @@ static struct {
     int last;                                /* the last move, in rows of the list: the next one is probably the same */
     set_t s, near[5];                        /* the pictures of the monster shown; those kept or made ahead */
     ov_canvas pic; uint32_t pic_of;          /* here a big picture is put together, for the set of that name; then it goes to the graphics card */
+    uint8_t *stay;                           /* an entry each: its mark was taken back here. It keeps its row, although only known ones are shown, until X or the end */
+    hold_t hold;                             /* Y on a "???" */
+    int stick; uint64_t stick_ms;            /* the right stick: the way it is held, and when the places move on */
 } B;
 static uint32_t g_gen;
 enum { NEAR = sizeof B.near / sizeof *B.near };
@@ -96,7 +101,7 @@ static void list_make(void) {
     if (!bst_owned()) B.only = 0;
     int at = -1;
     for (int e = 0; e < B.n; e++) {
-        if (B.only && !all && !bst_own(e)) continue;
+        if (B.only && !all && !bst_own(e) && !(B.stay && B.stay[e])) continue;
         if (at < 0 && e >= was) at = B.nshow;
         B.show[B.nshow++] = e;
     }
@@ -111,6 +116,7 @@ static void go(int at) {
     if (!B.nshow) return;
     at = at < 0 ? 0 : at >= B.nshow ? B.nshow - 1 : at;
     if (at == B.at) return;
+    B.hold.on = 0;
     looked();
     B.last = at - B.at;
     B.at = at;
@@ -121,7 +127,7 @@ static void go(int at) {
 static void round_go(int d) { if (B.nshow) { go((B.at + d + B.nshow) % B.nshow); B.last = d; } }
 int beastpage_open(void) {
     if (!bst_open() || bst_count() <= 0) return 0;
-    B.open = 1; B.swap = B.in = B.top = 0; B.big = g_settings.bestiary_view; B.from_list = 0;
+    B.open = 1; B.swap = B.in = B.top = B.stick = B.hold.on = 0; B.big = g_settings.bestiary_view; B.from_list = 0;
     list_make();  /* (the hand is where it was the last time) */
     first_seen();
     B.last = 1;
@@ -147,48 +153,90 @@ void beastpage_close(void) {
     art_free();
     free(job_end().px);
     free(B.pic.px); memset(&B.pic, 0, sizeof B.pic); B.pic_of = 0;
+    free(B.stay); B.stay = NULL;
     for (int i = 0; i <= NEAR; i++) gl1_overlay_layer_put(GL1_LAYER_BEASTS + i, (const uint8_t[4]){0}, 1, 1);  /* (the memory on the graphics card, too) */
     bst_close();
 }
-/* X: hides or shows what isn't known; where everything is shown there is nothing to hide, and X marks a monster by hand as defeated. The same button for the touch look */
-static const char *x_word(void) {
+/* Left / Right, and a button of the touch look: marks any monster by hand as defeated, or takes that back (owner 12-30). One that was really beaten stays so */
+static const char *mark_word(void) {
     bst_entry m;
-    if (bst_show() != BST_SHOW_ALL) return bst_owned() ? B.only ? "Show ???" : "Hide ???" : NULL;
     if (!B.nshow) return NULL;
     bst_get(entry(), &m);
     return m.beaten ? NULL : m.marked ? "Not defeated" : "Defeated";
 }
+static void redo(int e) {  /* it is shown now, or no longer: its pictures anew; e < 0: all. The list keeps its rows */
+    if (e < 0) art_free();
+    else {
+        if (B.s.e == e) set_clear(&B.s);
+        for (int i = 0; i < NEAR; i++) if (B.near[i].e == e) set_clear(&B.near[i]);
+    }
+    B.top = B.in = 0;
+    B.change = bst_change();
+}
+static void mark_do(void) {
+    const int e = entry();
+    bst_entry was, m;
+    if (!mark_word()) return;
+    bst_get(e, &was);
+    if (!bst_mark(e, !was.marked)) return;
+    if (!B.stay) B.stay = calloc((size_t)(B.n > 0 ? B.n : 1), 1);
+    if (B.stay) B.stay[e] = 1;
+    bst_get(e, &m);
+    if (m.met != was.met) redo(e); else B.change = bst_change();  /* (words change, neither the list nor a picture) */
+}
+/* Y on a "???": shows this one; held down, all of them (owner 12-30). Until the page closes */
+static int unknown(void) { bst_entry m; if (!B.nshow) return 0; bst_get(entry(), &m); return !m.met; }
+static void peek(int e) { if (bst_peek(e)) redo(e); }
+/* X: hides or shows what isn't known; where everything is shown there is nothing to hide, and X marks, too. The same button for the touch look */
+static const char *x_word(void) {
+    if (bst_show() != BST_SHOW_ALL) return bst_owned() || B.only ? B.only ? "Show ???" : "Hide ???" : NULL;
+    return mark_word();
+}
 static void x_do(void) {
     if (!x_word()) return;
-    if (bst_show() == BST_SHOW_ALL) { bst_entry m; bst_get(entry(), &m); bst_mark(entry(), !m.marked); B.change = bst_change(); return; }  /* (words change, neither the list nor a picture) */
+    if (bst_show() == BST_SHOW_ALL) { mark_do(); return; }
+    free(B.stay); B.stay = NULL;
     looked(); B.only ^= 1; B.swap = B.top = 0; T.speed = 0; list_make(); first_seen();
 }
 static int more(void) { return B.all > B.lines; }  /* places that do not fit */
 static void places_go(int d) { const int last = more() ? B.all - B.lines : 0; B.top = B.top + d < 0 ? 0 : B.top + d > last ? last : B.top + d; }
-static void view(int big) { T.speed = 0; if (!big) first_seen(); B.in = B.top = 0; B.from_list = big; B.big = g_settings.bestiary_view = big; }
+static int by_start(void) { return more() && !winopts_pad_stick2(); }  /* a pad without a right stick: Start opens the window of the places (ORCH 12-30) */
+static void view(int big) { T.speed = 0; B.hold.on = 0; if (!big) first_seen(); B.in = B.top = 0; B.from_list = big; B.big = g_settings.bestiary_view = big; }
 int beastpage_press(int pb) {
     if (B.in) switch (pb) {  /* in the window of the places: Up / Down move them, Left, A or B leaves it */
     case PB_UP: places_go(-1); return 0;
     case PB_DOWN: places_go(1); return 0;
-    case PB_LEFT: case PB_A: case PB_B: B.in = B.top = 0; return 0;
+    case PB_LEFT: case PB_A: case PB_B: case PB_START: B.in = B.top = 0; return 0;
     case PB_RIGHT: case PB_X: return 0;
     }
     switch (pb) {
     case PB_UP: round_go(-1); break;
     case PB_DOWN: round_go(1); break;
-    case PB_RIGHT: if (more()) B.in = 1; break;
+    case PB_LEFT: case PB_RIGHT: mark_do(); break;
     case PB_L: if (B.big) round_go(-1); else go(B.at - ROWS); break;
     case PB_R: if (B.big) round_go(1); else go(B.at + ROWS); break;
     case PB_A: view(!B.big); break;
     case PB_X: x_do(); break;
-    case PB_Y: if (both_now()) B.swap ^= 1; break;
+    case PB_Y: if (unknown()) { peek(entry()); hold_start(&B.hold); } else if (both_now()) B.swap ^= 1; break;
     case PB_B: case PB_START:
+        if (pb == PB_START && by_start()) { B.in = 1; break; }
         if (B.big && B.from_list) { view(0); break; }
         return 1;
     }
     return 0;
 }
-void beastpage_wheel(int d) { if (B.in) places_go(d); else go(B.at + d); }
+void beastpage_release(int pb) { if (pb == PB_Y) B.hold.on = 0; }
+void beastpage_stick2(int d) {
+    if (d == B.stick) return;
+    B.stick = d; B.stick_ms = SDL_GetTicks() + 400;
+    if (B.open && d && more()) places_go(d);
+}
+static void stick_on(void) {  /* it is held: on and on */
+    const uint64_t now = SDL_GetTicks();
+    if (!B.stick || now < B.stick_ms) return;
+    B.stick_ms = now + 90;
+    if (more()) places_go(B.stick);
+}
 
 /* ---- drawing ---- */
 static void words(float x, float y, float h, const char *s, float z, uint32_t c, int right) { bp_text_line(right ? x - bp_text_width(s, z) : x, y, h, s, z, c); }
@@ -440,14 +488,14 @@ static void facts(const bst_entry *m, float X, float W, float y0, float y1, floa
     words(x, y, H, "Found in", mk_fit("Found in", T_VAL, 20, col - x - 15), mk_soft(), 0);
     if (!B.all) { words(col, y, H, m->met ? "-" : "???", T_VAL, m->met ? MK_WHITE : dim(), 0); return; }
     if (B.top > B.all - B.lines) places_go(0);
-    const int cut = more() && !B.in && !g_touch, show = cut ? B.lines - 1 : B.lines;
+    const int cut = more() && !B.in && !B.top && !g_touch, show = cut ? B.lines - 1 : B.lines;
     for (int i = B.top; i < B.all && i < B.top + show; i++, y += H) {
         const char *s = i < m->nknown ? bst_place(B.s.e, i) : NULL;
         if (!s) { if (m->nhidden > 1) snprintf(t, sizeof t, "??? x %d", m->nhidden); else snprintf(t, sizeof t, "???"); s = t; }
         words(col, y, H, s, mk_fit(s, T_VAL, 18, r - col), i < m->nknown ? MK_WHITE : dim(), 0);
     }
     if (cut) { snprintf(t, sizeof t, "and %d more", m->nknown + m->nhidden - show); words(col, y, H, t, T_VAL, mk_soft(), 0); }
-    if (B.in || g_touch) {
+    if (B.in || B.top || g_touch) {
         const float ax = g_touch ? X1 - 36 : X + W / 2;  /* (the touch look shows a full window of them: beside the names) */
         if (B.top > 0) small_arrow(ax, p0 + (g_touch ? 24 : 9), 1);
         if (B.top + B.lines < B.all) small_arrow(ax, (float)Y1 - (g_touch ? 40 : 24), 0);
@@ -550,17 +598,18 @@ static void big(const bst_entry *m) {
     facts(m, X, W, y2, y3, X + 294);
 }
 /* the touch look's buttons: what the controller look has as keys, always at the same places */
-enum { F_ONLY, F_VIEW, F_ART, F_BACK, F_N };
+enum { F_ONLY, F_MARK, F_VIEW, F_ART, F_BACK, F_N };
 static const char *foot_word(int i) {
     switch (i) {
     case F_ONLY: return x_word();
     case F_VIEW: return B.big ? "Compact view" : "Big view";
-    case F_ART: return both_now() ? B.s.art == BST_PIXEL ? "HD art" : "Pixel art" : NULL;
+    case F_MARK: return bst_show() != BST_SHOW_ALL ? mark_word() : NULL;  /* (there F_ONLY is it) */
+    case F_ART: return unknown() ? HOLD_WORDS : both_now() ? B.s.art == BST_PIXEL ? "HD art" : "Pixel art" : NULL;
     default: return "Back";
     }
 }
-static float foot_w(int i) { return i == F_VIEW || (i == F_ONLY && bst_show() == BST_SHOW_ALL) ? VIEW_W : FOOT_W; }  /* (there X says "Not defeated": the same letters as beside it; one width for both its words) */
-static float foot_x(int i) { return i == F_ONLY ? X0 : i == F_VIEW ? X1 - 2 * (FOOT_W + FOOT_GAP) - VIEW_W : (float)(X1 - FOOT_W - (F_BACK - i) * (FOOT_W + FOOT_GAP)); }
+static float foot_w(int i) { return i == F_VIEW || i == F_MARK || (i == F_ONLY && bst_show() == BST_SHOW_ALL) ? VIEW_W : FOOT_W; }  /* (there X says "Not defeated": the same letters as beside it; one width for both its words) */
+static float foot_x(int i) { return i == F_ONLY ? X0 : i == F_MARK ? X0 + FOOT_W + 32 : i == F_VIEW ? X1 - 2 * (FOOT_W + FOOT_GAP) - VIEW_W : (float)(X1 - FOOT_W - (F_BACK - i) * (FOOT_W + FOOT_GAP)); }
 static void inside(void *user) {
     const bst_entry *m = user;
     head();
@@ -592,22 +641,29 @@ void beastpage_draw(int w, int h, int touch, int style) {
     layout(touch, h);
     if (touch != was_touch || ROWS != was_rows) { B.in = 0; first_to(touch && !was_touch ? B.at / 14 * 14 : B.first); first_seen(); }
     if (touch) run_on();
+    stick_on();
+    if (hold_due(&B.hold)) { peek(-1); T.moved |= T.on; }  /* (the finger that did it is no tap any more) */
     const int e = entry();
     bst_entry m;
     bst_get(e, &m);
     set_now(e, art_now());
     const int both = B.s.both;
-    int btn[7], n = 0;
-    const char *label[7];
+    int btn[10], n = 0;
+    const char *label[10];
     if (B.in) { btn[n] = OVG_DPAD_UD; label[n++] = "Places"; btn[n] = OVG_B; label[n++] = "Back"; }
     else {
     btn[n] = OVG_A; label[n++] = B.big ? "Compact view" : "Big view";
     btn[n] = OVG_B; label[n++] = "Back";
-    if (both) { btn[n] = OVG_Y; label[n++] = B.s.art == BST_PIXEL ? "HD art" : "Pixel art"; }
-    if (x_word()) { btn[n] = OVG_X; label[n++] = x_word(); }
+    if (!m.met) { btn[n] = OVG_Y; label[n++] = HOLD_WORDS; }
+    else if (both) { btn[n] = OVG_Y; label[n++] = B.s.art == BST_PIXEL ? "HD art" : "Pixel art"; }
+    if (x_word() && bst_show() != BST_SHOW_ALL) { btn[n] = OVG_X; label[n++] = x_word(); }
     btn[n] = OVG_L; label[n++] = "";
     btn[n] = OVG_R; label[n++] = B.big ? "Monster" : "Page";
-    if (more() && m.met) { btn[n] = OVG_DPAD_R; label[n++] = "Places"; }
+    if (mark_word()) {
+        if (bst_show() == BST_SHOW_ALL) { btn[n] = OVG_X; label[n++] = ""; }
+        btn[n] = OVG_DPAD_LR; label[n++] = mark_word();
+    }
+    if (more() && m.met) { btn[n] = style != CTRLUI_KEYBOARD && by_start() ? OVG_START : OVG_STICK_R_UD; label[n++] = "Places"; }
     }
     gl1_overlay_fill(0, 0, w, h, .03f, .05f, .16f, 1);
     if (B.big && m.met && B.s.step == S_PIC) {
@@ -653,10 +709,12 @@ int beastpage_touch(int action, float wx, float wy) {
     if (action == 0) {
         const int ran = what >= W_ROW && fabsf(T.speed) > 4;  /* a finger on a list that runs stops it, no more */
         T.on = 1; T.what = what; T.moved = ran; T.at = what == W_PLACES ? B.top : g_touch ? B.first : B.at; T.x0 = x; T.y0 = T.y = y; T.speed = T.rest = 0; T.ms = now;
+        if (what == W_FOOT + F_ART && unknown()) hold_start(&B.hold);
         return 0;
     }
     if (!T.on) return 0;
     if (fabsf(x - T.x0) > 18 || fabsf(y - T.y0) > 18) T.moved = 1;
+    if (T.moved || action != 1) B.hold.on = 0;
     if (action == 1) {
         if (T.what == W_BAR) { bar_to(y); return 0; }
         if (!T.moved) return 0;
@@ -682,17 +740,26 @@ int beastpage_touch(int action, float wx, float wy) {
     T.speed = 0;
     if (what == W_OUT) return beastpage_press(PB_B);
     if (what >= W_FOOT && what < W_ROW) {
-        static const int key[F_N] = {PB_X, PB_A, PB_Y, PB_B};
-        return beastpage_press(key[what - W_FOOT]);
+        static const int key[F_N] = {PB_X, PB_LEFT, PB_A, PB_Y, PB_B};
+        const int out = beastpage_press(key[what - W_FOOT]);
+        B.hold.on = 0;  /* (this press is over already) */
+        return out;
     }
     if (what == W_PREV || what == W_NEXT) round_go(what == W_NEXT ? 1 : -1);
     else if (what == W_BAR) bar_to(y);
-    else if (what == W_PLACES) { if (!g_touch) { B.in ^= 1; B.top = 0; } }
     else if (what == W_PIC) view(!B.big);
     else if (what >= W_ROW) { const int i = top_row() + what - W_ROW; if (i == B.at) view(1); else go(i); }
     return 0;
 }
+void beastpage_wheel(int d, float wx, float wy) {
+    float x, y;
+    if (B.in || at(wx, wy, &x, &y) == W_PLACES) places_go(d); else go(B.at + d);
+}
 void beastpage_log(char *o, int n) {
-    const int k = snprintf(o, (size_t)n, "bestiary %s %d of %d%s%s", B.big ? "big" : "compact", entry() + 1, B.nshow, B.only && bst_show() != BST_SHOW_ALL ? " only met" : "", B.nshow ? art_now() == BST_PIXEL ? " pixel" : " hd" : "");
+    int k = snprintf(o, (size_t)n, "bestiary %s %d of %d%s%s", B.big ? "big" : "compact", entry() + 1, B.nshow, B.only && bst_show() != BST_SHOW_ALL ? " only met" : "", B.nshow ? art_now() == BST_PIXEL ? " pixel" : " hd" : "");
+    bst_entry m = {0};
+    if (B.nshow) bst_get(entry(), &m);
+    if (k > 0 && k < n) k += snprintf(o + k, (size_t)(n - k), "%s%s, %d count", !B.nshow || m.met ? "" : " ???", m.marked ? " marked" : m.beaten ? " beaten" : "", bst_owned());
+    if (B.top && !B.in && k > 0 && k < n) k += snprintf(o + k, (size_t)(n - k), " places from %d of %d", B.top + 1, B.all);
     if (B.in && k > 0 && k < n) snprintf(o + k, (size_t)(n - k), " places from %d of %d", B.top + 1, B.all);
 }

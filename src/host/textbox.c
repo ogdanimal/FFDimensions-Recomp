@@ -41,7 +41,7 @@ static int utf16_units(const char *s) {
     return n;
 }
 
-enum { CODE_CHARS = 44 };  /* FJ_CODE_CHARS (runtime/fourjob.h) */
+enum { CODE_CHARS = FJ_CODE_CHARS };
 static void code_show(char *o, size_t n) {  /* g_text as it is drawn and handed over */
     size_t k = (size_t)snprintf(o, n, "FFD-");
     for (size_t i = 0; g_text[i] && k + 2 < n; i++) { if (i && i % 4 == 0) o[k++] = '-'; o[k++] = g_text[i]; }
@@ -404,7 +404,7 @@ void textbox_draw(int win_w, int win_h, uint32_t frame) {
     float big = 34 * s, small = 18 * s, keyf = 24 * s;
     int fx = (int)(30 * s), fy = (int)(22 * s), fw = g_pw - (int)(60 * s);
     if (g_fresh) fill(fx, fy, text_width(big, g_text), font_height(big), 0xffb07040u);  /* selected default */
-    char code[64];
+    char code[FJ_CODE_SIZE];
     if (g_done) { code_show(code, sizeof code); while (big > 10 * s && text_width(big, code) > fw) big -= s; }
     int tw = text(fx, fy, big, g_done ? code : g_text, 255, 255, 255);
     (void)frame;  /* v0.5.0: the caret blinks by the clock (0.5 s), not the frame count (fast at 120-240 Hz) */

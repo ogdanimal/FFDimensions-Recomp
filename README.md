@@ -78,6 +78,8 @@ Final Fantasy Dimensions began in 2010 as **Final Fantasy Legends: Warriors of L
 - **Naming your heroes:** letters, numbers and accents, each on their own page
 - **Ailments in battle:** big signs beside the name show who is poisoned, blinded and more
 - **Equipment in battle:** change it as easily as you use an item. Weapons with magic can be used right there
+- **Hero portraits:** sprites, pixel art or HD art in the menus. They come with the pixel art
+- **Talks your way:** letter by letter or all at once, with a portrait as big as you like
 - Menu colour sliders
 - **Controller look:** Auto *(default)*, On or Off
 
@@ -90,6 +92,11 @@ Final Fantasy Dimensions began in 2010 as **Final Fantasy Legends: Warriors of L
 - **Every monster you meet gets a page:** its numbers, what it is weak to, what it drops, and where to find it
 - **No spoilers:** a monster you haven't met is just "???"
 - **One for all your saves.** Each Dimensional Rift has its own
+
+#### Job points
+- **Change your mind:** take back a job point and use it for another job
+- **Your rules:** more or fewer points from the story, extra points, or a level every job can reach for free
+- **It's up to you:** nothing changes until you change it in Settings > Game > **Job points**
 
 #### Dimensional Rifts
 New ways to play, right from the title menu. Every run has its own saves, so your normal game is never touched.

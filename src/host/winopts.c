@@ -252,8 +252,11 @@ int winopts_button_of_pad(int b) {  /* the remap (remap.c; defaults: d-pad, sout
 }
 
 /* The controller UI picks button glyphs by the pad that was last used (ctrlui.c), and what its back buttons are called (remap.c); both window hosts. Unknown and Android's built-in pad = Xbox. */
+static int g_no_stick2;
+int winopts_pad_stick2(void) { return !g_no_stick2; }
 void winopts_pad_used(SDL_JoystickID id) {
     SDL_Gamepad *gp = SDL_GetGamepadFromID(id);
+    g_no_stick2 = (gp && !SDL_GamepadHasAxis(gp, SDL_GAMEPAD_AXIS_RIGHTY)) || test_getenv("FFD_TEST_NO_STICK2") != NULL;
     int style = CTRLUI_XBOX;
     switch (gp ? SDL_GetGamepadType(gp) : SDL_GAMEPAD_TYPE_UNKNOWN) {
     case SDL_GAMEPAD_TYPE_PS3: case SDL_GAMEPAD_TYPE_PS4: case SDL_GAMEPAD_TYPE_PS5: style = CTRLUI_PLAYSTATION; break;

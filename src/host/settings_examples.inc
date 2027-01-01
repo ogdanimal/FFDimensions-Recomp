@@ -1,7 +1,7 @@
-/* Settings > Interface: the examples of the Portraits and Mini map rows (owner 12-27). Pictures of the game (lookpic.c: the player's own files, as the game
+/* Settings > Interface: the examples of the Talks, Portraits and Mini map rows (owner 12-27). Pictures of the game (lookpic.c: the player's own files, as the game
  * shows its art now) with the game's windows drawn over them; the faces are the player's art pack's (runtime/portraits.c), a plain head without one.
  * The line in the message window is made up. The battle and dialog window rows have the game's own saved pictures (settings_winprev.inc). */
-static int ex_row(int r) { return r == R_MFACES || r == R_DFACES || r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA || r == R_BSTSHOW; }
+static int ex_row(int r) { return r == R_MFACES || ex_talk_row(r) || r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA || r == R_BSTSHOW; }
 static const struct { const char *name; int id, lv, hp, mp; } k_ex_hero[3] = {{"Sol", 0, 3, 71, 21}, {"Diana", 6, 1, 38, 25}, {"Glaive", 7, 3, 81, 16}};
 
 /* the pictures the last drawing asked for: they are made between two frames, and the page is drawn again when one is ready */
@@ -31,10 +31,42 @@ static void ex_faces_free(void) {
     for (int i = 0; i < 3; i++) { if (g_ex_face[i]) stbi_image_free(g_ex_face[i]); g_ex_face[i] = NULL; }
     g_ex_face_gen = -1;
 }
-static void ex_free(void) { ex_faces_free(); g_ex_n = 0; g_ex_sel = -1; }  /* the menu closes */
+static uint64_t g_ex_type_t;  /* when its first letter came, 0 = not begun */
+static void ex_free(void) { ex_faces_free(); g_ex_n = 0; g_ex_sel = -1; g_ex_type = -1; g_ex_type_t = 0; }  /* the menu closes */
+static uint8_t *g_ex_soft;  /* the speaker's face with soft edges (softface.h) as the example last had it */
+static soft_face_t g_ex_soft_s;
+static int g_ex_soft_gen = -1;
+static const uint8_t *ex_face(int i);
+static const uint8_t *ex_face_soft(int i, const soft_face_t *s) {
+    const uint8_t *const px = ex_face(i);
+    if (!px || (g_ex_soft && g_ex_soft_gen == g_ex_face_gen && !memcmp(&g_ex_soft_s, s, sizeof *s))) return px ? g_ex_soft : NULL;
+    if (!g_ex_soft) g_ex_soft = malloc(160 * 160 * 4);
+    if (!g_ex_soft) return px;
+    memcpy(g_ex_soft, px, 160 * 160 * 4);
+    soft_face(g_ex_soft, 160, s);
+    g_ex_soft_s = *s;
+    g_ex_soft_gen = g_ex_face_gen;
+    return g_ex_soft;
+}
 static const uint8_t *ex_face(int i) {
     if (g_ex_face_gen != custom_art_gen()) { ex_faces_free(); g_ex_face_gen = custom_art_gen(); for (int k = 0; k < 3; k++) g_ex_face[k] = portraits_member_any(k_ex_hero[k].id); }
     return g_ex_face[i];
+}
+/* the HD head for the menus, smooth at n x n window pixels, as the page has it; NULL: the pack has none */
+static uint8_t *g_ex_hd[3];
+static int g_ex_hd_n[3], g_ex_hd_gen = -1;
+static const uint8_t *ex_hd(int i, int n) {
+    int m = 0;
+    const uint8_t *const px = portraits_head_px(k_ex_hero[i].id, &m);
+    if (!px || n < 1) return NULL;
+    if (g_ex_hd_gen != custom_art_gen()) { memset(g_ex_hd_n, 0, sizeof g_ex_hd_n); g_ex_hd_gen = custom_art_gen(); }
+    if (g_ex_hd_n[i] != n) {
+        free(g_ex_hd[i]);
+        g_ex_hd[i] = malloc((size_t)n * (size_t)n * 4);
+        g_ex_hd_n[i] = g_ex_hd[i] ? n : 0;
+        if (g_ex_hd[i]) portraits_head_cut(px, m, n, 0, g_ex_hd[i]);
+    }
+    return g_ex_hd[i];
 }
 /* RGBA over what is there, stretched to a page rect: each pixel the part of the picture below it, averaged */
 typedef struct { ov_canvas *c; const uint8_t *px; int W, H, X0, Y0, pw, ph; float alpha; } ex_blit_t;
@@ -97,32 +129,59 @@ static void ex_scene(ov_canvas *c, int kind, float x, float y, float w, float h)
     if (p.px) ex_blit(c, p.px, p.w, p.h, x, y, w, h, 1);
 }
 
-static void ex_talk(ov_canvas *c, float px, float py, float f) {  /* a message in the first town; f: page units per window pixel */
-    const int W = g_pix_w, H = g_pix_h, cui = ctrlui_active(), on = g_settings.dialog_portraits || !portraits_dir();
-    const wp_lay L = wp_layout(&g_settings, 0, W, H, cui);
-    ex_scene(c, LP_TALK, px, py, W * f, H * f);
+/* a message in the first town with the rows of "Talks" (runtime/talkbox.h, the game's own numbers); f: page units per window pixel */
+static const char *const k_ex_say[2] = {"Let us rest at the inn first.", "We can go on in the morning!"};
+static void ex_talk(ov_canvas *c, float px, float py, float f, int part) {  /* part: 0 all of it, 1 without the lines, 2 only the lines, as far as they are typed */
+    const settings_t *const S = &g_settings;
+    const int W = g_pix_w, H = g_pix_h, cui = ctrlui_active(), about = g_sel == R_DFACES || g_sel == R_TPLACE;
+    /* without an art pack: a plain head where the row is about the faces (the note below says so), else none, as in the game */
+    const int face = portraits_dir() ? S->dialog_portraits : !about ? 0 : S->dialog_portraits ? S->dialog_portraits : TALK_FACE_SMALL;
+    const talk_set_t set = {S->talk_inside, face, S->talk_outside, S->talk_height};
+    const talk_box_t b = talk_box(&set, 1, 1, cui);
+    const wp_lay L = wp_layout(S, 0, W, H, cui);
+    if (part != 2) ex_scene(c, LP_TALK, px, py, W * f, H * f);
     for (int i = 0; i < L.n; i++) {
         if (L.kind[i] != WPK_MSG) continue;
-        const float u = L.s * f, x = px + (L.ox + L.r[i][0] * L.s) * f, y = py + (L.oy + L.r[i][1] * L.s) * f, w = L.r[i][2] * u, h = L.r[i][3] * u, z = 16 * u;
-        ex_window(c, x, y - 28 * u, 150 * u, 29 * u, .5f * u);
-        bp_text_box(x, y - 28 * u, 150 * u, 30 * u, "Diana", z, V2_WHITE);
-        ex_window(c, x, y, w, h, .5f * u);
-        float tx = x + (cui ? 16 : 42) * u;
-        if (on) {
-            const uint8_t *face = ex_face(1);
-            if (face) ex_blit(c, face, 160, 160, x + DLGFACE_IN * u, y + DLGFACE_IN * u, DLGFACE_SIZE * u, (DLGFACE_SIZE - 2) * u, 1);
-            else ex_head(x + DLGFACE_IN * u, y + DLGFACE_IN * u, (DLGFACE_SIZE - 2) * u);
-            tx = x + DLGFACE_TEXT * u;
+        const int narrow = L.r[i][2] == 480;
+        const float room = talk_room(narrow, ws_pixel_k_for(settings_scaling(S) == SC_PIXEL, W, H), L.ox + L.r[i][0] * L.s - (float)g_ws_side_inset, L.s);
+        const talk_face_t t = talk_face(face, set.outside, room, narrow, 1, cui);
+        const float u = L.s * f, x = px + (L.ox + L.r[i][0] * L.s) * f, w = L.r[i][2] * u, y0 = py + (L.oy + (L.r[i][1] - TALK_TOP) * L.s) * f, z = 16 * u, tx = x + (float)t.text * u;
+#define EX_Y(v) (y0 + (float)(v) * u)
+#define EX_LINE(v) (EX_Y(v) - 2.3f * u)  /* the game's letters have their middle 9.7 under the y it is given */
+        g_ex_lines[0] = tx - 2 * u; g_ex_lines[1] = EX_Y(b.line) - 6 * u; g_ex_lines[2] = x + w - tx; g_ex_lines[3] = EX_Y(TALK_BOTTOM) - g_ex_lines[1];
+        if (part == 2) goto lines;
+        if (!b.inside) {
+            ex_window(c, x + (float)t.name_box * u, EX_Y(b.top - 28), 150 * u, 29 * u, .5f * u);
+            bp_text_box(x + (float)t.name_box * u, EX_Y(b.top - 28), 150 * u, 30 * u, "Diana", z, V2_WHITE);
         }
-        bp_text_line(tx, y + 12 * u, 24 * u, "Let us rest at the inn first.", z, V2_WHITE);
-        bp_text_line(tx, y + 36 * u, 24 * u, "We can go on in the morning!", z, V2_WHITE);
-        for (int j = 0; j < 6; j++) bp_rect(x + w - (22 - j) * u, y + h - (14 - j) * u, (12 - 2 * j) * u, u + .5f, 0, V2_WHITE, V2_WHITE, 1);  /* the arrow: it goes on */
+        ex_window(c, x + (float)t.shift * u, EX_Y(b.top), w - (float)t.shift * u, (float)b.h * u, .5f * u);
+        if (t.size) {
+            soft_face_t s;
+            const int soft = talk_soft(&s, &t, &b, 1, 4);
+            if (soft) ctrlui_window_fill(1, b.h, s.fill, SOFT_ROWS);
+            const uint8_t *px1 = !portraits_dir() ? NULL : soft ? ex_face_soft(1, &s) : ex_face(1);
+            if (px1) ex_blit(c, px1, 160, 160, x + (float)t.x * u, EX_Y(t.y), (float)t.size * u, (float)t.size * u, 1);
+            else ex_head(x + (float)t.x * u, EX_Y(t.y), (float)t.size * u);
+        }
+        if (b.inside) bp_text_line(tx, EX_LINE(b.name_y), 24 * u, "Diana", z, V2C(165, 205, 250));
+        if (part == 1) continue;
+    lines:;
+        int left = part == 2 ? g_ex_type : 1 << 20;
+        for (int j = 0; j < 2; j++) {
+            char cut[64];
+            const char *const s = tt_cut(k_ex_say[j], left > 0 ? left : 0, cut, sizeof cut) ? cut : k_ex_say[j];
+            if (*s) bp_text_line(tx, EX_LINE(b.line + j * b.step), 24 * u, s, z, V2_WHITE);
+            left -= tt_letters(k_ex_say[j]);
+        }
+        if (left >= 0) for (int j = 0; j < 6; j++) bp_rect(x + w - (22 - j) * u, EX_Y(TALK_BOTTOM - 16 + j), (12 - 2 * j) * u, u + .5f, 0, V2_WHITE, V2_WHITE, 1);  /* the arrow: it goes on */
+#undef EX_LINE
+#undef EX_Y
     }
 }
 /* three rows of the game's main menu, with its own numbers (runtime/portraits.h: pixels at 1280 x 720) */
 static void ex_menu(ov_canvas *c, float x, float y, float w, float h) {
     static const float ROW = 124, SHIFT = 30;
-    const int on = g_settings.menu_portraits || !portraits_dir();
+    const int faces = g_settings.menu_portraits;  /* the three choices, each as the menu would draw it */
     const float u = w / 715, top = y + (h - 3 * ROW * u) / 2;
     /* a pixel font has whole sizes only: where three lines are too tall for a row, the name and the HP are enough */
     const int lines = bp_text_width("Glaive", 30 * u) > 100 * u ? 2 : 3;
@@ -131,7 +190,16 @@ static void ex_menu(ov_canvas *c, float x, float y, float w, float h) {
         const float ry = top + (float)i * ROW * u, name = 30 * u, lab = 26 * u;
         const float line[3] = {ry + (lines == 3 ? 12 : 22) * u, ry + (lines == 3 ? 46 : 68) * u, ry + 80 * u}, X = x + (SHIFT - 20) * u, lv = (lines == 3 ? 500 : 480) * u;
         char t[16];
-        if (on) {
+        const uint8_t *const small = faces == PT_PIXEL ? portraits_small_px(k_ex_hero[i].id) : NULL;
+        const uint8_t *hd;
+        const int n = (int)(120 * u * g_v2_k + .5f);
+        if (small) {  /* a whole multiple, on whole pixels, as on the page (portraits_small_size) */
+            const float s = (float)portraits_small_size(120 * u * g_v2_k) / g_v2_k;
+            ex_blit(c, small, PT_SMALL, PT_SMALL, x + 164 * u - s / 2, ry + (ROW * u - s) / 2, s, s, 1);
+        } else if (faces && (hd = ex_hd(i, n))) {
+            const float s = (float)n / g_v2_k;
+            ex_blit(c, hd, n, n, x + 164 * u - s / 2, ry + (ROW * u - s) / 2, s, s, 1);
+        } else if (faces) {
             const uint8_t *face = ex_face(i);
             const float s = 118 * u, fx = x + (45 + SHIFT) * u, fy = ry + (ROW - 118) / 2 * u;
             if (face) ex_blit(c, face, 160, 160, fx, fy, s, s, 1); else ex_head(fx, fy, s);
@@ -183,7 +251,7 @@ static int ex_draw(ov_canvas *c, float bx, float by, float bw, float bh) {
         ex_beasts(c, bx + (bw - w) / 2, by + (bh - h) / 2, w, h);
         return 1;
     }
-    if (g_sel != R_MFACES && g_sel != R_DFACES) return 0;
+    if (g_sel != R_MFACES && !ex_talk_row(g_sel)) return 0;
     if (W <= 0 || H <= 0) return 1;
     const float fr = 3;
     if (g_sel == R_MFACES) {
@@ -194,6 +262,23 @@ static int ex_draw(ov_canvas *c, float bx, float by, float bw, float bh) {
     }
     const float f = fminf((bw - 2 * fr) / W, (bh - 2 * fr) / H), x = bx + (bw - W * f) / 2, y = by + (bh - H * f) / 2;
     ex_frame(x, y, W * f, H * f);
-    ex_talk(c, x, y, f);
+    ex_talk(c, x, y, f, g_ex_type >= 0);
     return 1;
+}
+/* the example of "Text" (Settings > Interface > Dialog windows): it types at the chosen speed, waits a moment, and again. Whole and still with Instant, under a
+ * window over the page, in the large picture, and in tests (their clock is not the real one) */
+static int ex_type_tick(int shown) {
+    static int speed;
+    const int rate = tt_rate(g_settings.message_text), all = tt_letters(k_ex_say[0]) + tt_letters(k_ex_say[1]);
+    if (!shown || g_sel != R_MTEXT || !rate || g_v2_pop || g_v2_cf || g_v2_more || g_v2_big || g_pix_w <= 0 || v2_glides() != 1) { g_ex_type_t = 0; return g_ex_type = -1; }
+    const uint64_t now = SDL_GetTicksNS();
+    if (!g_ex_type_t || speed != g_settings.message_text) { g_ex_type_t = now; speed = g_settings.message_text; }
+    const double s = (double)(now - g_ex_type_t) / 1e9;
+    if (s * rate > all + 1.6 * rate) g_ex_type_t = now;
+    return g_ex_type = s * rate < all ? (int)(s * rate) : all;
+}
+static void ex_type_draw(ov_canvas *c, float bx, float by, float bw, float bh) {
+    if (g_ex_type < 0) return;
+    const float fr = 3, f = fminf((bw - 2 * fr) / g_pix_w, (bh - 2 * fr) / g_pix_h);  /* (as ex_draw) */
+    ex_talk(c, bx + (bw - g_pix_w * f) / 2, by + (bh - g_pix_h * f) / 2, f, 2);
 }

@@ -5,6 +5,7 @@
 #include "anyjob.h"
 #include "fourjob.h"
 #include "jobart.h"
+#include "jobwork.h"
 #include "savelimit.h"
 #include "pixpack.h"
 #include "testhooks.h"
@@ -15,16 +16,27 @@ int g_fj_on;
 int rt_fourjob_set(const fj_settings_t *s) { int r = fj_lock_set(s); g_fj_on = r == 1; return r; }  /* (anyjob_set turns it on for the cheat too) */
 
 int rt_fourjob(ctx_t *c, uint64_t off) {
-    static int inside;
-    if (inside) return 0;
+    static int inside, in_job;  /* two: JobFunc makes a new list itself (L / R), and that one needs its hook */
     if (off == 0x3fcc5c) {  /* JobFunc(menu) */
+        if (in_job) return 0;
         uint64_t lr = c->x[30], menu = c->x[0];
         int r = anyjob_switch(menu);
+        uint8_t keep[JP_JOBS];
+        const int hero = r ? -1 : jobwork_cap(menu, keep);
+        if (hero >= 0) {
+            c->x[0] = menu;
+            in_job = 1;
+            call_indirect(c, IMG(off));
+            in_job = 0;
+            jobwork_uncap(hero, keep);
+            c->x[30] = lr;
+            return 1;
+        }
         c->x[30] = lr;
         c->x[0] = r ? 0 : menu;
         return r;
     }
-    if (!c->x[1]) return 0;
+    if (inside || !c->x[1]) return 0;
     uint64_t app = *(uint64_t *)(uintptr_t)IMG(0x465268), gc = app ? *(uint64_t *)(uintptr_t)app : 0, lr = c->x[30];
     if (!gc) return 0;
     uint8_t *b = (uint8_t *)(uintptr_t)(gc + 0x21524), keep[3], *mem = (uint8_t *)(uintptr_t)c->x[1], side = mem[0x32], use;

@@ -72,6 +72,9 @@ int main(int argc, char **argv) {
     bc_add(3, 2); bc_add(8, 1); check(bc_reset() && !bc_count(3), "reset again"); g_puts = 0; check(bc_reset() && !g_puts && bc_aside(), "and with nothing there: nothing is written, nothing lost");
     bc_add(3, 5); check(bc_undo() && bc_count(3) == 17 && bc_count(8) == 1 && bc_marked(4) && !bc_aside(), "undo: all of it is back, added to the new ones");
     g_puts = 0; check(bc_undo() && !g_puts && bc_count(3) == 17, "undo twice adds nothing"); again(); check(bc_count(3) == 17 && bc_marked(4) && !bc_aside(), "after a new start, too");
+    fresh(); bc_mark(4, 1); bc_mark(5, 1); bc_mark(5, 0); bc_commit(); bc_reset(); bc_mark(6, 1); bc_mark(7, 1); bc_mark(7, 0); bc_commit(); again();
+    check(bc_undo() && bc_marked(4) && !bc_marked(5) && bc_marked(6) && !bc_marked(7), "marks: those taken back stay gone, before and after a reset");
+    fresh(); bc_add(3, 17); bc_commit();
     bc_add(3, 9990); bc_reset(); bc_add(3, 9990); check(bc_undo() && bc_count(3) == 9999, "a sum stops at 9999");
     fresh(); bc_add(3, 1); bc_commit(); g_fail = 1; check(!bc_reset() && bc_count(3) == 1 && !bc_aside(), "no room: nothing is reset"); again(); check(bc_count(3) == 1, "in the file neither");
     bc_reset(); g_fail = 1; check(!bc_undo() && !bc_count(3) && bc_aside(), "no room: nothing comes back, nothing is lost"); check(bc_undo() && bc_count(3) == 1, "the next try does");

@@ -6,6 +6,7 @@
 #include <string.h>
 #include <SDL3/SDL_timer.h>
 #include "custom_assets.h"
+#include "holdbtn.h"
 #include "mappic.h"
 #include "mapsign.h"
 #include "mapview.h"
@@ -332,18 +333,31 @@ static void to_row(int row) {  /* the party's area in it, else the first one it 
     for (int i = w->n; i--;) if (G.p.area[w->first + i].known) a = w->first + i;
     show(row == G.p.row_here ? G.p.area_here : a);
 }
-static void to_area(int d) {
-    const mp_row *w = &G.p.row[G.row];
-    if (G.area + d >= w->first && G.area + d < w->first + w->n) show(G.area + d);
+/* A on a "???": the room is shown as one the party has been to; held down, all of the list (owner 12-30: until the page closes, nothing is kept) */
+static hold_t g_hold;
+static void reveal(int area) { G.p.area[area].known = 1; for (int r = 0; r < G.p.nrow; r++) if (area >= G.p.row[r].first && area < G.p.row[r].first + G.p.row[r].n) G.p.row[r].known = 1; }
+static void reveal_now(int all) {
+    for (int a = 0; a < G.p.narea; a++) if (all || a == G.area) reveal(a);
+    show(G.area);
 }
+void mappage_release(int pb) { if (pb == PB_A) g_hold.on = 0; }
+/* all of these go round: after the last one the first, before the first the last (owner, 12-30). A finger that drags the list stops at its ends */
+static void next_row(int d) { if (G.p.nrow > 1) to_row((G.row + d + G.p.nrow) % G.p.nrow); }
+static void to_area(int d) {  /* the areas of this row */
+    const mp_row *w = &G.p.row[G.row];
+    if (w->n > 1) show(w->first + (G.area - w->first + d + w->n) % w->n);
+}
+static void next_area(int d) { if (G.p.narea > 1) show((G.area + d + G.p.narea) % G.p.narea); }  /* all areas of the list, one after the other */
 
 static void move(float x, float y) { G.cx += x; G.cy += y; G.gx = G.vx; G.gy = G.vy; G.began = SDL_GetTicksNS(); }  /* it glides there from where it is now */
 int mappage_press(int pb) {
     const float step = 4;
+    if (pb != PB_A) g_hold.on = 0;
     switch (pb) {
+    case PB_A: if (!G.p.area[G.area].known) { reveal_now(0); hold_start(&g_hold); } break;
     case PB_B: case PB_START: case PB_X: return 1;
-    case PB_L: if (G.area > 0) show(G.area - 1); break;  /* all areas of the list, one after the other */
-    case PB_R: if (G.area + 1 < G.p.narea) show(G.area + 1); break;
+    case PB_L: next_area(-1); break;
+    case PB_R: next_area(1); break;
     case PB_Y:
         if (!G.can_zoom) break;
         G.view = G.zoom = !G.zoom;
@@ -352,8 +366,8 @@ int mappage_press(int pb) {
     /* a map that can be shown closer: the D-pad moves it, and does nothing while all of it is shown. A small one, or "???": it chooses, too */
     case PB_LEFT: if (G.zoom) move(-step, 0); else if (!G.can_zoom) to_area(-1); break;
     case PB_RIGHT: if (G.zoom) move(step, 0); else if (!G.can_zoom) to_area(1); break;
-    case PB_UP: if (G.zoom) move(0, -step); else if (!G.can_zoom) to_row(G.row - 1); break;
-    case PB_DOWN: if (G.zoom) move(0, step); else if (!G.can_zoom) to_row(G.row + 1); break;
+    case PB_UP: if (G.zoom) move(0, -step); else if (!G.can_zoom) next_row(-1); break;
+    case PB_DOWN: if (G.zoom) move(0, step); else if (!G.can_zoom) next_row(1); break;
     default: break;
     }
     return 0;
@@ -520,11 +534,10 @@ static void row_label(const mp_row *w, char *o, size_t n) {
     snprintf(o, n, "%s", !w->known && !test_getenv("FFD_TEST_MAP_NAMES") ? "???" : part ? part : s);  /* TEST: all names, for the widths */
     if (w->n > 1 && !strcmp(o, G.name) && bp_text_width(o, 37) > g_l.left - (float)g_l.arrow / 2 - 14 - (SX + 87)) snprintf(o, n, "Main area");  /* the place's own name stands above: no tiny copy of it beside the arrows */
 }
-/* this floor has more than one map: an arrow for each side that has another one (no counter: owner, 12-28) */
+/* this floor has more than one map: an arrow at each side, for they go round (no counter: owner, 12-28) */
 static void more_areas(float y) {
-    const mp_row *w = &G.p.row[G.row];
-    mk_arrow(g_l.left, y + g_l.h / 2, g_l.arrow, -1, G.area > w->first ? MK_WHITE : 0x50ffffffu);
-    mk_arrow(g_l.right, y + g_l.h / 2, g_l.arrow, 1, G.area + 1 < w->first + w->n ? MK_WHITE : 0x50ffffffu);
+    mk_arrow(g_l.left, y + g_l.h / 2, g_l.arrow, -1, MK_WHITE);
+    mk_arrow(g_l.right, y + g_l.h / 2, g_l.arrow, 1, MK_WHITE);
 }
 /* the bar "More areas" of a place without floors: its upper edge; < 0 = none */
 static float areas_y(void) {
@@ -659,7 +672,8 @@ static void inside(void *user) {
     mk_window(SX, g_l.sign_y, SW, g_l.y1 - g_l.sign_y);
     signs();
     if (!g_touch) return;
-    if (G.m && G.can_zoom) foot(X1 - FOOT_W, G.zoom ? "Whole map" : "Zoom");
+    if (!G.m) foot(X1 - FOOT_W, HOLD_WORDS);
+    else if (G.can_zoom) foot(X1 - FOOT_W, G.zoom ? "Whole map" : "Zoom");
     foot(SX + SW - FOOT_W, "Back");
 }
 /* the map lies below the page as a picture of its own, exactly where the page has a hole for it: so a move sends only that, and the page with all its words stays as it is */
@@ -691,6 +705,7 @@ void mappage_draw(int w, int h, int touch, int style) {
     const char *label[6];
     g_k = fminf((float)w / 1920, (float)h / 1080);
     layout(touch, h);
+    if (hold_due(&g_hold)) { reveal_now(1); T.moved |= T.on; }  /* (the finger that did it is no tap any more) */
     if (G.m && !G.ready && G.shown && !G.late) G.late = 1;  /* another area: its name and numbers now, its map with the next frame (at 4K each is some milliseconds of work) */
     else if (!G.m) { G.shown = 1; G.late = 0; }
     else {
@@ -705,6 +720,7 @@ void mappage_draw(int w, int h, int touch, int style) {
     }
     if (G.zoom) { btn[n] = OVG_DPAD; label[n++] = "Move"; }
     if (G.p.narea > 1) { btn[n] = OVG_L; label[n++] = ""; btn[n] = OVG_R; label[n++] = G.p.nrow < 2 ? "Area" : G.p.row[0].floor ? "Floor" : "Part"; }
+    if (!G.m) { btn[n] = OVG_A; label[n++] = HOLD_WORDS; }
     if (G.m && G.can_zoom) { btn[n] = OVG_Y; label[n++] = G.zoom ? "Whole map" : "Zoom"; }
     btn[n] = OVG_B; label[n++] = "Back";
     gl1_overlay_fill(0, 0, w, h, .03f, .05f, .16f, .93f);
@@ -714,13 +730,13 @@ void mappage_draw(int w, int h, int touch, int style) {
 }
 
 /* ---- a finger, or the mouse ---- */
-enum { W_NONE, W_OUT, W_BACK, W_ZOOM, W_MAP, W_LEFT, W_RIGHT, W_LIST, W_ROW };  /* W_ROW + n: the n-th row that is drawn */
+enum { W_NONE, W_OUT, W_BACK, W_ZOOM, W_SHOW, W_MAP, W_LEFT, W_RIGHT, W_LIST, W_ROW };  /* W_ROW + n: the n-th row that is drawn */
 static int at(float wx, float wy, float *x, float *y) {
     *x = *y = 0;  /* (mk_point leaves them alone before the first picture) */
     const int in = mk_point(wx, wy, x, y);
     if (g_touch && *y >= g_l.foot_y - 4) {  /* the buttons at the foot, down to the screen's edge */
         if (*x >= SX + SW - FOOT_W - 8 && *x < SX + SW + 8) return W_BACK;
-        if (G.m && G.can_zoom && *x >= X1 - FOOT_W - 8 && *x < X1 + 8) return W_ZOOM;
+        if ((!G.m || G.can_zoom) && *x >= X1 - FOOT_W - 8 && *x < X1 + 8) return G.m ? W_ZOOM : W_SHOW;
         return in ? W_NONE : W_OUT;
     }
     if (!in) return W_OUT;
@@ -748,10 +764,12 @@ int mappage_touch(int action, float wx, float wy) {
     const int what = at(wx, wy, &x, &y);
     if (action == 0) {
         T.on = 1; T.what = what; T.moved = 0; T.row = G.row; T.x0 = T.x = x; T.y0 = T.y = y;
+        if (what == W_SHOW) hold_start(&g_hold); else g_hold.on = 0;
         return 0;
     }
     if (!T.on) return 0;
     if (fabsf(x - T.x0) > 18 || fabsf(y - T.y0) > 18) T.moved = 1;
+    if (T.moved || action != 1) g_hold.on = 0;
     if (action == 1) {
         if (!T.moved) return 0;
         if (T.what == W_MAP && G.zoom && G.t > 0) { G.began = 0; G.cx -= (x - T.x) * g_k / (float)G.t; G.cy -= (y - T.y) * g_k / (float)G.t; }
@@ -767,6 +785,7 @@ int mappage_touch(int action, float wx, float wy) {
     if (action != 2 || T.moved || what != T.what) return 0;
     if (what == W_BACK || what == W_OUT) return 1;
     if (what == W_ZOOM) mappage_press(PB_Y);
+    else if (what == W_SHOW) reveal_now(0);
     else if (what == W_MAP) { if (!G.zoom && G.can_zoom) zoom_to(wx, wy); }
     else if (what == W_LEFT || what == W_RIGHT) to_area(what == W_LEFT ? -1 : 1);
     else if (what >= W_ROW && list_top() + what - W_ROW != G.row) to_row(list_top() + what - W_ROW);

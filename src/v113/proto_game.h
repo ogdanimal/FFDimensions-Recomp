@@ -18,6 +18,7 @@ void proto_lang_request(int code);  /* live: at the next quiet moment on the fie
 int proto_lang_now(void);           /* -2 = a change waits for a quiet moment */  /* the game's draw half only (settings menu); 0 = not available yet */
 void proto_frame_end(void);  /* after each render(): advance the clock; under the fixed clock the guest threads run here */
 void proto_touch(int action, float x, float y);  /* 0 down, 1 move, 2 up (surface pixels) */
+int proto_touch_look(void);  /* what the game knows of finger 0: touchq.h TOUCHQ_NEW | TOUCHQ_HELD */
 void proto_touch_reset(void);  /* the game's resetTouch (no release) */
 void proto_touch_padui(int action, float x, float y);  /* padui's taps (already in the box the UI is drawn in) */
 double proto_now_ms(void);

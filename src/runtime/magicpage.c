@@ -322,10 +322,12 @@ int magicpage_pre(cui_hook_t c, uint64_t addr) {
         int ko, low;
         const int id = page_state(mem, &ko, &low);
         if (item) {
-            if (portraits_face_at(id, ko, low, PT_IT_FACE_X, PT_IT_FACE_MID, PT_IT_FACE_PX)) cui_hook_set_arg(c, 4, U32(OFF));
+            if (portraits_crop_on() ? portraits_crop_face(id, ko, low, PT_PX_IT_MID, PT_PX_IT_MID_Y, PT_AT_ITEM)
+                                     : portraits_face_at(id, ko, low, PT_IT_FACE_X, PT_IT_FACE_MID + PT_HD_IT_DY / 1.875f + portraits_font_dy(PT_AT_ITEM), PT_IT_FACE_PX)) cui_hook_set_arg(c, 4, U32(OFF));
             return 1;
         }
-        if (!portraits_face_at(id, ko, low, PT_MG_FACE_LEFT_PX / 1.875f + PT_AB_FACE_X - (float)PT_MG_ROW_X, PT_MG_ROW_H / 2, PT_MG_FACE_PX)) {  /* no face: the figure */
+        if (!(portraits_crop_on() ? portraits_crop_face(id, ko, low, PT_PX_CAST_MID / 1.875f + PT_AB_FACE_X - (float)PT_MG_ROW_X, PT_PX_CAST_MID_Y, PT_AT_CAST)
+                                   : portraits_face_at(id, ko, low, PT_MG_FACE_LEFT_PX / 1.875f + PT_AB_FACE_X - (float)PT_MG_ROW_X, PT_MG_ROW_H / 2 + PT_HD_CAST_DY / 1.875f + portraits_font_dy(PT_AT_CAST), PT_MG_FACE_PX))) {  /* no face: the figure */
 #ifdef FFD_V113
             fig_small(cui_rd32(cui_hook_sp(c) + 0x18));
 #else
@@ -350,7 +352,7 @@ int magicpage_pre(cui_hook_t c, uint64_t addr) {
         const int mine = mem ? ctrlui_ail_mine((int)(int32_t)cui_hook_arg(c, 3) - 0x34, cui_rd8(mem + MEM_ERR)) : 0;
         const uint64_t sp = cui_hook_sp(c);
         if (item && test_getenv("FFD_PORTRAITS_LOG")) rt_log("portraits: item sign %d at %.1f, %.1f\n", (int)(int32_t)cui_hook_arg(c, 3) - 0x34, cui_rdf(sp + SX), cui_rdf(sp + SY));
-        cui_wrf(sp + SX, item ? PT_IT_AIL_X : PT_MG_AIL_X); cui_wrf(sp + SY, !mine ? (float)OFF : item ? PT_IT_AIL_Y : PT_MG_AIL_Y);
+        cui_wrf(sp + SX, item ? PT_IT_AIL_X + (portraits_crop_on() ? PT_PX_IT_TEXT_DX : 0) : PT_MG_AIL_X); cui_wrf(sp + SY, !mine ? (float)OFF : item ? PT_IT_AIL_Y : PT_MG_AIL_Y);
         return 1;
     }
     }

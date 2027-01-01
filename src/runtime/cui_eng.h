@@ -294,7 +294,7 @@ enum { CUI_FN_HAND_DRAW, CUI_FN_SET_VIEW_ENABLE_ITEM, CUI_FN_RESERVE_SE, CUI_FN_
        CUI_FN_PASSIVE_DATA, CUI_FN_ABILITY_DRAW, CUI_FN_KEY_SELECT /* abilpage.c */,
        CUI_FN_MAGIC_HELP, CUI_FN_USE_SELECT_DRAW /* magicpage.c */,
        CUI_FN_USER_VALUE, CUI_FN_USER_MESSAGE, CUI_FN_JOB_DATA, CUI_FN_SYSTEM_MESSAGE, CUI_FN_FONT_SET_SIZE /* statuspage.c */,
-       CUI_FN_START_DIALOG /* equipask.c */, CUI_FN_COUNT };
+       CUI_FN_START_DIALOG /* equipask.c */, CUI_FN_SET_JOB_STATUS, CUI_FN_INIT_ABILITY_SLOT /* jobwork.c */, CUI_FN_COUNT };
 #ifdef FFD_V113
 /* ---- 1.1.3 side (guest = flat 32-bit map at g_base, hooks = g32 *; implementations of the non-inline parts: src/v113/cui_eng113.c) */
 /* TD_*: the vtable slot holds the Thumb function address (bit 0 set; hookmap rows, V) */
@@ -419,6 +419,8 @@ static const uint32_t cui_fn120[CUI_FN_COUNT] = {
     0x3e0f00,  /* GameClass::GetSystemMessage(gc, id) */
     0x3701c0,  /* MtxFont::SetSize(font, size, true) */
     0x3edbd0,  /* GameClass::StartDialog(gc, 1 = Yes / No, title or 0, text, -, -, bool): the game's message window; it copies the texts */
+    0x3e0f90,  /* GameClass::SetJobStatus(gc, member, 0): stats and ability slots from the levels */
+    0x3e3bc8,  /* GameClass::InitMemberAbilitySlot(gc, member, 0): the job's own commands, each at the step the hero knows */
 };
 /* call a guest function on the current guest thread; cui_call_nested from inside a hook: the registers are restored afterwards */
 static inline uint64_t cui_call(int fn, int nargs, const uint64_t *args) { return guest_call(ctx_current(), IMG(cui_fn120[fn]), nargs, args); }

@@ -10,7 +10,7 @@
 #include "../gfx/gl1.h"
 #include "../runtime/font.h"
 
-enum { SLOT_BOX = 9, SLOT_KEYS = 10, SHADOW = 44 };  /* gl1_overlay_rgba_keep's; how far a window's shadow goes */
+enum { SLOT_BOX = 9, SLOT_KEYS = 10, SLOT_OVER = 17, SHADOW = 44 };  /* gl1_overlay_rgba_keep's; how far a window's shadow goes */
 static struct { ov_canvas *c; float k, ox, oy; } V;  /* the view of the page that is drawn now */
 static struct { float k, ox, oy, x, y, w, h; int back; } L;    /* the page drawn last, on the screen */
 static void mix(uint64_t *h, const void *p, size_t n) { for (size_t i = 0; i < n; i++) *h = (*h ^ ((const uint8_t *)p)[i]) * 1099511628211ull; }
@@ -24,6 +24,7 @@ void mk_window(float x, float y, float w, float h) {
     if (bp_shape('W', (uint32_t)settings_ui_window_key(), (uint32_t)custom_art_gen(), x, y, w, h)) return;
     settings_ui_window(V.c, V.k, V.ox, V.oy, x, y, w, h);
 }
+void mk_touch(int part, float x, float y, float w, float h, int state) { settings_ui_touch(V.c, V.k, V.ox, V.oy, part, x, y, w, h, state); }
 uint32_t mk_soft(void) {
     const int key = settings_ui_window_key(), c = key & 0x7fff;
     return !(key >> 16) && (c >> 10) * 3 + (c >> 5 & 31) * 6 + (c & 31) > 160 ? MK_WHITE : 0xfff2d9d0u;  /* (of 310; the classic blue: 106) */
@@ -33,10 +34,12 @@ void mk_hand(float text_x, float mid_y, int dim) { (dim ? bp_hand_dim : bp_hand)
 void mk_arrow(float x, float mid_y, float h, int d, uint32_t c) {
     if (bp_arrow_art(x, mid_y, h, d < 0 ? 'l' : 'r', c)) return;
     if (bp_shape('a', c, (uint32_t)d, x, mid_y, h, (float)d)) return;
+    /* a row of whole pixels each: between two pixels every row lay half on both, and the arrow was darker there (a quarter less light at 1280 x 720, M 12-31) */
     const int n = (int)(h * V.k);
+    const float top = roundf(V.oy + (mid_y - h / 2) * V.k), base = (roundf(V.ox + (d < 0 ? x + h / 4 : x - h / 4) * V.k) - V.ox) / V.k;
     for (int i = 0; i < n; i++) {
         const float t = (float)i / (float)n, w = (t < .5f ? t : 1 - t) * h;
-        bp_rect(d < 0 ? x + h / 4 - w : x - h / 4, mid_y - h / 2 + (float)i / V.k, w, 1 / V.k, 0, c, c, 1);
+        bp_rect(d < 0 ? base - w : base, (top + (float)i - V.oy) / V.k, w, 1 / V.k, 0, c, c, 1);
     }
 }
 float mk_fit(const char *s, float z, float least, float room) { while (z > least && bp_text_width(s, z) > room) z -= 1; return z; }
@@ -84,6 +87,29 @@ static void all_of(void *user, ov_canvas *c) {
     if (!o->p->bare) mk_window(o->x, o->y, o->w, o->h);
     inside(o->p);
 }
+static void over_of(void *user, ov_canvas *c) {
+    const on_canvas_t *o = user;
+    view(c, o->k, o->ox, o->oy);
+    o->p->over.draw(o->p->user);
+}
+/* the window over the page: the dark layer is a plain quad, the window a picture of its own, as large as it is with its shadow */
+static void over_draw(const mk_page_t *p, float k, float ox, float oy, int win_w, int high) {
+    static ov_canvas box;
+    static dirty_t list;
+    if (!p->over.draw) return;
+    float at[4] = {0};
+    view(&box, k, ox, oy);
+    p->over.at(p->user, at);
+    gl1_overlay_fill(0, 0, win_w, high, 0, 0, 0, .5f);
+    int x0 = (int)floorf(ox + (at[0] - SHADOW) * k), y0 = (int)floorf(oy + (at[1] - SHADOW) * k);
+    int x1 = (int)ceilf(ox + (at[0] + at[2] + SHADOW) * k), y1 = (int)ceilf(oy + (at[1] + at[3] + SHADOW) * k);
+    x0 = x0 < 0 ? 0 : x0; y0 = y0 < 0 ? 0 : y0; x1 = x1 > win_w ? win_w : x1; y1 = y1 > high ? high : y1;
+    if (x1 <= x0 || y1 <= y0) return;
+    const int in[] = {win_w, high, x0, y0, x1, y1, font_gen, font_menu};
+    on_canvas_t o = {p, k, ox - (float)x0, oy - (float)y0, 0, 0, 0, 0};
+    const int send = bp_parts(&list, &box, x1 - x0, y1 - y0, SLOT_OVER, dirty_mix(DIRTY_H0, in, sizeof in), over_of, &o);
+    gl1_overlay_rgba_keep(box.px, box.w, box.h, x0, y0, SLOT_OVER, send);
+}
 void mk_page(const mk_page_t *p, int win_w, int win_h) {
     static ov_canvas box, keys;
     static uint64_t shown_keys;
@@ -93,12 +119,14 @@ void mk_page(const mk_page_t *p, int win_w, int win_h) {
     /* the part of the screen that is drawn: whole pixels */
     int x0 = (int)floorf(ox + (x - SHADOW) * k), y0 = (int)floorf(oy + (y - SHADOW) * k), x1 = (int)ceilf(ox + (x + w + SHADOW) * k), y1 = (int)ceilf(oy + (y + h + SHADOW) * k);
     x0 = x0 < 0 ? 0 : x0; y0 = y0 < 0 ? 0 : y0; x1 = x1 > win_w ? win_w : x1; y1 = y1 > win_h ? win_h : y1;
+    if (p->full) { x0 = y0 = 0; x1 = win_w; y1 = win_h; }
     if (x1 <= x0 || y1 <= y0) return;
-    const int in[] = {win_w, win_h, x0, y0, x1, y1, font_gen, font_menu, p->bare};
+    const int in[] = {win_w, win_h, x0, y0, x1, y1, font_gen, font_menu, p->bare, p->full};
     const uint64_t page = dirty_mix(DIRTY_H0, in, sizeof in);
     L.k = k; L.ox = ox; L.oy = oy; L.x = x; L.y = y; L.w = w; L.h = h; L.back = p->back;
     on_canvas_t o = {p, k, ox - (float)x0, oy - (float)y0, x, y, w, h};
     const int send = bp_parts(&list, &box, x1 - x0, y1 - y0, SLOT_BOX, page, all_of, &o);
+    if (p->full) { gl1_overlay_rgba_keep(box.px, box.w, box.h, 0, 0, SLOT_BOX, send); over_draw(p, k, ox, oy, win_w, win_h); lookpic_step(); return; }
     uint64_t sig_keys = page;
     bp_sig = &sig_keys;
     bp_keys(&keys, k, p->style, p->btn, p->label, p->nkey);
@@ -111,5 +139,6 @@ void mk_page(const mk_page_t *p, int win_w, int win_h) {
     }
     gl1_overlay_rgba_keep(keys.px, keys.w, keys.h, 0, win_h - keys.h, SLOT_KEYS, anew_keys);
     gl1_overlay_rgba_keep(box.px, box.w, box.h, x0, y0, SLOT_BOX, send);
+    over_draw(p, k, ox, oy, win_w, win_h - keys.h);
     lookpic_step();
 }

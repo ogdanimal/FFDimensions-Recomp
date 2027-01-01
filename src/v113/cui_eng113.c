@@ -54,6 +54,7 @@ static uint64_t cui_gcall(g32 *c, int fn, int nargs, const uint64_t *args) {
                   fn == CUI_FN_MAGIC_HELP ? 0xe7385 : fn == CUI_FN_USE_SELECT_DRAW ? 0xe7095 :  /* magicpage.c */
                   fn == CUI_FN_USER_VALUE ? 0xc6ca5 : fn == CUI_FN_USER_MESSAGE ? 0xc6cb5 : fn == CUI_FN_JOB_DATA ? 0xc4395 : fn == CUI_FN_SYSTEM_MESSAGE ? 0xc248d : fn == CUI_FN_FONT_SET_SIZE ? 0x71479 :  /* statuspage.c (symbols) */
                   fn == CUI_FN_START_DIALOG ? 0xcb499 :  /* equipask.c */
+                  fn == CUI_FN_SET_JOB_STATUS ? 0xc2509 : fn == CUI_FN_INIT_ABILITY_SLOT ? 0xc44d1 :  /* jobwork.c */
                   fn == CUI_FN_CHECK_BTL_CMD ? 0x8a34d /* CheckBattleMenuCommand 0x8a34c (its hook runs: k_look) */ : 0;  /* GameClass::drawString(gc, str, x, y) 0x9ecd4 / MtxGraphics3D::GetFontSize(gfx) 0x72448 (Thumb, symbols) */  /* RESERVE_SE: SoundCtrlClass::ReserveSE(int) 0xeeef9 (V, hookmap) */  /* V: SetViewEnableItemID(list, cell), hookmap 0xd0995 (b1) */
     if (fn == CUI_FN_RESERVE_SE && nargs >= 2 && getenv("FFD_PADUI_LOG")) g32_log("cui: ReserveSE(this %#llx, id %d)\n", (unsigned long long)args[0], (int)args[1]);
     if (!fa) { g32_log("cui: guest fn %d not known on 1.1.3 (a2b-2)\n", fn); return 0; }

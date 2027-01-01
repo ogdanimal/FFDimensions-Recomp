@@ -37,6 +37,7 @@ int winopts_pad_release(unsigned which);
 void winopts_safe_insets(int win_w, int win_h);  /* every frame before the render: g_ws_hint_inset, g_ws_side_inset (drawing pixels) */
 void winopts_set_scripted(int on);
 int winopts_scripted(void);  /* 1 = such a run; it also has a clipboard of its own (settings_folly.inc fp_clip_*) */
+int winopts_pad_stick2(void);  /* 0 = the pad in use has no right stick */
 int winopts_pad_allowed(SDL_JoystickID id);  /* 0 = leave this pad closed (a real pad in a scripted run; logged once per pad) */  /* a removed pad: its slot freed; returns the triggers (1 left, 2 right) it released */
 int winopts_quit_chord(uint64_t ms, int repeat);  /* Shift+Esc: 1 = the second press within 2 s (quit) */
 void winopts_pad_used(SDL_JoystickID id);  /* a button or stick of it was used */

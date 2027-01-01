@@ -8,6 +8,7 @@
 #include "update.h"
 #include "updpages.h"
 #include "newspage.h"
+#include "jobpage.h"
 #include "rifts_title.h"
 #include "lookpage.h"
 #include "lookpic.h"
@@ -25,7 +26,10 @@
 #include "ratelist.h"
 #include "../runtime/pixpack.h"
 #include "../runtime/dlgfaces.h"
-#include "../runtime/portraits.h"  /* the faces' folder: the Dialogue portraits row, and read again after an import */
+#include "../runtime/talkbox.h"
+#include "../runtime/talktype.h"
+#include "../runtime/softface.h"   /* .. and with soft edges */
+#include "../runtime/portraits.h"  /* the faces' folder: the Portraits rows, and read again after an import */
 #include "savedpics.h"
 #include "par.h"
 #include "styleart.h"
@@ -68,8 +72,8 @@
 
 enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_VOLUME, R_PAUSE, R_MUSRES, R_SOUNDS, R_RUNCODE, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE, R_PIXEL, R_MSTYLE,
        R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE,  /* battle reward rates, encounter rate (owner 12-11) */
-       R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_ANYJOB, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_FFMODE, R_TURNMARK, R_MFACES, R_DFACES, R_MMPLACE, R_MMSIZE, R_MMAREA, R_BSTSHOW, R_BSTNOTE, R_WINR, R_WING, R_WINB, R_FONT, R_PXPRESET, R_PXSRC0, R_PXSRC_LAST = R_PXSRC0 + 9, R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS,  /* issue #17 (W 12-20): Pixel mode art source rows */  /* owner 12-18: custom font / art (value rows) */  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
-       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_PXCUST, R_PXRM, R_SHORTCUT, R_LOGDIR, R_UPD, R_UPDNOW, R_UPDPAGE, R_UPDNEWS, R_TITLE, R_FOLLY, R_REFILL, R_ADDGIL, R_REMAP, R_BSTRESET, R_BSTUNDO, R_WINRESET, R_WINPOP, R_CHEATS, R_BACK, R_TITLE_B, R_QUIT, R_COUNT };  /* R_TITLE_B: Return to title again, between Back and Quit (the owner, 12-23) */  /* R_WINPOP / R_CHEATS: the new menu's pop-ups (settings_menu.inc) */  /* R_IMPORT on: action rows */
+       R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_ANYJOB, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_FFMODE, R_TURNMARK, R_MFACES, R_DFACES, R_TNAME, R_TPLACE, R_THEIGHT, R_MTEXT, R_MMPLACE, R_MMSIZE, R_MMAREA, R_BSTSHOW, R_BSTNOTE, R_WINR, R_WING, R_WINB, R_FONT, R_PXPRESET, R_PXSRC0, R_PXSRC_LAST = R_PXSRC0 + 9, R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS,  /* issue #17 (W 12-20): Pixel mode art source rows */  /* owner 12-18: custom font / art (value rows) */  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
+       R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_PXCUST, R_PXRM, R_SHORTCUT, R_LOGDIR, R_UPD, R_UPDNOW, R_UPDPAGE, R_UPDNEWS, R_TITLE, R_FOLLY, R_REFILL, R_ADDGIL, R_REMAP, R_BSTRESET, R_BSTUNDO, R_WINRESET, R_WINPOP, R_CHEATS, R_JOBPTS, R_BACK, R_TITLE_B, R_QUIT, R_COUNT };  /* R_TITLE_B: Return to title again, between Back and Quit (the owner, 12-23) */  /* R_WINPOP / R_CHEATS: the new menu's pop-ups (settings_menu.inc) */  /* R_IMPORT on: action rows */
 
 static settings_host_t g_host;
 int settings_ui_save_file(const char *name, unsigned char *b, size_t *n, char *msg, size_t mn) { return g_host.run_file ? g_host.run_file(1, name, b, n, msg, mn) : -1; }
@@ -85,6 +89,8 @@ static int g_bst_back = -1;  /* there is something for Undo reset: asked once wh
 static int bst_back(void) { if (g_bst_back < 0) g_bst_back = bst_can_undo(); return g_bst_back; }
 static int g_boot_lang, g_boot_ws, g_open, g_sel, g_title_armed, g_quit_armed, g_remove_armed, g_remove_failed, g_version;  /* g_version: the Game version row's choice */
 static int g_held[PB_COUNT];
+static int g_repeats;         /* settings_ui_update is repeating a held button */
+static uint64_t g_updown_ms;  /* Up or Down was let go then */
 static int g_log_state;  /* the log row's last result (winlog_open_folder; 3 = it failed), shown as its help on Android */
 static char g_save_msg[300];  /* v0.1.2 (#4): the last Import / Export save result (shown as the row's help) */
 static int g_save_ok;
@@ -112,7 +118,7 @@ static int g_shortcut_state;  /* R_SHORTCUT: 0 not asked, 1 asked the launcher, 
 #pragma clang diagnostic push
 #pragma clang diagnostic error "-Wexcess-initializers"  /* a list too long would lose its end mark (gcc only warns) */
 #endif
-static const struct { const char *name; int rows[26]; } k_groups[] = {  /* rows + the -1 end mark */
+static const struct { const char *name; int rows[32]; } k_groups[] = {  /* rows + the -1 end mark */
     {"Game", {R_TITLE, R_VER, R_LANG, R_FOLLY, R_RUNCODE, R_FONT, R_DATADIR, R_IMPORT, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_SHORTCUT, R_LOGDIR, -1}},
     {"Gameplay", {R_EXP, R_GIL, R_JP, R_ENC, R_TURNMARK, R_BSPEED, R_INVINCIBLE, R_ANYJOB, R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_REFILL, R_ADDGIL, R_WINR, R_WING, R_WINB, R_WINRESET, -1}},  /* owner 12-15: the turn marker + menu colour moved here from Display */
 #ifdef __ANDROID__
@@ -120,7 +126,7 @@ static const struct { const char *name; int rows[26]; } k_groups[] = {  /* rows 
 #else
 #define PAUSE_MIN " A minimized game always pauses."  /* (main_sdl.c, v113/main_win.c: want_pause = minimized || ...) */
 #endif
-    {"Display", {R_MODE, R_SIZE, R_PAUSE, R_VSYNC, R_LOWLAT, R_FPS, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_MFACES, R_DFACES, R_MMPLACE, R_MMSIZE, R_MMAREA, R_FZOOM, R_BSTSHOW, R_BSTNOTE, R_BSTRESET, R_BSTUNDO, -1}},  /* owner 12-18: the dialog rows, a dup of the battle rows */
+    {"Display", {R_MODE, R_SIZE, R_PAUSE, R_VSYNC, R_LOWLAT, R_FPS, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_MTEXT, R_TNAME, R_DFACES, R_TPLACE, R_THEIGHT, R_DWIDTH, R_DPOS, R_DSIZE, R_MFACES, R_MMPLACE, R_MMSIZE, R_MMAREA, R_FZOOM, R_BSTSHOW, R_BSTNOTE, R_BSTRESET, R_BSTUNDO, -1}},  /* owner 12-18: the dialog rows, a dup of the battle rows */
     {"Picture", {R_FILTER, R_SS, R_POST, R_UPSCALE, R_PIXEL, R_MSTYLE, R_MOTION, -1}},
     {"Controls", {R_CUI, R_GLYPH, R_FF, R_FFMODE, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_REMAP, -1}},
     {"Sound", {R_VOLUME, R_SOUNDS, R_MUSRES, -1}},  /* (owner 12-25: "Pause in background" is under Display) */
@@ -200,6 +206,7 @@ static int fp_at(float x, float y);
 static void ui_log_state(void);
 static void snd_begin(void);
 static void snd_end(int pb, int repeat);
+static int g_snd_own;  /* the sound of what this press did, where comparing the menu can't tell (0 = compare): the rows that ask twice in place, the cheats */
 static void fp_click(int b);
 static void fp_draw(int w, int h);
 static int fp_direct_end(void);
@@ -324,9 +331,10 @@ static int other_version(void) { return g_host.running_version == FFD_V120 ? FFD
 /* owner 12-12: save backups (datadir.c): Left / Right picks one, A twice stages it for the next start */
 static void bk_activate(void) {
     if (!g_bk_n || g_bk_staged || !sl_restore_ok()) return;
-    if (!g_bk_armed) { g_bk_armed = 1; return; }
+    if (!g_bk_armed) { g_bk_armed = 1; g_snd_own = MS_MOVE; return; }
     g_bk_armed = 0;
     g_bk_staged = datadir_backup_restore(g_bk[g_bk_sel].name) == 0 ? 1 : -1;
+    g_snd_own = g_bk_staged > 0 ? MS_MOVE : MS_NO;
 }
 /* W41 Pixel mode: the 2010 art import runs on a thread (about 10 s); the pack is usable once FFD_PIXEL_DIR is set (pixpack.c) */
 static SDL_Thread *g_pix_thread;
@@ -723,7 +731,7 @@ static void pix_poll(void) {
 }
 /* owner 12-16: the same pages as at the first run (bluepage.h), over the game's picture; while one is up it takes the menu's input. Android too
  * (M 12-22): the pages are artflow.h's, "Choose" is the system picker and its copy (custom_android.c), which takes a while: g_pg_pick */
-enum { PG_NONE, PG_CHOOSE, PG_RUN, PG_DONE, PG_FAILED, PG_FLOW, PG_LOOK, PG_CUST, PG_MAP, PG_BTNS, PG_BEASTS, PG_UPD, PG_NEWS };  /* PG_FLOW: the pixel art pages (artflow.h); PG_LOOK: "How should your game look?" (settings_look.inc); PG_CUST: "Customize Pixel Mode" (settings_cust.inc); PG_MAP: the map of the place (settings_map.inc) */
+enum { PG_NONE, PG_CHOOSE, PG_RUN, PG_DONE, PG_FAILED, PG_FLOW, PG_LOOK, PG_CUST, PG_MAP, PG_BTNS, PG_BEASTS, PG_UPD, PG_NEWS, PG_JOBS };  /* PG_FLOW: the pixel art pages (artflow.h); PG_LOOK: "How should your game look?" (settings_look.inc); PG_CUST: "Customize Pixel Mode" (settings_cust.inc); PG_MAP: the map of the place (settings_map.inc) */
 static int g_pg, g_pg_focus, g_pg_keys;  /* g_pg_keys: the last input in the menu was the keyboard or the mouse (as firstrun.c) */
 static bp_page_t g_pgp;
 static float g_pg_x = -1, g_pg_y = -1;
@@ -738,7 +746,7 @@ static int look_hit(float x, float y), look_first(void), look_will(void), v2t_on
 static void cust_press(int pb), cust_draw(int w, int h), cust_pointer(float x, float y, int click), cust_focus(int i);  /* settings_cust.inc */
 static int cust_hit(float x, float y);
 static void btns_press(int pb), btns_fill(void), btns_poll(void);  /* settings_btns.inc */
-static void map_press(int pb), map_draw(int w, int h), map_touch(int action, float x, float y), map_poll(void);  /* settings_map.inc */
+static void map_press(int pb), map_release(int pb), map_draw(int w, int h), map_touch(int action, float x, float y), map_poll(void);  /* settings_map.inc */
 static void beasts_press(int pb), beasts_draw(int w, int h), beasts_touch(int action, float x, float y), beasts_poll(void);  /* settings_beasts.inc */
 static const bp_page_t *fl_page(void) { return g_pg == PG_UPD ? up_page() : af_page(); }  /* the page of a flow (PG_FLOW, PG_UPD); NULL: it is at work */
 static int g_upd_direct;  /* opened from the title: no menu behind the page */
@@ -810,7 +818,8 @@ void settings_ui_newver(void) {
     g_upd_direct = 1;
     if (by_itself) up_hold(SDL_GetTicks());
 }
-/* every key, button, trigger and finger that is down now, whether it has a job or not (sticks: no, a worn one never rests) */
+/* every key, trigger and finger that is down now, whether it has a job or not (sticks: no, a worn one never rests), and every gamepad button with a job: the others press nothing here, and
+ * some are touch sensors, down as long as the pad is in the hands (remap_pad_touch) */
 static uint32_t down_now(void) {
     uint32_t h = 0;
     int n = 0;
@@ -822,7 +831,8 @@ static uint32_t down_now(void) {
     SDL_JoystickID *pads = SDL_GetGamepads(&n);
     for (int i = 0; pads && i < n; i++) {
         SDL_Gamepad *g = SDL_GetGamepadFromID(pads[i]);
-        for (int b = 0; g && b < SDL_GAMEPAD_BUTTON_COUNT; b++) if (SDL_GetGamepadButton(g, (SDL_GamepadButton)b)) DOWN(3 + i, b);
+        const int v = g ? SDL_GetGamepadVendor(g) : 0, p = g ? SDL_GetGamepadProduct(g) : 0;
+        for (int b = 0; g && b < SDL_GAMEPAD_BUTTON_COUNT; b++) if (remap_pad_page(v, p, b) && SDL_GetGamepadButton(g, (SDL_GamepadButton)b)) DOWN(3 + i, b);
         for (int a = SDL_GAMEPAD_AXIS_LEFT_TRIGGER; g && a <= SDL_GAMEPAD_AXIS_RIGHT_TRIGGER; a++) if (SDL_GetGamepadAxis(g, (SDL_GamepadAxis)a) > 16000) DOWN(3 + i, 100 + a);
     }
     SDL_free(pads);
@@ -841,7 +851,12 @@ static uint32_t down_now(void) {
 static int g_news_upd;
 static void news_show(const char *version, const char *text) { g_news_upd = g_pg == PG_UPD; g_pg = PG_NEWS; news_open(version, text); }
 static void news_leave(void) { news_close(); g_pg = g_news_upd ? PG_UPD : PG_NONE; g_pg_x = g_pg_y = -1; }
-static void news_closed(void) { if (g_pg == PG_NEWS) { news_close(); g_pg = PG_NONE; g_upd_direct = 0; } }  /* settings_ui_close, by whatever way */
+static void news_closed(void) { if (g_pg == PG_JOBS) { jobpage_close(); g_pg = PG_NONE; } if (g_pg == PG_NEWS) { news_close(); g_pg = PG_NONE; g_upd_direct = 0; } }  /* settings_ui_close, by whatever way */
+/* "Job points..." (jobpage.h) */
+static int g_jobs_direct;  /* opened on the game's Job page: no menu behind it */
+static void jobs_open(void) { g_jobs_direct = 0; g_pg = PG_JOBS; jobpage_settings(g_host.folly_state, apply_settings); }
+static void jobs_leave(void) { jobpage_close(); g_pg = PG_NONE; g_pg_x = g_pg_y = -1; if (g_jobs_direct) { g_jobs_direct = 0; settings_ui_close(); } }
+void settings_ui_jobs(int hero) { if (g_open) { jobs_open(); jobpage_from_menu(hero); g_jobs_direct = 1; } }
 static void upd_news(void) { const char *v, *t; if (up_news(&v, &t)) news_show(v, t); }
 static int upd_held(void) { return g_pg == PG_UPD && up_held(SDL_GetTicks()); }
 static void upd_after(int what);
@@ -869,6 +884,7 @@ static void pg_press(int pb) {
     if (g_pg == PG_MAP) { map_press(pb); return; }
     if (g_pg == PG_BEASTS) { beasts_press(pb); return; }
     if (g_pg == PG_NEWS) { if (news_press(pb)) news_leave(); return; }
+    if (g_pg == PG_JOBS) { if (jobpage_press(pb)) jobs_leave(); return; }
     if (g_pg == PG_BTNS) { btns_press(pb); return; }
     if (g_pg == PG_UPD) {
         const bp_page_t *p = up_page();
@@ -959,6 +975,7 @@ static void pg_draw(int w, int h) {
     if (g_pg == PG_MAP) { map_draw(w, h); return; }
     if (g_pg == PG_BEASTS) { beasts_draw(w, h); return; }
     if (g_pg == PG_NEWS) { news_draw(w, h, v2t_on(), g_pg_keys && !g_settings.button_glyphs ? CTRLUI_KEYBOARD : ctrlui_pad_style()); return; }
+    if (g_pg == PG_JOBS) { jobpage_draw(w, h, v2t_on(), g_pg_keys && !g_settings.button_glyphs ? CTRLUI_KEYBOARD : ctrlui_pad_style()); return; }
     if (g_pg == PG_BTNS) btns_fill();
     static ov_canvas box, keys;
     float k = (float)w / 1920 < (float)h / 1080 ? (float)w / 1920 : (float)h / 1080;
@@ -1031,6 +1048,8 @@ static const char *art_sign(void) {
     }
     return s;
 }
+/* the pack's portraits show without Pixel Mode too: news of a pack is for these players as well, the page about the converter is not */
+static int faces_from_pack(void) { return g_settings.menu_portraits != PT_SPRITES || g_settings.dialog_portraits; }
 /* the page about newer pixel art. It waits for the title at "press start", nothing of ours over it and nothing pressed for ART_STILL frames (owner 12-30: it came over the
  * logos): who presses at once gets it the next time the title is there. The updater's question, when it is due, comes first (up_ask_over) */
 enum { ART_STILL = 300 };  /* as the question: sooner, the press meant for the title went to the page */
@@ -1067,17 +1086,17 @@ static void art_update_poll(void) {
     if (!due) {
         if (g_pg || g_fp) return;  /* a page of ours is open (the look question after a first import, frame 60): this one comes after it, not over it (B's review 12-24) */
         done = 1;
-        if (!g_settings.pixel_mode || !pix2010_ready() || !pix2010_game_ready()) return;
-        if (pix2010_converter() < PIX2010_CONVERTER && pk_rebuild()) return;  /* made again from the kept zip, without a word (-1: a later start) */
-        pk_recolour();  /* (also for an art set without a kept zip: before the page, an import from it waits for this) */
-        if (!art_update_conv(mk, sizeof mk) && !packnews_due()) return;
+        if (!(g_settings.pixel_mode || faces_from_pack()) || !pix2010_ready() || !pix2010_game_ready()) return;
+        if (g_settings.pixel_mode && pix2010_converter() < PIX2010_CONVERTER && pk_rebuild()) return;  /* made again from the kept zip, without a word (-1: a later start) */
+        if (g_settings.pixel_mode) pk_recolour();  /* (also for an art set without a kept zip: before the page, an import from it waits for this) */
+        if (!(g_settings.pixel_mode && art_update_conv(mk, sizeof mk)) && !packnews_due()) return;
         done = 0; due = 1;
     }
     still = !g_open && !g_pg && !g_fp && rifts_on_title() && padui_title_step() == 1 && up_ask_over() ? still + 1 : 0;
     if (still < ART_STILL) return;
     done = 1;
-    if (!g_settings.pixel_mode || !pix2010_ready() || !pix2010_game_ready()) return;  /* (the player may have changed something since) */
-    const int have = pix2010_converter(), conv = art_update_conv(mk, sizeof mk), news = packnews_due();  /* both: one page, the new pack's (its import renews the rest too) */
+    if (!(g_settings.pixel_mode || faces_from_pack()) || !pix2010_ready() || !pix2010_game_ready()) return;  /* (the player may have changed something since) */
+    const int have = pix2010_converter(), conv = g_settings.pixel_mode && art_update_conv(mk, sizeof mk), news = packnews_due();  /* both: one page, the new pack's (its import renews the rest too) */
     if (!conv && !news) return;
     if (conv) {
         SDL_IOStream *f = SDL_IOFromFile(mk, "wb");
@@ -1319,6 +1338,7 @@ static int rule_row(int r) {
     switch (r) {
     case R_EXP: case R_GIL: case R_JP: case R_ENC: case R_BSPEED: case R_INVINCIBLE: case R_DIFF: case R_FOLLOW: case R_LVCAP: case R_RUN: case R_ANYJOB: return 1;
     case R_REFILL: case R_ADDGIL: case R_CHEATS: return 2;
+    case R_JOBPTS:  /* the page opens: the run's own values stand in it, grey, and what the run allows works */
     case R_TITLE: case R_VER: case R_LANG: case R_FOLLY: case R_RUNCODE: case R_TURNMARK: case R_WINR: case R_WING: case R_WINB: case R_WINRESET: return 0;
     default: return -1;
     }
@@ -1356,7 +1376,10 @@ static const char *row_off(int r) {
         return t == TITLE_CAN ? NULL : t == TITLE_BATTLE ? "Not during a battle." : "Not during a scene, a text box or a shop.";
     }
     case R_MMPLACE: case R_MMSIZE: case R_MMAREA: return padui_minimap() ? NULL : "The mini map is off. Turn it on in the game's own menu: Config > Display minimap.";
-    case R_MFACES: case R_DFACES: return portraits_dir() ? NULL : "You have no art pack with face pictures yet. This does nothing until you import one.";  /* ORCH 12-26: shown, and it says why */
+    case R_MFACES: case R_DFACES: case R_TPLACE:
+        if (r == R_TPLACE && S->dialog_portraits == TALK_FACE_OFF) return "This only works when Portraits is on.";
+        return portraits_dir() ? NULL : "You have no art pack with face pictures yet. This does nothing until you import one.";  /* ORCH 12-26: shown, and it says why */
+    case R_THEIGHT: return S->talk_inside ? NULL : "This only works when the name is inside the window.";
     case R_BSTUNDO: return bst_back() ? NULL : "There is nothing to bring back.";
     case R_BSTRESET: return bst_any() ? NULL : bst_in_run() ? "You haven't met any monster in this Rift yet." : "You haven't met any monster yet.";
     case R_WINPOP: case R_WINR: case R_WING: case R_WINB: case R_WINRESET:  /* owner 12-20 (a): the game draws an i-mode style's windows in its own bands */
@@ -1510,8 +1533,12 @@ static void change(int d) {
     case R_DWIDTH: g_settings.dialog_full = !g_settings.dialog_full; apply_settings(); break;
     case R_DPOS: g_settings.dialog_lower = !g_settings.dialog_lower; apply_settings(); break;
     case R_DSIZE: g_settings.dialog_large = !g_settings.dialog_large; apply_settings(); break;
-    case R_MFACES: g_settings.menu_portraits = !g_settings.menu_portraits; apply_settings(); break;  /* live: the game's pages change at their next frame (M, portraits.c) */
-    case R_DFACES: g_settings.dialog_portraits = !g_settings.dialog_portraits; apply_settings(); break;  /* live: an open message is wrapped again at its next draw (B, dlgfaces.c) */
+    case R_MFACES: g_settings.menu_portraits = (g_settings.menu_portraits + d + 3) % 3; apply_settings(); break;  /* live: the game's pages change at their next frame (M, portraits.c) */
+    case R_DFACES: g_settings.dialog_portraits = (g_settings.dialog_portraits + d + TALK_FACES) % TALK_FACES; apply_settings(); break;  /* live: an open message is wrapped again at its next draw (B, dlgfaces.c) */
+    case R_TNAME: g_settings.talk_inside = !g_settings.talk_inside; apply_settings(); break;  /* live, all four rows of "Talks" (runtime/talkbox.h) */
+    case R_TPLACE: g_settings.talk_outside = !g_settings.talk_outside; apply_settings(); break;
+    case R_THEIGHT: g_settings.talk_height = (g_settings.talk_height + d + TALK_HEIGHTS) % TALK_HEIGHTS; apply_settings(); break;
+    case R_MTEXT: g_settings.message_text = (g_settings.message_text + d + TT_SPEEDS) % TT_SPEEDS; apply_settings(); break;  /* live: an open page that is whole stays whole */
     case R_MMPLACE: {  /* with touch controls: Standard and the two upper corners; a saved lower corner stays until another place is chosen */
         const int n = mm_touch() ? MM_BOTTOM_LEFT : MM_PLACES;
         g_settings.mini_map_place = (mm_drawn(g_settings.mini_map_place, mm_touch()) + d + n) % n;
@@ -1618,17 +1645,21 @@ static void change(int d) {
     case R_DEADZONE: remap_deadzone_pct = remap_deadzone_pct + 5 * d < 10 ? 10 : remap_deadzone_pct + 5 * d > 50 ? 50 : remap_deadzone_pct + 5 * d;
         apply_settings(); break;
     case R_REMAP: if (d > 0) rm_open(); break;
+    case R_JOBPTS: if (d > 0) jobs_open(); break;
     case R_BSTRESET:
         if (d <= 0) break;
+        g_snd_own = MS_MOVE;
         if (!g_bst_armed) { g_bst_armed = 1; g_bst_failed = 0; break; }
         g_bst_armed = 0;
         g_bst_failed = !bst_reset();
+        if (g_bst_failed) g_snd_own = MS_NO;
         g_bst_back = -1;
         rt_log("bestiary: reset%s\n", g_bst_failed ? " FAILED" : "");
         break;
     case R_BSTUNDO:
         if (d <= 0) break;
         g_bst_failed = bst_undo() ? 0 : 2;
+        g_snd_own = g_bst_failed ? MS_NO : MS_MOVE;
         g_bst_back = -1;
         rt_log("bestiary: undo%s\n", g_bst_failed ? " FAILED" : "");
         break;
@@ -1636,9 +1667,10 @@ static void change(int d) {
     case R_REFILL: case R_ADDGIL: {
         int k = g_sel == R_REFILL ? 0 : 1;
         if (d <= 0) break;
-        if (!g_help_armed[k]) { g_help_armed[k] = 1; g_help_result[k] = 2; break; }
+        if (!g_help_armed[k]) { g_help_armed[k] = 1; g_help_result[k] = 2; g_snd_own = MS_MOVE; break; }
         g_help_armed[k] = 0;
         g_help_result[k] = g_host.game_helper(k == 0 ? HELPER_REFILL : HELPER_ADD_GIL);
+        g_snd_own = g_help_result[k] != 1 ? MS_NO : k == 0 ? MS_HEAL : MS_SHOP;
         break;
     }
     case R_RESTORE:
@@ -1707,6 +1739,7 @@ static void rm_pointer(float x, float y, int click) {  /* a tap on a cell binds 
 static const char *pad_label(int b) { return remap_pad_label(b, ctrlui_pad_style()); }
 int settings_ui_capture_pad(int b) {
     if (!g_open || !g_rm || !g_rm_wait) return 0;
+    if (remap_pad_touch_used(b)) return 1;  /* a thumb that lies down on a stick is no answer: it goes on waiting */
     g_rm_wait = 0;
     if (b == SDL_GAMEPAD_BUTTON_BACK && !(g_rm_col < 2 && g_rm_sel == RM_MENU)) { snprintf(g_rm_msg, sizeof g_rm_msg, "Cancelled."); return 1; }
     if (g_rm_col > 1) { snprintf(g_rm_msg, sizeof g_rm_msg, "That column takes a key: press a key on the keyboard."); return 1; }
@@ -1756,11 +1789,16 @@ static void ui_button(int pb, int down, uint64_t ms, int keyboard) {
 #endif
     if (down) g_fp_keys = keyboard;
     int dir = pb == PB_UP || pb == PB_DOWN || pb == PB_LEFT || pb == PB_RIGHT;
-    if (pb == PB_Y && v2_on() && !g_rm && !g_fp && g_pg != PG_MAP && g_pg != PG_BTNS && g_pg != PG_BEASTS && g_pg != PG_NEWS) { v2_peek(down); return; }  /* hold to see the game */
+    if (pb == PB_Y && v2_on() && !g_rm && !g_fp && g_pg != PG_MAP && g_pg != PG_BTNS && g_pg != PG_BEASTS && g_pg != PG_NEWS && g_pg != PG_JOBS) { v2_peek(down); return; }  /* hold to see the game */
     if (pb == PB_X && v2_on() && !g_rm && !g_fp && !g_pg) { v2_x(down, ms); return; }   /* More info; hold: the preview larger */
-    if (!down) { g_held[pb] = 0; return; }
+    if (!down) {
+        if ((pb == PB_UP || pb == PB_DOWN) && g_held[pb]) g_updown_ms = SDL_GetTicks();
+        if (g_pg == PG_MAP) map_release(pb); else if (g_pg == PG_BEASTS) beastpage_release(pb);
+        g_held[pb] = 0;
+        return;
+    }
     if (g_held[pb] || upd_held()) return;
-    if (g_pg && g_pg != PG_CUST && g_pg != PG_MAP && g_pg != PG_BEASTS && g_pg != PG_NEWS) { pg_press(pb); return; }
+    if (g_pg && g_pg != PG_CUST && g_pg != PG_MAP && g_pg != PG_BEASTS && g_pg != PG_NEWS && g_pg != PG_JOBS) { pg_press(pb); return; }
     if (dir || ((g_pg == PG_BEASTS || g_pg == PG_MAP || g_pg == PG_NEWS) && (pb == PB_L || pb == PB_R))) { g_held[pb] = 1; g_next_repeat[pb] = ms + 400; g_fp_rep_n = 0; }
     if (g_fp) { fp_press(pb); return; }
     if (g_pg) { pg_press(pb); return; }
@@ -1817,7 +1855,9 @@ void settings_ui_update(uint64_t ms) {
             g_next_repeat[b] = ms + 90;
             g_ui_inputs++;
             snd_begin();
+            g_repeats = 1;
             if (g_fp) fp_repeat(b); else if (g_pg) pg_press(b); else press(b);
+            g_repeats = 0;
             snd_end(b, 1);
         }
 }
@@ -1848,6 +1888,7 @@ void settings_ui_pointer_press(float x, float y, int down) {
     if (g_open && g_pg == PG_MAP) { g_press.on = 0; if (down) map_touch(0, x, y); return; }
     if (g_open && g_pg == PG_BEASTS) { g_press.on = 0; if (down) beasts_touch(0, x, y); return; }
     if (g_open && g_pg == PG_NEWS) { g_press.on = 0; if (down) news_touch(0, x, y); return; }
+    if (g_open && g_pg == PG_JOBS) { g_press.on = 0; if (down) jobpage_touch(0, x, y); return; }
     if (g_open && v2_on() && !g_rm && !g_fp) v2_pointer_press(x, y, down);
     if (g_open && down) { g_press.on = 1; g_press.x = x; g_press.y = y; memset(g_press.at, 0, sizeof g_press.at); g_press.hit = pointer_hit(x, y, g_press.at); press_arrow(x, y); }
 }
@@ -1909,12 +1950,13 @@ void settings_ui_pointer(float x, float y, int click) {  /* a pointer passing ov
 }
 /* the mouse wheel and a trackpad's two fingers (owner 12-23): the hand one row on for a notch, like Up / Down; what a trackpad sends in fine steps is gathered
  * first. Nothing is ever changed or answered by it. The look stays as it is */
-static void wheel_step(int d, float x) {
+static void wheel_step(int d, float x, float y) {
     const int pb = d < 0 ? PB_UP : PB_DOWN;
     if (g_fp) { if (!g_fp_type && g_fp_focus + d >= 0 && g_fp_focus + d < g_fp_nb) fp_press(pb); }
     else if (g_pg == PG_LOOK) { if (g_pg_focus + d >= 0 && g_pg_focus + d < LOOK_BUTTONS) g_pg_focus += d; }
-    else if (g_pg == PG_BEASTS) beastpage_wheel(d);
+    else if (g_pg == PG_BEASTS) beastpage_wheel(d, x, y);
     else if (g_pg == PG_NEWS) news_wheel(d);
+    else if (g_pg == PG_JOBS) jobpage_wheel(d);
     else if (g_pg == PG_CUST) { const int was = g_pg_focus; cust_focus(was + d); if (g_pg_focus != was + d) cust_focus(was); }  /* (no way round with the wheel) */
     else if (g_pg) {
         const bp_page_t *p = g_pg == PG_FLOW || g_pg == PG_UPD ? fl_page() : &g_pgp;
@@ -1926,7 +1968,6 @@ static void wheel_step(int d, float x) {
 void settings_ui_wheel(float x, float y, float dy, uint64_t ms) {
     static float sum;
     static uint64_t last, fine;
-    (void)y;
     if (!g_open || g_press.on || dy == 0 || g_pg == PG_MAP) return;  /* (the map has nothing for a wheel) */
     if (ms - last > 300 || (sum > 0) != (dy > 0)) sum = 0;  /* a new movement */
     last = ms;
@@ -1942,7 +1983,7 @@ void settings_ui_wheel(float x, float y, float dy, uint64_t ms) {
     if (n > 4) n = 4; else if (n < -4) n = -4;
     g_ui_inputs++;
     snd_begin();
-    for (int i = 0; i < (n < 0 ? -n : n); i++) wheel_step(n > 0 ? -1 : 1, x);
+    for (int i = 0; i < (n < 0 ? -n : n); i++) wheel_step(n > 0 ? -1 : 1, x, y);
     snd_end(n > 0 ? PB_UP : PB_DOWN, 0);
 }
 static void ui_pointer(float x, float y, int click) {
@@ -1957,6 +1998,13 @@ static void ui_pointer(float x, float y, int click) {
     if (!click && !moved) return;
     if (click && upd_held()) { g_press.on = 0; return; }
     if (g_pg == PG_BEASTS) { beasts_touch(click ? 2 : 1, x, y); return; }
+    if (g_pg == PG_JOBS) {
+#ifndef __ANDROID__
+        g_pg_keys = 1;
+#endif
+        if (jobpage_touch(click ? 2 : 1, x, y)) jobs_leave();
+        return;
+    }
     if (g_pg == PG_NEWS) {
 #ifndef __ANDROID__
         g_pg_keys = 1;
@@ -2020,6 +2068,7 @@ static void ui_pointer(float x, float y, int click) {
 /* ------------------------------------------------------------------ drawing */
 static const char *const k_pxcat_names[PXC_COUNT] = {"", "Towns, dungeons, world map", "Characters", "Party in battle", "Monsters", "Battle backgrounds",
                                                      "Magic effects", "Chapter titles", "Menu portraits", "Icons", "Damage numbers"};
+static int talk_index(int v, int n) { return v < 0 || v >= n ? 1 : v; }  /* (the settings file is read with tags: this is only for a value from elsewhere) */
 static const char *row_label(int r) {
     if (r == R_UPD) return "Look for updates";
     if (r == R_UPDNOW) return "Look now";
@@ -2068,7 +2117,11 @@ static const char *row_label(int r) {
     case R_DPOS: return "Dialog window position";
     case R_DSIZE: return "Dialog window size";
     case R_MFACES: return "Menu portraits";
-    case R_DFACES: return "Dialogue portraits";
+    case R_DFACES: return "Portraits in talks";
+    case R_TNAME: return "Speaker's name";
+    case R_TPLACE: return "Portrait place";
+    case R_THEIGHT: return "Talk window height";
+    case R_MTEXT: return "Text in talks";
     case R_FZOOM: return "Field zoom";
     case R_MMPLACE: return "Mini map place";
     case R_MMSIZE: return "Mini map size";
@@ -2108,6 +2161,7 @@ static const char *row_label(int r) {
     case R_WINRESET: return "Reset menu colour";
     case R_WINPOP: return "Menu colour...";
     case R_CHEATS: return "Cheats...";
+    case R_JOBPTS: return "Job points...";
     case R_REFILL: case R_ADDGIL: {
         int k = r == R_REFILL ? 0 : 1;
         static const char *const what[2] = {"Refill HP / MP", "Add 10,000 Gil"};
@@ -2252,8 +2306,12 @@ static void row_value(int r, char *out, size_t n) {
     case R_DWIDTH: snprintf(out, n, "%s", g_settings.dialog_full ? "Full" : "Compact"); break;
     case R_DPOS: snprintf(out, n, "%s", g_settings.dialog_lower ? "Lower" : "Standard"); break;
     case R_DSIZE: snprintf(out, n, "%s", g_settings.dialog_large ? "Large" : "Standard"); break;
-    case R_MFACES: snprintf(out, n, "%s", g_settings.menu_portraits ? "On" : "Off"); break;
-    case R_DFACES: snprintf(out, n, "%s", g_settings.dialog_portraits ? "On" : "Off"); break;
+    case R_MFACES: snprintf(out, n, "%s", g_settings.menu_portraits == PT_HD ? "HD art" : g_settings.menu_portraits ? "Pixel art" : "Sprites"); break;
+    case R_DFACES: { static const char *const v[TALK_FACES] = {"Off", "Small", "Medium", "Large"}; snprintf(out, n, "%s", v[talk_index(g_settings.dialog_portraits, TALK_FACES)]); break; }
+    case R_TNAME: snprintf(out, n, "%s", g_settings.talk_inside ? "Inside" : "Own box"); break;
+    case R_TPLACE: snprintf(out, n, "%s", g_settings.talk_outside ? "Outside" : "Inside"); break;
+    case R_THEIGHT: { static const char *const v[TALK_HEIGHTS] = {"Low", "Middle", "High"}; snprintf(out, n, "%s", v[talk_index(g_settings.talk_height, TALK_HEIGHTS)]); break; }
+    case R_MTEXT: { static const char *const v[TT_SPEEDS] = {"Instant", "Slow", "Normal", "Fast"}; snprintf(out, n, "%s", v[g_settings.message_text > 0 && g_settings.message_text < TT_SPEEDS ? g_settings.message_text : 0]); break; }
     case R_MMPLACE: { static const char *const v[MM_PLACES] = {"Standard", "Top left", "Top right", "Bottom left", "Bottom right"}; snprintf(out, n, "%s", v[mm_drawn(g_settings.mini_map_place, mm_touch())]); break; }
     case R_MMSIZE: snprintf(out, n, "%d%%", g_settings.mini_map_size); break;
     case R_MMAREA: snprintf(out, n, "%s", g_settings.mini_map_area == MM_AREA_4_3 ? "4:3" : g_settings.mini_map_area == MM_AREA_FULL ? "Full width" : "16:9"); break;
@@ -2365,12 +2423,17 @@ static const char *row_help(int r) {
     case R_DWIDTH: return dlg_help("Compact: the message window keeps Fit's width, centred. Full: it reaches the screen edges. Only changes something with Pixel-perfect and Size Standard. An open message changes at once.");
     case R_DPOS: return "Lower: a message at the bottom sits closer to the bottom edge. Messages at the top stay.";
     case R_DSIZE: return dlg_help("Large: the message window about as big as with Fit, with a margin (the game stays pixel-perfect). Only changes something with Pixel-perfect where Fit is larger. An open message changes at once.");
-    case R_MFACES: return "On: the heroes' portraits are in the menu, with the controller look. Off: the menu as before.";
-    case R_DFACES: return "On: when someone talks, their face is in the message window. Off: the window as before.";
+    case R_MFACES: return "Pick how the heroes look in the menus. This only works with the controller look.";
+    case R_DFACES: return "When someone talks, you can see their face. Pick how big the face is, or turn it off.";
+    case R_TNAME: return "Pick where the speaker's name goes: in its own box above the window, or inside the window.";
+    case R_TPLACE: return "Pick where the face goes: inside the window, or past the left side of it.";
+    case R_THEIGHT: return "Pick how tall the window is when someone talks. This only works when the name is inside the window.";
+    case R_MTEXT: return "Pick how the words appear when someone talks: all at once, or one letter at a time.";
     case R_SCALING: return gl1_pixel_pending() ? "The open message keeps its size: the change shows when it closes."
                                                : "Pixel-perfect: whole-number scale, more of the game around the edges. Needs 1280x768 or larger.";
     case R_WINRESET: return "Back to the classic blue (7, 10, 25).";
     case R_WINPOP: return "The colour of the game's menus and this settings menu in the controller look: red, green and blue sliders, as the classic games' Config.";
+    case R_JOBPTS: return "Change how many job points you get and how high job levels can go without them. Choose if jobs lose levels or abilities when you take points back.";
     case R_CHEATS: return "Refill HP / MP and add 10,000 Gil. Only on the field, with no event, menu or battle running.";
     case R_WINR: case R_WING: case R_WINB: return "The colour of the game's menus and this settings menu in the controller look (red, green and blue, 0 to 31 each; 7, 10, 25 is the classic blue).";
     case R_MMPLACE: return mm_touch() ? "Where the mini map is on the world map. The lower corners need a controller: your thumbs are there." : "Where the mini map is on the world map: the usual place, or a corner you pick.";
@@ -2611,8 +2674,19 @@ static const char *row_value_help(int r) {
     case R_DPOS: return S->dialog_lower ? "Lower: a message at the bottom sits closer to the bottom edge. Messages at the top stay." : "Standard: messages where the game puts them.";
     case R_DSIZE: return S->dialog_large ? dlg_help("Large: the message window about as big as with Fit, with a margin (the game stays pixel-perfect). Only changes something with Pixel-perfect where Fit is larger. An open message changes at once.")
                                          : dlg_help("Standard: the message window at the game's own size. An open message changes at once.");
-    case R_MFACES: return S->menu_portraits ? "On: the heroes' portraits are in the menus, with the controller look." : "Off: the same menus with the game's small sprites.";
-    case R_DFACES: return S->dialog_portraits ? "On: when someone talks, their face is in the message window." : "Off: the message window as before, without faces.";
+    case R_MFACES: return S->menu_portraits == PT_SPRITES ? "Sprites: You see the game's small sprites in the menus." : S->menu_portraits == PT_HD ? "HD art: You see the heroes' faces in smooth, detailed art." :
+                          portraits_small_there() ? "Pixel art: You see the heroes' faces in pixel art." : "Your art pack doesn't have the pixel portraits yet. Until you get the new one, you'll see the HD art.";
+    case R_DFACES: {
+        static const char *const v[TALK_FACES] = {"Off: You don't see a face when someone talks.", "Small: The face fits inside the window.", "Medium: The face is a little taller than the window.", "Large: The face is a lot taller than the window."};
+        return v[talk_index(S->dialog_portraits, TALK_FACES)]; }
+    case R_TNAME: return S->talk_inside ? "Inside: The name is the first line inside the window." : "Own box: The name has its own small box above the window.";
+    case R_TPLACE: return S->talk_outside ? "Outside: The face sticks out past the left side of the window." : "Inside: The face is inside the window.";
+    case R_THEIGHT: {
+        static const char *const v[TALK_HEIGHTS] = {"Low: The window is short and the lines are close together. You can see more of the game.", "Middle: The lines have the normal space between them.", "High: The window is tall, with extra space around the text."};
+        return v[talk_index(S->talk_height, TALK_HEIGHTS)]; }
+    case R_MTEXT: {
+        static const char *const v[TT_SPEEDS] = {"Instant: When someone talks, you see all the words at once.", "Slow: The words appear slowly, one letter at a time.", "Normal: The words appear one letter at a time.", "Fast: The words appear quickly, one letter at a time."};
+        return v[S->message_text > 0 && S->message_text < TT_SPEEDS ? S->message_text : 0]; }
     case R_MMPLACE: {
         static const char *const v[MM_PLACES] = {"Standard: the mini map is where the game puts it.", "Top left: the mini map is in the upper left corner.", "Top right: the mini map is in the upper right corner.",
                                                  "Bottom left: the mini map is in the lower left corner.", "Bottom right: the mini map is in the lower right corner."};
@@ -2976,7 +3050,7 @@ static void settings_ui_draw_in(int win_w, int win_h) {
 /* the sounds (menusound.h): what an input did is seen by comparing the menu before and after it, so every page and row has them without a call of its own.
  * Something changed, moved, opened or closed: the cursor sound; a message in red, a greyed row, an A that does nothing: "not possible" */
 typedef struct {
-    int v[32];
+    int v[40];
     settings_t set;
     fj_settings_t run;
     char fpmsg[sizeof g_fp_msg], rmmsg[sizeof g_rm_msg];
@@ -2988,14 +3062,15 @@ static void snd_state(snd_state_t *s) {
     s->v[0] = g_open;
     if (!g_open) return;
     const int v[] = {g_fp, g_fp_more, g_fp_pg, g_fp_focus, g_fp_top, g_fp_tab, (int)g_fp_five, g_fp_type, g_pg, g_pg_focus, g_pg_pick, g_rm, g_rm_sel, g_rm_col, g_rm_wait, g_rm_pg, g_sel, g_tab, (int)g_version,
-                     g_v2_col, g_v2_left, g_v2_cat, g_v2_pop, g_v2_cf, g_v2_cf_yes, g_v2t_page, g_title_armed, g_quit_armed, g_remove_armed, g_fp_bad, g_v2_more};
+                     g_v2_col, g_v2_left, g_v2_cat, g_v2_pop, g_v2_cf, g_v2_cf_yes, g_v2t_page, g_title_armed, g_quit_armed, g_remove_armed, g_fp_bad, g_v2_more, (int)jobpage_state()};
+    _Static_assert(sizeof v < sizeof s->v, "snd_state_t: more room in v");
     memcpy(s->v + 1, v, sizeof v);
     memcpy(&s->set, &g_settings, sizeof s->set);
     memcpy(&s->run, &g_fp_set, sizeof s->run);
     memcpy(s->fpmsg, g_fp_msg, sizeof s->fpmsg);
     memcpy(s->rmmsg, g_rm_msg, sizeof s->rmmsg);
 }
-static void snd_begin(void) { if (!g_snd_deep++) snd_state(&g_snd0); }
+static void snd_begin(void) { if (!g_snd_deep++) { snd_state(&g_snd0); g_snd_own = 0; } }
 static void snd_end(int pb, int repeat) {  /* pb: the button, -1 none / released, -2 a click; repeat: a held one (every second step sounds) */
     static snd_state_t now;
     static int odd;
@@ -3004,6 +3079,7 @@ static void snd_end(int pb, int repeat) {  /* pb: the button, -1 none / released
     const int same = !memcmp(&now, &g_snd0, sizeof now), typing = g_open && g_fp && g_fp_type && pb >= 0;
     const int off = g_open && !g_fp && !g_pg && !g_rm && !g_v2_cf && !g_v2_more && (g_v2_col == 1 || g_v2_pop) && row_off(g_sel) != NULL;  /* the hand on a greyed row */
     if (repeat ? (odd = !odd) : (odd = 0)) return;
+    if (g_snd_own) { menusound(g_snd_own); return; }
     if (!same && g_open && g_fp && g_fp_bad && g_fp_msg[0] && strcmp(now.fpmsg, g_snd0.fpmsg)) menusound(MS_NO);
     else if (!same || typing) menusound(MS_MOVE);
     else if (pb == PB_A || (off && (pb == PB_LEFT || pb == PB_RIGHT))) menusound(MS_NO);
@@ -3026,6 +3102,7 @@ static void ui_log_state(void) {
     else if (g_pg == PG_CUST) snprintf(t, sizeof t, "customize page row '%s' = '%s'", row_label(g_sel), v);
     else if (g_pg == PG_LOOK) snprintf(t, sizeof t, "look page hand %d", g_pg_focus);
     else if (g_pg == PG_BEASTS) beastpage_log(t, sizeof t);
+    else if (g_pg == PG_JOBS) jobpage_log(t, sizeof t);
     else if (g_pg == PG_NEWS) news_log(t, sizeof t);
     else if (g_pg == PG_BTNS) snprintf(t, sizeof t, "new buttons page hand %d", g_pg_focus);
     else if (g_pg) snprintf(t, sizeof t, "import page %d hand %d", g_pg, g_pg_focus);
@@ -3049,5 +3126,50 @@ void settings_ui_window(ov_canvas *c, float k, float ox, float oy, float x, floa
     bp_view(c, k, ox, oy);
     v2_window(c, x, y, w, h);
     g_v2_k = was[0]; g_v2_ox = was[1]; g_v2_oy = was[2];
+}
+void settings_ui_touch(ov_canvas *c, float k, float ox, float oy, int part, float x, float y, float w, float h, int state) {
+    const float was[3] = {g_v2_k, g_v2_ox, g_v2_oy};
+    const int st = v2_style_now();
+    g_v2_k = k; g_v2_ox = ox; g_v2_oy = oy;
+    bp_view(c, k, ox, oy);
+    v2t_style_sheet(st);
+    switch (part) {
+    case TP_PAGE: {  /* x, y, w, h: a TP_WINDOW that comes after it: what it hides is not painted first; w 0 = none */
+        dirty_box_t in = {0, 0, 0, 0};
+        if (w <= 0 || !v2_window_solid(k, ox, oy, x, y, w, h, &in)) in = (dirty_box_t){0, 0, 0, 0};
+        in = (dirty_box_t){in.x0 < 0 ? 0 : in.x0, in.y0 < 0 ? 0 : in.y0, in.x1 > c->w ? c->w : in.x1, in.y1 > c->h ? c->h : in.y1};
+        bp_solid((dirty_box_t){0, 0, c->w, c->h});
+        if (in.x0 >= in.x1 || in.y0 >= in.y1) { in = (dirty_box_t){0, 0, 0, 0}; v2_fill_all(c, c->w, c->h, 0xFF100A08u); }
+        else if (!bp_shape('m', 0x46494c4cu, 0xFF100A08u, -ox / k, -oy / k, (float)c->w / k, (float)c->h / k)) {
+            ov_fill(c, 0, 0, c->w, in.y0, 0xFF100A08u); ov_fill(c, 0, in.y1, c->w, c->h - in.y1, 0xFF100A08u);
+            ov_fill(c, 0, in.y0, in.x0, in.y1 - in.y0, 0xFF100A08u); ov_fill(c, in.x1, in.y0, c->w - in.x1, in.y1 - in.y0, 0xFF100A08u);
+        }
+        bp_covered(in.x0, in.y0, in.x1, in.y1);
+        for (int i = 0; i < 2; i++) bp_rect(-ox / k, -oy / k + (float)(i * c->h) / k / 2, (float)c->w / k, (float)c->h / k / 2, 0, i ? V2C(66, 78, 150) : V2C(22, 26, 58), i ? V2C(22, 26, 58) : V2C(66, 78, 150), 1);
+        bp_covered(0, 0, 0, 0);
+        break;
+    }
+    case TP_WINDOW: v2t_window(c, x, y, w, h); break;
+    case TP_ROW:
+        v2t_band(x, y, w, h);
+        v2t_pieces(c, x, y, 360, h, k_lblframe, 4);
+        v2t_pieces(c, x + 364, y, w - 364, h, k_lblframe, 4);
+        break;
+    case TP_TILE: bp_window_rgb555(x, y, w, h, g_settings.window_color); v2t_button(c, x, y, w, h, state & 1, state & 2); break;
+    case TP_BUTTON: v2t_button(c, x, y, w, h, state & 1, state & 2); break;
+    case TP_PILL: v2t_pill(c, x, y, w, state & 2, state & 4, "", 30); break;
+    case TP_INFO: v2_info_i(x, y, w, state & 2); break;
+    }
+    g_v2_k = was[0]; g_v2_ox = was[1]; g_v2_oy = was[2];
+}
+static int cat_at(int i) { for (int c = 0; c < NCATS; c++) if (v2_cat_shown(c) && !i--) return c; return -1; }
+const char *settings_ui_cat(int i) { const int c = cat_at(i); return c < 0 ? NULL : k_cats[c].name; }
+int settings_ui_cat_now(void) { int n = 0; for (int c = 0; c < g_v2_cat; c++) n += v2_cat_shown(c); return n; }
+void settings_ui_cat_go(int i) {
+    const int c = i < 0 ? -1 : cat_at(i);
+    g_jobs_direct = 0;  /* (the touch look's list at the left: into the settings) */
+    if (g_pg == PG_JOBS) jobs_leave();
+    if (c >= 0) { v2_disarm(); g_v2_left = c; v2_set_cat(c); g_v2_col = 1; }
+    else if (i < 0) { int e[3]; g_v2_col = 0; g_v2_left = NCATS + v2_ends(e) - 1; v2_cf_open(R_QUIT); }
 }
 int settings_ui_window_key(void) { return v2_style_now() << 16 | g_settings.window_color; }

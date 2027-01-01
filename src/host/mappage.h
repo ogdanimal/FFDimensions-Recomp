@@ -8,6 +8,7 @@ int mappage_can(void);          /* 1 = the party is on a map that has a page, an
 int mappage_open(void);         /* 1 = open; 0: the party is not on such a map now, or a scene, a message, a menu is up */
 void mappage_close(void);
 int mappage_press(int pb);      /* a PB_* button; 1 = the player leaves the page */
+void mappage_release(int pb);   /* it was let go: A held down shows all */
 int mappage_touch(int action, float x, float y);  /* a finger or the mouse, in window pixels: 0 down, 1 move, 2 up, 3 it does not count; 1 = the player leaves the page */
 void mappage_pinch(float grown, float x, float y);  /* two fingers: how much farther apart than at first, and the middle between them */
 void mappage_draw(int w, int h, int touch, int style);  /* each frame. style: CTRLUI_*, for the key line */

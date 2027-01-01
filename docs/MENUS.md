@@ -68,7 +68,7 @@ What the hero wears is at the top. Below are the things to choose from, with the
 
 ## Status
 
-The first page now shows the hero's commands, too. Left and right turn the page.
+The first page now shows the hero's commands, too. Left and right turn the page: the second one is Battle Setup, with gear, abilities and commands.
 
 **Stats**
 
@@ -80,7 +80,7 @@ The first page now shows the hero's commands, too. Left and right turn the page.
 
 | Original | Pixel | Portraits |
 |:---:|:---:|:---:|
-| [![Second page, original](images/menus/status-abilities-original.jpg)](images/menus/status-abilities-original.jpg) | [![Second page, pixel](images/menus/status-abilities-pixel.jpg)](images/menus/status-abilities-pixel.jpg) | [![Second page, with portraits](images/menus/status-abilities-portraits.jpg)](images/menus/status-abilities-portraits.jpg) |
+| [![Second page, original](images/menus/status-abilities-original.jpg)](images/menus/status-abilities-original.jpg) | [![Battle Setup, pixel: gear, abilities and commands](images/menus/status-abilities-pixel.jpg)](images/menus/status-abilities-pixel.jpg) | [![Battle Setup, with portraits](images/menus/status-abilities-portraits.jpg)](images/menus/status-abilities-portraits.jpg) |
 
 ## Job
 

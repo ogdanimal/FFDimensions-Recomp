@@ -1,10 +1,12 @@
 /* Any job for either side (anyjob.h). The side of a hero (+0x32) and the learned jobs are changed for single calls of the game, never stored. */
 #include "anyjob.h"
+#include "jobwork.h"
 #include "portraits.h"
 #include "cui_eng.h"
 #include "ff.h"  /* ff_eng_playtime */
 #include "font.h"
 #include "fourjob.h"
+#include "mapnow.h"
 #include <stdio.h>
 
 #ifdef FFD_V113
@@ -19,6 +21,7 @@ enum { M_SIZE = 0x4c4, M_SIDE = 0x32, M_JOB = 0x34, M_EQUIP_LOCK = 0x58, M_MAGIC
 
 static int g_rule, g_view, g_ask, g_own_call;  /* g_view: 1 = the other side's list; g_own_call: this CreateJobList is ours, keep the view */
 char anyjob_note[480];
+int anyjob_note_menu;
 
 int anyjob_mode(void) {
     const fj_settings_t *f = fj_lock_settings();
@@ -129,6 +132,12 @@ const char *anyjob_word(int side) {  /* host words, in the game's languages (as 
     return w[l][side == 2];
 }
 
+const char *anyjob_points_word(void) {  /* the Job page's way to our "Job points": the name the game's own texts have for them */
+    const int l = font_language;
+    return l == 0 ? "\u30b8\u30e7\u30d6\u30dd\u30a4\u30f3\u30c8" : l == 2 ? "Points de classe" : l == 6 ? "\u804c\u4e1a\u70b9\u6570" : l == 7 ? "\u8077\u696d\u9ede\u6578" : l == 8 ? "\uc7a1 \ud3ec\uc778\ud2b8"
+           : langpack_active() ? "Puntos de trabajo" : "Job points";
+}
+
 /* ---- "Order of the jobs": a gift also teaches the first skills of the job that normally comes there. In another order whoever is in such a job has
  * them (the job was given, or nobody could be in it). Barlight, Endark, Meteor stay the story's presents at their place */
 static void order_skills(uint64_t gc) {
@@ -190,7 +199,7 @@ static void jobless(uint64_t gc) {
     int n = 0;
     for (int s = 0; s < 8; s++) {
         int id = party_id(gc, s);
-        if (id < 0) break;
+        if (id < 0) continue;  /* an empty place */
         if (id >= HEROES) continue;
         uint64_t m = member(gc, id), t[2] = {gc + cui_off(CUI_GAME_MENU), (uint64_t)id}, a[3] = {gc, m, JOBLESS};
         int job = cui_rd8(m + M_JOB);
@@ -223,7 +232,7 @@ static int fighters(uint64_t gc, fj_hero_t h[5]) {
     int n = 0;
     for (int s = 0; s < 5; s++) {
         int id = party_id(gc, s);
-        if (id < 0) break;
+        if (id < 0) continue;  /* an empty place */
         if (id >= HEROES) continue;
         uint64_t m = member(gc, id);
         h[n++] = (fj_hero_t){(uint8_t)id, cui_rd8(m + M_SIDE) & 2 ? FJ_DARK : FJ_LIGHT, (uint8_t)cui_rd8(m + M_JOB)};
@@ -320,7 +329,8 @@ void anyjob_frame(void) {
     asked = g_ask ? asked + 1 : 0;
     if (asked > 2) g_ask = asked = 0;
     uint64_t gc = game();
-    if (!gc || !rt_field_idle()) return;
+    jobwork_frame();
+    if (!gc || !mapnow_quiet()) return;  /* (never while a talk or a scene runs: it may hold heroes and equipment) */
     anyjob_skills();
     if (anyjob_mode() == AJ_OFF && !fj_lock_on()) jobless(gc);
     rules(gc);

@@ -29,6 +29,7 @@ int game_lang_now(void);            /* the language in the game now; -2 = a chan
 /* MainActivity.touch(action, id, x, y): action 0 down, 1 move, 2 up; id = pointer 0/1;
  * x, y in surface pixels (top-left origin). */
 void game_touch(int action, int id, float x, float y);
+int game_touch_look(void);  /* what the game knows of finger 0: touchq.h TOUCHQ_NEW | TOUCHQ_HELD */
 void game_touch_reset(void);  /* the game's resetTouch: every touch state cleared, no release (touchq.h touchq_cancel) */
 /* Window focus lost / back: pause the game's sound (the host stops calling render meanwhile) / resume it. */
 void game_suspend(void);

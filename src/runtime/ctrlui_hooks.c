@@ -11,6 +11,7 @@
 #include "../gfx/gl1.h"
 #include "cmdlay.h"
 #include "portraits.h"
+#include "pixpack.h"
 #include "font.h"
 #include "testhooks.h"
 
@@ -1274,6 +1275,22 @@ static uint32_t win_col(int pct, uint32_t alpha_from) {
     r = r * pct / 100; g = g * pct / 100; b = b * pct / 100;
     return (uint32_t)r << 24 | (uint32_t)g << 16 | (uint32_t)b << 8 | (alpha_from & 0xff);
 }
+/* the colours DrawWindow gives a window h high, a unit each from its top down: the game's two gradients (top -> middle 0x3f4586 -> 0x2a2b66, middle -> bottom
+ * 0x4b4e7a; 1.1.3 0xc2c34 the same), the player's colour in the controller look, or the i-mode styles' bands; alpha 200 (0xc8, a message window's), solid
+ * in the controller look */
+void ctrlui_window_fill(int cui, int h, uint32_t *out, int n) {
+    const uint32_t *const bands = pixpack_menu_bands();
+    const uint32_t a = cui ? 0xff : 0xc8, c[3] = {cui ? win_col(100, a) : 0x3f458600u | a, cui ? win_col(55, a) : 0x2a2b6600u | a, cui ? win_col(30, a) : 0x4b4e7a00u | a};
+    for (int i = 0; i < n; i++) {
+        const int in = h - 2, y = i < 1 ? 0 : i > in ? in - 1 : i - 1, half = h / 2 - 2, low = y >= half;
+        if (in < 8 || half < 1) { out[i] = c[0]; continue; }
+        if (bands) { out[i] = bands[y * 8 / in] | a; continue; }
+        const uint32_t p = c[low], q = c[low + 1];
+        const float t = low ? ((float)(y - half) + .5f) / (float)(h / 2) : ((float)y + .5f) / (float)half;
+        out[i] = a;
+        for (int s = 8; s < 32; s += 8) out[i] |= (uint32_t)((float)(p >> s & 255) * (1 - (t > 1 ? 1 : t)) + (float)(q >> s & 255) * (t > 1 ? 1 : t) + .5f) << s;
+    }
+}
 static void win_fill(cui_hook_t c, int top_pct, int bot_pct) {  /* FillRect(gfx, x, y, w, h, c0 w5, c1 w6, c2 w7, c3 [sp]): c0 / c1 top, c2 / c3 bottom */
     uint32_t a = (uint32_t)cui_hook_arg(c, 5) & 0xff;
     if (a >= 0x40) a = 0xff;  /* P1 solid windows (the battle band passes a see-through alpha); a fade's first frames keep theirs */
@@ -1842,9 +1859,10 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
             const int id = (int)cui_rd8(mem + 0x30), back = (int)cui_rd32(mem + 0x134) != 0, hp = (int)cui_rd32(mem + 0x118), hpmax = (int)cui_rd32(mem + 0x1f0);
             const int ko = hp == 0 || (cui_rd8(mem + 0x120) & 0x80), low = !ko && hp <= hpmax / 8;
             const uint32_t t = portraits_menu_tex(id, ko);
-            const float bx = portraits_units(portraits_save_rows() ? PT_SAVE_BACK : PT_ROW_BACK);
+            const int save = portraits_save_rows();
+            const float bx = portraits_units(save ? PT_SAVE_BACK : PT_ROW_BACK);
             if (!portraits_faces_on()) pt_row_line(c, id, back);  /* owner 12-27: no lines between the rows with the faces */
-            if (!t) {  /* no picture of this member: the game's figure, in the middle of the face's place (front and back row) */
+            if (!t && !(id < 24 && portraits_crop_has(id))) {  /* no picture of this member: the game's figure, in the middle of the face's place (front and back row) */
                 const float mid = portraits_units(PT_ROW_LEFT) + portraits_units(PT_ROW_FACE) / 2 + (back ? bx : 0);
                 const int own = (int32_t)cui_hook_arg(c, 3) - (back ? 16 : 0) - (g_mi_draw ? MI_PORTRAIT : 0);  /* the row's own x */
                 cui_hook_set_arg(c, 3, (uint32_t)(own + (int)lroundf(mid - 33.9f)));  /* (33.9: the figure's record stands at 36, and a host picture's x 0 lies 2.1 left of a record's: measured) */
@@ -1852,10 +1870,14 @@ void rt_ctrlui_pre(cui_hook_t c, uint64_t addr) {
             }
             /* the row's own x: the game's dx holds its back-row step (16) and, in an item list, the #16 shift (MI_PORTRAIT) */
             const float row_x = (float)((int32_t)cui_hook_arg(c, 3) - (back ? 16 : 0) - (g_mi_draw ? MI_PORTRAIT : 0)), row_y = (float)(int32_t)cui_hook_arg(c, 4);
+            if (portraits_crop_face(id, ko, low, row_x + (save ? PT_PX_SAVE_MID : PT_PX_ROW_MID) / 1.875f + (back ? bx : 0), row_y + (save ? PT_PX_SAVE_MID_Y : PT_PX_ROW_MID_Y) / 1.875f, PT_AT_ROW)) {
+                cui_hook_set_arg(c, 4, (uint32_t)-2000);
+                return;
+            }
             const float S = portraits_units(PT_ROW_FACE), Sb = back ? portraits_units(PT_ROW_BACKFACE) : S, tint = ko ? 0.62f : low ? 0.72f : 1;
             float ml = 0, mr = 1;
             portraits_span(id, &ml, &mr);  /* lined up by what is drawn: the see-through margin differs from face to face */
-            gl1_host_quad(t, row_x + portraits_units(PT_ROW_LEFT) + (back ? bx : 0) - ml * Sb, row_y + 35 - 3 - S / 2 + (S - Sb), Sb, Sb, tint, tint, tint, 1);
+            gl1_host_quad(t, row_x + portraits_units(PT_ROW_LEFT) + (back ? bx : 0) - ml * Sb, row_y + 35 - 3 + (save ? PT_HD_SAVE_DY : PT_HD_ROW_DY) / 1.875f + portraits_font_dy(PT_AT_ROW) - S / 2 + (S - Sb), Sb, Sb, tint, tint, tint, 1);
             cui_hook_set_arg(c, 4, (uint32_t)-2000);  /* the figure: off the screen */
         }
         return;

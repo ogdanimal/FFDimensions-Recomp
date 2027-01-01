@@ -13,6 +13,8 @@
 #include "../runtime/rewards.h"
 #include "../runtime/gamerules.h"
 #include "../runtime/minimap.h"
+#include "../runtime/talkbox.h"
+#include "../runtime/talktype.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,14 +32,14 @@
 
 /* designated: a field added to settings_t in the middle can no longer shift the later defaults (12-11: the scaling field did) */
 settings_t g_settings = {.custom_assets = 1, .language = -1, .window_mode = WM_WINDOWED, .width = 1280, .height = 720, .vsync = 1, .volume = 100,
-                         .pause_unfocused = 1, .music_resume = 1, .dialog_portraits = 1, .menu_sounds = 1, .run_code = 1, .menu_portraits = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
+                         .pause_unfocused = 1, .music_resume = 1, .message_text = 0, .dialog_portraits = 1, .talk_height = 1, .menu_sounds = 1, .run_code = 1, .menu_portraits = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
                          .ff_speed = 2, .controller_ui = 0, .button_glyphs = BG_AUTO, .window_color = WINDOW_COLOR_DEFAULT, .upscale = UP_OFF,
-                         .bestiary_show = 1, .bestiary_notice = 1, .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .encounter_rate = 100, .encounter_back = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .mini_map_place = MM_STANDARD, .mini_map_size = 100, .mini_map_area = MM_AREA_16_9, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT, .frame_rate = 60};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
+                         .bestiary_show = 1, .bestiary_notice = 1, .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .job_free = 3, .encounter_rate = 100, .encounter_back = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .mini_map_place = MM_STANDARD, .mini_map_size = 100, .mini_map_area = MM_AREA_16_9, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT, .frame_rate = 60};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
 
 int g_mm_place = MM_STANDARD, g_mm_size = 100, g_mm_area = MM_AREA_16_9, g_mm_pad, g_mm_prompt, g_mm_ncover;  /* runtime/minimap.h */
 float g_mm_cover[MM_COVERS][4];
 static const char *const k_mmplace_tags[MM_PLACES] = {"standard", "top_left", "top_right", "bottom_left", "bottom_right"}, *const k_mmarea_tags[MM_AREAS] = {"4:3", "16:9", "full"};
-int g_menu_faces = 1;  /* settings.ini menu_portraits (runtime/portraits.h) */
+int g_menu_faces = 1;  /* settings.ini menu_portraits (runtime/portraits.h: PT_SPRITES, PT_PIXEL, PT_HD) */
 const int k_lang_codes[LANG_COUNT] = {0, 1, 2, LANG_ES, 6, 7, 8};
 
 /* reward rates (owner 12-11): "0.5x" / "1.5" / "2x" -> percent, snapped to 50..400 in steps of 50; "off" / "0" / "0x" = 0 (owner v0.1.5:
@@ -83,7 +85,9 @@ const char *const k_fzoom_tags[FZ_COUNT] = {"off", "1.25", "1.5"};
 const float k_fzoom_factor[FZ_COUNT] = {1.0f, 1.25f, 1.5f};
 const char *const k_upscale_tags[UP_COUNT] = {"off", "scale2x", "scale3x", "xbr4x", "xbrz3x", "xbrz4x"};
 const char *const k_cui_tags[3] = {"off", "auto", "on"};
+static const char *const k_jstory_tags[] = {"standard", "none", "half", "2x", "3x", "4x", "6x", "8x", "12x", "16x", "shuffled", "random"};  /* JP_STORY_* (jobpoints.h) */
 const char *const k_onoff_tags[2] = {"off", "on"};
+static const char *const k_faces_tags[3] = {"sprites", "pixel", "hd"};
 const char *const k_difficulty_tags[3] = {"easy", "normal", "hard"};
 const char *const k_glyph_tags[BG_COUNT] = {"auto", "xbox", "playstation", "nintendo", "keyboard"};
 
@@ -95,9 +99,12 @@ static int ci_cmp(const char *a, const char *b) {
     }
 }
 
+static const char *const k_mtext_tags[TT_SPEEDS] = {"instant", "slow", "normal", "fast"};
 static const char *const k_mstyle_tags[] = {"original", "imode-thin", "imode-thick"};
 static const char *const k_bwidth_tags[] = {"compact", "full"}, *const k_bpos_tags[] = {"standard", "lower"}, *const k_bsize_tags[] = {"standard", "large"};
-int g_dlg_faces = 1;  /* settings.ini dialog_portraits (runtime/dlgfaces.h) */
+talk_set_t g_talk = {0, TALK_FACE_SMALL, 0, TALK_MIDDLE};  /* the message window of talks (runtime/talkbox.h), dialog_portraits with it (runtime/dlgfaces.h) */
+static const char *const k_tname_tags[] = {"box", "inside"}, *const k_tplace_tags[] = {"inside", "outside"}, *const k_tface_tags[TALK_FACES] = {"off", "small", "medium", "large"}, *const k_theight_tags[TALK_HEIGHTS] = {"low", "middle", "high"};
+int g_msg_typed;  /* settings.ini message_text: the text of talks letter by letter (runtime/talktype.h TT_*) */
 int g_dlg_full, g_dlg_lower, g_dlg_large;  /* owner 12-18: the dialog (field message) window settings, the same three (enhance.c / enhance113.c) */
 int g_bui_full, g_bui_lower, g_bui_large;  /* the battle window settings for the engines (enhance.c / enhance113.c, wsaxis.h) */
 static int tag_index(const char *v, const char *const *tags, int n, int def) {
@@ -291,7 +298,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "battle_speed")) { int p = parse_rate(v); s->battle_speed = p >= 100 && p <= 400 && p % 50 == 0 ? p : 100; }
         else if (!strcmp(k, "invincible")) s->invincible = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "music_resume")) s->music_resume = tag_index(v, k_onoff_tags, 2, 1);
-        else if (!strcmp(k, "menu_portraits")) s->menu_portraits = tag_index(v, k_onoff_tags, 2, 1);
+        else if (!strcmp(k, "menu_portraits")) s->menu_portraits = !ci_cmp(v, "off") ? 0 : !ci_cmp(v, "on") ? 1 : tag_index(v, k_faces_tags, 3, 1);  /* (off, on: up to 0.9.7) */
         else if (!strcmp(k, "bestiary_view")) s->bestiary_view = !ci_cmp(v, "big");
         else if (!strcmp(k, "bestiary_show")) s->bestiary_show = !ci_cmp(v, "defeated") ? 0 : !ci_cmp(v, "story") ? 2 : !ci_cmp(v, "all") ? 3 : 1;
         else if (!strcmp(k, "update_look")) s->update_look = !ci_cmp(v, "yes") ? 1 : !ci_cmp(v, "no") ? 2 : 0;
@@ -310,7 +317,11 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "dialog_windows")) s->dialog_full = tag_index(v, k_bwidth_tags, 2, 0);
         else if (!strcmp(k, "dialog_position")) s->dialog_lower = tag_index(v, k_bpos_tags, 2, 0);
         else if (!strcmp(k, "dialog_size")) s->dialog_large = tag_index(v, k_bsize_tags, 2, 0);
-        else if (!strcmp(k, "dialog_portraits")) s->dialog_portraits = tag_index(v, k_onoff_tags, 2, 1);
+        else if (!strcmp(k, "dialog_portraits")) s->dialog_portraits = !ci_cmp(v, "on") ? TALK_FACE_SMALL : tag_index(v, k_tface_tags, TALK_FACES, TALK_FACE_SMALL);  /* ("on": until 0.9.7) */
+        else if (!strcmp(k, "talk_name")) s->talk_inside = tag_index(v, k_tname_tags, 2, 0);
+        else if (!strcmp(k, "talk_portrait_place")) s->talk_outside = tag_index(v, k_tplace_tags, 2, 0);
+        else if (!strcmp(k, "talk_height")) s->talk_height = tag_index(v, k_theight_tags, TALK_HEIGHTS, TALK_MIDDLE);
+        else if (!strcmp(k, "message_text")) s->message_text = tag_index(v, k_mtext_tags, TT_SPEEDS, TT_INSTANT);
         else if (!strcmp(k, "custom_assets")) {}  /* owner 12-20: no Custom assets switch: the player's art and the i-mode art are one Pixel art set (an old "off" is ignored) */
         else if (!strcmp(k, "font")) s->font_custom = !ci_cmp(v, "custom");
         else if (!strcmp(k, "menu_style")) s->menu_style = tag_index(v, k_mstyle_tags, 3, 0);
@@ -336,6 +347,12 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "difficulty")) s->difficulty = tag_index(v, k_difficulty_tags, 3, 1);
         else if (!strcmp(k, "level_cap")) { int p = atoi(v); s->level_cap = p == 150 || p == 255 ? p : 99; }
         else if (!strcmp(k, "enemies_follow")) s->enemies_follow = tag_index(v, k_onoff_tags, 2, 0);
+        else if (!strcmp(k, "job_story")) s->job_story = tag_index(v, k_jstory_tags, 12, 0);
+        else if (!strcmp(k, "job_story_draw")) s->job_story_seed = (unsigned)strtoul(v, NULL, 10);
+        else if (!strcmp(k, "job_free_levels")) { char *e; const long n = strtol(v, &e, 10); s->job_free = e == v || n < 0 || n > 20 ? 3 : (int)n; }
+        else if (!strcmp(k, "job_raise")) s->job_costs_nothing = !ci_cmp(v, "free");
+        else if (!strcmp(k, "job_take_back")) s->job_take_all = !ci_cmp(v, "all");
+        else if (!strcmp(k, "job_drop")) s->job_forget = !ci_cmp(v, "forget");
         else if (!strcmp(k, "any_job")) s->any_job = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "always_run")) s->always_run = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "pixel_mode")) s->pixel_mode = tag_index(v, k_onoff_tags, 2, 0);
@@ -479,6 +496,10 @@ int settings_save(void) {
             s->window_color >> 10 & 31, s->window_color >> 5 & 31, s->window_color & 31, k_upscale_tags[s->upscale],
             rt_exp, rt_gil, rt_jp, rt_enc, rt_encb, rt_bs, k_onoff_tags[s->invincible]);
     fprintf(f, "# enemies_follow: off (default), on (enemies get stronger or weaker with your party's level: HP and damage, from 75%% to 150%%)\nenemies_follow=%s\n", k_onoff_tags[s->enemies_follow]);
+    fprintf(f, "# job points. job_story: standard (default), none, half, 2x, 3x, 4x, 6x, 8x, 12x, 16x, shuffled, random; job_story_draw: the number shuffled and random are drawn from\n"
+               "# job_free_levels: 0 to 20 (default 3), for a new game; job_raise: point (default), free; job_take_back: unused (default), all; job_drop: keep (default), forget\n"
+               "job_story=%s\njob_story_draw=%u\njob_free_levels=%d\njob_raise=%s\njob_take_back=%s\njob_drop=%s\n",
+            k_jstory_tags[s->job_story], s->job_story_seed, s->job_free, s->job_costs_nothing ? "free" : "point", s->job_take_all ? "all" : "unused", s->job_forget ? "forget" : "keep");
     fprintf(f, "# any_job: off (default), on (cheat: the heroes may take the other side's jobs too; off again = they become Jobless)\nany_job=%s\n", k_onoff_tags[s->any_job]);
     fprintf(f, "# battle_windows: compact (default: the battle windows keep Fit's layout with Pixel-perfect), full (spread to the screen edges)\n"
                "battle_windows=%s\n# battle_position: standard (default), lower (closer to the bottom edge)\nbattle_position=%s\n"
@@ -488,13 +509,19 @@ int settings_save(void) {
                "dialog_windows=%s\n# dialog_position: standard (default), lower (closer to the bottom edge)\ndialog_position=%s\n"
                "# dialog_size: standard (default), large (with Pixel-perfect: the message window about as big as with Fit)\ndialog_size=%s\n",
             k_bwidth_tags[s->dialog_full != 0], k_bpos_tags[s->dialog_lower != 0], k_bsize_tags[s->dialog_large != 0]);
-    fprintf(f, "# dialog_portraits: on (default: the speaker's face in the message window, when the art pack has a picture of them), off\n"
-               "dialog_portraits=%s\n", k_onoff_tags[s->dialog_portraits != 0]);
+    fprintf(f, "# dialog_portraits: the speaker's face in the message window, when the art pack has a picture of them: off, small (default), medium, large\n"
+               "dialog_portraits=%s\n", k_tface_tags[clampi(s->dialog_portraits, 0, TALK_FACES - 1)]);
+    fprintf(f, "# talk_name: box (default: the speaker's name in a box above the message window), inside (the first line in the window)\ntalk_name=%s\n"
+               "# talk_portrait_place: inside (default: the face is in the window), outside (it leans out on the left)\ntalk_portrait_place=%s\n"
+               "# talk_height (with talk_name=inside): low, middle (default), high\ntalk_height=%s\n",
+            k_tname_tags[s->talk_inside != 0], k_tplace_tags[s->talk_outside != 0], k_theight_tags[clampi(s->talk_height, 0, TALK_HEIGHTS - 1)]);
+    fprintf(f, "# message_text: instant (default: whole pages, as the game), slow, normal, fast (the text of talks comes letter by letter: 15, 30, 60 a second)\n"
+               "message_text=%s\n", k_mtext_tags[clampi(s->message_text, 0, TT_SPEEDS - 1)]);
     fprintf(f, "# music_resume: on (default: after a battle the area's music goes on from where it was), off (it starts over, as the original)\n"
                "music_resume=%s\n", k_onoff_tags[s->music_resume != 0]);
     fprintf(f, "# run_code: on (default: during a run of Dimensional Rifts its code stands small in the lower left corner), off\nrun_code=%s\n", k_onoff_tags[s->run_code != 0]);
-    fprintf(f, "# menu_portraits: on (default: the members' portraits in the controller look's menu pages, when the art pack has them), off\n"
-               "menu_portraits=%s\n", k_onoff_tags[s->menu_portraits != 0]);
+    fprintf(f, "# menu_portraits: the members in the controller look's menu pages: sprites (the game's), pixel (default: small pixel portraits), hd (large portraits); portraits only when the art pack has them\n"
+               "menu_portraits=%s\n", k_faces_tags[s->menu_portraits]);
     static const char *const show[4] = {"defeated", "met", "story", "all"};
     fprintf(f, "# bestiary_show: which monsters it shows: defeated, met (default), story (met, and what the save proves), all\n"
                "# bestiary_view: compact (default), big: the one used last. bestiary_notice: on (default), off: a line after a battle with a new monster\n"
@@ -620,13 +647,14 @@ void settings_apply_enhancements(void) {
     pixpack_setting(s->pixel_mode);  /* W41 Pixel mode: before the aspect too (its upload hook) */
     interp_core_set(s->motion_smoothing);  /* before the aspect: the effects' draw hook (enhance.c) */
     g_mm_place = s->mini_map_place; g_mm_size = s->mini_map_size; g_mm_area = s->mini_map_area;  /* before the aspect: its call works out whether the hooks run (enhance.c) */
-    g_dlg_faces = s->dialog_portraits != 0;  /* before the aspect: its call works out whether the message hooks run (enhance.c) */
+    g_talk = (talk_set_t){s->talk_inside != 0, clampi(s->dialog_portraits, 0, TALK_FACES - 1), s->talk_outside != 0, clampi(s->talk_height, 0, TALK_HEIGHTS - 1)};  /* before the aspect: its call works out whether the message hooks run (enhance.c) */
+    g_msg_typed = clampi(s->message_text, 0, TT_SPEEDS - 1);
     rt_widescreen_set(aspect[s->widescreen]);
     rt_ff_set_speed(s->ff_speed);
     rt_ff_set_mode(s->ff_mode);
     game_rules_apply();  /* EXP .. always run, battle speed: the settings, or the rules of a run */
     bgmres_enable(s->music_resume);
-    g_menu_faces = s->menu_portraits != 0;  /* live: the pages change at the next frame (runtime/portraits.c) */
+    g_menu_faces = s->menu_portraits;  /* live: the pages change at the next frame (runtime/portraits.c) */
     g_bui_full = s->battle_full != 0; g_bui_lower = s->battle_lower != 0; g_bui_large = s->battle_large != 0;
     g_dlg_full = s->dialog_full != 0; g_dlg_lower = s->dialog_lower != 0; g_dlg_large = s->dialog_large != 0;
     keys_set_deadzone(remap_deadzone_pct / 100.0f);

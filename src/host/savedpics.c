@@ -214,6 +214,7 @@ static int hidden_frame(const char *name, int (*redraw)(void)) {
  * message's last one: v0.9.1 saved that frame (the field, no window) as the dialog rows' Preview when the message closed while its set was taken
  * (owner 12-25). 2 page in, 3 waiting for a key, 5 timed: the box stands; 1 opening: not yet; 4 closing, 0, or no draw at all: over */
 unsigned rt_msg_draws(int *state);
+int rt_msg_typing(void);
 static int box_open(unsigned before, int *later) {
     int st = 0;
     const unsigned now = rt_msg_draws(&st);
@@ -256,6 +257,7 @@ static int win_frames(int scene, int (*battle_state)(void), int msg, int (*redra
     char nm[16];
     snprintf(nm, sizeof nm, "%s-%d", battle ? "bwin" : "dwin", g_wq.next);
     settings_win_key(g_ask_key, sizeof g_ask_key);
+    if (!battle) settings_talk_key(g_ask_key, sizeof g_ask_key);
     if (!battle) SDL_strlcat(g_ask_key, SAVEDPICS_DWIN_WORD, sizeof g_ask_key);
     g_ask_key_set = 1;
     settings_win_values(battle, g_wq.next);
@@ -382,7 +384,7 @@ void savedpics_after_frame(int scene, int (*battle_state)(void), int msg, int (*
         g_wq.kind = 1; g_wq.next = 0; g_wq.bs = bs;  /* the window rows' pictures: from the next frame (win_frames) */
         return;
     }
-    g_msg_frames = scene == 3 && msg ? g_msg_frames + 1 : 0;
+    g_msg_frames = scene == 3 && msg && !rt_msg_typing() ? g_msg_frames + 1 : 0;  /* (letter by letter: from the last letter on) */
     if (g_msg_frames == 20 && !g_msg_cool && wanted(S_DIALOG, saved_exists("dwin-0", &g_have_dwin))) {  /* a message on the field: the next shown frame (at most every 30 s) */
         g_have_dwin = 1;
         g_msg_look = 1; g_msg_drawn = rt_msg_draws(NULL);  /* (looked at after that frame, above) */

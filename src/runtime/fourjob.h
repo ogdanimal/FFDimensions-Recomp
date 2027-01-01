@@ -4,11 +4,14 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "jobpoints.h"
 
 #define FJ_FORM 3           /* of the run code. 2 was a test form; never 7: the code would start like "FFD" */
+#define FJ_FORM_TOPS 4      /* the same and, behind all parts, the player's own top level of each job (tops 2): 16 characters more */
 #define FJ_MAX 6            /* jobs per side, at most */
-#define FJ_CODE_CHARS 44    /* at most, without "FFD" and the dashes: 12, and 8 more for each of the four parts */
-#define FJ_CODE_SIZE 64     /* "FFD-" + them in groups of four + 0 */
+#define FJ_CODE_CHARS 60    /* at most, without "FFD" and the dashes: 12, 8 more for each of the four parts, 16 for own top levels */
+#define FJ_CODE_OLD 44      /* the most a version before job points can read: a longer one is "not a valid code" there, not "needs a newer version" */
+#define FJ_CODE_SIZE 80     /* "FFD-" + them in groups of four + 0 */
 #define FJ_CHECK_SIZE 7     /* six characters + 0 */
 /* the job sets: bit 0 = job id 2 .. bit 16 = job id 18; no other pool is valid */
 #define FJ_ALL_JOBS 0x1ffffu
@@ -24,17 +27,20 @@ enum { FJ_LAST_ALL, FJ_LAST_CHOOSE, FJ_LAST_RANDOM };           /* last: the job
                                                                 * code picks; split 1 = then too, each side takes only its own draw's */
 enum { FJ_RULE_ALL_USED, FJ_RULE_ANY, FJ_RULE_FIXED, FJ_RULE_NEWEST };  /* rule */
 
+enum { FJ_TOPS_STANDARD, FJ_TOPS_SHUFFLED, FJ_TOPS_OWN };       /* tops: 20 for all; drawn from the seed; the player's (top[]) */
+
 /* the run code's fields (docs/decomp/ALLJOBS-SPEC-B162.md 5 on the decomp branch): X(bits, name, standard, highest value), in the code's order. A part
  * is only in the code when something in it is not standard. The standard is a part of the form: never change it without a new FJ_FORM.
  * exp, gil, ap, encounters: halves (0 = off, 2 = 1x, 8 = 4x); speed 0..6 = 1x..4x in halves; difficulty 0 easy, 1 normal, 2 hard; levelcap 99, 150,
- * 255; follow: the enemies follow the party's level (rewards.h) */
+ * 255; follow: the enemies follow the party's level (rewards.h). Job points (jobpoints.h): tops FJ_TOPS_*, how high each job can go; story JP_STORY_*, what the
+ * story gives; movejp 1 = spent points can be moved; extrajp 1 = extra ones can be added */
 #define FJ_JOB_FIELDS(X) \
     X(3, njobs, 4, FJ_MAX) X(17, jobs, FJ_ALL_JOBS, FJ_ALL_JOBS) X(1, shared, 0, 1) X(1, late, 0, 1) X(2, reveal, 0, 1) X(1, res1, 0, 0) X(2, nodraw, 0, 2) \
     X(2, rule, 1, 3) X(1, dup, 0, 1) X(1, freelancer, 0, 1) X(1, forbidden, 0, 1) X(1, cross, 0, 1) X(2, last, 0, 2) X(1, split, 0, 1) X(4, res2, 0, 0)
 #define FJ_RULE_FIELDS(X) \
     X(4, exp, 2, 8) X(4, gil, 2, 8) X(4, ap, 2, 8) X(4, encounters, 2, 8) \
     X(3, speed, 0, 6) X(2, difficulty, 1, 2) X(2, levelcap, 0, 2) X(1, run, 0, 1) X(1, invincible, 0, 1) X(1, refill, 0, 1) X(1, addgil, 0, 1) \
-    X(2, follow, 0, 1) X(11, res3, 0, 0)
+    X(2, follow, 0, 1) X(2, tops, 0, 2) X(4, story, 0, JP_STORY_COUNT - 1) X(1, movejp, 0, 1) X(1, extrajp, 0, 1) X(3, res3, 0, 0)
 /* the randomizer (Dimensional Shuffle; levels: 0 off, 1 light, 2 wild). Two parts of its own; an option of a later version has the highest value 0 here:
  * "needs a newer version". First the world and the jobs: chests, fangs and Mog coins, monster chests, weapon and armour shops, item shops, spell shops, prices, spells from the story,
  * the order of the jobs, jobs per hero, starting jobs, abilities of a job, their levels, growth, equipment, how far things move (chapter ..), version.
@@ -63,6 +69,7 @@ typedef struct {
     FJ_FOE_FIELDS(X)
     FJ_SAVE_FIELDS(X)
 #undef X
+    uint8_t top[17];        /* FJ_TOPS_OWN: 0 .. 20 for the job ids 2 .. 18; else all 20 (fj_normal) */
 } fj_settings_t;
 
 typedef struct {
@@ -85,6 +92,12 @@ int fj_decode(const char *code, fj_settings_t *s);  /* 0 ok, -1 = not a run code
 const char *fj_validate(const fj_settings_t *s);    /* NULL = playable, else the reason in one sentence */
 int fj_draw(const fj_settings_t *s, fj_draw_t *d);  /* 0 ok, -1 = a slot has no job left (or a field out of range) */
 int fj_check(const fj_settings_t *s, char out[FJ_CHECK_SIZE]);  /* the six characters two players compare; 0 ok */
+
+/* how high each job can go, by its id (0 .. 19). 0 = 20 for all of them. Shuffled keeps two promises: a side's first job reaches 10 or more, and one of its jobs
+ * reaches 20; where the code draws no jobs, a third of the jobs a side can have reach 20 */
+int fj_tops(const fj_settings_t *s, const fj_draw_t *d, uint8_t top[JP_JOBS]);
+int fj_low(const fj_settings_t *s);                 /* 1 = a side has no job that goes past 10: a really hard run */
+int fj_needs_seed(const fj_settings_t *s);          /* 1 = something is drawn from the seed (of fj_normal(s)) */
 
 int fj_given(int job);                       /* the reveal point (1 Prologue, 2..5 Chapters 1-4, 6 final part) at which the game gives the job */
 int fj_revealed(uint32_t learned, int side); /* the highest reveal point reached; learned = the save's 20 learned-job bits (bit = job id) */

@@ -15,7 +15,7 @@
  *   Escape / X / pad B = cancel (on the field: main menu); pad Start = cancel / menu; C / pad X = secondary key;
  *   Q / pad L1, E / pad R1 = previous / next member. Shift+Escape quits; F12 = screenshot (<data folder>/screenshots/).
  *   FFD_VIRTUAL_PAD=1 attaches an SDL virtual gamepad that script keys pad-up/down/left/right, pad-a, pad-b, pad-x,
- *   pad-y, pad-l1, pad-r1, pad-start, stick-up/down/left/right (full tilt), stick-*-slight (0.3) drive (test: real
+ *   pad-y, pad-l1, pad-r1, pad-start, pad-stick2-up/down (the right one), stick-up/down/left/right (full tilt), stick-*-slight (0.3) drive (test: real
  *   gamepad event path).
  * Name entry: the game's createEditText opens a text box (textbox.c) fed by SDL text input and its on-screen
  * keyboard (gamepad / arrows through padui); Enter = OK,
@@ -40,6 +40,7 @@
 #include "titlemusic.h"
 #include "reopen.h"
 #include "rifts_title.h"
+#include "../runtime/jobwork.h"
 #include "update.h"
 #include "updpages.h"
 #include "runresult.h"
@@ -145,6 +146,8 @@ static void vpad_attach(void) {
     d.naxes = SDL_GAMEPAD_AXIS_COUNT;
     d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
     d.name = "FFD virtual pad";
+    unsigned v = 0, pr = 0;  /* TEST FFD_TEST_VPAD=28de:1304: which gamepad it says it is (its touch sensors: remap_pad_touch) */
+    if (test_getenv("FFD_TEST_VPAD") && sscanf(test_getenv("FFD_TEST_VPAD"), "%x:%x", &v, &pr) == 2) { d.vendor_id = (Uint16)v; d.product_id = (Uint16)pr; }
     SDL_JoystickID id = SDL_AttachVirtualJoystick(&d);
     if (!id || !(g_vpad = SDL_OpenJoystick(id))) { rt_log("virtual pad: %s\n", SDL_GetError()); return; }
     rt_log("virtual pad attached (joystick %u, gamepad %d)\n", (unsigned)id, SDL_IsGamepad(id));
@@ -162,6 +165,7 @@ static int vpad_key(const char *name, int down) {
         {"stick-left", -1, SDL_GAMEPAD_AXIS_LEFTX, -1}, {"stick-right", -1, SDL_GAMEPAD_AXIS_LEFTX, 1},
         {"stick-up-slight", -1, SDL_GAMEPAD_AXIS_LEFTY, -0.3f}, {"stick-down-slight", -1, SDL_GAMEPAD_AXIS_LEFTY, 0.3f},
         {"stick-left-slight", -1, SDL_GAMEPAD_AXIS_LEFTX, -0.3f}, {"stick-right-slight", -1, SDL_GAMEPAD_AXIS_LEFTX, 0.3f},
+        {"pad-stick2-up", -1, SDL_GAMEPAD_AXIS_RIGHTY, -1}, {"pad-stick2-down", -1, SDL_GAMEPAD_AXIS_RIGHTY, 1},
     };
     for (size_t i = 0; i < sizeof map / sizeof map[0]; i++) {
         if (strcmp(name, map[i].name)) continue;
@@ -357,6 +361,12 @@ static int host_key(const char *name, int down) {
         return 1;
     }
     if (!strncmp(name, "text-", 5)) { if (down > 0) namepage_test_type(name + 5); return 1; }
+    if (sscanf(name, "vpad-%d", &sc) == 1 && sc >= 0 && sc < SDL_GAMEPAD_BUTTON_COUNT) {  /* TEST vpad-N: button N of the virtual pad is really down (pad-N only sends the event) */
+        if (down < 0) return 1;
+        if (!g_vpad) rt_fatal("script key %s needs FFD_VIRTUAL_PAD=1", name);
+        SDL_SetJoystickVirtualButton(g_vpad, sc, down != 0);
+        return 1;
+    }
     if (sscanf(name, "pad-%d", &sc) == 1) {
         if (down < 0) return 1;
         if (sc >= 100) { SDL_Event e = {0}; e.type = SDL_EVENT_GAMEPAD_AXIS_MOTION; e.gaxis.axis = sc == 100 ? SDL_GAMEPAD_AXIS_LEFT_TRIGGER : SDL_GAMEPAD_AXIS_RIGHT_TRIGGER; e.gaxis.value = down ? 32767 : 0; SDL_PushEvent(&e); return 1; }
@@ -1035,6 +1045,7 @@ static int app_main(int argc, char **argv) {
     game_size(pw, ph);
     uint64_t r = game_init();
     datadir_run_shuffled(ov_digest());
+    touchq_set_look(game_touch_look);
     touchq_set_reset(game_touch_reset);  /* the two-finger hold / a resume end the game's press with no release (touchq.h) */
     rt_log("init() = %llu\n", (unsigned long long)r);
 
@@ -1098,6 +1109,7 @@ static int app_main(int argc, char **argv) {
                 else if (settings_ui_active()) {  /* the menu is modal */
                     if (button_of_scancode(ev.key.scancode) >= 0 && !ev.key.repeat)
                         settings_ui_key(button_of_scancode(ev.key.scancode), 1, SDL_GetTicks());
+                    else if (stick2_of_scancode(ev.key.scancode) >= 0 && !ev.key.repeat) settings_ui_stick2_key(stick2_of_scancode(ev.key.scancode), 1);
                 }
                 else if (textbox_active()) {  /* the box is modal: keys go to it, not to the game */
                     namepage_typed();
@@ -1118,7 +1130,7 @@ static int app_main(int argc, char **argv) {
                 placebtn_key((int)ev.key.scancode, 0);
                 if (remap_action_of_key((int)ev.key.scancode) == RM_FF) ff_input(FF_KEY, 0);
                 if (remap_action_of_key((int)ev.key.scancode) == RM_RUN) run_hold(RUN_KEY, 0);
-                if (stick2_of_scancode(ev.key.scancode) >= 0) padui_stick2_key(stick2_of_scancode(ev.key.scancode), 0);
+                if (stick2_of_scancode(ev.key.scancode) >= 0) { padui_stick2_key(stick2_of_scancode(ev.key.scancode), 0); settings_ui_stick2_key(stick2_of_scancode(ev.key.scancode), 0); }
                 if (button_of_scancode(ev.key.scancode) >= 0) {
                     padui_button(KEYS_KEYBOARD, button_of_scancode(ev.key.scancode), 0);
                     settings_ui_key(button_of_scancode(ev.key.scancode), 0, SDL_GetTicks());
@@ -1167,7 +1179,7 @@ static int app_main(int argc, char **argv) {
                 if (ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTX || ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTY) {  /* step 6h: world-map pan */
                     static float rx, ry;
                     *(ev.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHTX ? &rx : &ry) = ev.gaxis.value / 32767.0f;
-                    if (!settings_ui_active()) padui_stick2(rx < -1 ? -1 : rx, ry < -1 ? -1 : ry);
+                    if (settings_ui_active()) settings_ui_stick2(ry); else padui_stick2(rx < -1 ? -1 : rx, ry < -1 ? -1 : ry);
                     break;
                 }
                 stick_after_page();
@@ -1330,6 +1342,7 @@ static int app_main(int argc, char **argv) {
         runmark_draw(pw, ph);
         mapbtn_draw(pw, ph);
         beastnote_draw(pw, ph);
+        { const int who = jobwork_asked(); if (who >= 0 && !settings_ui_active() && !textbox_active()) { settings_toggle(); settings_ui_jobs(who); } }  /* the Job page's button */
         if (rifts_title_chosen()) { settings_toggle(); settings_ui_rifts(); }  /* the title menu's row */
         { int have, left; if (rifts_title_resume(&have, &left)) { settings_toggle(); settings_ui_resume(have, left); } }  /* limited saving: which save */
         game_script_after();

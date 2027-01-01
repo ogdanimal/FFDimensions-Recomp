@@ -3,7 +3,7 @@
  * (owner 12-22: as the main menu's commands), the chosen category's groups on the left, one help window below, the key line at the bottom. The default since 12-20 (owner);
  * FFD_SETTINGS_V2=0 brings back the old tabbed menu in test builds only (v2_on). Page units: a 1920 x 1080 page scaled to the window (bp_view), as the first start. */
 
-#define V2_NG 7
+#define V2_NG 8
 #define V2_NR 12
 typedef struct { const char *name; int rows[V2_NR]; } v2_group_t;  /* name NULL = unused, "" = no heading; rows end with -1 */
 typedef struct { const char *name, *help; v2_group_t g[V2_NG]; } v2_cat_t;
@@ -20,7 +20,7 @@ typedef struct { const char *name, *help; v2_group_t g[V2_NG]; } v2_cat_t;
 static const v2_cat_t k_cats[] = {  /* SETTINGS-REDESIGN-DRAFT.md: every existing row (R_CUSTIMP is gone: one import); owner 12-23: Gameplay is part of Game (8 categories) */
     {"Game", "Version, language, ways to play, challenge and rewards.",
      {{"", {R_TITLE, R_VER, R_LANG, R_FOLLY, R_RUNCODE, -1}}, {"Challenge", {R_DIFF, R_FOLLOW, R_LVCAP, R_ENC, R_BSPEED, R_RUN, -1}},
-      {"Rewards", {R_EXP, R_GIL, R_JP, -1}}, {"Help", {R_INVINCIBLE, R_ANYJOB, R_CHEATS, -1}}, {"Updates", {R_UPD, R_UPDNOW, R_UPDPAGE, R_UPDNEWS, -1}}}},
+      {"Rewards", {R_EXP, R_GIL, R_JP, R_JOBPTS, -1}}, {"Help", {R_INVINCIBLE, R_ANYJOB, R_CHEATS, -1}}, {"Updates", {R_UPD, R_UPDNOW, R_UPDPAGE, R_UPDNEWS, -1}}}},
     {"Saves & Data", "Save backups, importing and exporting saves, the game files and the data folder.",
      {{"Saves", {R_RESTORE, R_SAVEIMP, R_SAVEEXP, -1}}, {"Game files", {R_IMPORT, R_REMOVE, -1}}, {"Data", {R_DATADIR, R_SHORTCUT, R_LOGDIR, -1}}}},
     /* owner 12-25: "Pause in background" is a display matter: after Window mode and Window size; on Android the last row of Screen */
@@ -31,8 +31,8 @@ static const v2_cat_t k_cats[] = {  /* SETTINGS-REDESIGN-DRAFT.md: every existin
       {"Rules", {R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS, -1}},
       {"Look", {R_MSTYLE, R_FONT, -1}}}},
     {"Interface", "The controller look, the menu colour, the turn marker, the battle and dialog windows, the portraits, the mini map and the bestiary.",
-     {{"Look", {R_CUI, R_GLYPH, R_WINPOP, -1}}, {"Battle", {R_TURNMARK, -1}}, {"Battle windows", {R_BWIDTH, R_BPOS, R_BSIZE, -1}}, {"Dialog windows", {R_DWIDTH, R_DPOS, R_DSIZE, -1}},
-      {"Portraits", {R_MFACES, R_DFACES, -1}}, {"Mini map", {R_MMPLACE, R_MMSIZE, R_MMAREA, -1}}, {"Bestiary", {R_BSTSHOW, R_BSTNOTE, R_BSTRESET, R_BSTUNDO, -1}}}},  /* ORCH 12-26: the two face switches together (M's menu_portraits, B's dialog_portraits) */
+     {{"Look", {R_CUI, R_GLYPH, R_WINPOP, -1}}, {"Battle", {R_TURNMARK, -1}}, {"Battle windows", {R_BWIDTH, R_BPOS, R_BSIZE, -1}}, {"Dialog windows", {R_MTEXT, R_TNAME, R_DFACES, R_TPLACE, R_THEIGHT, R_DWIDTH, R_DPOS, R_DSIZE, -1}},
+      {"Portraits", {R_MFACES, -1}}, {"Mini map", {R_MMPLACE, R_MMSIZE, R_MMAREA, -1}}, {"Bestiary", {R_BSTSHOW, R_BSTNOTE, R_BSTRESET, R_BSTUNDO, -1}}}},  /* (owner 12-31: the rows of talks and of the dialog windows go together; runtime/talkbox.h) */
     {"Controls", "Buttons and keys, fast-forward and the touch controls.",
      {{"Buttons", {R_REMAP, R_DEADZONE, -1}}, {"Fast-forward", {R_FF, R_FFMODE, -1}}, {"Touch", {R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, -1}}}},
     {"Sound", "Volume, menu sounds and music.", {{"", {R_VOLUME, R_SOUNDS, R_MUSRES, -1}}}},
@@ -139,18 +139,19 @@ static int v2_turn_pics(void) {  /* the two close views of the last battle (save
     if (have < 0 || age++ >= 60) { char p[1300]; age = 0; have = savedpics_path("turn-side", p, sizeof p) && savedpics_path("turn-above", p, sizeof p); }
     return have;
 }
+static int ex_talk_row(int r) { return r == R_TNAME || r == R_DFACES || r == R_TPLACE || r == R_THEIGHT || r == R_MTEXT; }  /* the rows of runtime/talkbox.h, in the group "Dialog windows" */
 static int v2_has_preview(int r) {
     if (!v2_preview_row(r)) return 0;
     if (r == R_TURNMARK) return v2_turn_pics();
     if (r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA) return !row_off(r);  /* the live map, else an example (v2_mm_draw) */
-    if (r == R_MFACES || r == R_DFACES || r == R_BSTSHOW) return 1;  /* their examples (settings_examples.inc), without an art pack too */
+    if (r == R_MFACES || ex_talk_row(r) || r == R_BSTSHOW) return 1;  /* their examples (settings_examples.inc), without an art pack too */
     if (r == R_BWIDTH || r == R_BPOS || r == R_BSIZE || r == R_DWIDTH || r == R_DPOS || r == R_DSIZE) return 1;  /* (their own condition, below) */
     if (v2_battle_row(r)) return padui_scene() == 4 || savedpics_replay_possible() || v2_saved_battle();
     return v2_live_scene();
 }
 static int v2_preview_row(int r) {  /* the rows that can show a picture */
     return r == R_WS || r == R_SCALING || r == R_FZOOM || r == R_TURNMARK || r == R_PIXEL || r == R_FONT || r == R_MSTYLE || r == R_PXPRESET || (r >= R_PXSRC0 && r <= R_PXVARIANTS && r != R_PXGRID && r != R_PXVARIANTS) ||
-           r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA || r == R_MFACES || r == R_DFACES || r == R_BSTSHOW ||
+           r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA || r == R_MFACES || ex_talk_row(r) || r == R_BSTSHOW ||
            ((r == R_BWIDTH || r == R_BPOS || r == R_BSIZE) && (padui_scene() == 4 || v2_winprev_has(r))) ||
            ((r == R_DWIDTH || r == R_DPOS || r == R_DSIZE) && ((rt_msg_shown() && !gl1_pixel_pending()) || v2_winprev_has(r)));  /* live, else the saved pictures (settings_winprev.inc); a Picture size that waits for the open message: its box is of the old size, not live */
 }
@@ -306,8 +307,9 @@ static void v2_window(ov_canvas *c, float x, float y, float w, float h) {
 }
 
 static void v2_capture(void);
-static int g_v2_redraw_key[17];  /* (tentative; set below) */
+static int g_v2_redraw_key[18];  /* (tentative; set below) */
 static int v2_mmkey(void) { return mm_drawn(g_settings.mini_map_place, mm_touch()) * 1000 + g_settings.mini_map_size + g_settings.mini_map_area * 10000; }  /* the mini map as it is drawn */
+static int v2_talkkey(void) { return g_settings.talk_inside * 1000 + g_settings.dialog_portraits * 100 + g_settings.talk_outside * 10 + g_settings.talk_height; }  /* the window of an open message */
 static int v2_pxkey(void) { uint32_t k = src_hash(); return (int)((k * 64 + (uint32_t)(g_settings.pix_missing * 8 + g_settings.pix_smooth * 4 + g_settings.pix_novariants)) * 2 + (uint32_t)g_settings.pix_c120); }  /* the art sources, one number */
 static int g_v2_peek;
 static void v2_peek(int down) { g_v2_peek = down; }
@@ -393,9 +395,9 @@ static void v2_open(void) {
     g_v2_pop = g_v2_cf = g_v2_peek = g_v2_more = 0; g_v2_xt = 0;
     v2t_reset();
     v2_capture();  /* the frame the menu opens over, for the picture previews */
-    memcpy(g_v2_redraw_key, (int[17]){g_settings.widescreen, settings_scaling(&g_settings), settings_field_zoom(&g_settings), g_settings.battle_full, g_settings.battle_lower,
+    memcpy(g_v2_redraw_key, (int[18]){g_settings.widescreen, settings_scaling(&g_settings), settings_field_zoom(&g_settings), g_settings.battle_full, g_settings.battle_lower,
                                       g_settings.battle_large, g_settings.dialog_full, g_settings.dialog_lower, g_settings.dialog_large, g_settings.pixel_mode,
-                                      g_settings.custom_assets, g_settings.font_custom, g_settings.menu_style, settings_language(), v2_pxkey(), ctrlui_host_pad_on(), v2_mmkey()}, sizeof g_v2_redraw_key);
+                                      g_settings.custom_assets, g_settings.font_custom, g_settings.menu_style, settings_language(), v2_pxkey(), ctrlui_host_pad_on(), v2_mmkey(), v2_talkkey()}, sizeof g_v2_redraw_key);
     g_v2_left = g_v2_cat;
     v2_set_cat(g_v2_cat);
     if (test_getenv("FFD_TEST_F1_PIXIMP")) { g_v2_cat = g_v2_left = 4; g_v2_col = 1; select_row(R_PIXIMP); }  /* TEST: on the pixel assets import row */
@@ -427,6 +429,7 @@ static void v2_activate(void) {  /* A on a row: as the old menu */
     if (v2_confirm_row(g_sel)) v2_cf_open(g_sel);
     else if (g_sel == R_WINPOP) v2_pop_open(1);
     else if (g_sel == R_CHEATS) v2_pop_open(2);
+    else if (g_sel == R_JOBPTS) jobs_open();
     else if (g_sel == R_PXCUST) settings_ui_look(LOOK_FROM_SETTINGS);
     else if (g_sel == R_PXRM) {  /* one thing to remove: its question; else the player chooses */
         g_rmset = 0;
@@ -527,7 +530,7 @@ static int v2_switch_only(int pb) {
     if (g_v2_cf) return pb == PB_A;
     if (!g_v2_pop && g_v2_col == 0) return 0;
     if (pb == PB_LEFT || pb == PB_RIGHT) return value_row(g_sel);
-    return pb == PB_A && !(g_sel == R_FOLLY || g_sel == R_REMAP || g_sel == R_WINPOP || g_sel == R_CHEATS || g_sel == R_PXCUST || g_sel == R_PXRM || v2_confirm_row(g_sel));
+    return pb == PB_A && !(g_sel == R_FOLLY || g_sel == R_REMAP || g_sel == R_WINPOP || g_sel == R_CHEATS || g_sel == R_JOBPTS || g_sel == R_PXCUST || g_sel == R_PXRM || v2_confirm_row(g_sel));
 }
 static int v2t_hit(float x, float y);
 static void v2t_pointer_end(void);
@@ -606,7 +609,7 @@ static void v2_pointer(float x, float y, int click) {
         if (r == R_RESTORE && !inside(g_left_rect[r], x, y) && !inside(g_right_rect[r], x, y)) { v2_cf_open(r); return; }
         if (r == R_REMOVE || r == R_KEEPRM || (r == R_CUSTRM && !inside(g_left_rect[r], x, y) && !inside(g_right_rect[r], x, y))) { v2_cf_open(r); return; }
         if (r == R_REMAP) { rm_open(); return; }
-        if (r == R_WINPOP || r == R_CHEATS || r == R_PXCUST || r == R_PXRM) { v2_activate(); return; }
+        if (r == R_WINPOP || r == R_CHEATS || r == R_JOBPTS || r == R_PXCUST || r == R_PXRM) { v2_activate(); return; }
         if (value_row(r) && inside(g_left_rect[r], x, y)) change(-1);
         else if (!value_row(r) || x >= g_left_rect[r][0]) change(1);
         return;
@@ -672,7 +675,9 @@ static const char *v2_label(int r) {
     case R_BSTNOTE: return "Notice";
     case R_BSTUNDO: return g_bst_failed == 2 ? row_label(r) : "Undo reset";
     case R_MFACES: return "Menus";  /* under the heading "Portraits" */
-    case R_DFACES: return "Dialogue";
+    case R_DFACES: return "Portraits";  /* under the heading "Dialog windows" */
+    case R_THEIGHT: return "Height";
+    case R_MTEXT: return "Text";  /* under the heading "Dialog windows" */
     case R_WINR: return "Red";
     case R_WING: return "Green";
     case R_WINB: return "Blue";
@@ -942,11 +947,11 @@ static void v2_capture(void) {
 /* B 12-20: a draw-only frame (game_redraw) re-lays out the picture with the live settings; the menu asks for one after a change to a row
  * the picture depends on, and copies that frame for the preview */
 static Uint64 g_cust_at;  /* settings_cust.inc: when the last value was changed that the game does not show yet; 0 = none */
-static int g_v2_redraw, g_v2_redraw_key[17];
+static int g_v2_redraw, g_v2_redraw_key[18];
 int settings_ui_take_redraw(void) {
     if (!g_open || !v2_on() || g_pg == PG_MAP) return 0;
-    int key[17] = {g_settings.widescreen, settings_scaling(&g_settings), settings_field_zoom(&g_settings), g_settings.battle_full, g_settings.battle_lower,
-                   g_settings.battle_large, g_settings.dialog_full, g_settings.dialog_lower, g_settings.dialog_large, g_settings.pixel_mode, g_settings.custom_assets, g_settings.font_custom, g_settings.menu_style, settings_language(), v2_pxkey(), ctrlui_host_pad_on(), v2_mmkey()};
+    int key[18] = {g_settings.widescreen, settings_scaling(&g_settings), settings_field_zoom(&g_settings), g_settings.battle_full, g_settings.battle_lower,
+                   g_settings.battle_large, g_settings.dialog_full, g_settings.dialog_lower, g_settings.dialog_large, g_settings.pixel_mode, g_settings.custom_assets, g_settings.font_custom, g_settings.menu_style, settings_language(), v2_pxkey(), ctrlui_host_pad_on(), v2_mmkey(), v2_talkkey()};
     /* Customize: a choice the game's pictures don't follow yet asks for no draw (it would show the choice before); cust_apply asks when they do */
     const int waits = g_pg == PG_CUST && g_cust_at;
     if (memcmp(key, g_v2_redraw_key, sizeof key)) { memcpy(g_v2_redraw_key, key, sizeof key); if (!waits) g_v2_redraw = 1; }
@@ -1024,6 +1029,10 @@ static unsigned g_ex_now;  /* this frame's number (ex_tick works on the pictures
 static void ex_blit(ov_canvas *c, const uint8_t *px, int W, int H, float x, float y, float w, float h, float alpha);
 static void ex_scene(ov_canvas *c, int kind, float x, float y, float w, float h);
 static int ex_draw(ov_canvas *c, float bx, float by, float bw, float bh);
+static int g_ex_type = -1;  /* the example of "Text" types: its letters that are out now. -1 = it stands still, whole */
+static int ex_type_tick(int shown);
+static void ex_type_draw(ov_canvas *c, float bx, float by, float bw, float bh);  /* only the typed lines, over the picture (which leaves them out then) */
+static float g_ex_lines[4];  /* .. and where they are (page units) */
 /* Interface > Mini map away from the world map (owner 12-26: the picture changes with the choice, everywhere): a piece of the game's world map
  * (owner 12-27: in-game art; until then plain shapes) with the small map of that place on it. Place and size come from the same
  * function the game's own map uses (runtime/minimap.h), for this window and the chosen Picture size and Widescreen */
@@ -1122,8 +1131,8 @@ static const char *v2_more_title(int r) {
     if (r == R_KEEPRM) return "Kept download";
     if (r == R_MMPLACE || r == R_MMSIZE || r == R_MMAREA) return row_label(r);
     if (r == R_BSTNOTE || r == R_BSTSHOW || r == R_BSTUNDO) return row_label(r);
-    if (r == R_MFACES) return "Menu portraits";  /* (their labels in the group are "Menus" and "Dialogue") */
-    if (r == R_DFACES) return "Dialogue portraits";
+    if (r == R_MFACES || r == R_DFACES || r == R_THEIGHT) return row_label(r);  /* (their labels in the groups are "Menus", "Portraits" and "Height") */
+    if (r == R_MTEXT) return row_label(r);
     const char *const w = r == R_BWIDTH || r == R_BPOS || r == R_BSIZE ? "Battle windows: " : r == R_DWIDTH || r == R_DPOS || r == R_DSIZE ? "Dialog windows: " :
                           r == R_FF || r == R_FFMODE ? "Fast-forward: " : r == R_TSIZE || r == R_TMOVE || r == R_TBATTLE || r == R_TMENUS ? "Touch controls: " : "";  /* (these labels need their group's name) */
     snprintf(t, sizeof t, "%s%s", w, v2_label(r));
@@ -1174,7 +1183,7 @@ static uint64_t v2_mini_key(uint64_t h) {  /* a number for all the Preview's pic
     gl1_capture(&cw, &ch, &ser);
     const int which = v2_winprev_has(g_sel) || ex_row(g_sel) ? g_sel + 1 : v2_battle_row(g_sel) ? -1 : 0;  /* (most rows show the same one: v2_mini) */
     /* (the examples: also when one of their pictures is ready, other faces are read, or the look changes. Owner 12-28: "Menus" kept its picture on "Dialogue") */
-    const int n[11] = {ser, (int)savedpics_gen(), (int)g_wp_gen, which, padui_scene(), g_pix_w, g_pix_h, cw, (int)g_ex_now, ex_row(g_sel) ? custom_art_gen() : 0, ex_row(g_sel) && ctrlui_active()};
+    const int n[12] = {ser, (int)savedpics_gen(), (int)g_wp_gen, which, padui_scene(), g_pix_w, g_pix_h, cw, (int)g_ex_now, ex_row(g_sel) ? custom_art_gen() : 0, ex_row(g_sel) && ctrlui_active(), g_ex_type >= 0};
     const char *const saved = v2_saved_name();
     return dirty_mix(dirty_mix(dirty_mix(h, n, sizeof n), &g_settings, sizeof g_settings), saved ? saved : "", saved ? strlen(saved) + 1 : 0);
 }
@@ -1513,7 +1522,7 @@ static void v2_keybar(ov_canvas *c, int style, int pv) {
 /* ---- the live menu in layers (12-23, the glide at 4K): drawing the whole page in software for every step of the glide took ~45 ms at 3840x2160. So every
  * piece (a window, a row, a line of help, the hand ..) is drawn once into a picture of its own, kept by the graphics card and drawn again only when what it
  * shows changes (its hash); a step of the glide only places the pictures. All positions are whole pixels: at rest the page is the one drawn in one piece */
-enum { VL_RIGHT, VL_KEYS, VL_TITLE = VL_KEYS + 2, VL_PWIN, VL_PIC, VL_HWIN, VL_LTXT = VL_HWIN + 3, VL_BAR = VL_LTXT + 4 /* two for the help, two for the Preview's text: each always of one size */, VL_BAR1 /* (the bar beside a Preview, and without one) */, VL_HAND, VL_MARK, VL_ARROWS = VL_MARK + 4, VL_RWIN = VL_ARROWS + V2_AR_N, VL_OVER = VL_RWIN + 2, VL_INFO, VL_HEAD, VL_ROW = VL_HEAD + NCATS * V2_NG, VL_N = VL_ROW + R_COUNT };
+enum { VL_RIGHT, VL_KEYS, VL_TITLE = VL_KEYS + 2, VL_PWIN, VL_PIC, VL_HWIN, VL_LTXT = VL_HWIN + 3, VL_BAR = VL_LTXT + 4 /* two for the help, two for the Preview's text: each always of one size */, VL_BAR1 /* (the bar beside a Preview, and without one) */, VL_HAND, VL_MARK, VL_ARROWS = VL_MARK + 4, VL_RWIN = VL_ARROWS + V2_AR_N, VL_OVER = VL_RWIN + 2, VL_INFO, VL_TYPE /* the example's typed lines */, VL_HEAD, VL_ROW = VL_HEAD + NCATS * V2_NG, VL_N = VL_ROW + R_COUNT };
 _Static_assert(VL_N <= GL1_LAYER_MAP, "gl1.h: more layers");
 static struct { int x, y, w, h; uint64_t hash; } g_vl[VL_N];  /* window pixels */
 static struct { int id; float x, y, w, h, u0, v0, u1, v1, a; } g_vq[128];  /* what the last page is made of */
@@ -1601,6 +1610,7 @@ static int v2l_show(void) {  /* the page as it was put together last; 0: a pictu
 static void v2l_put_low(const v2l_low_t *s, int split, float a, float b) {  /* a lower window: alpha a above the row `split`, b from there down */
     const int l[3] = {s->pv ? VL_PWIN : VL_HWIN + s->win, VL_LTXT + s->slot + (s->pv ? 2 : 0), VL_PIC};
     for (int i = 0; i < (s->pv ? 3 : 2); i++) { v2l_put(l[i], 0, 0, -VL_FAR, split, a); v2l_put(l[i], 0, 0, split, VL_FAR, b); }
+    if (s->pv && g_ex_type >= 0) { v2l_put(VL_TYPE, 0, 0, -VL_FAR, split, a); v2l_put(VL_TYPE, 0, 0, split, VL_FAR, b); }
 }
 /* the windows, each at the size it has at rest; 1: it was drawn just now. RH: the rows' window over the help line is drawn once, at its usual height (a longer
  * help takes a little of it: stretched, v2l_put_tall) */
@@ -1732,6 +1742,7 @@ static void v2l_draw(int w, int h, const v2_item_t *it, int ni, float RH, float 
                 v2l_window(VL_PWIN, PX, PY, PW, PH, env);
                 if (v2l_begin(VL_LTXT + 2 + lo.slot, PX + 40, PY + 26, BOXX - 10 - (PX + 40) /* (always as wide: a texture of another size has to be made first, that takes longer than to send this one) */, PH - 30, v2l_hs(q, v2_pv_note()))) { v2_low_draw(&g_vld.c, L, 1); v2l_end(VL_LTXT + 2 + lo.slot); }
                 if (v2l_begin(VL_PIC, BOXX - 6, BOXY - 6, BOXW + 12, BOXH + 12, v2_mini_key(env_t))) { v2_low_draw(&g_vld.c, L, 2); v2l_end(VL_PIC); }
+                if (g_ex_type >= 0 && v2l_begin(VL_TYPE, g_ex_lines[0], g_ex_lines[1], g_ex_lines[2], g_ex_lines[3], v2l_hi(v2_mini_key(env_t), g_ex_type))) { ex_type_draw(&g_vld.c, BOXX, BOXY, BOXW, BOXH); v2l_end(VL_TYPE); }  /* (a letter more: only this piece is drawn) */
             } else {
                 v2l_window(VL_HWIN + lo.win, HX, L->HYv, HW, L->HHv, env);
                 if (v2l_begin(VL_LTXT + lo.slot, HX + 40, L->HYv + 4, HW - 60, L->HHv - 6, q)) { v2_low_draw(&g_vld.c, L, 1); v2l_end(VL_LTXT + lo.slot); }
@@ -1862,11 +1873,11 @@ static void v2_draw_page(int w, int h) {
     const int live = v2_glides() != 0;
     int same;  /* only the glide goes on */
     {
-        struct { unsigned in, sig, ex; int w, h, st, fg, ser, sg, wg, pop, cf, cfy, more, mouse, sel, cat, col, left, big, peek, pv, style, lift; float ox, oy; settings_t set; } key;
+        struct { unsigned in, sig, ex; int ty, w, h, st, fg, ser, sg, wg, pop, cf, cfy, more, mouse, sel, cat, col, left, big, peek, pv, style, lift; float ox, oy; settings_t set; } key;
         memset(&key, 0, sizeof key);
         int cw, ch;
         key.in = g_ui_inputs; key.w = w; key.h = h; key.st = v2_style_now(); key.fg = font_gen * 2 + font_menu; gl1_capture(&cw, &ch, &key.ser);
-        key.sg = savedpics_gen(); key.wg = g_wp_gen; key.ex = g_ex_now = ex_tick(pv); key.pop = g_v2_pop; key.cf = g_v2_cf; key.cfy = g_v2_cf_yes; key.sel = g_sel; key.cat = g_v2_cat;
+        key.sg = savedpics_gen(); key.wg = g_wp_gen; key.ex = g_ex_now = ex_tick(pv); key.ty = ex_type_tick(pv); key.pop = g_v2_pop; key.cf = g_v2_cf; key.cfy = g_v2_cf_yes; key.sel = g_sel; key.cat = g_v2_cat;
         key.col = g_v2_col; key.left = g_v2_left; key.big = g_v2_big; key.peek = g_v2_peek; key.pv = pv; key.style = kstyle; key.lift = g_v2_lift;
         key.ox = g_v2_ox; key.oy = g_v2_oy; key.more = g_v2_more; key.mouse = g_v2_mouse;
         memcpy(&key.set, &g_settings, sizeof g_settings);

@@ -92,6 +92,7 @@ typedef struct { uint8_t *own; const char **s; int n; } texts;
 static texts g_mon, g_item, g_sys, g_map, g_map_ja;
 static int g_lang = -2, g_es;
 static unsigned g_own_change;          /* language, art, places */
+static uint8_t *g_peek;                /* an entry each: shown because the player asked for it on the page (owner 12-30); forgotten when the page closes */
 static void texts_free(texts *t) { free(t->own); free(t->s); memset(t, 0, sizeof *t); }
 static void texts_read(texts *t, int sec, int per, int lang) {
     const uint8_t *m = g_book.msg;
@@ -212,7 +213,7 @@ int bst_open(void) {
     if (!g_open) { g_open = 1; places_kept(); story_read(); }
     return 1;
 }
-void bst_close(void) { g_open = 0; keep(); }
+void bst_close(void) { g_open = 0; if (g_peek) { free(g_peek); g_peek = NULL; g_own_change++; } keep(); }
 unsigned bst_change(void) {
     static unsigned art, now;
     static int show = -1;
@@ -247,8 +248,16 @@ static int own(const bd_entry *x) {
     const int s = state(x), show = bst_show();
     return s & X_MARKED || (show == BST_SHOW_DEFEATED ? s & X_BEATEN : seen(x) >= 0 || (show == BST_SHOW_STORY && s & X_STORY)) ? 1 : 0;
 }
+static int peeked(const bd_entry *x) { return g_peek && g_peek[x - g_book.entry]; }
+int bst_peek(int e) {
+    int new = 0;
+    if (!there() || e >= g_book.nentry || (!g_peek && !(g_peek = calloc((size_t)g_book.nentry, 1)))) return 0;
+    for (int i = e < 0 ? 0 : e; i < (e < 0 ? g_book.nentry : e + 1); i++) { new |= !g_peek[i]; g_peek[i] = 1; }
+    g_own_change += new != 0;
+    return new;
+}
 static int shown(const bd_entry *x) {  /* the record the list shows for it, -1 = "???": the one met last; never met: its first one, or the one the story knows */
-    if (!x || (bst_show() != BST_SHOW_ALL && !own(x))) return -1;
+    if (!x || (bst_show() != BST_SHOW_ALL && !own(x) && !peeked(x))) return -1;
     int r = seen(x);
     for (int i = 0; r < 0 && i < x->nrec; i++) if (g_story[g_book.of[x->rec + i]] & BS_MET) r = g_book.of[x->rec + i];
     return r >= 0 ? r : g_book.of[x->rec];
@@ -287,7 +296,7 @@ static int place_at(const bd_entry *x, int want, int *known, int *hidden, const 
     for (int i = 0; i < x->nsite; i++) {
         const bd_site *s = &g_book.site[x->site + i];
         const char *t = place_name(s);
-        const int v = been(s);
+        const int v = been(s) || peeked(x);
         int j = 0;
         while (j < n && strcmp(name[j], t)) j++;
         if (!*t || j == MOST) continue;

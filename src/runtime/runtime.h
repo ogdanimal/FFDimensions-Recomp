@@ -92,6 +92,7 @@ int ctrlui_by_pointer(void);                         /* 1 = the last input was t
 void ctrlui_input_pointer(void);                     /* padui: mouse or touch used */
 int rt_cmd_layout(void);                            /* step 4a: the main-menu single-window layout is applied this frame (enhance.c) */
 int rt_save_compact(void);                         /* step 6c: the compact save list is applied (latched at the save scene's widget build) */
+void ctrlui_window_fill(int cui, int h, uint32_t *out, int n);  /* the colours of a window h high, from its top down (softface.h) */
 void ctrlui_window_color(int rgb15);                /* #11: the controller look's window colour, r << 10 | g << 5 | b (0..31) */
 int ctrlui_active(void);                             /* 1 = controller presentation now */
 void ctrlui_hide_pad(int on);                       /* the field slide pad not drawn: from a two-finger cancel to the next press (touchq.c) */
@@ -306,6 +307,7 @@ int rt_ws_dx(void);                    /* the margin on each side of the 640 box
 int rt_ws_full_dx(void);               /* the same to the picture's real edge (rt_ws_dx: a menu's margin, at most 16:9) */
 int rt_msg_shown(void);                 /* a field message is on screen (enhance.c, enhance113.c) */
 int rt_field_shown(void);  /* the field or the world map, no menu page, shop or save screen over it; 2 = a message is up (rewards.c, rewards113.c) */
+int rt_msg_tight(void);                 /* a list is open above a Low message window: it has no room for the key hints (talkbox.h) */
 float rt_msg_edges(int dw, int dh, float *right, float *bottom);  /* a bottom message's edges in window pixels (its unit in pixels, 0 = none) */
 int rt_ui_pushed(void);                /* enhance.c: how much lower BattleDraw's window block is being drawn right now (order B; 0 = not in it) */
 int rt_ws_dy(void);                    /* order B: the margin above / below the 384 box (0 = 5:3 and wider, or off) */

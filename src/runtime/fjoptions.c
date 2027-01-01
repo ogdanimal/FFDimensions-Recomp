@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef struct { const char *name; int n; const char *value[9]; const char *help; } opt_t;
+typedef struct { const char *name; int n; const char *value[JP_STORY_COUNT]; const char *help; } opt_t;
 #define NUMBER 101  /* 0 normal, 1 none, 2 .. 100 = 1 .. 99 */
 #define ONOFF 2, {"Off", "On"}
 #define ALLOW 2, {"Not allowed", "Allowed"}
@@ -22,7 +22,11 @@ static const opt_t k_opt[FO_COUNT] = {
     [FO_FORBIDDEN] = {"Forbidden job in the final part", ONOFF, "On: you can't use one of your jobs in the final part."},
     [FO_LAST] = {"Jobs in the final part", 3, {"All", "Choose five", "Random five"}, NULL},
     [FO_SHARE] = {"Share jobs in the final part", 2, {"On", "Off"}, NULL},
-    [FO_PRESET] = {"Preset", 4, {"Own mix", "Light", "Balanced", "Chaos"}, NULL},
+    [FO_TOPS] = {"Top job levels", 3, {"Standard", "Shuffled", "Custom"}, NULL},
+    [FO_STORY] = {"Points from the story", JP_STORY_COUNT, {"Standard", "None", "Half", "2x", "3x", "4x", "6x", "8x", "12x", "16x", "Shuffled", "Random"}, NULL},
+    [FO_MOVEJP] = {"Move job points", ALLOW, "Can you take job points back and give them to another job?"},
+    [FO_EXTRAJP] = {"Extra job points", ALLOW, "The cheat that adds job points."},
+    [FO_PRESET] = {"Preset", 4, {"Custom", "Light", "Balanced", "Chaos"}, NULL},
     [FO_CHESTS] = {"Chests", 2, {"Standard", "Shuffled"}, "Shuffled: chests and hidden finds of a chapter swap items."},
     [FO_COLLECT] = {"Collectibles", 2, {"Standard", "Shuffled"}, "Shuffled: fangs and Mog coins in other chests of their area."},
     [FO_BOXES] = {"Monster chests", 3, {"Standard", "Shuffled", "Any chest"}, NULL},
@@ -63,7 +67,7 @@ static const char *const k_set_help[4] = {"Every job of the side can be drawn.",
 static const char *const k_rule_help[4] = {"Use every job before you take one twice. Only a reminder.", "The heroes can take any of the drawn jobs.",
                                            "Each hero gets one job of the draw and keeps it.", "All heroes take the newest job of the draw."};
 
-int fo_page(int o) { return o < FO_PRESET ? FOP_JOBS : o < FO_EXP ? FOP_RANDOM : o < FO_SAVES ? FOP_RULES : FOP_SAVING; }
+int fo_page(int o) { return o < FO_TOPS ? FOP_JOBS : o < FO_PRESET ? FOP_POINTS : o < FO_EXP ? FOP_RANDOM : o < FO_SAVES ? FOP_RULES : FOP_SAVING; }
 int fo_number(int o) { return k_opt[o].n == NUMBER; }
 const char *fo_name(int o) { return k_opt[o].name; }
 int fo_picks(const fj_settings_t *s, int o) { return o == FO_SET && s->nodraw == FJ_OWN_CHOICE; }
@@ -83,6 +87,10 @@ static uint32_t *field(fj_settings_t *s, int o) {
     case FO_FORBIDDEN: return &s->forbidden;
     case FO_LAST: return &s->last;
     case FO_SHARE: return &s->split;
+    case FO_TOPS: return &s->tops;
+    case FO_STORY: return &s->story;
+    case FO_MOVEJP: return &s->movejp;
+    case FO_EXTRAJP: return &s->extrajp;
     case FO_PRESET: return &s->preset;
     case FO_ORDER: return &s->order;
     case FO_ABILITIES: return &s->abils;
@@ -129,6 +137,11 @@ static void set(fj_settings_t *s, int o, int i) {
         if (i == FJ_OWN_CHOICE && s->nodraw != FJ_OWN_CHOICE) s->jobs = FJ_CLASSIC;
         if (i != FJ_OWN_CHOICE && s->nodraw == FJ_OWN_CHOICE) s->jobs = FJ_ALL_JOBS;
     }
+    if (o == FO_TOPS && i == FJ_TOPS_OWN) {  /* the own levels begin with 15 for all: 20 for all would be the standard */
+        int low = 0;
+        for (int k = 0; k < (int)sizeof s->top; k++) low |= s->top[k] != JP_TOP;
+        if (!low) memset(s->top, 15, sizeof s->top);
+    }
     *field(s, o) = o == FO_SET ? k_set[i] : (uint32_t)i;
  }
 
@@ -154,12 +167,13 @@ const char *fo_grey(const fj_settings_t *s, int o) {
     if (o == FO_SAVESPER && s->saves < 2) return "Only with a number of saves.";
     if ((o == FO_CHAPSAVE && !s->saves) || (o == FO_GAMEOVER && !s->saves && !s->quicksave)) return "Only when saves are limited.";
     if (o == FO_ORDER && !s->nodraw) return "Not with a job draw: there the code gives the jobs.";
-    if (o > FO_PRESET && fo_page(o) == FOP_RANDOM && s->preset) return "The preset sets this. \"Own mix\" lets you choose.";
+    if (o > FO_PRESET && fo_page(o) == FOP_RANDOM && s->preset) return "The preset sets this. \"Custom\" lets you choose.";
     if (o == FO_EASYSTART && s->foes != 2) return "Only with Random encounters on Wild.";
     if (o >= FO_ABILITIES && o <= FO_GEAR && !s->nodraw && !s->njobs) return "Nobody gets a job: number of jobs is \"Jobless only\".";
     if (o == FO_COLLECT && !s->chests) return "Needs Chests on Shuffled.";
     if (s->nodraw == FJ_OWN_CHOICE ? o > FO_CROSS && o <= FO_SHARE && o != FO_SET && o != FO_JOBLESS && o != FO_RULE : s->nodraw && o > FO_CROSS && o <= FO_SHARE) return "Needs the job draw.";
     if (!s->nodraw && !s->njobs && o <= FO_SHARE && o != FO_DRAW && o != FO_NJOBS) return "Nobody gets a job: number of jobs is \"Jobless only\".";
+    if (o >= FO_TOPS && o <= FO_EXTRAJP && !s->nodraw && !s->njobs) return "Nobody gets a job: number of jobs is \"Jobless only\".";
     if (o == FO_FORBIDDEN) {
         fj_settings_t n = *s;
         fj_normal(&n);
@@ -179,6 +193,7 @@ const char *fo_grey(const fj_settings_t *s, int o) {
 const char *fo_note(const fj_settings_t *s, int o) {
     fj_settings_t n = *s;
     fj_normal(&n);
+    if (o == FO_TOPS && fj_low(&n)) return "Careful: no job can go very high, so this run will be really hard.";
     if (o == FO_BOXES && !n.preset && !n.chests) return "\"Any chest\" needs Chests on Shuffled.";
     if (o == FO_RULE && !n.nodraw && n.njobs > 4) return "Some rules need four jobs or fewer.";
     if (o == FO_RULE && !n.nodraw && n.njobs < 4 && n.rule == FJ_RULE_ANY) return "\"Fixed per hero\" needs four jobs.";
@@ -189,8 +204,12 @@ const char *fo_help(const fj_settings_t *s, int o) {
     fj_settings_t n = *s;
     fj_normal(&n);
     if (o == FO_PRESET) return n.preset == 1 ? "Light: chests, shops and spells. Good for a first run." : n.preset == 2 ? "Balanced: a bit of everything, but not bosses or equipment." :
-                               n.preset ? "Chaos: everything at its wildest, bosses too. Very hard!" : "Own mix: choose what is shuffled.";
+                               n.preset ? "Chaos: everything at its wildest, bosses too. Very hard!" : "Custom: choose what is shuffled.";
     if (o > FO_PRESET && fo_page(o) == FOP_RANDOM) fj_shuffle(s, &n);  /* under a preset: what it does */
+    if (o == FO_TOPS) return n.tops == FJ_TOPS_SHUFFLED ? "Luck decides how high each job can go." : n.tops ? "You decide how high each job can go. Open this to set it." : "Every job can go up to level 20.";
+    if (o == FO_STORY) return n.story == JP_STORY_STANDARD ? "The story gives job points like in the original game." : n.story == JP_STORY_NONE ? "The story gives no job points." :
+                              n.story == JP_STORY_HALF ? "The story gives half as many job points." : n.story == JP_STORY_SHUFFLED ? "You get the same total, but each gift is bigger or smaller." :
+                              n.story == JP_STORY_RANDOM ? "Each gift can be anything from one point to twice as many." : "The story gives more job points.";
     if (o == FO_EASYSTART) return n.hardstart ? "Off: strong groups can show up right at the start." : "On: no super strong monsters before your first jobs.";
     if (o == FO_BOXES) return n.boxes == 1 ? "Monster chests of the same chapter trade places." : n.boxes ? "A monster can wait in normal chests too." : "Monster chests are where they always are.";
     if (o == FO_FOES) return n.foes == 1 ? "Other monsters of the same chapter, about as strong." : n.foes ? "Other monsters of the same chapter, weaker or stronger." : "You meet the same monsters as always.";
@@ -274,11 +293,32 @@ static const char *const k_more[FO_COUNT] = {
         "• Off: each side keeps its own\n"
         "• Late jobs need \"Jobs from both sides\" too\n"
         "Example: Dark has a Monk. With On, Sarah can be one too.",
+    [FO_TOPS] = "How high can each job go?\n"
+        "• Standard: up to level 20\n"
+        "• Shuffled: luck picks a top level for each job\n"
+        "• Custom: you pick it for each job\n"
+        "• Some extras need a job at level 20\n"
+        "Example: Dragoon stops at level 3. Thief goes up to 20!",
+    [FO_STORY] = "How many job points does the story give you?\n"
+        "• None: no points at all\n"
+        "• Half or 2x and more: fewer or more points\n"
+        "• Shuffled: the same total, but gifts are bigger or smaller\n"
+        "• Random: each gift is a surprise\n"
+        "Example: a gift has 5 points. With 2x, you get 10.",
+    [FO_MOVEJP] = "Can you take back job points and use them again?\n"
+        "• Not allowed: a point stays where you put it\n"
+        "• Allowed: go to Job points in the settings, under Game\n"
+        "• Only points for levels a job hasn't reached yet\n"
+        "Example: take 2 points from Monk and give them to Bard.",
+    [FO_EXTRAJP] = "A cheat that gives you job points.\n"
+        "• Not allowed: you can't use it\n"
+        "• Allowed: go to Job points in the settings, under Game\n"
+        "Example: add 10 points and raise your favorite job.",
     [FO_PRESET] = "Ready-made mixes. Just pick one!\n"
         "• Light: a few things change. Good for the first time\n"
         "• Balanced: a lot changes, but not the bosses\n"
         "• Chaos: everything changes. Very hard!\n"
-        "• Own mix: you choose everything\n"
+        "• Custom: you choose everything\n"
         "Example: play Light first, and Chaos later.",
     [FO_CHESTS] = "What's in the treasure chests?\n"
         "• Standard: the same as always\n"

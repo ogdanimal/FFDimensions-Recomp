@@ -11,6 +11,7 @@
 #include "../runtime/tilefill.h"
 #include "../runtime/tilehole.h"
 #include "../runtime/runtime.h"
+#include "touchq.h"
 #include "../runtime/ff.h"
 #include "../runtime/placebtn.h"
 #include "../runtime/rewards.h"  /* run_hold (script key "run") */
@@ -341,7 +342,22 @@ static void padui_tap(int action, float x, float y) { g_padui_tapping = 1; game_
 
 int rt_bui_large(void);  /* enhance.c */
 float rt_bui_large_f(void);
-void game_touch_reset(void) { uint64_t a[2] = {g_env, g_act}; guest_call(g_ctx, g_sym_reset_touch, 2, a); }
+int game_touch_look(void) {
+    const uint64_t t = guest_call(g_ctx, IMG(0x37ff24), 0, NULL);  /* GetTouchInfo: the panel, + 0x3c in the view (none yet: a very small number) */
+    if (t < 0x1000) return 0;
+    const uint8_t *const p = (const uint8_t *)(uintptr_t)t;
+    return (p[0x54] ? TOUCHQ_NEW : 0) | (p[6] ? TOUCHQ_HELD : 0);
+}
+/* resetTouch clears the panel only. The field's MenuWidget (FieldClass +0xfbd8: the slide pad, the Menu button) keeps the item the finger was on until a release, and with one it
+ * takes no new press (MenuWidget::Update 0x4134a4): the first slide after the two-finger hold did not walk (M 12-31). So its ResetActiveItem too, as the game does it itself when
+ * the field begins (ModeInit): it lets the item go, with no release, so no A key */
+void game_touch_reset(void) {
+    uint64_t a[2] = {g_env, g_act};
+    guest_call(g_ctx, g_sym_reset_touch, 2, a);
+    const uint64_t gc = game_gc();
+    uint64_t w = gc && *(const int *)(uintptr_t)(gc + 0x175f8) == 3 ? *(const uint64_t *)(uintptr_t)(gc + 0x350d0 + 0xfbd8) : 0;  /* scene 3 = the field */
+    if (w) guest_call(g_ctx, IMG(0x413884), 1, &w);
+}
 void game_touch(int action, int id, float x, float y) {
     uint64_t a[4] = {g_env, g_act, (uint64_t)(uint32_t)action, (uint64_t)(uint32_t)id};
     g_ctx->v[0].d[0] = g_ctx->v[0].d[1] = 0;

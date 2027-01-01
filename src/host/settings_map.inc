@@ -9,6 +9,7 @@
 int settings_ui_map_close(void) { if (!g_open || g_pg != PG_MAP) return 0; settings_ui_close(); return 1; }
 static void map_closed(void) { if (g_pg == PG_MAP) { g_pg = PG_NONE; mappage_close(); } }  /* settings_ui_close, by whatever way */
 static void map_press(int pb) { if (mappage_press(pb)) settings_ui_close(); }
+static void map_release(int pb) { mappage_release(pb); }
 static void map_touch(int action, float x, float y) { if (mappage_touch(action, x, y)) settings_ui_close(); }
 /* two fingers on the page: closer or farther apart (the first one alone is the pointer) */
 static tf_t g_two;

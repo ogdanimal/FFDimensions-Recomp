@@ -105,6 +105,13 @@ static const char *const k_row_more[R_COUNT] = {
         "• On: the Job page gets a second list\n"
         "• Turned off again, such a hero becomes Jobless\n"
         "Example: Sol is a Light hero. With On, he can be a Ranger.",
+    [R_JOBPTS] =
+        "Job levels stop at a limit, and job points raise it. You can change both here.\n"
+        "• Pick how many points the story gives you, or add extra ones\n"
+        "• Pick the limit: how high levels can go without points, 0 to 20\n"
+        "• Take points back and use them for another job\n"
+        "• Pick if a job then keeps or loses its levels and abilities\n"
+        "Example: take 2 points back from Monk and use them for Thief.",
     [R_CHEATS] =
         "A little help when you need it.\n"
         "• Refill HP / MP: everybody is full again\n"
@@ -386,16 +393,40 @@ static const char *const k_row_more[R_COUNT] = {
         "• In a Rift, only that Rift's bestiary is emptied\n"
         "It asks you first, and you can undo it.",
     [R_MFACES] =
-        "Do you want to see the heroes' faces in the menu?\n"
-        "• On: the main menu, Status and Job show them\n"
-        "• Off: the menu as before\n"
-        "It needs an art pack with face pictures\n"
+        "How do you want to see the heroes in the menus?\n"
+        "• Sprites: You see the game's small sprites\n"
+        "• Pixel art: You see their faces in pixel art\n"
+        "• HD art: You see their faces in smooth, detailed art\n"
+        "The faces need an art pack with face pictures\n"
         "and the controller look.",
+    [R_MTEXT] =
+        "How should the words appear when someone talks?\n"
+        "• Instant: You see all the words at once\n"
+        "• Slow, Normal, Fast: The words appear one letter at a time\n"
+        "If you don't want to wait, tap or press once to see the whole page. Do it again to go on.\n"
+        "Questions always appear all at once.",
     [R_DFACES] =
-        "Do you want to see who is talking?\n"
-        "• On: their face is in the message window\n"
-        "• Off: the message window as before\n"
-        "It needs an art pack with face pictures.",
+        "Do you want to see the face of the person who is talking?\n"
+        "• Small: The face fits inside the window\n"
+        "• Medium: The face is a little taller than the window\n"
+        "• Large: The face is a lot taller than the window\n"
+        "• Off: You don't see a face when someone talks\n"
+        "You need an art pack with face pictures for this.",
+    [R_TNAME] =
+        "Where should the speaker's name go?\n"
+        "• Own box: The name has its own small box above the window\n"
+        "• Inside: The name is the first line inside the window\n"
+        "With Inside, you can also pick how tall the window is.",
+    [R_TPLACE] =
+        "Where should the face go?\n"
+        "• Inside: The face is inside the window\n"
+        "• Outside: The face sticks out on the left of the window\n"
+        "You need an art pack with face pictures for this.",
+    [R_THEIGHT] =
+        "How tall should the window be when someone talks?\n"
+        "• Low: A short window, so you can see more of the game\n"
+        "• Middle: The lines have the normal space between them\n"
+        "• High: A tall window with extra space around the text",  /* (with the name in its own box the row is grey, and row_off's line above this says why) */
     [R_REMAP] =
         "Do you want other buttons?\n"
         "• Pick what you want to do, then press the new button\n"

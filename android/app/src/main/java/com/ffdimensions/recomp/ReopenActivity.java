@@ -84,26 +84,19 @@ public class ReopenActivity extends Activity {
         }
     }
 
-    /** The process pid is the game's: its name is the package's own. */
-    private boolean gameRuns() {
-        if (pid <= 0 || pid == Process.myPid() || !new File("/proc/" + pid).exists()) return false;
-        byte[] b = new byte[256];
-        try (FileInputStream f = new FileInputStream("/proc/" + pid + "/cmdline")) {
-            int n = f.read(b), k = 0;
-            while (k < n && b[k] != 0) k++;
-            return new String(b, 0, k).equals(getPackageName());
-        } catch (java.io.IOException e) {
-            return false;
-        }
-    }
-
-    /** A game that is not the one we ended: the player opened it meanwhile. It goes on, this page is over. */
-    private boolean anotherGameRuns() {
+    /** A process of the game (its name is the package's own): old = the one we end, else any other. Android's own list, only this app's processes: in a
+     *  release, which can't be debugged, /proc shows this process nothing of the game's (M 12-30: "gone after 0 ms" while it ran). */
+    private boolean runs(boolean old) {
         android.app.ActivityManager m = (android.app.ActivityManager)getSystemService(ACTIVITY_SERVICE);
-        java.util.List<android.app.ActivityManager.RunningAppProcessInfo> l = m == null ? null : m.getRunningAppProcesses();  /* (only this app's own) */
-        if (l != null) for (android.app.ActivityManager.RunningAppProcessInfo i : l) if (i.pid != Process.myPid() && i.pid != pid && getPackageName().equals(i.processName)) return true;
+        java.util.List<android.app.ActivityManager.RunningAppProcessInfo> l = m == null ? null : m.getRunningAppProcesses();
+        if (l != null) for (android.app.ActivityManager.RunningAppProcessInfo i : l) if (i.pid != Process.myPid() && (i.pid == pid) == old && getPackageName().equals(i.processName)) return true;
         return false;
     }
+
+    private boolean gameRuns() { return runs(true); }
+
+    /** A game that is not the one we ended: the player opened it meanwhile. It goes on, this page is over. */
+    private boolean anotherGameRuns() { return runs(false); }
 
     private void endGame() {
         if (gameRuns()) {

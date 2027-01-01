@@ -19,6 +19,8 @@ int anyjob_menu_side(const uint8_t *mem);  /* CreateMemberMenuCommand: 1 = make 
 int anyjob_page(void);
 void anyjob_ask(void);            /* the button / a tap: the other list, please */
 const char *anyjob_word(int side);
+const char *anyjob_points_word(void);  /* "Job points" */
 void anyjob_frame(void);          /* once per logic tick, between renders (padui_frame) */
+extern int anyjob_note_menu;     /* set with a note: it is for a page of the game's menu, at its top edge, and goes with the menu */
 extern char anyjob_note[480];     /* a line for the player; the host shows it and clears it. "-" = take the last one away */
 int rt_field_idle(void);          /* rewards.c / rewards113.c: on the field with nothing running */

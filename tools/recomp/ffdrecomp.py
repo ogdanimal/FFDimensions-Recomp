@@ -153,6 +153,7 @@ HOST_REPLACE = {
     0x3eddd4,  # GameClass::SaveGameData(int slot): counted
     0x3ee190,  # GameClass::LoadSuspendData(): the title's Resume
     0x3f149c, 0x3dfc50,  # GameClass::GetGameData(char *) / InitGameData(): the map page's visited maps come and go with the save (mapseen.c)
+    0x3e7024, 0x3dffac,  # GameClass::AddJp(int, int) / ReadStartData(): the story's job points, a new game's free levels (jobwork.c)
     0x3e1680,  # GameClass::StartSaveScene(int mode): 3 = the title's Resume page
     0x3fc4e8, 0x409e80,  # MenuClass::MenuSelectFunc() / DrawMainMenu(MtxGraphics3D *, int): Save and Quick Save grey
     0x3d05fc, 0x3d0624,  # FieldClass::IsSaveMenuEnabled() / IsSaveMenuVisible(): the field's own Save

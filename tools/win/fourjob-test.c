@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#define TOPS_GOLDEN 0x0d997d5f75a7b049ull  /* the top levels fj_tops draws for 100000 setups */
 #define GOLDEN_FINAL 0x8e609826b62e56c3ull  /* the same over the final part of 3000 setups */
 #define GOLDEN 0xc27f8ef8bb2c14a6ull  /* the reference's hash over generated(), see main */
 static int g_fail;
@@ -100,7 +101,7 @@ static void options(void) {
         fo_text(&t, q, sizeof q);
         fj_defaults(&v);
         w = t; fj_normal(&w); v.seed = w.seed;
-        w.exp = v.exp; w.gil = v.gil; w.ap = v.ap; w.encounters = v.encounters; w.speed = v.speed; w.difficulty = v.difficulty; w.levelcap = v.levelcap; w.run = w.invincible = w.refill = w.addgil = w.follow = 0;
+        w.exp = v.exp; w.gil = v.gil; w.ap = v.ap; w.encounters = v.encounters; w.speed = v.speed; w.difficulty = v.difficulty; w.levelcap = v.levelcap; w.run = w.invincible = w.refill = w.addgil = w.follow = w.tops = w.story = w.movejp = w.extrajp = 0; memset(w.top, JP_TOP, sizeof w.top);
         char z[400];
         fo_shuffle_text(&t, z, sizeof z);
         text += (z[0] == 0) == fj_shuffles(&w) || strlen(z) > 200;
@@ -294,7 +295,7 @@ int main(int argc, char **argv) {
         OK(tried > 190000 && !none && no > 1000, "a side whose jobs are all the same has no forbidden job");
     }
     OK(raw_decode(0x30, 0, -1, &r) == 0 && r.seed == 5, "a code built by hand");
-    OK(raw_decode(0x20, 0, -1, &r) == -2 && raw_decode(0x40, 0, -1, &r) == -2, "another form: a newer version's");
+    OK(raw_decode(0x20, 0, -1, &r) == -2 && raw_decode(0x50, 0, -1, &r) == -2, "another form: a newer version's");
     OK(raw_decode(0x38, 0, -1, &r) == -1 && raw_decode(0x30, 1, -1, &r) == -1 && raw_decode(0x3c, 1, -1, &r) == -1 && raw_decode(0x32, 0, -1, &r) == -1 && raw_decode(0x3f, 7, -1, &r) == -1 && raw_decode(0x3f, 31, -1, &r) == -1, "length and parts differ: no code");
     OK(raw_decode(0x38, 1, -1, &r) == -2 && raw_decode(0x34, 2, -1, &r) == -2 && raw_decode(0x3c, 3, 87, &r) == -2 && raw_decode(0x32, 4, -1, &r) == -2 && raw_decode(0x31, 8, -1, &r) == -2, "a part that is all standard, a spare bit");
     OK(raw_decode(0x32, 4, 49, &r) == 0 && r.chests == 1 && raw_decode(0x32, 4, 48, &r) == -2 && raw_decode(0x32, 4, 51, &r) == -2 && raw_decode(0x31, 8, 49, &r) == 0 && r.foes == 1 && raw_decode(0x31, 8, 50, &r) == -2, "the randomizer's parts: light chests and monsters can be read; levels and options for later need a newer version");
@@ -594,6 +595,53 @@ int main(int argc, char **argv) {
         OK(!off && on == 1 && dark && dv && !guest && g[0] == 0xfe && g[1] == 3 && fj_lock_set(NULL) == 0 && !fj_lock_on(), "the lock's three bytes");
         s.cross = 1; int c0 = fj_lock_cross(); fj_lock_set(&s); int c1 = fj_lock_cross(); s.cross = 0; fj_lock_set(&s);
         OK(!c0 && c1 && !fj_lock_cross(), "side 3 only in a run with jobs from both sides");
+    }
+    {   /* job points in a run: top levels, the story's points, moving, extra ones */
+        fj_settings_t p, q; char c[FJ_CODE_SIZE], o[FJ_CODE_SIZE]; fj_draw_t e; uint8_t top[JP_JOBS]; uint64_t y = 5;
+        int a = 1, longest = 0;
+        fj_defaults(&p); p.seed = 9; fj_encode(&p, o); p.movejp = 1; a = a && !fj_encode(&p, c) && strlen(c) == strlen(o) + 10 && !fj_decode(c, &q) && q.movejp && !q.tops && c[4] == '6';
+        p.top[3] = 7; fj_encode(&p, o); a = a && !strcmp(o, c);  /* (own levels count only with tops 2) */
+        OK(a, "one option of job points: eight letters more, form 3");
+        a = 1;
+        for (int i = 0; i < 200000; i++) {  /* every number of 75 bits comes back */
+            fj_defaults(&p); p.seed = 9; p.tops = FJ_TOPS_OWN;
+            for (int k = 0; k < 17; k++) p.top[k] = i < 17 ? (k == i ? 0 : 20) : i < 34 ? (k == i - 17 ? 20 : 0) : (uint8_t)below(&y, 21);
+            if (i & 1) { p.exp = 8; p.chests = 1; p.saves = 100; p.late = 1; }
+            if (fj_encode(&p, c) || fj_decode(c, &q) || memcmp(q.top, p.top, 17) || q.tops != FJ_TOPS_OWN || c[4] != ((i & 1) ? '9' : '8')) { a = 0; break; }
+            int n = 0; for (const char *z = c + 3; *z; z++) n += *z != '-';
+            if (n > longest) longest = n;
+        }
+        OK(a && longest == FJ_CODE_CHARS, "own top levels: the same after the code, 60 letters at most");
+        long acc = 0, tried = 0;
+        for (int i = 4; c[i]; i++) for (int k = 0; k < 32 && c[i] != '-'; k++) if (k_a32[k] != c[i]) { strcpy(o, c); o[i] = k_a32[k]; acc += fj_decode(o, &q) != -1; tried++; }
+        OK(!acc && tried == 60 * 31, "every wrong letter of the longest code is noticed");
+        p.top[0] = 21; a = fj_encode(&p, c) == -1; memset(p.top, 20, 17); fj_normal(&p); a = a && !p.tops;
+        fj_defaults(&p); p.njobs = 0; p.tops = 1; p.story = JP_STORY_2X; p.movejp = p.extrajp = 1; fj_normal(&p); a = a && !p.tops && !p.story && !p.movejp && !p.extrajp;
+        fj_defaults(&p); p.seed = 3; p.nodraw = FJ_ANY_JOB; p.story = JP_STORY_2X; q = p; fj_normal(&q); a = a && !q.seed;
+        p.story = JP_STORY_RANDOM; q = p; fj_normal(&q); a = a && q.seed == 3; p.story = 0; p.tops = 1; q = p; fj_normal(&q); a = a && q.seed == 3;
+        OK(a, "over 20 refused; all 20 = the standard; nobody has a job: nothing; the seed stays only where it is used");
+        int first = 0, best = 0, few = 0, n = 0, seen[21] = {0}; uint64_t th = FNV0;
+        for (int i = 0; i < 100000; i++) {
+            fj_defaults(&p); p.seed = (uint64_t)i * 7919 + 1; p.tops = FJ_TOPS_SHUFFLED; p.njobs = 1 + (uint32_t)i % 6; p.shared = i / 6 % 2; p.dup = i / 12 % 2; p.cross = i / 24 % 2; p.late = i / 48 % 2;
+            if (i % 5 == 4) { p.nodraw = FJ_ANY_JOB; p.shared = p.dup = p.late = 0; }
+            fj_normal(&p);
+            if (fj_draw(&p, &e)) continue;
+            n++; fj_tops(&p, &e, top); th = fnv(th, top, sizeof top);
+            for (int side = 0; side < 2; side++) {
+                int m = 0, t20 = 0;
+                for (int k = 0; k < e.n; k++) if (top[e.job[side][k]] > m) m = top[e.job[side][k]];
+                for (int j = 2; j <= 18; j++) t20 += top[j] == 20 && (p.cross || j <= 8 || (j & 1) != side);
+                if (e.n) { first += top[e.job[side][0]] < 10; best += m != 20; } else few += t20 < 4;
+            }
+            for (int j = 2; j <= 18; j++) seen[top[j]]++;
+            if (top[0] != 20 || top[1] != 20 || top[19] != 20) few++;
+        }
+        OK(n > 90000 && !first && !best && !few && seen[3] && seen[5] && seen[8] && seen[12] && seen[15] && !seen[4], "shuffled tops: the first job 10 or more, one job 20, without a draw four jobs 20");
+        printf("tops %016llx\n", (unsigned long long)th);
+        OK(th == TOPS_GOLDEN, "shuffled tops as ever (never change them: they are what a code means)");
+        fj_defaults(&p); p.seed = 9; p.tops = FJ_TOPS_OWN; memset(p.top, 10, 17); a = fj_low(&p); p.tops = FJ_TOPS_SHUFFLED; a = a && !fj_low(&p); p.tops = 0; a = a && !fj_low(&p);
+        fj_defaults(&p); p.seed = 9; p.tops = FJ_TOPS_OWN; memset(p.top, 10, 17); fj_draw(&p, &e); p.top[e.job[0][0] - 2] = 11; p.top[e.job[1][0] - 2] = 11; a = a && !fj_low(&p);
+        OK(a, "the hint: only where a side has no job past 10");
     }
     printf("%s\n", g_fail ? "FAILED" : "all passed");
     options();

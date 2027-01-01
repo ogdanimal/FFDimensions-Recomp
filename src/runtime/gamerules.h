@@ -12,6 +12,12 @@ typedef struct {
     int level_cap;                 /* 99, 150, 255 */
     int always_run, invincible;
     int refill, add_gil;           /* the two cheats may be used */
+    int job_story;                 /* the story's job points: JP_STORY_*, and what they are drawn from (jobwork.h) */
+    uint64_t job_seed;
+    int job_free;                  /* a new game's free levels */
+    int job_costs, job_all, job_forget;  /* raising a job uses a point; points for levels it has can be taken back; it then loses the abilities */
+    int job_move, job_extra;       /* the page may be used; extra points may be added */
+    const uint8_t *job_top;        /* a run's top level of each job, by its id; NULL = 20 */
     int any_job;                   /* the other side's jobs too (anyjob.h) */
 } game_rules_t;
 

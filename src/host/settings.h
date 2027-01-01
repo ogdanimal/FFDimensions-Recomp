@@ -22,7 +22,7 @@ typedef struct {
     int volume;          /* master volume, percent 0..100 */
     int music_resume;    /* issue #15 (v0.6.1): 1 (default) = after a battle the area's song goes on where it was; 0 = from the top, as the original */
     int run_code;        /* 1 (default) = during a run its code stands small in the lower left corner (runmark.c, owner 12-23) */
-    int menu_portraits;  /* 0.9.3: 1 (default) = the controller look's menu pages show the members' portraits when the art pack has them (runtime/portraits.h); 0 = the pages as before */
+    int menu_portraits;  /* what the controller look's menu pages show of the members (runtime/portraits.h): PT_SPRITES, PT_PIXEL (default) or PT_HD; without an art pack that has them, the sprites */
     int menu_sounds;     /* 1 (default) = a sound for moving, choosing and going back in menus (the game's and ours); 0 = silent (owner 12-23) */
     int pause_unfocused; /* pause the game and its sound while the window is in the background */
     /* enhancements (gen 13; docs/NOTES.md "Image options", "Fast-forward", "Widescreen"); 0 = the original everywhere */
@@ -45,7 +45,9 @@ typedef struct {
     int difficulty;      /* owner 12-12: 0 easy, 1 normal (default, the original), 2 hard (rewards.h) */
     int level_cap;       /* owner v0.1.1: 99 (default, the original), 150, 255 (rewards.h levelcap_*) */
     int battle_full, battle_lower, battle_large;  /* owner 12-18, F1 Display: the battle windows Full width (Pixel-perfect), Lower, Large (Pixel-perfect); 0 = Compact / Standard / Standard */
-    int dialog_portraits;  /* 0.9.3: 1 (default) = the speaker's face in the message window when the art pack has one (runtime/dlgfaces.h); 0 = the window as before */
+    int dialog_portraits;  /* the speaker's face in the message window when the art pack has one (runtime/dlgfaces.h): runtime/talkbox.h TALK_FACE_*, 0 off, 1 small (default; 0.9.3 to 0.9.7: "on"), 2 medium, 3 large */
+    int talk_inside, talk_outside, talk_height;  /* 0.9.7.5, Settings > Interface > Dialog windows (runtime/talkbox.h): 1 = the name in the window (0: its own box, the game's); 1 = the face leans out on the left; TALK_LOW / MIDDLE (default) / HIGH */
+    int message_text;    /* 0.9.7.5, Settings > Interface > Dialog windows > Text: 0 (default) = whole pages at once, as the game; 1 / 2 / 3 = letter by letter, slow / normal / fast (runtime/talktype.h TT_*) */
     int dialog_full, dialog_lower, dialog_large;  /* owner 12-18, F1 Display: the field message window Full width / Lower / Large, as the battle rows; 0 = Compact / Standard / Standard */
     int pixel_mode;      /* W41: 1 = draw the player's imported 2010 FF Legends art (pixpack.c; needs <data dir>/pixel2010) */
     int custom_assets;   /* owner 12-18: 1 (default) = the player's custom art (<data dir>/custom/art) over the i-mode pack, with Pixel mode on */
@@ -58,6 +60,13 @@ typedef struct {
     int menu_style;      /* owner 12-19: 0 Original 1.2.0, 1 i-mode thin, 2 i-mode thick (custom/styles, from Import custom assets; Pixel mode; next start) */
     int font_custom;     /* owner 12-18: 1 = the game's text in the player's imported font (<data dir>/custom/fonts), from the next start */
     int enemies_follow;  /* 1 = enemies get stronger or weaker with the party's level (rewards.h follow_*) */
+    /* job points (runtime/jobwork.h). All of them 0 / 3 = the game's own way */
+    int job_story;             /* the story's points: JP_STORY_* */
+    unsigned job_story_seed;   /* what Shuffled and Random are drawn from: drawn when one of them is chosen, counts for every save */
+    int job_free;              /* the levels each job of a new game can reach without points, 0 .. 20 */
+    int job_costs_nothing;     /* 1 = raising a job is free */
+    int job_take_all;          /* 1 = points for levels a job already has can be taken back too */
+    int job_forget;            /* 1 = a job that drops takes its abilities along */
     int any_job;         /* cheat: 1 = the heroes may take the other side's jobs too (runtime/anyjob.h) */
     int always_run;      /* owner 12-12: 1 = walk at run speed without holding the run button (rewards.h run_*) */
     int field_zoom;      /* FZ_*: field zoom-out off / 1.25x / 1.5x (owner 12-12, docs/FIELD-ZOOM.md) */

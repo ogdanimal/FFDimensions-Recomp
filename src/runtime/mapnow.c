@@ -12,10 +12,15 @@ static int rd32(uint64_t a) { int v; memcpy(&v, (void *)(uintptr_t)a, 4); return
 static uint64_t rd64(uint64_t a) { uint64_t v; memcpy(&v, (void *)(uintptr_t)a, 8); return v; }
 static uint64_t game(void) { const uint64_t app = rd64(IMG(0x465268)); return app ? rd64(app) : 0; }
 
+int mapnow_script(void) { const uint64_t gc = game(); return !gc || field_sync_event(gc + 0x350d0) != 0; }
+int mapnow_quiet(void) {  /* sync event: a script runs (a talk is one), or (-1) a battle begins: the scene is still the field, its event lists are gone */
+    const uint64_t gc = game();
+    return gc && rt_field_idle() && rt_field_shown() == 1 && field_sync_event(gc + 0x350d0) == 0;
+}
 int mapnow_get(mapnow_t *o) {
     memset(o, 0, sizeof *o);
     const uint64_t gc = game(), f = gc + 0x350d0;
-    if (!gc || !rt_field_idle() || rt_field_shown() != 1 || field_sync_event(f) != 0) return 0;  /* a script runs, or (-1) a battle begins: the scene is still the field, its event lists are gone */
+    if (!mapnow_quiet()) return 0;
     const uint64_t hero = rd64(f + 0x9a68), rec = rd64(f + 0xdc40);
     const int n = rd32(f + 0xdc38);
     o->scen = rd32(gc + 0x19fe0); o->map = rd32(f + 0xdc10); o->w = rd32(f + 0xdc18); o->h = rd32(f + 0xdc1c); o->view3d = rd32(f + 0xaf0) == 1;

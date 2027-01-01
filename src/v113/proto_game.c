@@ -5,6 +5,7 @@
 #include "../runtime/battle_speed.h"
 #include "../runtime/testhooks.h"
 #include "proto_game.h"
+#include "../host/touchq.h"
 #include "floattest113.h"
 #include "../runtime/ff.h"
 #include "../gfx/gl1.h"
@@ -349,7 +350,17 @@ int rt_bui_large(void);  /* enhance113.c */
 float rt_bui_large_f(void);
 static int g_padui_tapping;
 void proto_touch_padui(int action, float x, float y) { g_padui_tapping = 1; proto_touch(action, x, y); g_padui_tapping = 0; }
-void proto_touch_reset(void) { uint32_t a[2] = {g_env, g_act}; g32_call(g_c, s_reset_touch, 2, a); }
+int proto_touch_look(void) {
+    const gaddr t = (gaddr)g32_call(g_c, IMG32(0x7c340) | 1u, 0, NULL);  /* GetTouchInfo, as 1.2.0 (game.c game_touch_look): the same places */
+    return t < 0x1000 ? 0 : (gld8(t + 0x54) ? TOUCHQ_NEW : 0) | (gld8(t + 6) ? TOUCHQ_HELD : 0);
+}
+void proto_touch_reset(void) {  /* and the field's MenuWidget lets go of the item the finger was on, as in 1.2.0 (src/host/game.c game_touch_reset; MenuWidget::Update 0xe90ec) */
+    uint32_t a[2] = {g_env, g_act};
+    g32_call(g_c, s_reset_touch, 2, a);
+    const gaddr gc = game_class();
+    uint32_t w = gc && gld32(gc + 0x166dc) == 3 ? gld32(gc + 0x32c08u + 0xd878) : 0;
+    if (w) g32_call(g_c, IMG32(0xe937b), 1, &w);
+}
 void proto_touch(int action, float x, float y) {
     static int fit_touch;  /* F1 Large: a touch that starts on the fit-box battle UI goes to the game as it is (1.2.0 game.c) */
     if (action == 0 || g_padui_tapping) fit_touch = g_padui_tapping ? rt_bui_large() : gl1_fitbox_hit(x, y);

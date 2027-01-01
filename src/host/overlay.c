@@ -62,8 +62,10 @@ void ov_fill(ov_canvas *c, int x, int y, int w, int h, uint32_t rgba) {
         if (x1 > ov_clip.x1) x1 = ov_clip.x1;
         if (y1 > ov_clip.y1) y1 = ov_clip.y1;
     }
-    for (int j = y0; j < y1; j++)
-        for (int i = x0; i < x1; i++) memcpy(c->px + ((size_t)j * c->w + i) * 4, &rgba, 4);
+    if (x0 >= x1 || y0 >= y1) return;
+    uint8_t *const first = c->px + ((size_t)y0 * c->w + x0) * 4;
+    for (int i = 0; i < x1 - x0; i++) memcpy(first + (size_t)i * 4, &rgba, 4);
+    for (int j = y0 + 1; j < y1; j++) memcpy(c->px + ((size_t)j * c->w + x0) * 4, first, (size_t)(x1 - x0) * 4);
 }
 
 void ov_outline(ov_canvas *c, int x, int y, int w, int h, int t, uint32_t rgba) {
@@ -283,7 +285,7 @@ static const char *const XBOX_LETTER[4] = {"A", "B", "X", "Y"};
 #else
 #define FULL_KEY "F11"
 #endif
-static const char *const KEY_NAME[OVG_COUNT] = {"Enter", "Esc", "C", "V", "Q", "E", "Shift", "Ctrl", "Bksp", "Space", "", "", "", "WASD", "IJKL", "", "", FULL_KEY};
+static const char *const KEY_NAME[OVG_COUNT] = {"Enter", "Esc", "C", "V", "Q", "E", "Shift", "Ctrl", "Bksp", "Space", "", "", "", "WASD", "IJKL", "", "", FULL_KEY, "I / K"};
 
 typedef struct { int kind; const char *text; uint32_t fill, txt; int w; } gspec;  /* kind: 0 circle, 1 capsule/keycap, 2 other */
 enum { G_CIRCLE, G_CAP, G_KEY, G_DPAD, G_STICK, G_START, G_SELECT, G_PLUS, G_MINUS, G_ARROWS };
@@ -342,7 +344,7 @@ static gspec glyph_spec(int h, int style, int b) {
         s.w = tw < h ? h : tw;
         return s;
     }
-    if (b == OVG_STICK_L || b == OVG_STICK_R) { s.kind = G_STICK; return s; }
+    if (b == OVG_STICK_L || b == OVG_STICK_R || b == OVG_STICK_R_UD) { s.kind = G_STICK; return s; }
     if (face) {
         if (style == CTRLUI_XBOX) {
             static const uint32_t col[4] = {GC(0x2f, 0xa8, 0x4f), GC(0xd8, 0x3c, 0x3c), GC(0x2f, 0x6f, 0xd8), GC(0xe8, 0xb4, 0x1c)};
@@ -476,7 +478,7 @@ int ov_glyph_raw(ov_canvas *c, int xi, int yi, int hi, int style, int b) {
         g_rrect(c, x, y, h, h, h / 2, ring);
         g_rrect(c, x + 1.2f, y + 1.2f, h - 2.4f, h - 2.4f, h / 2 - 1.2f, COL_DARK);
         g_rrect(c, x + h * .2f, y + h * .2f, h * .6f, h * .6f, h * .3f, COL_DIM);
-        g_text_centered(c, cx, cy, h * .42f, b == OVG_STICK_R ? "R" : "L", COL_WHITE);
+        g_text_centered(c, cx, cy, h * .42f, b == OVG_STICK_L ? "L" : "R", COL_WHITE);
         break;
     }
     case G_PLUS: case G_MINUS:

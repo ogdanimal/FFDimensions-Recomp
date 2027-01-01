@@ -20,6 +20,7 @@
  * calls Java getKeyEvent (once per tick, MainScene::Run), see padui_tick().
  */
 #include "anyjob.h"
+#include "jobwork.h"
 #include "placebtn.h"
 #include "runtime.h"
 #include "testhooks.h"
@@ -234,8 +235,14 @@ int padui_freed(uint64_t p, size_t n) {
             }
     return d + padui_freed_more(p, n);
 }
+#ifndef FFD_V113
+void rt_talk_step(ctx_t *c);  /* enhance.c */
+#endif
 void rt_observe(cui_hook_t c, uint64_t off) {
     (void)off;  /* only MenuWidget::Update for now */
+#ifndef FFD_V113
+    if (cui_hook_lr(c) == IMG(0x3b473c)) rt_talk_step(c);  /* called from FieldClass::MoveMainProcess: once in each step of the field */
+#endif
     int n = g_nobs[g_cur];
     for (int i = 0; i < n; i++) if (g_obs[g_cur][i].widget == cui_hook_arg(c, 0)) return;
     if (n < 64) g_obs[g_cur][g_nobs[g_cur]++] = (obs_t){cui_hook_arg(c, 0), cui_hook_lr(c)};
@@ -2778,6 +2785,7 @@ void padui_frame(void) {
         if (p[PB_A]) trig |= KB_OK;
         pad_buttons_2e(p);
         if (p[PB_START] && menu_zone_button(PB_START)) p[PB_START] = 0;
+        if (p[PB_START] && jobwork_page() >= 0) { jobwork_ask(); cursor_se(); p[PB_START] = 0; }  /* the Job page: our "Job points" (the host opens it) */
         if (p[PB_L] && menu_zone_button(PB_L)) p[PB_L] = 0;
         if (p[PB_R] && menu_zone_button(PB_R)) p[PB_R] = 0;
         if (p[PB_Y] && main_menu_grid()) trig |= KB_SOFT2;  /* owner 12-08 night: Y also closes the main menu from its top level (open / close toggle) */
@@ -3399,6 +3407,7 @@ int padui_prompts(padui_prompt_t *out, int max) {
             ADD(PB_A, zone_by_id(m, 0x189, r) ? 106 : 441); ADD(PB_B, 440);
             if (zone_by_id(m, 0x188, r)) ADD(PB_LEFT, 448);
             if (anyjob_page() > 0) out[n++] = (padui_prompt_t){PB_X, 0, 0, anyjob_word(3 - anyjob_page())};
+            if (jobwork_page() >= 0) out[n++] = (padui_prompt_t){PB_START, 0, 0, anyjob_points_word()};
             member_lr(out, &n);
             break;
         case 6:  /* status: left / right flips the page (the game's pill: Change 448 or Ability 24). Owner 12-15 ("replace Change with Status"):

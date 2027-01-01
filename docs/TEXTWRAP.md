@@ -70,10 +70,22 @@ Hooks: 1.2.0 `ENHANCE_PRE` 0x3c46a4, 0x3c46f0, 0x3c4718, 0x3c471c, 0x3c4abc, 0x3
    wrapped by us as in the wide box (`g_fm_keep`, `fm_ours()`).
 5. Latched per message; a message that goes on in the open window keeps its face; a changed box or setting wraps the open message again.
 6. Off (`dialog_portraits=off`), no pictures, or a speaker without one: no number changes. Battle talk is another window: no face.
+7. A second name of a member (`Freyr`, `Dark Knight`) has that member's face, unless `speakers.txt` names another (`dlgfaces.c`).
+
+**Settings > Interface > Dialog windows** (after 0.9.7; both versions; the start values are the window as above, dot for dot). Every number is in
+`runtime/talkbox.h`, used by `fm_hook`, `hk_fmsg` and the settings' example:
+- `talk_name=inside`: the name is the first line in the window, drawn by us with the game's `DrawString` at the text's clip hook; the game's own
+  name box is left out for that draw. `talk_height=low / middle / high` (only then): the top at 284 / 268 / 254, the bottom stays 384; lines
+  21 / 24 / 25. A list above such a window has 5 rows at most, the others scroll. Low with a list: no key hints.
+- `dialog_portraits=small / medium / large`: 86 / 128 / 160 units (`on` of older files = small).
+- `talk_portrait_place=outside`: the face leans out on the left, by 28 / 34 / 66, where there is room (the old 4:3 box; Pixel-perfect with room
+  beside the box). Where the window reaches the screen's edge its left side moves in by that much instead; face, text and right side stay.
+- Soft edges (`runtime/softface.h`): a face that is larger or outside fades over 6 of the art's 160 pixels where the art touches the edge, never at
+  the bottom; a closed gap in the art over the window's border is filled with the window's colour. Made on a copy, the pack's files stay as they are.
 
 TEST: `FFD_TEST_FMSG_SPEAKER` = the speaker's name as the data has it, for every message; `FFD_PORTRAITS_DIR`; the log (`FFD_ENH_LOG`) says
 `fm: split into N lines ...` and, in the old box, `fm: a face in the old box: N lines today, M beside the face: ...`.
-Check: `tools/smoke/dialogue-faces.sh` (made-up one-colour faces).
+Checks: `tools/smoke/dialogue-faces.sh` (made-up one-colour faces), `tools/smoke/dialogue-row.sh` (the rows), `tools/ci/talkbox-test.c` (every mix of the settings).
 
 **Korean breaks at spaces** (0.9.2.2, ORCH 12-26: Korean readers expect whole words). The game's break rule follows the font's language
 (1.2.0 `MtxFont+0xa0`, 1.1.3 `+0x94`; `CalcWordEnd`): 8 = Korean breaks between any two characters. Where we give a Korean message a width, the
@@ -102,6 +114,13 @@ split runs in the Latin mode (1: at spaces and after `-`) and the font's own val
   the old one: lines broke a word early or late, nothing was cut. Test: `tools/smoke/message-rewrap.sh`.
 - The game's slow typing style (message state 1) is never used: all 7,577 message lines of both versions show the page at once (script byte 3 = 0).
   Forced, the game itself reads one entry past its line list at the end of the text; left alone.
+- The text of talks letter by letter (`message_text`: `instant` (default), `slow`, `normal`, `fast` = 15, 30, 60 letters a second) does not use that
+  style. The message stays in state 3 with its page laid out and wrapped, and only the letters drawn are counted (`runtime/talktype.h`, by the game's
+  clock). First made for 1.1.3 in pull request 33 (`hk_ty_move`, `ty_line`): MoveMessage is held until the last letter; a key or a tap shows the rest of
+  the page and goes no further. 1.2.0 (`tt_draw`, `tt_line`) needs no hook of its own there: state 3 looks at no key while its step counter (+0x360) is
+  below 2, so the counter is set back while letters come. The press is read in each step (`rt_talk_step`), before the game takes a tap away. A page that scrolls out stays whole. At once as before: messages that close or turn by
+  themselves, and questions (flag 8), because their Yes / No list takes Confirm from the first tick. Checks: `tools/ci/talktype-test.c`,
+  `tools/smoke/talk-text.sh`.
 - Kinsoku covers line starts with closing marks / small kana / `ー` and line ends with opening brackets, one move per line.
 - W's Spanish strings (English column) go through the same reflow: check with W's pack.
 

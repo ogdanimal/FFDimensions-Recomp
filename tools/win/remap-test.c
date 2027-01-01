@@ -66,5 +66,20 @@ int main(void) {
     want("file: Menu on Android's Back, F1 is fast-forward", file("key_menu=AC Back;key_ff=F1"), RM_KEPT_KEY, "F1", "back");
     want("file: north at Menu and at A, Back is Y", file("pad_menu=north;pad_a=north;pad_y=back"), RM_KEPT_PAD, "F1", "back");
     want("file: a choice that works stays (0.9.3's swap)", file("pad_menu=north;pad_y=back;key_menu=Tab;key_ff=F1"), 0, "Tab", "north");
+    /* touch sensors that SDL gives as buttons (0.9.7.1): they lock no page and are no answer on the Remap page */
+    remap_defaults();
+    { static const struct { const char *n; int v, p, first, last; } pads[] = {{"Steam Controller 2025, its puck", 0x28de, 0x1304, 22, 25}, {"Steam Controller 2025, cable", 0x28de, 0x1302, 22, 25}, {"Steam Deck", 0x28de, 0x1205, 22, 25},
+          {"HORI for Steam", 0x0f0d, 0x01ab, 22, 23}, {"HORI for Steam, Bluetooth", 0x0f0d, 0x0196, 22, 23}, {"another HORI", 0x0f0d, 0x0001, 0, -1}, {"GameCube", 0x057e, 0x0337, 0, -1}, {"Flydigi", 0x04b4, 0x2412, 0, -1}, {"none known", 0, 0, 0, -1}};
+      for (size_t i = 0; i < sizeof pads / sizeof pads[0]; i++) {
+          int wrong = 0, page = 0;
+          remap_pad_used(pads[i].v, pads[i].p);
+          for (int b = -1; b <= RM_PAD_RT; b++) { const int w = b >= pads[i].first && b <= pads[i].last; wrong += remap_pad_touch(pads[i].v, pads[i].p, b) != w || remap_pad_touch_used(b) != w; page += remap_pad_page(pads[i].v, pads[i].p, b) != (remap_action_of_pad(b) >= 0); }
+          char t[96]; snprintf(t, sizeof t, "%s: its touch sensors and nothing else", pads[i].n); same(t, wrong, 0); same("  every button with a job counts on a page", page, 0);
+      } }
+    same("a button without a job doesn't count", remap_pad_page(0x045e, 0x0b12, SDL_GAMEPAD_BUTTON_MISC1), 0);
+    remap_bind_pad(RM_A, 1, SDL_GAMEPAD_BUTTON_MISC3);
+    same("misc3 given to A by the player: it counts", remap_pad_page(0x057e, 0x0337, SDL_GAMEPAD_BUTTON_MISC3), 1);
+    same("  not where it is a sensor", remap_pad_page(0x28de, 0x1304, SDL_GAMEPAD_BUTTON_MISC3), 0);
+    remap_defaults();
     return bad;
 }

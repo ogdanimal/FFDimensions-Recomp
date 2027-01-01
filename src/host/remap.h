@@ -50,6 +50,11 @@ void remap_set_key_names(const char *(*name)(int scancode), int (*from)(const ch
  * key name for it (NULL = keep the default label) */
 int remap_glyph_pad(int ovg);
 const char *remap_pad_label(int button, int style);  /* what the player calls it: "View", "Share", "-"; style CTRLUI_* */
+/* 1 = no button but a touch sensor on a stick or a grip: SDL gives those of Valve's pads (Steam Deck, the Steam Controller of 2025) and of HORI's for Steam as buttons that
+ * are down as long as a thumb or a hand lies on them (owner, 0.9.7: "Look for updates?" took no press) */
+int remap_pad_touch(int vendor, int product, int button);
+int remap_pad_page(int vendor, int product, int button);  /* 1 = a press of it does something on a page of ours: a button with a job, no sensor */
+int remap_pad_touch_used(int button);                /* remap_pad_touch for the gamepad in use */
 void remap_pad_used(int vendor, int product);        /* the gamepad in use: what its back buttons are called */
 const char *remap_pad_short(int button);             /* for the prompt lines, where a button has no sign of its own: "R4", "P1", "Back 1" */
 const char *remap_menu_key(void);                   /* what opens the settings now: "F1" (Mac: "fn + F1"), another key, "" */

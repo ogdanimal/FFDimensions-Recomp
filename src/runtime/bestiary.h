@@ -76,4 +76,5 @@ int bst_in_run(void);          /* 1 = a Rift run is on, and the list in use is t
 int bst_reset(void);           /* empties the list in use, with its counts and marks (bst_kept() says before how many). 1 = done, 0 = it could not be written (see the log) */
 int bst_undo(void);            /* brings back what resets took, added to what has come since. 1 / 0 as above */
 int bst_can_undo(void);        /* 1 = there is something to bring back. Reads a file: once when a page opens, not for every picture */
+int bst_peek(int e);           /* a "???" is shown as it is, with its places, until bst_close; e < 0: all of them. It does not count, and nothing is kept. 1 = changed */
 int bst_mark(int e, int on);   /* by hand: this monster counts as defeated. 1 = changed; 0 = nothing to do: really beaten, or it is so already */

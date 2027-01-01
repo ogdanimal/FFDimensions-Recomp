@@ -472,11 +472,11 @@ int rewards_helper(int kind) {  /* 0 = HELPER_REFILL, 1 = HELPER_ADD_GIL (settin
     if (!(kind == 0 ? g_cheat_refill : g_cheat_gil)) { rt_log("cheat: not allowed in this run\n"); return 0; }
     if (!gc) return -1;
     if (!field_idle(gc)) { rt_log("cheat: not now (only on the field with nothing running)\n"); return 0; }
-    if (kind == 0) {  /* the party list GC+0x21428 + 0x20 * [GC+0x21424]: member ids, -1 ends; records GC+0x1a180 + id * 0x4c4 */
+    if (kind == 0) {  /* the party list GC+0x21428 + 0x20 * [GC+0x21424]: member ids, -1 = an empty place (the game looks at all eight); records GC+0x1a180 + id * 0x4c4 */
         int pi = rd32(gc + 0x21424), n = 0;
         for (int j = 0; j < 8 && pi >= 0 && pi < 3; j++) {
             int id = rd32(gc + 0x21428 + 0x20u * (uint32_t)pi + 4u * (uint32_t)j);
-            if (id < 0 || id >= 24) break;
+            if (id < 0 || id >= 24) continue;
             uint64_t m = gc + 0x1a180 + (uint64_t)id * 0x4c4;
             if (rd32(m + 0x118) > 0) wr32(m + 0x118, rd32(m + 0x1f0));  /* current HP = max (+0x1f0, SetJobStatus); a KO'd member stays KO'd */
             wr32(m + 0x11c, rd32(m + 0x1f4));                          /* MP = max */

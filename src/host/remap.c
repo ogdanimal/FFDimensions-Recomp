@@ -345,8 +345,15 @@ static const char *const k_back[4][2][4] = {
     {{"Right back", "Left back", "Right Fn", "Left Fn"}, {"Back R", "Back L", "Fn R", "Fn L"}},        /* DualSense Edge */
     {{"P1", "P3", "P2", "P4"}, {"P1", "P3", "P2", "P4"}},                                              /* Xbox Elite */
 };
-static int g_back;
+static int g_back, g_used_v, g_used_p;
+int remap_pad_touch(int v, int p, int b) {  /* SDL_gamepad.c, SDL_CreateMappingForHIDAPIGamepad: misc3 / misc4 the sticks, misc5 / misc6 the grips (the misc3 of other pads is a real button) */
+    if (b < SDL_GAMEPAD_BUTTON_MISC3 || b > SDL_GAMEPAD_BUTTON_MISC6) return 0;
+    return v == 0x28de || (v == 0x0f0d && (p == 0x01ab || p == 0x0196) && b <= SDL_GAMEPAD_BUTTON_MISC4);
+}
+int remap_pad_page(int v, int p, int b) { return remap_action_of_pad(b) >= 0 && !remap_pad_touch(v, p, b); }
+int remap_pad_touch_used(int b) { return remap_pad_touch(g_used_v, g_used_p, b); }
 void remap_pad_used(int v, int p) {
+    g_used_v = v; g_used_p = p;
     g_back = v == 0x28de && p == 0x1205 ? 1 : v == 0x054c && p == 0x0df2 ? 2 : v == 0x045e && (p == 0x02e3 || p == 0x0b00 || p == 0x0b05 || p == 0x0b22) ? 3 : 0;
 }
 const char *remap_pad_short(int b) {

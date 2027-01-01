@@ -15,7 +15,7 @@ typedef struct {
     int n; struct { int hero, job, level; char name[40]; } who[RC_HEROES];   /* name: the job's. No hero names: a player may have typed a real one */
     int nt; struct { char value[24], label[24]; } tile[RUNPIC_TILES];
     char rules[1024];                                                  /* what is not standard, in short: items with ", " between them */
-    char code[64], check[8], made[48];                                 /* made: the program and its version */
+    char code[80] /* FJ_CODE_SIZE */, check[8], made[48];                                 /* made: the program and its version */
 } runpic_t;
 /* a sheet as RUNPIC_CELL x RUNPIC_CELL x 4 bytes (malloc), NULL = none: that hero's place stays without a figure */
 typedef uint8_t *(*runpic_sheet_fn)(int sheet, int hero);

@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <SDL3/SDL_properties.h>
+#include <SDL3/SDL_timer.h>
 #include "mapbtn.h"
 #include "bluepage.h"
 #include "mappage.h"
@@ -41,8 +42,11 @@ static void layout(float set[SETS]) {
         set[i] = SDL_GetFloatProperty(SDL_GetGlobalProperties(), name, set[i]);
     }
 #else
-    const char *e = test_getenv("FFD_TEST_MAP_BUTTON");  /* TEST "moved x y size editor pad" */
+    const char *e = test_getenv("FFD_TEST_MAP_BUTTON");  /* TEST "moved x y size editor pad"; pad 0, 1 or a frame */
+    static int frame;
     if (e) sscanf(e, "%f %f %f %f %f %f", &set[0], &set[1], &set[2], &set[3], &set[4], &set[5]);
+    frame++;
+    if (set[5] > 1.5f) set[5] = (float)frame >= set[5];  /* over 1: the gamepad comes up at that frame, as with the first touch on Android */
 #endif
     if (!(set[3] >= .3f && set[3] <= 4)) set[3] = 1;
 }
@@ -115,6 +119,8 @@ void mapbtn_draw(int win_w, int win_h) {
     static ov_canvas cv;
     static char was[96];
     float set[SETS];
+    static uint64_t until;  /* so long our button still takes a tap after the gamepad came up; 0 = the gamepad is not up */
+    const box_t last = g_at;
     g_at.w = 0;
     if (win_w < 1 || win_h < 1) return;
     layout(set);
@@ -126,10 +132,15 @@ void mapbtn_draw(int win_w, int win_h) {
     if (!touch || pad || editor) g_cover[2] = 0;
     else if (here && padui_game_map()) { g_cover[0] = b.x / (float)win_w; g_cover[1] = b.y / (float)win_h; g_cover[2] = (b.x + b.w) / (float)win_w; g_cover[3] = (b.y + b.h) / (float)win_h; }
     if (!here || pad || editor) {
-        g_press = 0;
         atomic_store(&g_shown, 0);
+        if (here && !editor && last.w > 0) {  /* the touch that brings the gamepad up is not the gamepad's: the finger is on our button, or its press is still on the way */
+            if (!until) until = SDL_GetTicks() + 400;
+            if (g_press || SDL_GetTicks() < until) { g_at = last; return; }
+        }
+        g_press = 0;
         return;
     }
+    until = 0;
     const char *word = padui_sysmsg(489);
     char key[96];
     if (!word || !*word) word = "Map";

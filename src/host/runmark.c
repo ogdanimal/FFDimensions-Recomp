@@ -20,8 +20,8 @@
 static ov_canvas g_cv;
 static int g_sent;  /* the picture is on the graphics card */
 static void make(const char *code, int win_h) {
-    static char was[80];
-    char key[80];
+    static char was[FJ_CODE_SIZE + 48];  /* the code and three numbers */
+    char key[sizeof was];
     snprintf(key, sizeof key, "%s %d %d %d", code, win_h, font_custom_on, font_gen);
     if (g_cv.px && !strcmp(key, was)) return;
     g_sent = 0;

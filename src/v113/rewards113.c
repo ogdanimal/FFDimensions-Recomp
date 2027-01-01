@@ -404,7 +404,7 @@ int rewards113_helper(int kind) {
         int pi = (int)gld32(gc + 0x2049c), n = 0;
         for (int j = 0; j < 8 && pi >= 0 && pi < 3; j++) {
             int id = (int)gld32(gc + 0x204a0u + 0x20u * (uint32_t)pi + 4u * (uint32_t)j);
-            if (id < 0 || id >= 24) break;
+            if (id < 0 || id >= 24) continue;  /* an empty place: the others stand after it */
             gaddr m = gc + 0x19208u + 0x4c4u * (uint32_t)id;
             if ((int)gld32(m + 0x118) > 0) gst32(m + 0x118, gld32(m + 0x1f0));
             gst32(m + 0x11c, gld32(m + 0x1f4));

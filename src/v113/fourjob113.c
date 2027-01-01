@@ -7,6 +7,7 @@
 #include "../runtime/anyjob.h"
 #include "../runtime/fourjob.h"
 #include "../runtime/jobart.h"
+#include "../runtime/jobwork.h"
 #include "../runtime/savelimit.h"
 #include "../runtime/testhooks.h"
 #include <stdio.h>
@@ -16,7 +17,19 @@ static int g_inside;
 static int hk_jobfunc(g32 *c, gaddr pc, void *u) {  /* MenuClass::JobFunc(menu) 0xd6738 */
     (void)pc; (void)u;
     uint32_t menu = c->r[0];
-    if (!anyjob_switch(menu)) { c->r[0] = menu; return G32_HOOK_CONTINUE; }
+    static int in_job;  /* (not g_inside: JobFunc makes a new list itself, L / R, and that one needs its hook) */
+    if (in_job) return G32_HOOK_CONTINUE;
+    if (!anyjob_switch(menu)) {
+        uint8_t keep[JP_JOBS];
+        const int hero = jobwork_cap(menu, keep);
+        c->r[0] = menu;
+        if (hero < 0) return G32_HOOK_CONTINUE;
+        in_job = 1;
+        c->r[0] = (uint32_t)g32_call(c, IMG32(0xd6739), 1, &menu);
+        in_job = 0;
+        jobwork_uncap(hero, keep);
+        return G32_HOOK_RETURN;
+    }
     c->r[0] = 0;
     return G32_HOOK_RETURN;
 }

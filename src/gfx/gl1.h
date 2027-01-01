@@ -148,6 +148,7 @@ enum { GL1_FILTER_ORIGINAL, GL1_FILTER_SHARP, GL1_FILTER_NEAREST };  /* texture 
 enum { GL1_POST_OFF, GL1_POST_CRT, GL1_POST_SHARP };                 /* final pass; SHARP = drawn at 640x384, sharp-bilinear up */
 /* filter: GL1_FILTER_*; supersample: 1 or 2 (render target 2x the window, averaged down); post: GL1_POST_* */
 void gl1_set_image_options(int filter, int supersample, int post);
+int gl1_supersample(void);  /* 1 or 2: so many pixels of the picture are one of the window, each way */
 /* Sprite upscaler (upscale.h): 0 off, 1 Scale2x, 2 Scale3x. Re-uploads the sprite textures at once. Off = byte-identical to before. */
 void gl1_set_upscale(int mode);
 /* From now on the game's draws use the GL viewport widened about its centre by factor (> 1), so a pass with its own

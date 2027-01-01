@@ -3,6 +3,7 @@
 #include "../host/settings.h"
 #include "anyjob.h"
 #include "battle_speed.h"
+#include "jobwork.h"
 #include "rewards.h"
 #include <stdio.h>
 #include <string.h>
@@ -16,13 +17,18 @@ const game_rules_t *game_rules(void) {
     static game_rules_t r;
     const fj_settings_t *f = fj_lock_settings();
     const settings_t *s = &g_settings;
-    if (f)
+    if (f) {
         r = (game_rules_t){.exp = (int)f->exp * 50, .gil = (int)f->gil * 50, .ap = (int)f->ap * 50, .encounters = (int)f->encounters * 50, .battle_speed = 100 + (int)f->speed * 50,
                            .difficulty = (int)f->difficulty, .follow = (int)f->follow, .level_cap = k_cap[f->levelcap], .always_run = (int)f->run, .invincible = (int)f->invincible,
-                           .refill = (int)f->refill, .add_gil = (int)f->addgil, .any_job = (int)f->cross};
-    else
+                           .refill = (int)f->refill, .add_gil = (int)f->addgil, .any_job = (int)f->cross,
+                           .job_story = (int)f->story, .job_seed = f->seed, .job_free = JP_FREE, .job_costs = 1, .job_move = (int)f->movejp, .job_extra = (int)f->extrajp};
+        static uint8_t top[JP_JOBS];
+        if (fj_tops(f, fj_lock_draw(), top)) r.job_top = top;
+    } else
         r = (game_rules_t){.exp = s->exp_rate, .gil = s->gil_rate, .ap = s->jp_rate, .encounters = s->encounter_rate, .battle_speed = s->battle_speed, .difficulty = s->difficulty, .follow = s->enemies_follow,
-                           .level_cap = s->level_cap, .always_run = s->always_run, .invincible = s->invincible, .refill = 1, .add_gil = 1, .any_job = s->any_job};
+                           .level_cap = s->level_cap, .always_run = s->always_run, .invincible = s->invincible, .refill = 1, .add_gil = 1, .any_job = s->any_job,
+                           .job_story = s->job_story, .job_seed = s->job_story_seed, .job_free = s->job_free, .job_costs = !s->job_costs_nothing, .job_all = s->job_take_all,
+                           .job_forget = s->job_forget, .job_move = 1, .job_extra = 1};
     return &r;
 }
 void game_rules_apply(void) {
@@ -37,11 +43,12 @@ void game_rules_apply(void) {
     rt_battle_speed_set(r->battle_speed);
     cheats_set(r->refill, r->add_gil);
     anyjob_set(r->any_job);
+    jobwork_set(r->job_story, r->job_seed, r->job_free, r->job_top);
     /* once, and again when something changes: what the engine really has now */
-    static char last[200];
-    char t[200];
-    snprintf(t, sizeof t, "exp %d gil %d ap %d encounters %d speed %d difficulty %d follow %d cap %d run %d invincible %d refill %d addgil %d anyjob %d", g_reward_pct[0], g_reward_pct[1], g_reward_pct[2],
-             g_encounter_pct, g_battle_speed_pct, g_difficulty, follow_on(), g_level_cap, run_always(), g_invincible, g_cheat_refill, g_cheat_gil, anyjob_mode());
+    static char last[260];
+    char t[260];
+    snprintf(t, sizeof t, "exp %d gil %d ap %d encounters %d speed %d difficulty %d follow %d cap %d run %d invincible %d refill %d addgil %d anyjob %d jobstory %d jobfree %d%s", g_reward_pct[0], g_reward_pct[1], g_reward_pct[2],
+             g_encounter_pct, g_battle_speed_pct, g_difficulty, follow_on(), g_level_cap, run_always(), g_invincible, g_cheat_refill, g_cheat_gil, anyjob_mode(), r->job_story, r->job_free, r->job_top ? " jobtops" : "");
     if (strcmp(t, last)) { strcpy(last, t); rt_log("rules (%s): %s\n", game_rules_locked() ? "the run's" : "settings", t); }
 }
 
@@ -71,5 +78,11 @@ void game_rules_text(const fj_settings_t *s, char *o, size_t n) {
     if (s->invincible) add(o, n, "invincible");
     if (s->refill) add(o, n, "Refill allowed");
     if (s->addgil) add(o, n, "Add Gil allowed");
+    static const char *const story[JP_STORY_COUNT] = {"", "no job points from the story", "half the job points", "job points 2x", "job points 3x", "job points 4x", "job points 6x", "job points 8x", "job points 12x",
+                                                      "job points 16x", "job points shuffled", "job points random"};
+    if (s->tops) add(o, n, s->tops == FJ_TOPS_SHUFFLED ? "top job levels shuffled" : "own top job levels");
+    if (s->story) add(o, n, story[s->story]);
+    if (s->movejp) add(o, n, "moving job points allowed");
+    if (s->extrajp) add(o, n, "extra job points allowed");
     if (!o[0]) snprintf(o, n, "standard.");
 }

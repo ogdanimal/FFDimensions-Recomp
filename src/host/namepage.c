@@ -24,6 +24,7 @@ enum { TOP = 470, ROWS = 6, COLS = 20, PLACES = 6, FOOT = 350, BAR_H = 54 };
 static const float PLACE = 84;                          /* from one letter's place of the name to the next */
 #define FACE 160                                        /* the portrait: its own size */
 #define EDGE 8                                          /* .. the window's frame, */
+#define SMALL_U 240                                     /* .. the small pixel one: room for so much (portraits_small_size) */
 #define FACE_U (HERO.w - 2 * EDGE)                      /* .. and as wide as it is inside (189 px at 1280 x 720): the widest heroes, cut off at both sides, end at the frame */
 #define ROUND 10.0f                                     /* .. with its corners */
 #define ROWP 117.5f                                     /* from one row to the next (five rows in the window) */
@@ -69,6 +70,9 @@ static struct {
     int n;
     uint8_t hero[50 * 50 * 4];
     uint8_t *face;         /* the hero's portrait (FACE x FACE, RGBA): it stands in the figure's place */
+    int small;             /* .. or this member's small pixel one (portraits.h; -1: none), and .. */
+    uint8_t *cut;          /* .. as large as it is drawn, cut_n x cut_n */
+    int cut_n;
     int has_hero, page, row, col;  /* col COLS = the words on the right, row = which */
     struct { int ok, row, col, at_row, at_col, dx, dy; } back;  /* the hand left its row or column to reach a key: the opposite press from there goes back */
     unsigned gen;          /* +1 for every page opened */
@@ -249,8 +253,10 @@ static int open_page(void) {
     if (P.has_hero) for (int y = 0; y < 50; y++) memcpy(P.hero + (size_t)y * 50 * 4, px + (size_t)y * (size_t)w * 4, 50 * 4);
     free(hd); free(own);
     free(P.face);
-    P.face = portraits_member_px(i.who);
-    rt_log("name page: member %d, default \"%s\", %d lines, figure %d, portrait %d\n", i.who, i.def, P.n, P.has_hero, P.face != NULL);
+    free(P.cut); P.cut = NULL; P.cut_n = 0;
+    P.small = portraits_pixel_on() && portraits_small_px(i.who) ? i.who : -1;
+    P.face = P.small >= 0 ? NULL : portraits_member_px(i.who);
+    rt_log("name page: member %d, default \"%s\", %d lines, figure %d, portrait %d\n", i.who, i.def, P.n, P.has_hero, P.small >= 0 ? 2 : P.face != NULL);
     return 1;
 }
 /* ---- the picture */
@@ -267,6 +273,25 @@ static void figure(ov_canvas *c) {
         if (q[3] > 127 && left + x >= 0 && left + x < c->w && top + y >= 0 && top + y < c->h) memcpy(c->px + ((size_t)(top + y) * (size_t)c->w + (size_t)(left + x)) * 4, q, 3);
     }
     #undef PX
+}
+/* owner 12-31: the small pixel portrait, sideways in the middle of the box, its last row on the box's lower inside edge: hard edges, on whole pixels */
+static void small_portrait(ov_canvas *c) {
+    const int n = portraits_small_size(SMALL_U * P.k), x0 = (int)(P.ox + (HERO.x + HERO.w / 2) * P.k - (float)n / 2 + .5f), y0 = (int)(P.oy + (HERO.y + HERO.h - EDGE) * P.k + .5f) - n;
+    const uint8_t *px = portraits_small_px(P.small);
+    if (n < 1 || !px) return;
+    if (P.cut_n != n) {
+        free(P.cut);
+        P.cut = malloc((size_t)n * (size_t)n * 4);
+        P.cut_n = P.cut ? n : 0;
+        if (!P.cut) return;
+        portraits_small_cut(px, n, 0, P.cut);
+    }
+    for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+        const uint8_t *q = P.cut + ((size_t)y * (size_t)n + (size_t)x) * 4;
+        if (!q[3] || x0 + x < 0 || y0 + y < 0 || x0 + x >= c->w || y0 + y >= c->h) continue;
+        uint8_t *o = c->px + ((size_t)(y0 + y) * (size_t)c->w + (size_t)(x0 + x)) * 4;
+        for (int k = 0; k < 3; k++) o[k] = (uint8_t)((o[k] * (255 - q[3]) + q[k] * q[3] + 127) / 255);
+    }
 }
 /* owner 12-27: the portrait, when there is one: what is drawn of it in the middle, the bust on the window's lower inside edge; one size for every
  * hero, the widest (drawn from edge to edge) from frame to frame, never over it. Each pixel: the part of the picture below it, averaged */
@@ -377,7 +402,8 @@ static void draw_page(ov_canvas *c, int w, int h, int style) {
     window(c, TELL.x, TELL.y, TELL.w, TELL.h);
     window(c, KEYS.x, KEYS.y, KEYS.w, KEYS.h);
     bp_view(c, P.k, P.ox, P.oy);
-    if (P.face) portrait(c);
+    if (P.small >= 0) small_portrait(c);
+    else if (P.face) portrait(c);
     else if (P.has_hero) figure(c);
     const char *const ask = word(211, P.w->ask);
     bp_text_vc(ASK.x + 40, ASK.y, ASK.h, ask, fit(ask, 38, 16, ASK.w - 80), WHITE, 0);

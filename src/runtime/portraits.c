@@ -5,6 +5,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include "portraits.h"
+#include "softface.h"
 #include "font.h"
 #include "testhooks.h"
 #include "../gfx/gl1.h"
@@ -15,6 +16,7 @@ void rt_log(const char *fmt, ...);
 #define PT_SET "powerpanda"
 enum { PT_FILES = 64, PT_NAME = 48, PT_MEMBER = 160, PT_MAX = 1024 /* a picture's longest side */ };
 static struct { char name[PT_NAME]; uint32_t tex, grey; int w, h, x0, x1; } g_pt[PT_FILES];  /* x0, x1: the first and last column with something drawn */  /* grey: the same picture without colour, made when first asked for */
+static struct { uint32_t tex; soft_face_t s; } g_soft[PT_FILES];  /* g_pt[i] with soft edges, as it was last asked for */
 static int g_n, g_dir_ok;
 static char g_dir[1200];
 
@@ -32,26 +34,31 @@ const char *portraits_dir(void) {
     }
     return g_dir[0] ? g_dir : NULL;
 }
+static void small_forget(void);
 void portraits_forget(void) {
+    small_forget();
     for (int i = 0; i < g_n; i++) {
         if (g_pt[i].tex) gl1_delete_textures(1, &g_pt[i].tex);
         if (g_pt[i].grey) gl1_delete_textures(1, &g_pt[i].grey);
+        if (g_soft[i].tex) gl1_delete_textures(1, &g_soft[i].tex);
+        g_soft[i].tex = 0;
     }
     g_n = 0; g_dir_ok = 0;
 }
-static uint32_t upload(const uint8_t *px, int pw, int ph) {
+static uint32_t upload_as(const uint8_t *px, int pw, int ph, int filter) {
     const uint32_t bound = gl1_bound_texture();
     uint32_t t = 0;
     gl1_gen_textures(1, &t);
     if (t) {
         gl1_bind_texture(0xde1, t);
         gl1_tex_image_2d(0xde1, 0, 0x1908, pw, ph, 0x1908, 0x1401, px);
-        gl1_tex_parameteri(0xde1, 0x2801, 0x2601); gl1_tex_parameteri(0xde1, 0x2800, 0x2601);  /* linear */
+        gl1_tex_parameteri(0xde1, 0x2801, filter); gl1_tex_parameteri(0xde1, 0x2800, filter);
         gl1_tex_parameteri(0xde1, 0x2802, 0x812f); gl1_tex_parameteri(0xde1, 0x2803, 0x812f);  /* clamped */
         gl1_bind_texture(0xde1, bound);
     }
     return t;
 }
+static uint32_t upload(const uint8_t *px, int pw, int ph) { return upload_as(px, pw, ph, 0x2601 /* linear */); }
 static uint8_t *read_px(const char *name, int *pw, int *ph, int *there) {
     char p[1300];
     snprintf(p, sizeof p, "%s/%s", g_dir, name);
@@ -108,6 +115,21 @@ static uint32_t file_tex(const char *name, int *w, int *h, int grey) {
     return grey ? g_pt[i].grey : g_pt[i].tex;
 }
 uint32_t portraits_file(const char *name, int *w, int *h) { return file_tex(name, w, h, 0); }
+uint32_t portraits_file_soft(const char *name, const void *soft) {
+    const soft_face_t *const s = soft;
+    int w = 0, h = 0, i = 0, there = 0;
+    const uint32_t plain = file_tex(name, &w, &h, 0);
+    if (!plain || w != h) return plain;
+    while (i < g_n && strcmp(g_pt[i].name, name)) i++;
+    if (i == g_n) return plain;
+    if (g_soft[i].tex && !memcmp(&g_soft[i].s, s, sizeof *s)) return g_soft[i].tex;
+    if (g_soft[i].tex) gl1_delete_textures(1, &g_soft[i].tex);
+    g_soft[i].tex = 0;
+    uint8_t *px = read_px(name, &w, &h, &there);
+    if (px && w == h) { soft_face(px, w, s); g_soft[i].tex = upload(px, w, h); g_soft[i].s = *s; }
+    if (px) stbi_image_free(px);
+    return g_soft[i].tex ? g_soft[i].tex : plain;
+}
 int portraits_file_span(const char *name, float *left, float *right) {
     if (!file_tex(name, NULL, NULL, 0)) return 0;
     for (int i = 0; i < g_n; i++)
@@ -134,7 +156,162 @@ uint32_t portraits_tex_grey(int member) { return member_tex(member, 1); }
 
 /* ---- the layout's numbers (portraits.h) ---- */
 int ctrlui_active(void);
-extern int g_menu_faces;  /* host/settings.c: the setting menu_portraits (on by default; it only acts with the pack) */
+extern int g_menu_faces;  /* host/settings.c: the setting menu_portraits, PT_SPRITES .. PT_HD (it only acts with the pack) */
+
+/* ---- the small pixel portraits, portraits/menu/member-NN.png (PT_SMALL x PT_SMALL). The size: portraits_small_size. One that is
+ * no whole multiple: enlarged with hard edges to a whole number of screen pixels an art pixel, then down to the size, which is each screen pixel's exact share of the art under
+ * it: at most one mixed pixel between two of the art's */
+static struct { uint8_t tried, *px; } g_small[100];
+static struct { int member, grey, n, head; uint32_t tex; unsigned used; } g_cut[40];  /* the sizes made; the one unused for longest goes */
+static unsigned g_cut_tick;
+static int g_there = -1;  /* portraits_small_there: asked for every record a page draws */
+static struct { uint8_t tried, *px; int n; } g_head[100];  /* the HD heads for the menus, portraits/menu-hd/member-NN.png */
+static int g_heads = -1;
+static void small_forget(void) {
+    g_there = g_heads = -1;
+    for (int i = 0; i < 100; i++) { if (g_small[i].px) stbi_image_free(g_small[i].px); g_small[i].px = NULL; g_small[i].tried = 0; if (g_head[i].px) stbi_image_free(g_head[i].px); g_head[i].px = NULL; g_head[i].tried = 0; }
+    for (size_t i = 0; i < sizeof g_cut / sizeof g_cut[0]; i++) { if (g_cut[i].tex) gl1_delete_textures(1, &g_cut[i].tex); g_cut[i].tex = 0; }
+}
+const uint8_t *portraits_small_px(int member) {
+    if (member < 0 || member > 99 || !portraits_dir()) return NULL;
+    if (!g_small[member].tried) {
+        char name[32];
+        int w = 0, h = 0, there;
+        g_small[member].tried = 1;
+        snprintf(name, sizeof name, "menu/member-%02d.png", member);
+        uint8_t *px = read_px(name, &w, &h, &there);
+        if (px && (w != PT_SMALL || h != PT_SMALL)) { rt_log("portraits: %s is %d x %d, not %d x %d: left out\n", name, w, h, PT_SMALL, PT_SMALL); stbi_image_free(px); px = NULL; }
+        g_small[member].px = px;
+    }
+    return g_small[member].px;
+}
+int portraits_small_there(void) {
+    if (!portraits_dir()) return 0;
+    if (g_there < 0) { g_there = 0; for (int i = 0; i < 24 && !g_there; i++) g_there = portraits_small_px(i) != NULL; }
+    return g_there;
+}
+int portraits_small_size(float px) {
+    const int n = (int)(px + .5f), k = n / PT_SMALL;
+    return k >= 2 ? k * PT_SMALL : n;
+}
+void portraits_small_cut(const uint8_t *px, int n, int grey, uint8_t *out) {
+    for (int y = 0; y < n; y++) for (int x = 0; x < n; x++, out += 4) {
+        /* in n-ths of an art pixel: this pixel covers PT_SMALL of them, so four of the art's at most when it is enlarged */
+        const int u0 = x * PT_SMALL, u1 = u0 + PT_SMALL, v0 = y * PT_SMALL, v1 = v0 + PT_SMALL;
+        float sum[3] = {0}, a = 0;
+        for (int v = v0 / n; v * n < v1; v++) for (int u = u0 / n; u * n < u1; u++) {
+            const int w = (u1 < (u + 1) * n ? u1 : (u + 1) * n) - (u0 > u * n ? u0 : u * n), h = (v1 < (v + 1) * n ? v1 : (v + 1) * n) - (v0 > v * n ? v0 : v * n);
+            const uint8_t *q = px + (v * PT_SMALL + u) * 4;
+            const float g = (float)w * (float)h * (float)q[3];
+            for (int k = 0; k < 3; k++) sum[k] += g * (float)q[k];
+            a += g;
+        }
+        float c[3] = {0};
+        for (int k = 0; k < 3 && a > 0; k++) c[k] = sum[k] / a;
+        if (grey) c[0] = c[1] = c[2] = (c[0] * 77 + c[1] * 150 + c[2] * 29) / 256;
+        for (int k = 0; k < 3; k++) out[k] = (uint8_t)(c[k] + .5f);
+        out[3] = (uint8_t)(a / (float)(PT_SMALL * PT_SMALL) + .5f);
+    }
+}
+/* ---- the HD heads: square, any size from PT_HEAD_MIN (the first pack has 80 x 80). Drawn smooth at the size the page needs */
+const uint8_t *portraits_head_px(int member, int *n) {
+    if (member < 0 || member > 99 || !portraits_dir()) return NULL;
+    if (!g_head[member].tried) {
+        char name[32];
+        int w = 0, h = 0, there;
+        g_head[member].tried = 1;
+        snprintf(name, sizeof name, "menu-hd/member-%02d.png", member);
+        uint8_t *px = read_px(name, &w, &h, &there);
+        if (px && (w != h || w < PT_HEAD_MIN)) { rt_log("portraits: %s is %d x %d, not a square from %d on: left out\n", name, w, h, PT_HEAD_MIN); stbi_image_free(px); px = NULL; }
+        g_head[member].px = px; g_head[member].n = w;
+    }
+    if (n) *n = g_head[member].n;
+    return g_head[member].px;
+}
+int portraits_heads_there(void) {
+    if (!portraits_dir()) return 0;
+    if (g_heads < 0) { g_heads = 0; for (int i = 0; i < 24 && !g_heads; i++) g_heads = portraits_head_px(i, NULL) != NULL; }
+    return g_heads;
+}
+static float cubic(float x) { x = fabsf(x); return x < 1 ? (1.5f * x - 2.5f) * x * x + 1 : x < 2 ? ((-.5f * x + 2.5f) * x - 4) * x + 2 : 0; }  /* Catmull-Rom */
+void portraits_head_cut(const uint8_t *px, int m, int n, int grey, uint8_t *out) {
+    const float step = (float)m / (float)n, wide = step > 1 ? step : 1;  /* made smaller: each pixel takes in all of the art under it */
+    const int taps = (int)ceilf(4 * wide) + 1;
+    float *const w = malloc((size_t)n * (size_t)taps * sizeof *w), *const mid = malloc((size_t)m * (size_t)n * 4 * sizeof *mid);
+    int *const at = malloc((size_t)n * sizeof *at);
+    memset(out, 0, (size_t)n * (size_t)n * 4);
+    if (!w || !mid || !at) { free(w); free(mid); free(at); return; }
+    for (int i = 0; i < n; i++) {
+        const float c = ((float)i + .5f) * step - .5f;
+        float sum = 0;
+        at[i] = (int)ceilf(c - 2 * wide);
+        for (int k = 0; k < taps; k++) sum += w[i * taps + k] = cubic(((float)(at[i] + k) - c) / wide);
+        for (int k = 0; k < taps; k++) w[i * taps + k] /= sum;
+    }
+    #define IN(v) ((v) < 0 ? 0 : (v) >= m ? m - 1 : (v))  /* past the edge: the edge goes on (the heads are cut off straight there) */
+    for (int y = 0; y < m; y++) for (int x = 0; x < n; x++) {
+        float s[4] = {0};
+        for (int k = 0; k < taps; k++) {
+            const uint8_t *q = px + ((size_t)y * (size_t)m + (size_t)IN(at[x] + k)) * 4;
+            const float g = w[x * taps + k] * (float)q[3];
+            for (int j = 0; j < 3; j++) s[j] += g * (float)q[j];
+            s[3] += g;
+        }
+        memcpy(mid + ((size_t)y * (size_t)n + (size_t)x) * 4, s, sizeof s);
+    }
+    for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+        float s[4] = {0};
+        for (int k = 0; k < taps; k++) {
+            const float *q = mid + ((size_t)IN(at[y] + k) * (size_t)n + (size_t)x) * 4, g = w[y * taps + k];
+            for (int j = 0; j < 4; j++) s[j] += g * q[j];
+        }
+        uint8_t *o = out + ((size_t)y * (size_t)n + (size_t)x) * 4;
+        if (s[3] < .5f) continue;
+        for (int j = 0; j < 3; j++) s[j] /= s[3];
+        if (grey) s[0] = s[1] = s[2] = (s[0] * 77 + s[1] * 150 + s[2] * 29) / 256;
+        for (int j = 0; j < 4; j++) o[j] = (uint8_t)(s[j] <= 0 ? 0 : s[j] >= 255 ? 255 : s[j] + .5f);
+    }
+    #undef IN
+    /* what is see-through beside the art gets its colour: made larger on the screen, the edge would turn dark */
+    for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) {
+        uint8_t *o = out + ((size_t)y * (size_t)n + (size_t)x) * 4;
+        for (int d = 0; d < 9 && !o[3]; d++) {
+            const int u = x + d % 3 - 1, v = y + d / 3 - 1;
+            const uint8_t *q = out + ((size_t)v * (size_t)n + (size_t)u) * 4;
+            if (u >= 0 && v >= 0 && u < n && v < n && q[3]) { memcpy(o, q, 3); break; }
+        }
+    }
+    free(w); free(mid); free(at);
+}
+/* what the menus show: 0 the sprites or the large ones, 1 the small pixel ones, 2 the HD heads. A pack without the pixel ones shows the heads for them too */
+static int crop_kind(void) {
+    if (!g_menu_faces || !ctrlui_active()) return 0;
+    return g_menu_faces == PT_PIXEL && portraits_small_there() ? 1 : portraits_heads_there() ? 2 : 0;
+}
+static uint32_t crop_tex(int member, int grey, int n) {
+    const int head = crop_kind() == 2;
+    int m = 0;
+    const uint8_t *px = head ? portraits_head_px(member, &m) : portraits_small_px(member);
+    if (!px || n < 1) return 0;
+    if (head) { if (n > PT_HEAD_MAX) n = PT_HEAD_MAX; }  /* (larger: the screen does the rest) */
+    else if (n % PT_SMALL == 0 || n > PT_MAX) n = PT_SMALL;  /* a whole multiple: the picture itself, the screen makes the hard edges (so on a huge screen, where a pixel more or less can't be seen) */
+    size_t old = 0;
+    for (size_t i = 0; i < sizeof g_cut / sizeof g_cut[0]; i++) {
+        if (g_cut[i].tex && g_cut[i].head == head && g_cut[i].member == member && g_cut[i].grey == grey && g_cut[i].n == n) { g_cut[i].used = ++g_cut_tick; return g_cut[i].tex; }
+        if (!g_cut[i].tex) { if (g_cut[old].tex) old = i; }
+        else if (g_cut[old].tex && g_cut[i].used < g_cut[old].used) old = i;
+    }
+    uint8_t *cut = malloc((size_t)n * (size_t)n * 4);
+    if (!cut) return 0;
+    if (head) portraits_head_cut(px, m, n, grey, cut); else portraits_small_cut(px, n, grey, cut);
+    if (g_cut[old].tex) gl1_delete_textures(1, &g_cut[old].tex);
+    g_cut[old].member = member; g_cut[old].head = head; g_cut[old].grey = grey; g_cut[old].n = n; g_cut[old].used = ++g_cut_tick;
+    g_cut[old].tex = upload_as(cut, n, n, head ? 0x2601 /* linear */ : 0x2600 /* nearest */);
+    free(cut);
+    return g_cut[old].tex;
+}
+
+
 uint8_t *portraits_member_px(int member) { return g_menu_faces ? portraits_member_any(member) : NULL; }
 uint8_t *portraits_member_any(int member) {
     char name[24];
@@ -161,6 +338,9 @@ float portraits_units(int what) {
 }
 int portraits_rows_on(void) { return ctrlui_active(); }
 static int faces_on(void) { return g_menu_faces && ctrlui_active() && portraits_dir() != NULL; }
+int portraits_pixel_on(void) { return crop_kind() == 1; }
+int portraits_crop_on(void) { return crop_kind() != 0; }
+int portraits_crop_has(int member) { const int k = crop_kind(); return k == 1 ? portraits_small_px(member) != NULL : k == 2 && portraits_head_px(member, NULL); }
 uint32_t portraits_menu_tex(int member, int grey) { return faces_on() ? member_tex(member, grey) : 0; }
 int portraits_faces_on(void) { return faces_on(); }
 int cmdlay_menu_mode(void);
@@ -196,6 +376,7 @@ int cmdlay_menu_mode(void);
 int cmdlay_rec_xy(int id, int *x, int *y);
 int cmdlay_menu_state(void);
 void cmdlay_rec_dump(int from, int to);
+int portraits_status_top(void) { return portraits_crop_on() ? PT_PX_ST_TOP_Y0 : PT_ST_TOP_Y0; }
 static int status_page(void) { return portraits_rows_on() && cmdlay_menu_mode() == 6; }
 static int job_page(void) { return portraits_rows_on() && cmdlay_menu_mode() == 1; }
 static int job_cmp(void) { return job_page() && cmdlay_menu_state() == 2; }  /* .. the two jobs side by side */
@@ -215,8 +396,46 @@ int portraits_face_at(int id, int ko, int low, float left_u, float mid_v, float 
     gl1_host_quad(t, left_u - l * sz, mid_v - sz / 2, sz, sz, tint, tint, tint, 1);
     return 1;
 }
+float portraits_font_dy(int where) {
+    static const float dy[PT_AT_N] = {
+#define X(n, px, font) font,
+        PT_PX_SIZES(X)
+#undef X
+    };
+    return font_custom_started > 0 ? dy[where] / 1.875f : 0;
+}
+int portraits_crop_face(int id, int ko, int low, float mid_u, float mid_v, int where) {
+    static const float size[PT_AT_N] = {
+#define X(n, px, font) px,
+        PT_PX_SIZES(X)
+#undef X
+    };
+    if (id < 0 || id >= 24 || where < 0 || where >= PT_AT_N || !portraits_crop_on()) return 0;
+    const float tint = ko ? 0.62f : low ? 0.72f : 1;
+    float px, py, unit;
+    mid_v += portraits_font_dy(where);
+    gl1_place_px(mid_u, mid_v, &px, &py, &unit);
+    if (portraits_crop_has(id) && unit > 0) {
+        const float g = (float)gl1_supersample();  /* whole pixels of the window, not only of the picture that is averaged down to it */
+        const float room = size[where] / 1.875f * unit / g;
+        const int n = (int)((float)(portraits_pixel_on() ? portraits_small_size(room) : (int)(room + .5f)) * g);
+        const uint32_t t = crop_tex(id, ko, n);
+        if (t) {
+            const float left = floorf((px - (float)n / 2) / g + .5f) * g, top = floorf((py - (float)n / 2) / g + .5f) * g;
+            gl1_host_quad(t, mid_u + (left - px) / unit, mid_v + (top - py) / unit, (float)n / unit, (float)n / unit, tint, tint, tint, 1);
+            return 1;
+        }
+    }
+    const uint32_t t = member_tex(id, ko);
+    if (!t) return 0;
+    const float sz = size[where] / 1.875f;
+    gl1_host_quad(t, mid_u - sz / 2, mid_v - sz / 2, sz, sz, tint, tint, tint, 1);
+    return 1;
+}
 int portraits_hero_face(int id, int ko, int low, float u0, float v0, float mid_px) {
-    return portraits_face_at(id, ko, low, PT_HERO_LEFT_PX / 1.875f + u0, mid_px / 1.875f + v0, PT_HERO_FACE_PX);
+    const int eq = mid_px == PT_MID_EQ_PX, job = cmdlay_menu_mode() == 1;
+    if (portraits_crop_on()) return portraits_crop_face(id, ko, low, PT_PX_HERO_MID / 1.875f + u0, (eq ? PT_PX_EQ_Y : job ? PT_PX_JOB_Y : PT_PX_AB_Y) / 1.875f + v0, eq ? PT_AT_EQUIP : PT_AT_TOP);
+    return portraits_face_at(id, ko, low, PT_HERO_LEFT_PX / 1.875f + u0, (mid_px + (eq ? 0 : job ? PT_HD_JOB_DY : PT_HD_AB_DY)) / 1.875f + v0 + (eq ? 0 : portraits_font_dy(PT_AT_TOP)), PT_HERO_FACE_PX);
 }
 /* ---- the bottom window's lines */
 static int g_low_next, g_low_left, g_low_i, g_low_big, g_low_keep;  /* keep: the touch look (portraits_low_rec 3): the lines stay where the game has them */
@@ -247,7 +466,7 @@ static int equip_page(void) { return portraits_rows_on() && cmdlay_menu_mode() =
 static int equip_rec(int id, int *x, int *y) {
     static const int col[2] = PT_EQ_STAT_X;
     const int line = id == 0xaf ? 1 : id == 0xb0 ? 2 : id == 0xbc || id == 0xbd ? 3 : 0;  /* name, job, "Double Hand" / "Dual Wield" */
-    if (line) { *x = PT_HN; *y = (int)lroundf(PT_EQ_SLOT_Y0 + PT_EQ_SLOT_STEP * (float)line); return 1; }
+    if (line) { *x = PT_HN; *y = (int)lroundf(PT_EQ_SLOT_Y0 + PT_EQ_SLOT_STEP * (float)line + (portraits_crop_on() ? PT_PX_EQ_NAME_DY : 0)); return 1; }
     if (id == 0xb1) { *x = g_no_face ? PT_EQ_FIG_X : 0; *y = g_no_face ? PT_EQ_FIG_Y : -2000; return 1; }  /* the figure: where the face would be (equippage.c) */
     if (id >= 0xaa && id <= 0xae) { *x = PT_EQ_LABEL_X; *y = (int)lroundf(PT_EQ_SLOT_Y0 + PT_EQ_SLOT_STEP * (float)(id - 0xaa)); return 1; }
     const int i = id >= 0xb2 && id <= 0xbb ? id - 0xb2 : id >= 0xbf && id <= 0xc8 ? id - 0xbf : -1;
@@ -307,7 +526,7 @@ int portraits_layout_delta(int id, int *ddx, int *ddy) {
             if (j[i].id == id) {
                 int rx, ry;
                 if (!cmdlay_rec_xy(id, &rx, &ry)) return 0;
-                *ddx = j[i].x - rx; *ddy = j[i].y - ry;
+                *ddx = j[i].x - rx; *ddy = j[i].y - ry + (portraits_pixel_on() && (j[i].y == 6 || j[i].y == 54));  /* (the first and the last line) */
                 if (id == 0x59 && PT_JOB_X2 + g_equip_w + PT_JOB_ICON_GAP > j[i].x) *ddx = PT_JOB_X2 + g_equip_w + PT_JOB_ICON_GAP - rx;
                 return *ddx || *ddy;
             }
@@ -324,6 +543,7 @@ int portraits_layout_delta(int id, int *ddx, int *ddy) {
         *ddx = j[id - 0x17].x + 34 - rx; *ddy = j[id - 0x17].y + 2 - ry;
         return *ddx || *ddy;
     }
+    if (id >= 0x17 && id <= 0x22 && portraits_item_pick() && portraits_pixel_on()) { *ddx = PT_PX_IT_TEXT_DX; *ddy = 0; return 1; }
     if (id >= 0x17 && id <= 0x22 && hero_top()) {
         static const struct { int id, x, y; } j[] = {
 #define X(i, px, py) {i, px, py},
@@ -332,7 +552,7 @@ int portraits_layout_delta(int id, int *ddx, int *ddy) {
         };
         int rx, ry;
         if (!cmdlay_rec_xy(id, &rx, &ry)) return 0;
-        *ddx = j[id - 0x17].x - rx; *ddy = j[id - 0x17].y - ry;
+        *ddx = j[id - 0x17].x - rx; *ddy = j[id - 0x17].y - ry + (portraits_pixel_on() && j[id - 0x17].y != 8);  /* (8: the line in the middle) */
         return *ddx || *ddy;
     }
     if (id >= 0xaa && id <= 0xc8 && equip_page()) {
@@ -346,7 +566,7 @@ int portraits_layout_delta(int id, int *ddx, int *ddy) {
         if (!cmdlay_rec_xy(id, &rx, &ry)) return 0;
         const int item = id == 0x114, row = item ? *ddy / 20 : id - 0x10f;
         *ddx = (item ? PT_ST2_ITEM_X : PT_ST2_SLOT_X) - rx;
-        *ddy = (int)lroundf((float)(PT_ST_TOP_Y0 + PT_ST_TOP_STEP * row) / 1.875f - (item ? PT_ST2_ITEM_DY : PT_ST2_SLOT_DY)) - ry - (item ? *ddy : 0);
+        *ddy = (int)lroundf((float)(portraits_status_top() + PT_ST_TOP_STEP * row) / 1.875f - (item ? PT_ST2_ITEM_DY : PT_ST2_SLOT_DY)) - ry - (item ? *ddy : 0);
         return 1;
     }
     if (id < 0xd3 || id > 0x107 || !status_page()) return 0;
@@ -354,7 +574,7 @@ int portraits_layout_delta(int id, int *ddx, int *ddy) {
         if (k[i].id == id) {
             int rx, ry;
             if (!cmdlay_rec_xy(id, &rx, &ry)) return 0;
-            *ddx = k[i].x - rx; *ddy = k[i].y - ry;
+            *ddx = k[i].x - rx; *ddy = k[i].y - ry - (portraits_pixel_on() && k[i].y < 130 ? k[i].y == 34 ? 5 : 4 : 0);  /* (the upper part: 8 px higher) */
             return *ddx || *ddy;
         }
     return 0;

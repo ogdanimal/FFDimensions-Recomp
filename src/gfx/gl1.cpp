@@ -2888,6 +2888,7 @@ void gl1_place_px(float x, float y, float *px, float *py, float *unit) {
     *py = (float)(g_th - v.y) - (c[1] / w + 1) * 0.5f * (float)v.h;
     *unit = std::fabs(m.m[0] / w) * 0.5f * (float)v.w;
 }
+int gl1_supersample(void) { return g_ss; }
 void gl1_text_fit(float sx, float sy, int halign) { g_fit = {true, false, sx, sy, 0, 0, halign}; }
 void gl1_text_fit_off(void) { g_fit.on = false; }
 void gl1_text_right(float w) { if (g_fit.on) g_fit.right = w; }

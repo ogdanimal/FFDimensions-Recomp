@@ -29,6 +29,9 @@
 #include "cmdlay.h"
 #include "../runtime/textwrap.h"
 #include "../runtime/dlgfaces.h"
+#include "../runtime/jobwork.h"
+#include "../runtime/talkbox.h"
+#include "../runtime/talktype.h"
 #include "../runtime/portraits.h"
 #include "../runtime/font.h"  /* font_gen, font_reset_want */
 int ctrlui_active(void);  /* src/runtime/ctrlui.c */
@@ -790,7 +793,7 @@ static float dlg_large_f(void) {
     float fy = g_fy > 0.0f ? g_fy : 384.0f;
     return ws_large_f(dw, dh, ws_ui_margin(ws_full_dx(), g_fx, fy), ws_fit_dy(dw, dh), 0);
 }
-static int g_fm_prev, g_yn_dx = -1, g_yn_low;  /* W 12-20 (A, 1.2.0 enhance.c): a preview box frame; the Yes / No list's box edge and Lower shift when it opened */
+static int g_fm_prev, g_yn_dx = -1, g_yn_low, g_yn_top;  /* W 12-20 (A, 1.2.0 enhance.c): a preview box frame; the Yes / No list's box edge and Lower shift when it opened (g_yn_top: the part of it that Talks' higher window makes) */
 static int g_fm_large = -1;  /* W 12-20: F1 dialog Size latched with the message's layout, as its width (1.2.0 enhance.c): -1 = none yet */
 static int g_msg_frame = -100;  /* the last frame FieldClass::DrawMessage ran */
 int rt_msg_shown(void) { return g_hook_frame - g_msg_frame <= 1; }
@@ -1160,15 +1163,20 @@ static void matrix_xy(g32 *c, gaddr fn, gaddr gfx, float tx, float ty);
 /* DrawMessage 0xae8d6 / DrawMessageSelect 0xaeed8 (field, gfx): F1 Dialog windows Large (fit box) / Lower (DrawMessage: a translate) */
 static void fm_follow(g32 *c, gaddr f), fm_yn_follow(gaddr f), fm_lines_free(g32 *c, gaddr arr, int n);  /* below, with the message hooks */
 static int fm_relay(g32 *c, gaddr f, int keep);
+static void ty_draw(gaddr f);
+static talktype_t g_ty;
 static tw_font_t g_fm_ft;
 static float fm_font_scale(void) { gaddr app = gld32(IMG32(0x28c808)), font = app ? gld32(app + 4) : 0; uint32_t b = font ? gld32(font + 0xb8) : 0; float s; memcpy(&s, &b, 4); return s; }  /* App::initFont 0x9f1f6 */
-static int g_fm_laid = -1, g_yn_open;  /* the dx the open message's lines are wrapped for; a Yes / No list was opened for it */
+static int fm_wrap_w(void);
+static int g_fm_laid = -1, g_fm_laid_w, g_yn_open;  /* the dx and the width the open message's lines are wrapped for; a Yes / No list was opened for it */
 /* a bottom message is on screen: its right and bottom edge in window pixels; returns a game unit in pixels, 0 = none */
 static int g_msg_low;  /* the message drawn last is a bottom one */
 float rt_msg_edges(int dw, int dh, float *right, float *bottom) {
     if (!rt_msg_shown() || !g_msg_low || dw <= 0 || dh <= 0) return 0.0f;
     return ws_fm_edges(dw, dh, ws_pixel_k(dw, dh), dlg_large_on() ? dlg_large_f() : 0.0f, g_fm_dx >= 0 ? g_fm_dx : -80, g_fm_bottom + fm_lower(), right, bottom);
 }
+static int rt_msg_tight_now(void);
+int rt_msg_tight(void) { return rt_msg_shown() && g_yn_open && rt_msg_tight_now(); }  /* a list above the Low window: no room for the key hints */
 static int hk_dlg_fn(g32 *c, gaddr pc, void *u) {
     static int in[2];
     (void)u;
@@ -1181,16 +1189,17 @@ static int hk_dlg_fn(g32 *c, gaddr pc, void *u) {
     const int up = gld32(field + 0x308) != 0;
     uint8_t keep[0x40], list[8];
     gaddr l = k == 1 && g_fm_prev && g_yn_open && up ? gld32(field + 0xd890) : 0;
-    int ydx = g_yn_dx, ylow = g_yn_low, laid = g_fm_laid, tmp = 0;
+    int ydx = g_yn_dx, ylow = g_yn_low, laid = g_fm_laid, laid_w = g_fm_laid_w, tmp = 0;
     if (k == 0 && up) {
         g_msg_low = gld32(field + 0x330) == 1;
         fm_follow(c, field);
-        if (g_fm_prev && g_fm_dx >= 0 && g_fm_dx != g_fm_laid) { memcpy(keep, G2H(field + 0x308), sizeof keep); tmp = fm_relay(c, field, 1); }
+        if (g_fm_prev && g_fm_dx >= 0 && (g_fm_dx != g_fm_laid || fm_wrap_w() != g_fm_laid_w)) { memcpy(keep, G2H(field + 0x308), sizeof keep); tmp = fm_relay(c, field, 1); }
     }
     if (k == 1) {
         if (l) memcpy(list, G2H(l + 0x1c), 8);
         fm_yn_follow(field);
     }
+    if (k == 0) ty_draw(field);
     int lg = dlg_large_on(), low = k == 0 && gld32(field + 0x330) == 1 ? fm_lower() : 0;
     c->r[0] = field; c->r[1] = gfx;
     if (!lg && !low && !tmp && !l) return G32_HOOK_CONTINUE;
@@ -1206,7 +1215,7 @@ static int hk_dlg_fn(g32 *c, gaddr pc, void *u) {
     if (tmp) {
         fm_lines_free(c, gld32(field + 0x338), (int)gld32(field + 0x334));
         memcpy(G2H(field + 0x308), keep, sizeof keep);
-        g_fm_laid = laid;
+        g_fm_laid = laid; g_fm_laid_w = laid_w;
     }
     if (l) { memcpy(G2H(l + 0x1c), list, 8); g_yn_dx = ydx; g_yn_low = ylow; }
     return G32_HOOK_RETURN;
@@ -1938,24 +1947,35 @@ enum { FM_MARGIN = 42 };
 static unsigned char g_fm_pad[64];
 static gaddr g_fm_buf, g_fm_tb, g_fm_test, g_fm_test_name;
 static int fm_shift(void) { return -(80 + g_fm_dx); }
-static int fm_text_w(void) { return 640 + 2 * g_fm_dx - 2 * FM_MARGIN; }
 /* #47 (B99, 1.2.0 twin: enhance.c fm_wrap_w / fm_word_guard): the controller look wraps and aligns the lines on the box width - 32 (text
  * 16 in, #16), latched per message (g_fm_cui), every line 26 left; and English / French text (GameClass +8 = 1 / 2) is split with the font
  * (App +4) in its word mode (MtxFont +0x94), put back after the split. */
 #define FM_CUI_IN 26
 static int g_fm_cui;
-/* the speaker's face in the window (runtime/dlgfaces.h, 1.2.0 twin: enhance.c): latched per message; with one the text starts DLGFACE_TEXT from
- * the window's left, the lines are that much shorter, and the message is wrapped by us in the old 4:3 box too */
-static int g_fm_face, g_fm_face_on, g_fm_entry = -1, g_fm_wx, g_fm_wy;
+/* the speaker's face in the window (runtime/dlgfaces.h, 1.2.0 twin: enhance.c): latched per message; with one the text starts right of
+ * it, the lines are that much shorter, and the message is wrapped by us in the old 4:3 box too */
+static int g_fm_face, g_fm_face_on, g_fm_entry = -1, g_fm_wx;
 static char g_fm_face_file[64];
 static int fm_face_find(char *out, size_t n) {
     const char *t = test_getenv("FFD_TEST_FMSG_SPEAKER");  /* TEST: the speaker's name as the data has it ("<cha3>", "Cid"), for every message */
     return dlgfaces_file(g_fm_entry, t && *t ? t : NULL, out, n);
 }
-static int fm_face_dw(void) { return g_fm_face ? DLGFACE_TEXT - (g_fm_cui ? FM_MARGIN - FM_CUI_IN : FM_MARGIN) : 0; }  /* the text's left edge moves by this */
+/* its size and place (talkbox.h) are latched with the lines, which are wrapped beside it: fm_follow takes new ones with a new wrap. room: free screen left of the window */
+typedef struct { int k, out; float room; } fm_fk_t;
+static fm_fk_t g_fm_fk;
+static talk_face_t fm_ff(int bottom) { return talk_face(g_fm_face ? g_fm_fk.k : 0, g_fm_fk.out, g_fm_fk.room, g_fm_dx < 0, bottom, g_fm_cui); }
+static fm_fk_t fm_fk_now(int dx) {
+    int dw = 0, dh = 0;
+    float right, low;
+    gl1_window_size(&dw, &dh);
+    const int pk = ws_pixel_k(dw, dh);
+    const float u = ws_fm_edges(dw, dh, pk, dlg_large_on() ? dlg_large_f() : 0.0f, dx >= 0 ? dx : -80, TALK_BOTTOM, &right, &low);
+    return (fm_fk_t){g_talk.face, g_talk.outside, talk_room(dx < 0, pk, (float)dw - right - (float)g_ws_side_inset, u)};
+}
+static int fm_face_dw(void) { return fm_ff(1).text - (g_fm_cui ? FM_MARGIN - FM_CUI_IN : FM_MARGIN); }  /* the text's left edge moves by this (0 without a face) */
 static int g_fm_keep;  /* a face in the old 4:3 box and the game's own split beside it has as many lines as today's: its breaks are kept (enhance.c) */
 static int fm_ours(void) { return g_fm_dx >= 0 || (g_fm_face && !g_fm_keep); }  /* the message is wrapped by us (the wide box, or a face and lines too long for it) */
-static int fm_wrap_w(void) { return (g_fm_dx >= 0 ? fm_text_w() : 640 - 160 - 2 * FM_MARGIN) + (g_fm_cui ? 2 * FM_CUI_IN : 0) - fm_face_dw(); }
+static int fm_wrap_w(void) { const talk_face_t t = fm_ff(1); return (g_fm_dx >= 0 ? 640 + 2 * g_fm_dx : 480) - t.text - t.right; }  /* the box without the text's margins, 42 each (16 in the controller look), a face's text further in */
 static gaddr g_fm_font;
 static int32_t g_fm_font_lang;
 static void fm_word_guard_end(void) { if (g_fm_font) { gst32(g_fm_font + 0x94, (uint32_t)g_fm_font_lang); g_fm_font = 0; } }
@@ -2052,7 +2072,7 @@ static void fm_keep_find(g32 *c, gaddr text) {  /* (the font at the message's si
     if (g_fm_dx >= 0 || !g_fm_face || !text) return;
     gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0, font = app ? gld32(app + 4) : 0;
     if (!gc || !font) return;
-    const int w1 = fm_wrap_w(), w0 = g_fm_w0 == 396 ? w1 + fm_face_dw() : g_fm_w0;  /* today's: 396 (448 in the controller look), ja / ko -1 */
+    const int w1 = fm_wrap_w(), w0 = g_fm_w0 == 396 ? 480 - 2 * (g_fm_cui ? FM_MARGIN - FM_CUI_IN : FM_MARGIN) : g_fm_w0;  /* today's: 396 (448 in the controller look), ja / ko -1 */
     uint32_t a[4] = {gc, font, text, (uint32_t)w0};
     const int n0 = (int)(int32_t)g32_call(c, IMG32(0xca1ec) | 1u, 4, a);  /* GameClass::CalcStrLineCount */
     a[3] = (uint32_t)w1;
@@ -2099,7 +2119,8 @@ static int fm_relay(g32 *c, gaddr f, int keep) {
     if (!keep) { fm_lines_free(c, old, nold); g_fm_append = 0; g_fm_ft.scale = fm_font_scale(); g_fm_ft.gen = font_gen; }
     gst32(f + 0x338, arr); gst32(f + 0x334, (uint32_t)n); gst32(f + 0x31c, (uint32_t)pg); gst32(f + 0x320, (uint32_t)ln); gst32(f + 0x324, 0);
     gst32(f + 0x308, (uint32_t)st); gst32(f + 0x30c, (uint32_t)st);
-    g_fm_laid = g_fm_dx;
+    if (!keep) tt_whole(&g_ty, pg);  /* (nothing is typed twice) */
+    g_fm_laid = g_fm_dx; g_fm_laid_w = fm_wrap_w();
     g32_log("widetext: the open message wrapped again: %d -> %d lines, width %d, page %d, state %d\n", nold, n, fm_wrap_w(), pg, st);
     return 1;
 }
@@ -2113,36 +2134,156 @@ static void fm_follow(g32 *c, gaddr f) {
     char file[sizeof g_fm_face_file], file_was[sizeof g_fm_face_file];
     memcpy(file_was, g_fm_face_file, sizeof file_was);
     memcpy(file, g_fm_face_file, sizeof file);
-    if (on != on_was) face = fm_face_find(file, sizeof file);  /* Dialogue portraits switched (or the pictures came or went) with the message open */
+    if (on != on_was) face = fm_face_find(file, sizeof file);  /* Talks > Portraits switched (or the pictures came or went) with the message open */
     gl1_window_size(&ww, &wh);
-    if (tw_font_due(&g_fm_ft, want != was || face != face_was, want >= 0 || face, fm_font_scale(), font_gen, font_reset_want, ww, wh)) {
-        g_fm_dx = want; g_fm_cui = ctrlui_active(); g_fm_face = face; g_fm_face_on = on; memcpy(g_fm_face_file, file, sizeof file);
-        if (!fm_relay(c, f, 0)) { g_fm_dx = was; g_fm_cui = cui; g_fm_face = face_was; g_fm_face_on = on_was; memcpy(g_fm_face_file, file_was, sizeof file); return; }
-    } else if (face == face_was) g_fm_face_on = on;  /* (nothing to wrap: the speaker has no picture either way) */
+    const fm_fk_t fk = fm_fk_now(want), fk_was = g_fm_fk;
+    const talk_face_t t0 = fm_ff(1), t1 = talk_face(face ? fk.k : 0, fk.out, fk.room, want < 0, 1, g_fm_cui);
+    if (tw_font_due(&g_fm_ft, want != was || face != face_was || t0.text != t1.text || t0.right != t1.right, want >= 0 || face, fm_font_scale(), font_gen, font_reset_want, ww, wh)) {
+        g_fm_dx = want; g_fm_cui = ctrlui_active(); g_fm_face = face; g_fm_face_on = on; g_fm_fk = fk; memcpy(g_fm_face_file, file, sizeof file);
+        if (!fm_relay(c, f, 0)) { g_fm_dx = was; g_fm_cui = cui; g_fm_face = face_was; g_fm_face_on = on_was; g_fm_fk = fk_was; memcpy(g_fm_face_file, file_was, sizeof file); return; }
+    } else if (face == face_was && t0.text == t1.text && t0.right == t1.right) g_fm_face_on = on, g_fm_fk = fk;  /* (nothing to wrap: the speaker has no picture either way) */
     g_fm_large = g_dlg_large;
 }
+/* Settings > Interface > Dialog windows (runtime/talkbox.h; 1.2.0 twin: enhance.c): the name as the first line in a lower or higher window. FieldClass here: +0x330 where
+ * the message stands (1 = at the bottom), +0x33c the name, +0x568 "no name" */
+static talk_box_t g_fm_box = {TALK_TOP, TALK_H, 0, 0, 0, TALK_STEP, 0, TALK_TOP + 8, 77, 288, 0};  /* the message drawn last */
+static talk_box_t g_yn_box;  /* the box its Yes / No list was opened above (0xae27c, used at 0xae2b0) */
+static int g_fm_ln;  /* the lines of it drawn so far */
+static int rt_msg_tight_now(void) { return g_fm_box.tight; }
+static talk_box_t fm_box(gaddr f) {
+    const gaddr nm = gld32(f + 0x33c);
+    return talk_box(&g_talk, nm && gld8(nm) && !gld8(f + 0x568), gld32(f + 0x330) == 1, ctrlui_active());
+}
+static int fm_text_x(void) { return 80 + FM_MARGIN - (g_fm_cui ? FM_CUI_IN : 0) + fm_face_dw() + (g_fm_dx >= 0 ? fm_shift() : 0); }  /* where a left line starts */
+/* the name in the window, by the game's own DrawString in the message's letters (the text sets its size and white itself after this) */
+static void fm_name_draw(g32 *c, gaddr gfx, gaddr name) {
+    const gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0, font = gld32(gfx + 0x4a4);
+    if (!gc || !name) return;
+    uint32_t big[3] = {font, 0x14, 0}, sml[3] = {font, 0x10, 0}, col[3] = {gc, gfx, TALK_NAME_RGBA};
+    uint32_t str[6] = {gc, gfx, name, (uint32_t)fm_text_x(), (uint32_t)g_fm_box.name_y, 9};
+    if (font) g32_call(c, IMG32(0x71478) | 1u, 3, big);  /* MtxFont::SetSize */
+    g32_call(c, IMG32(0xbeb90) | 1u, 3, col);  /* GameClass::SetColor */
+    g32_call(c, IMG32(0xc79a4) | 1u, 6, str);  /* GameClass::DrawString */
+    if (font) g32_call(c, IMG32(0x71478) | 1u, 3, sml);
+}
 static int fm_yn_off(int dx) { return dx >= 0 ? dx : g_yn_cui ? -80 : 0; }  /* the list's x against the old one (StartMessageSelect 0xae27c) */
+static int fm_yn_top(gaddr f) { return gld32(f + 0x330) == 1 ? fm_box(f).top - TALK_TOP : 0; }
 static void fm_yn_follow(gaddr f) {
     gaddr l = g_yn_open && gld32(f + 0x308) != 0 ? gld32(f + 0xd890) : 0;
     if (!l) return;
-    int dx = fm_yn_off(g_fm_dx) - fm_yn_off(g_yn_dx), low = gld32(f + 0x330) == 1 ? fm_lower() : 0, dy = low - g_yn_low;
+    int dx = fm_yn_off(g_fm_dx) - fm_yn_off(g_yn_dx), dy = (gld32(f + 0x330) == 1 ? fm_lower() + fm_yn_top(f) : 0) - g_yn_low;
     float p[2];
+    g_yn_top = fm_yn_top(f);
     if (!dx && !dy) return;
     memcpy(p, G2H(l + 0x1c), 8);
+    if (p[1] + (float)dy < 4) dy = p[1] > 4 ? (int)(4 - p[1]) : 0;  /* (a long list opened above the lower window: its first row stays on the screen) */
+    if (!dx && !dy) return;
     p[0] += (float)dx; p[1] += (float)dy;
     memcpy(G2H(l + 0x1c), p, 8);
     g_yn_dx = g_fm_dx;
-    g_yn_low = low;
+    g_yn_low += dy;
+}
+/* widescreen and pixel scaling off (ws_gate): Lower does not move the window then, but Talks does (hk_fmsg always runs): an open list goes up and down with it */
+static void fm_yn_talk(gaddr f) {
+    gaddr l = g_yn_open && gld32(f + 0x308) != 0 ? gld32(f + 0xd890) : 0;
+    int dy = l ? fm_yn_top(f) - g_yn_top : 0;
+    float y;
+    if (!dy) return;
+    memcpy(&y, G2H(l + 0x20), 4);
+    if (y + (float)dy < 4) dy = y > 4 ? (int)(4 - y) : 0;  /* (its first row stays on the screen) */
+    y += (float)dy;
+    memcpy(G2H(l + 0x20), &y, 4);
+    g_yn_low += dy; g_yn_top += dy;
+}
+/* ---- the text of talks letter by letter (settings.ini message_text; talktype.h counts). Every script message asks for the instant speed, and the game's own
+ * typing state (1) reads one entry past the line list at the end (docs/TEXTWRAP.md), so the message stays in state 3 with its page laid out and only
+ * the letters drawn are counted. Confirm, the d-pad or a tap shows the rest of the page and goes no further; the arrow waits for the last letter. The
+ * idea and its rules are Jorsall1's (ff-dimensions port, field_scene.cpp "Message Text: Typed", MIT licence).
+ * Messages that close or turn by themselves (+0x32c, flag 1, no flag 4) show at once, and so do questions (flag 8): their Yes / No list takes
+ * Confirm from the first tick, so a press to finish the text would answer it. */
+extern int g_msg_typed;  /* host settings.c: TT_INSTANT .. TT_FAST */
+static int g_ty_serial, g_ty_cut = -1;  /* the messages so far; the letters this drawing shows, -1 = all */
+static gaddr g_ty_buf;
+int rt_msg_typing(void) { return g_ty_cut >= 0 && rt_msg_shown(); }  /* savedpics.c: a picture of a message waits for its last letter */
+static int64_t ty_now(void) { return ff_eng_ref_ns() + rt_ff_offset_ns(); }
+static int ty_first(gaddr f) { return (int32_t)gld32(f + 0x31c) * g_fm_per; }
+static int ty_page_letters(gaddr f, int upto) {  /* the letters of the page's lines before line `upto` */
+    int first = ty_first(f), end = first + (int32_t)gld32(f + 0x320), cnt = (int32_t)gld32(f + 0x334), n = 0;
+    gaddr arr = gld32(f + 0x338);
+    if (end > cnt) end = cnt;
+    if (end > upto) end = upto;
+    for (int i = first < 0 ? 0 : first; arr && i < end; i++) n += tt_letters(gstr(gld32(arr + 4u * (uint32_t)i)));
+    return n;
+}
+static void ty_see(gaddr f) {  /* once a tick and at each drawing: while a sound is waited for no tick comes here (MoveScenePause), and the letters go on */
+    const int st = (int32_t)gld32(f + 0x308), fl = (int32_t)gld32(f + 0x314), was = g_ty.done;
+    const int own = gld32(f + 0x32c) == 0 && !(fl & 9) && (fl & 4);
+    if (st == 2) tt_idle(&g_ty, ty_now());  /* (the old page scrolls out: whole) */
+    if (st != 3) return;
+    const int serial = g_ty.serial, page = g_ty.page;
+    tt_see(&g_ty, g_ty_serial, (int32_t)gld32(f + 0x31c), ty_page_letters(f, 1 << 30), own ? tt_rate(g_msg_typed) : 0, ty_now());
+    if (g_log && !g_ty.done && (serial != g_ty.serial || page != g_ty.page)) g32_log("talk text: page %d, %d letters, %d a second\n", g_ty.page, g_ty.total, tt_rate(g_msg_typed));
+    else if (g_log && g_ty.done && !was) g32_log("talk text: the page is whole by itself\n");
+}
+static void ty_draw(gaddr f) {  /* DrawMessage: how much of the page to draw. A hidden Preview frame: all */
+    g_ty_cut = -1;
+    if (g_fm_prev) return;
+    ty_see(f);
+    if (gld32(f + 0x308) == 3) g_ty_cut = tt_left(&g_ty);
+}
+static int hk_ty_move(g32 *c, gaddr pc, void *u) {  /* FieldClass::MoveMessage, once a tick: held while the page is being typed */
+    (void)pc; (void)u;
+    const gaddr f = c->r[0];
+    if (gld32(f + 0x308) != 3 || gld32(f + 0x30c) != 3) return G32_HOOK_CONTINUE;
+    ty_see(f);
+    if (g_ty.done) return G32_HOOK_CONTINUE;
+    gaddr app = gld32(IMG32(0x28c808)), gc = app ? gld32(app) : 0;
+    int key = gc && (gld32(gc + 0x16648) & 0x1f03fe) != 0;  /* GameClass::KeyTrigger, the game's own mask */
+    if (!key) {
+        uint32_t keep[16];
+        memcpy(keep, c->r, sizeof keep);
+        gaddr t = (gaddr)g32_call(c, IMG32(0x7c340) | 1u, 0, NULL);  /* GetTouchInfo */
+        memcpy(c->r, keep, sizeof keep);
+        key = t && gld8(t + 4) && gld8(t + 0x14);
+    }
+    if (tt_press(&g_ty, key) && g_log) g32_log("talk text: the page is whole by a press\n");
+    gst32(f + 0x328, gld32(f + 0x328) + 1);  /* the state's tick counter goes on: no second wait after the last letter */
+    return G32_HOOK_RETURN;
+}
+static void ty_line(g32 *c) {  /* DrawMessageText's DrawString of one whole line: r2 text, r6 the line, r5 = &field->lines */
+    if (g_ty_cut < 0 || !c->r[2]) return;
+    const gaddr f = c->r[5] - 0x338;
+    const int line = (int32_t)c->r[6], row = line - ty_first(f), left = g_ty_cut - ty_page_letters(f, line);
+    if (row < 0 || row >= 8) return;
+    if (!g_ty_buf) g_ty_buf = g_data_alloc(8 * 1024, 4);
+    const gaddr o = g_ty_buf + 1024u * (uint32_t)row;
+    if (tt_cut(gstr(c->r[2]), left > 0 ? left : 0, (char *)G2H(o), 1024)) c->r[2] = o;
 }
 static int hk_fmsg(g32 *c, gaddr pc, void *u) {
     (void)u;
     uint32_t off = (uint32_t)(pc - IMG32(0));
+    if (off == 0xadf70) g_ty_serial++;  /* a new message (or more lines for the open one) */
+    if (off == 0xaec32) ty_line(c);
+    if (off == 0xaed74 && g_ty_cut >= 0) return G32_HOOK_RETURN;  /* DrawMessageIcon: no arrow before the last letter */
     if (off == 0xae2b0) {  /* StartMessageSelect: the list y (r0 = float bits: 292 - h under a bottom message, 92 at the top, 0): F1 Dialog
         * windows Lower moves it with the message (its taps follow; 1.2.0 enhance.c 0x3c4af8) */
         uint32_t b = c->r[0];
-        g_yn_low = 0;
-        if (b && b != 0x42b80000u) { float y; memcpy(&y, &b, 4); g_yn_low = fm_lower(); y += (float)g_yn_low; memcpy(&c->r[0], &y, 4); }
+        g_yn_low = g_yn_top = 0;
+        if (b && b != 0x42b80000u) { float y; memcpy(&y, &b, 4); g_yn_top = g_yn_box.top - TALK_TOP; g_yn_low = fm_lower() + g_yn_top; y += (float)g_yn_low; memcpy(&c->r[0], &y, 4); }
         return G32_HOOK_CONTINUE;
+    }
+    if (off == 0xae950 || off == 0xaea54) {  /* DrawMessageName, then DrawMessageText (field r0) */
+        g_fm_box = fm_box(c->r[0]);
+        if (off == 0xae950 && g_fm_box.inside) return G32_HOOK_RETURN;  /* the name is drawn in the window: no box of its own */
+    }
+    if ((off == 0xaec32 || off == 0xaeca6) && g_fm_box.inside) {  /* the lines' y. 0xaec32: r4 (24 more after each line, 0xaec38) and [sp]; 0xaeca6: the
+                                                                   * typed line's at [sp+0x14], worked out anew from the first line and 24 a line */
+        const gaddr sp = c->r[13];
+        if (off == 0xaec32) {
+            c->r[4] = (uint32_t)((int32_t)c->r[4] + (g_fm_ln ? g_fm_box.step - TALK_STEP : g_fm_box.line_dy));
+            gst32(sp, c->r[4]);
+            g_fm_ln++;
+        } else gst32(sp + 0x14, (uint32_t)((int32_t)gld32(sp + 0x14) + g_fm_box.line_dy + g_fm_ln * (g_fm_box.step - TALK_STEP)));
     }
     if ((g_fm_cui || g_fm_face) && (off == 0xaec32 || off == 0xaeca6)) {  /* #16 / #47: text 16 in from the box, lines on the wider area (enhance.c
         * 0x3c5590 / 0x3c563c): every line 26 left. 0xaec32: x r3; 0xaeca6: x r2 (stored to [sp+0x44]) */
@@ -2154,6 +2295,7 @@ static int hk_fmsg(g32 *c, gaddr pc, void *u) {
         c->r[1] = (uint32_t)fm_wrap_w();
         return G32_HOOK_CONTINUE;
     }
+    if (off == 0xaea30 && g_fm_face) c->r[3] = (uint32_t)((int32_t)c->r[3] + fm_ff(1).name_box);  /* (with its box, 0xae9f8) */
     if (off == 0xaea30) {  /* #16: DrawMessageName's DrawString (anchor [sp+4] 0x12): drawn-width centring in the controller look (enhance.c 0x3c5398) */
         if (ctrlui_active()) { uint32_t sp = c->r[13]; gst32(sp + 4, (gld32(sp + 4) & ~7u) | 1u); padui_centre_text(1); g_nt_ct = 1; }
         return G32_HOOK_CONTINUE;
@@ -2191,9 +2333,17 @@ static int hk_fmsg(g32 *c, gaddr pc, void *u) {
             g_fm_face_on = dlgfaces_on();
             g_fm_face = fm_face_find(g_fm_face_file, sizeof g_fm_face_file);
         }
+        if (c->r[2] && gld32(sp + 0x3c) == 0) {  /* the story's job points: the number this message tells (jobwork.h) */
+            static gaddr jp;
+            const char *t = jobwork_text((int)(int32_t)gld32(sp + 0x40), gstr(c->r[2]));
+            if (t && !jp) jp = g_data_alloc(1024, 4);
+            if (t && jp) { snprintf((char *)G2H(jp), 1024, "%s", t); c->r[2] = jp; gst32(sp + 0x38, jp); }
+        }
         free(g_fm_src);
         g_fm_src = c->r[2] ? strdup(gstr(c->r[2])) : NULL;  /* for a new wrap while it is open (fm_relay) */
         g_fm_cui = ctrlui_active();
+        g_fm_fk = fm_fk_now(g_fm_dx);
+        g_fm_laid_w = fm_wrap_w();
         fm_word_guard();
         fm_keep_find(c, c->r[2]);
         if (!fm_ours() && (g_fm_face || (g_fm_cui && (int32_t)c->r[3] == 396))) { c->r[3] = (uint32_t)fm_wrap_w(); gst32(sp + 0x10, c->r[3]); }  /* ja / ko without a face: -1 */
@@ -2234,6 +2384,11 @@ static int hk_fmsg(g32 *c, gaddr pc, void *u) {
         g_yn_dx = g_fm_dx;
         g_yn_cui = ctrlui_active() != 0;
         g_yn_open = 1;
+        {  /* [sp+0x1c] = its height: the game cuts it to 288 right after this (0xae284); [sp+0x24] = the field (for the last time) */
+            const gaddr sp = c->r[13];
+            g_yn_box = fm_box(gld32(sp + 0x24));
+            if ((int32_t)gld32(sp + 0x1c) > g_yn_box.list_max) gst32(sp + 0x1c, (uint32_t)g_yn_box.list_max);
+        }
         if (ctrlui_active()) c->r[0] = (uint32_t)(right - (w + 4));
         else if (g_fm_dx >= 0) c->r[0] = (uint32_t)((int32_t)c->r[0] + g_fm_dx);
         return G32_HOOK_CONTINUE;
@@ -2249,10 +2404,24 @@ static int hk_fmsg(g32 *c, gaddr pc, void *u) {
         } else if (g_fm_tb) c->r[2] = g_fm_tb;
         return G32_HOOK_CONTINUE;
     }
-    if (off == 0xaea94) { g_fm_wx = (int32_t)c->r[2]; g_fm_wy = (int32_t)c->r[3]; }  /* the window as it is drawn now (its x came shifted: 0xaea54) */
+    if (off == 0xaea94) {
+        g_fm_ln = 0;
+        if (g_fm_box.inside) { c->r[3] = (uint32_t)g_fm_box.top; gst32(c->r[13] + 4, (uint32_t)g_fm_box.h); }
+    }
+    if (off == 0xaea94) g_fm_wx = (int32_t)c->r[2];  /* the window's left edge (its x came shifted: 0xaea54; without talk_face_t.shift) */
+    if (off == 0xae9f8 && g_fm_face) c->r[2] = (uint32_t)((int32_t)c->r[2] + fm_ff(1).name_box);  /* the name's own box: right of a face that is higher than the window */
     if (off == 0xaeae8 && g_fm_face) {  /* the window is drawn, its text not yet: the face, in the window's own units (enhance.c 0x3c548c) */
-        uint32_t t = portraits_file(g_fm_face_file, NULL, NULL);
-        if (t) gl1_host_quad(t, (float)(g_fm_wx + DLGFACE_IN), (float)(g_fm_wy + DLGFACE_IN), DLGFACE_SIZE, DLGFACE_SIZE, 1, 1, 1, 1);
+        const int bottom = gld32(c->r[6] + 0x330) == 1;
+        const talk_face_t q = fm_ff(bottom);
+        dlgfaces_draw(g_fm_face_file, (float)g_fm_wx, &q, &g_fm_box, bottom);
+    }
+    if (off == 0xaeae8 && g_fm_box.inside) {  /* the clip: x r1, y r2, w r3, h [sp]; r0 = the MtxGraphics3D, r6 = the field */
+        uint32_t keep[16];
+        memcpy(keep, c->r, sizeof keep);
+        fm_name_draw(c, c->r[0], gld32(c->r[6] + 0x33c));
+        memcpy(c->r, keep, sizeof keep);
+        c->r[2] = (uint32_t)g_fm_box.clip;
+        gst32(c->r[13], (uint32_t)g_fm_box.clip_h);
     }
     if (off == 0xaeae8 && g_fm_low_now) c->r[2] = (uint32_t)((int32_t)c->r[2] + g_fm_low_now);  /* the text clip follows Lower (M 12-19) */
     if (off == 0xaed74 && ctrlui_active() && (gld8(c->r[0] + 0x314) & 8)) {  /* a question's last page: no "next" arrow for a step (enhance.c 0x3c527c) */
@@ -2265,13 +2434,15 @@ static int hk_fmsg(g32 *c, gaddr pc, void *u) {
     case 0xae950: case 0xaea54: case 0xaee30: c->r[2] = (uint32_t)((int32_t)c->r[2] + fm_shift()); break;  /* x: the wide box's left */
     case 0xaed74: c->r[2] = (uint32_t)((int32_t)c->r[2] + 80 + g_fm_dx); break;  /* the arrow: x + 544 = 16 from the wide box's right */
     case 0xaea94: case 0xaee60: if ((int32_t)c->r[3] >= 192) g_fm_bottom = (int32_t)c->r[3] + (int32_t)gld32(c->r[13] + 4);  /* y + h (Lower) */
-        gl1_pixel_hold(); gst32(c->r[13], (uint32_t)(640 + 2 * g_fm_dx)); /* DrawWindow w [sp]; a Picture size change waits (owner 42) */  /* fall through */
+        gl1_pixel_hold();
+        {   const int in = off == 0xaea94 ? fm_ff(1).shift : 0;  /* a face that would lean over the screen's edge: the window begins further in */
+            c->r[2] = (uint32_t)((int32_t)c->r[2] + in); gst32(c->r[13], (uint32_t)(640 + 2 * g_fm_dx - in)); } /* DrawWindow w [sp]; a Picture size change waits (owner 42) */  /* fall through */
     case 0xae9f8:  /* the speaker name tag's DrawWindow */
         /* owner 12-13 (issue #6, v0.1.4): wider than 16:9 the box and the name tag keep to their frame: no FillRect edge bleed behind them
          * out to the screen edges (cleared after the call, hk_fm_nobleed_end; 1.2.0: enhance.c 0x3e1998). Up to 16:9 unchanged. */
         if (ws_full_dx() > 0 && !g_band_nobleed) { g_band_nobleed = 1; g_fm_nobleed = 1; }  /* owner 12-18: always (Compact dialog windows) */
         break;
-    case 0xaeae8: c->r[3] = (uint32_t)(640 + 2 * g_fm_dx - 4); break;  /* the clip width */
+    case 0xaeae8: c->r[1] = (uint32_t)((int32_t)c->r[1] + fm_ff(1).shift); c->r[3] = (uint32_t)(640 + 2 * g_fm_dx - 4 - fm_ff(1).shift); break;  /* the clip width */
     case 0xaec32: c->r[3] = (uint32_t)((int32_t)c->r[3] + fm_shift()); break;  /* DrawString x (122 + align) */
     case 0xaecd6: {  /* strncpy(sp+0x48 (128 bytes), line, n): a 1 KiB buffer */
         if (!g_fm_tb) g_fm_tb = g_data_alloc(1024, 4);
@@ -2294,6 +2465,7 @@ static int ws_gate(g32 *c, gaddr pc, void *u) {  /* every widescreen hook: nothi
         if (u == (void *)hk_drawwindow) { g_dw_y = (int32_t)c->r[3]; g_dw_h = (int32_t)gld32(c->r[13] + 4);
             pixpack_thick_window(g_hook_frame, (int32_t)c->r[2], (int32_t)c->r[3], (int32_t)gld32(c->r[13]), (int32_t)gld32(c->r[13] + 4)); }
         else if (u == (void *)hk_fill8 && menu_bands_fill(c)) return G32_HOOK_RETURN;
+        else if (u == (void *)hk_dlg_fn && pc == IMG32(0xaeed8)) fm_yn_talk(c->r[0]);  /* DrawMessageSelect(field) */
         else if (u == (void *)hk_minimap) return hk_minimap(c, pc, NULL);  /* the mini map's place and size are not widescreen's */
         return G32_HOOK_CONTINUE;
     }
@@ -2351,7 +2523,7 @@ static int hk_langpack(g32 *c, gaddr pc, void *u) {
         /* the file's real length (ORCH 12-26): ReadStoryMessageData (0xc2080) keeps the loaded bytes as {pointer, length} at its [sp+0x34]
          * ("add r0, sp, #0x34" before LoadFile, 0xc20b4; "ldr r2, [sp, #0x34]" 0xc20c0), and its sp is ours here. Not that buffer: no names */
         const uint32_t len = gld32(sp + 0x38);
-        if (gld32(sp + 0x34) == c->r[2] && len > 0 && len <= limit) dlgfaces_table((const uint8_t *)G2H(src), len, 2, 6);
+        if (gld32(sp + 0x34) == c->r[2] && len > 0 && len <= limit) { dlgfaces_table((const uint8_t *)G2H(src), len, 2, 6); jobwork_table((const uint8_t *)G2H(src), len, 2, 6); }
         else g32_log("dlgfaces: the story file's buffer is not where it is expected: no speaker names\n");
     }
     if (!text_patch_on()) return G32_HOOK_CONTINUE;
@@ -2405,6 +2577,7 @@ void enhance113_install(void) {
         static const uint32_t a[] = {0xade92, 0xadf12, 0xadf3e, 0xadf70, 0xae950, 0xaea54, 0xaee30, 0xaed74, 0xaea94, 0xaee60, 0xaeae8,
                                      0xaebf2, 0xaec92, 0xaec32, 0xaecd6, 0xaecf6, 0xaed12, 0xae27c, 0xae9f8, 0xae2b0};
         for (unsigned i = 0; i < sizeof a / sizeof a[0]; i++) g32_hook_call(IMG32(a[i]), hk_fmsg, NULL, "FieldClass message (wide box)");
+        g32_hook_call(IMG32(0xae404), hk_ty_move, NULL, "FieldClass::MoveMessage (the text of talks letter by letter)");
         static const uint32_t e[] = {0xae9fc, 0xaea98, 0xaee64};  /* after the name tag / box DrawWindow calls: the edge bleed back on */
         for (unsigned i = 0; i < sizeof e / sizeof e[0]; i++) g32_hook_observe(IMG32(e[i]), hk_fm_nobleed_end, NULL, "FieldClass message (frame only)");
         for (int i = 0; i < 6; i++) g32_hook_call(IMG32(k_scr_place[i]), hk_scr_place, NULL, "MoveScript EFFECT (original view)");
@@ -2515,8 +2688,9 @@ int rt_ws_bdy(void) { return ws_bdy(); }  /* order B + the Pixel-mode push (batt
 /* W 12-20 (A, 1.2.0 enhance.c rt_dlg_preview_box): a hidden frame lays the open message's box out with the dialog values set now */
 void rt_dlg_preview_box(int on) {
     static int saved, sdx, slg;
+    static fm_fk_t sfk;
     if (on) {
-        if (!saved) { sdx = g_fm_dx; slg = g_fm_large; saved = 1; }
+        if (!saved) { sdx = g_fm_dx; slg = g_fm_large; sfk = g_fm_fk; saved = 1; }
         g_fm_large = g_dlg_large;
         g_fm_prev = 1;
         if (sdx >= 0) {
@@ -2526,5 +2700,6 @@ void rt_dlg_preview_box(int on) {
             int pk = ws_pixel_k(dw, dh);
             g_fm_dx = ws_win_dx(g_dlg_full, ws_large_in_use(g_dlg_large, dw, dh, pk, ws_full_dx(), g_fx, fy, 0), ws_full_dx(), g_fx, fy, ws_side_inset_u(dw, dh, pk));
         }
-    } else if (saved) { g_fm_dx = sdx; g_fm_large = slg; saved = 0; g_fm_prev = 0; }
+        g_fm_fk.room = fm_fk_now(g_fm_dx).room;
+    } else if (saved) { g_fm_dx = sdx; g_fm_large = slg; g_fm_fk = sfk; saved = 0; g_fm_prev = 0; }
 }

@@ -9,6 +9,8 @@ typedef struct {
     int view3d;                    /* the view from above at an angle (the world maps) */
     const uint16_t *layer[8];      /* w * h tiles by the layer's number in the map file (md_map layer[].index), NULL = absent */
 } mapnow_t;
+int mapnow_quiet(void);             /* 1 = the party can walk: on a map, no menu, shop, message, saving, battle, script or scene (as IsMovePlayerActive 0x3d0444 / 0xb5f58) */
+int mapnow_script(void);            /* 1 = a script or a scene runs (a talk is one), also behind a menu it opened */
 int mapnow_get(mapnow_t *o);       /* 1 = the party stands on a map and nothing else runs: no menu, shop, message, saving, battle, script or scene */
 int mapnow_where(int *scen, int *map);  /* only which map, at any time, in a battle too: 0 = none yet */
 /* the battle that is coming. The game knows all of it when its script line has run (FieldClass::ScriptEncount), more than a second before it loads the first of it */

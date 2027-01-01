@@ -966,8 +966,8 @@ static int copy_file(const char *from, const char *to, size_t max) {  /* a small
     SDL_free(d);
     return rc;
 }
-/* 0.9.3: a set's faces for the menus and the dialogue (docs/orch/PACK-LAYOUT.md "Portraits"): Portraits/<name>.png and Portraits/speakers.txt
- * of the set go to <set>/portraits/ as they are; runtime/portraits.h reads them there. Names: small letters, digits, hyphens. Not game
+/* 0.9.3: a set's faces for the menus and the dialogue (docs/orch/PACK-LAYOUT.md "Portraits"): Portraits/<name>.png, Portraits/speakers.txt
+ * and those for the menus, Portraits/menu/<name>.png (pixel art) and Portraits/menu-hd/<name>.png (HD heads), go to <set>/portraits/ as they are; runtime/portraits.h reads them there. Names: small letters, digits, hyphens. Not game
  * textures, so nothing is checked against the game's files; a picture too large or with another kind of name is left out */
 typedef struct { const char *from, *to; int n; } faces_t;
 static SDL_EnumerationResult SDLCALL faces_cb(void *u, const char *dir, const char *name) {
@@ -1335,7 +1335,15 @@ static int import_set(const char *src, const char *pick, int inner, custom_repor
         snprintf(fa, sizeof fa, "%s/Portraits", base); snprintf(fb, sizeof fb, "%s/portraits", tmp);
         faces_t fc = {fa, fb, 0};
         if (is_dir(fa)) SDL_EnumerateDirectory(fa, faces_cb, &fc);
-        if (fc.n) rt_log("custom: %d faces (portraits) of the set %s\n", fc.n, id->id);
+        char ma[1500], mb[1500];
+        int more[2] = {0};
+        for (int i = 0; i < 2 && fc.n; i++) {
+            snprintf(ma, sizeof ma, "%s/menu%s", fa, i ? "-hd" : ""); snprintf(mb, sizeof mb, "%s/menu%s", fb, i ? "-hd" : "");
+            faces_t mc = {ma, mb, 0};
+            if (is_dir(ma)) SDL_EnumerateDirectory(ma, faces_cb, &mc);
+            more[i] = mc.n;
+        }
+        if (fc.n) rt_log("custom: %d faces (portraits), %d small ones and %d HD ones for the menus of the set %s\n", fc.n, more[0], more[1], id->id);
     }
     if (!r->total && !r->font[0] && !as_failed()) { rm_tree(tmp); return fail(r, "No pictures or fonts this game uses were found there."); }
     /* the record: what was used and skipped (the summary shows the first names) */

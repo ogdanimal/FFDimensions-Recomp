@@ -192,18 +192,18 @@ int statuspage_pre(cui_hook_t c, uint64_t addr) {
     for (int i = 0; i < 2; i++) bar(PT_ST_LINE_X0, hy[i] - 1, PT_ST_LINE_X1 - PT_ST_LINE_X0, 2);
     bar(PT_ST_LINE_VX - 1, hy[0], 2, hy[1] - hy[0]);
     for (int r = 0; r < 5; r++) {  /* the upper part's rows: the hero's (the fifth only with something in it), the right block's */
-        const int y = PT_ST_TOP_Y0 + PT_ST_TOP_STEP * r;
+        const int y = portraits_status_top() + PT_ST_TOP_STEP * r;
         if (r < 4 || bonus) dots(PT_HERO_NAME_PX, PT_ST_HERO_X1, y);
         dots(PT_ST_TOP_X0, PT_ST_TOP_X1, y);
         if (!beside) for (int k = 0; k < 2; k++) dots(col[k][0], col[k][1], PT_ST_ROW_Y0 + PT_ST_ROW_STEP * r);  /* the ten stats */
     }
     colour(c, 0xffffffffu);
-    text(c, word(PT_SW_JOB), PT_HERO_NAME_PX, PT_ST_TOP_Y0, PT_ST_JOB_ROOM, 1);
+    text(c, word(PT_SW_JOB), PT_HERO_NAME_PX, portraits_status_top(), PT_ST_JOB_ROOM, 1);
     commands(c, beside);
     if (beside) {
         abilities(c, g_mem + MEM_FIX, s16(g_mem + MEM_NFIX), 0, col[0]);
         abilities(c, g_mem + MEM_OWN, s16(g_mem + MEM_NOWN), 1, col[1]);
-        for (int i = 0; i < 5; i++) if (!s16(g_mem + MEM_EQUIP + 2u * (uint32_t)i)) ability(c, 0, PT_ST2_ICON_X, PT_ST_TOP_Y0 + PT_ST_TOP_STEP * i, 0xffffffffu);  /* an empty slot: "-" where a name starts */
+        for (int i = 0; i < 5; i++) if (!s16(g_mem + MEM_EQUIP + 2u * (uint32_t)i)) ability(c, 0, PT_ST2_ICON_X, portraits_status_top() + PT_ST_TOP_STEP * i, 0xffffffffu);  /* an empty slot: "-" where a name starts */
         /* the hero's rows and "Equip OK" by the records Status has them in (the game draws them there only), with its colours */
         static const uint8_t ids[] = {0xdd, 0xd5, 0xd6, 0xe9, 0xeb, 0xec, 0xed, 0xee, 0xef, 0xf0};
         colour(c, 0xffffffffu);
@@ -227,7 +227,8 @@ int statuspage_pre(cui_hook_t c, uint64_t addr) {
     float l = 0, r = 1;
     if (id < 24) portraits_span(id, &l, &r);
     /* the face, what is drawn of it in the middle of its corner; no picture of this member: the game's figure there, bigger */
-    if (!portraits_face_at(id, ko, low, du(PT_ST_PIC_X) - (r - l) / 2 * PT_ST_FACE_PX / 1.875f, dv(PT_ST_PIC_Y), PT_ST_FACE_PX)) {
+    if (!(portraits_crop_on() ? portraits_crop_face(id, ko, low, du(PT_ST_PIC_X), dv(PT_PX_ST_Y), PT_AT_STATUS)
+                               : portraits_face_at(id, ko, low, du(PT_ST_PIC_X) - (r - l) / 2 * PT_ST_FACE_PX / 1.875f, dv(PT_ST_PIC_Y + PT_HD_ST_DY) + portraits_font_dy(PT_AT_STATUS), PT_ST_FACE_PX))) {
         const uint64_t anm = cui_rd_ptr(g_gc + ANM), a[5] = {g_gc, g_gfx, 0xd4, U32(lroundf(g_sx) + PT_ST_FIG_DX), U32(lroundf(g_sy) + PT_ST_FIG_DY)};
         if (anm) {
             /* a pixel of the figure is PT_ST_FIG_TEXEL units; here it is as many whole pixels of the picture as come nearest to PT_ST_FIG_SCALE times that, and

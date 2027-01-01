@@ -149,8 +149,8 @@ First, here is everything you can shuffle. Don't want to choose it all yourself?
 | **Chests** | • **Shuffled:** Chests and hidden items of the same chapter swap what's inside | There was a Potion in it. Now it's a sword! |
 | **Collectibles** | • **Shuffled:** Fangs and Mog coins hide in other chests of the same area. None of them get lost | Open every chest. One could have a Mog coin! |
 | **Monster chests** | • **Shuffled:** Chests with a monster inside swap places in the same chapter<br>• **Any chest:** Normal chests can have a monster too. Only works with Chests on Shuffled | A small chest in a cave, and a monster jumps out! |
-| **Weapon and armor shops** | • **Shuffled:** Shops of the same chapter swap what they sell<br>• **Wild:** Things can also move to the chapter before or after. Only with Own mix | A sword isn't in its old shop. Look in the next one! |
-| **Spell shops** | • **Shuffled:** Spell shops of the same chapter swap their spells<br>• **Wild:** Spells can also move to the chapter before or after. Only with Own mix | Sleep isn't in its old shop. Look in the next one! |
+| **Weapon and armor shops** | • **Shuffled:** Shops of the same chapter swap what they sell<br>• **Wild:** Things can also move to the chapter before or after. Only with Custom | A sword isn't in its old shop. Look in the next one! |
+| **Spell shops** | • **Shuffled:** Spell shops of the same chapter swap their spells<br>• **Wild:** Spells can also move to the chapter before or after. Only with Custom | Sleep isn't in its old shop. Look in the next one! |
 | **Prices** | • **Random:** 50% to 150% of the normal price<br>• **Wild:** 20% to 400% | A sword costs 100 Gil. On Wild, it can cost 20 or 400! |
 
 ### Jobs and monsters
@@ -184,7 +184,7 @@ A preset sets all the options above for you, with one choice. You find it in the
 | **Light** | Only chests, shops and spells swap places. Monsters, bosses and jobs stay as you know them | Your first run |
 | **Balanced** (standard) | A bit of everything: also collectibles, prices, normal monsters, and what jobs can learn and how strong they are. Bosses and the equipment of the jobs stay the same | A new adventure that isn't too wild |
 | **Chaos** | Everything at its wildest, bosses too. Really strong monsters can come early | Players who want a big challenge. It can be very hard! |
-| **Own mix** | You set every option yourself | When you know what you like |
+| **Custom** | You set every option yourself | When you know what you like |
 
 **What each preset does:**
 

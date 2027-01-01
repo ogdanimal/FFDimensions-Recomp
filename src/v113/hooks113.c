@@ -5,6 +5,7 @@
  *   FFD113_HOOKS=saveprobe  log loadSaveFile arguments
  *   FFD113_HOOKS=hot     count calls of two per-draw functions (DrawImageEx, GetStringWidth): the cost of an observe hook
  * Addresses: docs/decomp/v113-hookmap.tsv (1.1.3 vaddr, Thumb bit set). Nothing here changes guest state. */
+#include "../runtime/jobwork.h"
 #include "g32.h"
 #include "../runtime/saves.h"
 #include "../runtime/savelimit.h"
@@ -214,8 +215,10 @@ static int save_data(g32 *c, gaddr pc, void *u) {  /* saveData(name, offset, byt
     } else c->r[0] = (uint32_t)saves_hand_save(suspend, at, bytes, n);
     return G32_HOOK_RETURN;
 }
-static void seen_loaded(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; if (c->r[1]) mapseen_loaded(G2H(c->r[1])); }  /* GetGameData(bytes): a save is loaded */
+static void seen_loaded(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; jobwork_drop(); if (c->r[1]) mapseen_loaded(G2H(c->r[1])); }  /* GetGameData(bytes): a save is loaded */
 static void seen_new(g32 *c, gaddr pc, void *u) { (void)c; (void)pc; (void)u; mapseen_new(); }  /* InitGameData */
+static void jobs_new(g32 *c, gaddr pc, void *u) { (void)c; (void)pc; (void)u; jobwork_new_game(); }  /* ReadStartData */
+static int jobs_gift(g32 *c, gaddr pc, void *u) { (void)pc; (void)u; c->r[2] = (uint32_t)jobwork_gift((int)c->r[1], (int)c->r[2]); return G32_HOOK_CONTINUE; }  /* AddJp(member, amount) */
 static int limit_slot(g32 *c, gaddr pc, void *u) {  /* SaveGameData(slot) */
     LIMIT_IN();
     const gaddr gc = c->r[0];
@@ -307,6 +310,8 @@ void saves113_install(void) {
     g32_hook_call(IMG32(0x9eda9), save_data, NULL, "GameClass::saveData");
     g32_hook_observe(IMG32(0xcd8b9), seen_loaded, NULL, "GameClass::GetGameData");
     g32_hook_observe(IMG32(0xc1675), seen_new, NULL, "GameClass::InitGameData");
+    g32_hook_observe(IMG32(0xc1a01), jobs_new, NULL, "GameClass::ReadStartData");
+    g32_hook_call(IMG32(0xc6589), jobs_gift, NULL, "GameClass::AddJp");
     g32_hook_call(IMG32(0xcb661), limit_slot, NULL, "GameClass::SaveGameData");
     g32_hook_call(IMG32(0xcb8cd), limit_load, NULL, "GameClass::LoadSuspendData");
     g32_hook_call(IMG32(0xc2935), limit_resume, NULL, "GameClass::StartSaveScene");
