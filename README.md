@@ -78,7 +78,7 @@ Final Fantasy Dimensions began in 2010 as **Final Fantasy Legends: Warriors of L
 - **Naming your heroes:** letters, numbers and accents, each on their own page
 - **Ailments in battle:** big signs beside the name show who is poisoned, blinded and more
 - **Equipment in battle:** change it as easily as you use an item. Weapons with magic can be used right there
-- **Hero portraits:** sprites, pixel art or HD art in the menus. They come with the pixel art
+- **Hero portraits** in the menus: sprites, or pixel art and HD art by PowerPanda. They come with the pixel art
 - **Talks your way:** letter by letter or all at once, with a portrait as big as you like
 - Menu colour sliders
 - **Controller look:** Auto *(default)*, On or Off
@@ -214,6 +214,7 @@ See [BUILDING.md](BUILDING.md). A build needs your own game files.
 
 **Also thanks to:**
 - [Jorsall1](https://github.com/Jorsall1/Final-Fantasy-Dimensions-Pixel-Remaster), for most of the pixel art, for the idea of giving any job to any hero and the sprites that go with it, and for permission to use them; their pixel remaster also shaped pixel mode
+- PowerPanda, for the portraits in the menus and dialog windows
 - joseas, for the Spanish translation ([#3](https://github.com/ogdanimal/FFDimensions-Recomp/issues/3))
 - [@TiredTeddybear](https://github.com/TiredTeddybear), for careful bug reports ([#24](https://github.com/ogdanimal/FFDimensions-Recomp/issues/24), [#25](https://github.com/ogdanimal/FFDimensions-Recomp/issues/25))
 - [@epic-ship-it](https://github.com/epic-ship-it), for the on-screen controls ([#25](https://github.com/ogdanimal/Goemon64Recomp-Android/pull/25))
