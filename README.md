@@ -78,7 +78,9 @@ Final Fantasy Dimensions began in 2010 as **Final Fantasy Legends: Warriors of L
 - **Naming your heroes:** letters, numbers and accents, each on their own page
 - **Ailments in battle:** big signs beside the name show who is poisoned, blinded and more
 - **Equipment in battle:** change it as easily as you use an item. Weapons with magic can be used right there
-- **Hero portraits** in the menus: sprites, or pixel art and HD art by PowerPanda. They come with the pixel art
+- **New portraits by PowerPanda** for menus and dialogs. They come with the pixel art:
+  - Menus: pixel art or HD art, or keep the sprites
+  - Dialogs: small, medium or large
 - **Talks your way:** letter by letter or all at once, with a portrait as big as you like
 - Menu colour sliders
 - **Controller look:** Auto *(default)*, On or Off
