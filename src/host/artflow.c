@@ -138,7 +138,7 @@ static int SDLCALL job_main(void *u) {
     }
     SDL_SetAtomicInt(&g_stage, 1);
     int rc = g_j.zip ? pa_import_mem(g_j.pick, g_j.zip, g_j.len, &g_rep) : pa_import(g_j.pick, &g_rep);
-    if (g_where == AF_NEWS) g_rep.cu.font1 = g_rep.cu.style1 = 0;  /* a newer pack: font and menu style stay, also when the old one had none */
+    if (g_where == AF_NEWS) { g_rep.news = 1; g_rep.cu.font1 = g_rep.cu.style1 = 0; }  /* a newer pack: Pixel Mode, font and menu style stay, also when the old one had none */
     SDL_SetAtomicInt(&g_done, rc == 0 ? 1 : 2);
     return rc;
 }

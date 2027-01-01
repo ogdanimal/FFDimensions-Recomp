@@ -15,6 +15,7 @@ typedef struct {
     char pick[1200];
     int kept;                   /* the kept zip (packkeep.h): 1 = this import, 0 = it could not be kept, -1 = nothing to keep */
     int faces1;                 /* the first import with the heroes' portraits (runtime/portraits.h): they are in the menus now */
+    int news;                   /* from the page "New pixel art" (artflow.h AF_NEWS): a newer pack, it turns nothing on. The page says so: "Your settings and saves stay as they are" */
 } pa_report_t;
 int pa_import_mem(const char *pick, const void *zip, size_t len, pa_report_t *r);  /* pick: a .zip that is already in memory */
 int pa_import(const char *pick, pa_report_t *r);  /* on a thread; 0 = at least one part imported */

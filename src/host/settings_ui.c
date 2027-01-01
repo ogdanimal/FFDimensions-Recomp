@@ -928,10 +928,10 @@ static void pg_poll(void) {
             custom_env();  /* the new folders (unset by a remove before) */
             settings_own_import(&g_settings, r->cu.own_new, r->cu.own_moved);  /* the player's own pictures show at once, for the kinds that came (ORCH 12-26) */
             font_custom_set(g_settings.font_custom, 1);
-            if (r->imode && r->imode_rc == 0) { setenv("FFD_PIXEL_DIR", pix2010_dir(), 1); g_settings.pixel_mode = 1; }
+            if (r->imode && r->imode_rc == 0) { setenv("FFD_PIXEL_DIR", pix2010_dir(), 1); if (!r->news) g_settings.pixel_mode = 1; }  /* (news: also for players who only use the portraits) */
             if (r->custom && r->custom_rc == 0) {
                 g_settings.custom_assets = 1;
-                if (r->cu.total) g_settings.pixel_mode = 1;
+                if (r->cu.total && !r->news) g_settings.pixel_mode = 1;
                 if (r->cu.font1) g_settings.font_custom = 1;  /* the first font only: a later one does not change the player's choice (ORCH 12-24) */
             }
             pinv_dirty();

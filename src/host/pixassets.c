@@ -155,9 +155,13 @@ static void done_page(bp_page_t *p, const char *btn, const pa_report_t *r, int n
     for (int i = 1; i < PXC_COUNT; i++) own |= g_settings.pix_src[i] != PXS_AUTO;
     const int wrong = (r->imode && !imode) || c->nsetbad || (c->nfonts && !c->font[0]);  /* a part was not added, a line below says so: not "Everything is set up" */
     const int ours = thanks[0] && !own && (sets || imode) && !wrong;
-    if (ours) { set_up_page(p, r, next, thanks); thanks[0] = 0; }
+    const int off = r->news && !g_settings.pixel_mode && (art || imode);  /* a newer pack, for the portraits only: nothing was turned on */
+    if (off) {
+        bp_line(p, BP_BODY, "The new art was added. Pixel Mode stays off.", NULL);
+        bp_line(p, BP_NOTE, "You can change this: " BP_WAY, NULL);
+    } else if (ours) { set_up_page(p, r, next, thanks); thanks[0] = 0; }
     l[0] = 0;
-    if (ours || thanks[0]) {}
+    if (off || ours || thanks[0]) {}
     else if (sets) {
         static const char *const N[] = {"Two", "Three", "Four"};
         size_t o = 0;
@@ -170,7 +174,7 @@ static void done_page(bp_page_t *p, const char *btn, const pa_report_t *r, int n
     else if (imode) snprintf(l, sizeof l, font ? "The original i-mode art and your font were added." : "The original i-mode art was added.");
     else snprintf(l, sizeof l, "%s", c->font1 || g_settings.font_custom ? "Your font was added. The game uses it now." : "Your font was added. It is off: " BP_WAY);
     if (l[0]) bp_line(p, BP_BODY, l, NULL);
-    if (ours) {}
+    if (off || ours) {}
     else if (art && c->own) {
         bp_line(p, BP_BODY, "The game shows your pictures now. Where you have none, it shows what you chose before.", NULL);
         if (c->style1) bp_line(p, BP_BODY, "The menus are in pixel art too.", NULL);
@@ -184,7 +188,7 @@ static void done_page(bp_page_t *p, const char *btn, const pa_report_t *r, int n
         } else bp_line(p, BP_BODY, "Pixel Mode is on: your game is in pixel art now.", NULL);
     }
     if (next && !ours) bp_line(p, BP_BODY, "Next, choose how much of it you want to see.", NULL);
-    if (!ours) bp_line(p, BP_NOTE, art && c->own ? "To change it back: Settings, Pixel Mode, Customize." : art || imode ? "Want HD back? " BP_WAY : "You can change this: " BP_WAY, NULL);
+    if (!off && !ours) bp_line(p, BP_NOTE, art && c->own ? "To change it back: Settings, Pixel Mode, Customize." : art || imode ? "Want HD back? " BP_WAY : "You can change this: " BP_WAY, NULL);
     if (thanks[0]) bp_line(p, BP_NEAR, thanks, NULL);
     if (r->imode && r->imode_rc != 0) { const char *t2; snprintf(l, sizeof l, "The i-mode art was not added: %s.", pix2010_failed(r->imode_rc, &t2)); bp_line(p, BP_MID, l, NULL); }
     if (r->custom && r->custom_rc != 0) { snprintf(l, sizeof l, "Your art was not added: %s", c->error); bp_line(p, BP_MID, l, NULL); }
