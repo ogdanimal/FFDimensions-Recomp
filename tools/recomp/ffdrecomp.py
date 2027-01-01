@@ -137,6 +137,7 @@ HOST_REPLACE = {
     # difficulty (rewards.c, owner 12-12): each returns at once unless Easy / Hard
     0x399ac8,  # BattleClass::InitBtlStatus(): a new battle (the enemy HP scaling is applied once, before its first hit)
     0x3ab008,  # BattleClass::BSC_SetParamValue(param, value): a battle script's max HP for an enemy, scaled after the first hit (Fable N20)
+    0x3ab5e8,  # BattleClass::BSC_GetParamValue(BTLACT&, int): 111 = the enemy's steal byte, the steal rate (lootrate.h)
     0x39f1fc,  # BattleClass::SetNormalPhysicAttack(BTLACT&, BTLACT&, bool): one physical hit recorded on the target
     0x39fd44,  # BattleClass::SetNormalMagicAttack(BTLACT&, BTLACT&, bool, bool, int): one ability / magic hit recorded
     0x3a1314,  # BattleClass::SetMagicDamage(BTLACT&, BTLACT&): one ability / magic / item effect applied to the target
@@ -156,6 +157,7 @@ HOST_REPLACE = {
     0x3e7024, 0x3dffac,  # GameClass::AddJp(int, int) / ReadStartData(): the story's job points, a new game's free levels (jobwork.c)
     0x3e1680,  # GameClass::StartSaveScene(int mode): 3 = the title's Resume page
     0x3fc4e8, 0x409e80,  # MenuClass::MenuSelectFunc() / DrawMainMenu(MtxGraphics3D *, int): Save and Quick Save grey
+    0x3cfbfc,  # FieldClass::IsSaveEnabled(): "Save anywhere"
     0x3d05fc, 0x3d0624,  # FieldClass::IsSaveMenuEnabled() / IsSaveMenuVisible(): the field's own Save
     0x391168,  # BattleClass::BattleScaduleLose(): the party has fallen
     0x38123c,  # loadSaveFile(const char *name): whole file as a heap copy, or throw 1 / 0x65 / 0xca
@@ -384,6 +386,7 @@ LEVEL_PRE = {
     0x3e350c,  # GameClass::SetLV: after max(0, n - 1): with a raised cap the new index is clamped to the cap (script level-ups past it)
     0x3a1470, 0x3a1480, 0x3a1494, 0x3a1498,  # BattleClass::SetMagicDamage full-heal specials (+0xc8 = 9999 / +0xd0 = 999): the target's max when above
     0x384fb4,  # BattleClass::EndBattle: its last step, w1 = the mode after the battle, x21 = the battle + 0x7d78 (rewards.h, battle_ended)
+    0x39c6bc,  # BattleClass::AddEnemyDropData: cmp w23 (the chance), w0 (the roll): the drop rate (lootrate.h)
     0x3e69e8,  # GameClass::AddExp: bl min(exp + n, threshold): the threshold w1 raised to the EXP before, so a lower cap never lowers it
 }
 # Backlog #2 (B53, 12-13): always-on instruction hooks `rt_saveui_pre(c, addr);` (src/runtime/cmdlay.c): the save / load confirm page's

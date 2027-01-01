@@ -93,7 +93,7 @@ Reporting a problem
 Settings
   The settings have eight categories, in a list at the side: Game (version,
   language, Dimensional Rifts, difficulty, level cap, encounter rate, battle
-  speed, EXP / Gil / AP rates, Invincible, cheats), Saves & Data (save
+  speed, EXP / Gil / AP / drop / steal rates, Invincible, cheats), Saves & Data (save
   backups, import or export a save, import or remove game files, data
   folder), Display (window, frame rate, VSync, widescreen, picture size,
   field zoom), Graphics (filters, supersampling, art upscaler, motion
@@ -196,9 +196,15 @@ Picture and play options (F1; saved in settings.ini)
   Pixel filter      Original (the game's), Sharp, Nearest.
   Supersampling, Post-process (CRT-lite scanlines, Sharp pixels): more
                     picture options.
-  EXP / Gil / AP rate  Off, or 0.5x to 4x (default 1x = the original): the EXP,
+  EXP / Gil / AP rate  Off, or 0.5x to 16x (default 1x = the original): the EXP,
                     Gil and AP each battle gives. Battle rewards only; a change
                     applies from the next battle.
+  Drop / Steal rate 1x to 4x, in steps of 0.25x (default 1x = the original): how often
+                    enemies drop an item, and how often Steal and Mug get one.
+                    Still one item from each enemy.
+  Save anywhere     Off (default, the original) or On: save without a save point
+                    and resume from the same spot. Not in battles or talks, not
+                    on a chocobo, a ship or the airship, and not in a Rift.
   Encounter rate    Off, or 0.5x to 4x (default 1x): how often random battles
                     happen. Story battles and bosses always happen.
   Battle speed      1x (default) to 4x, in steps of 0.5x: battles run faster all

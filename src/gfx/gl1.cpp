@@ -860,15 +860,51 @@ bool game_box(bool game, bool &in_box, int &moff) {
     }
     return false;
 }
+// Issue #40: a summon's box reaches past its texture (Ramuh's). HD Redrawn leaves the texture's last row empty, a pixel
+// picture can use it, and the sampler repeats it below: black bars under the robe. The box ends where the texture ends. Only a plain rectangle
+// (two values of u, two of v), whatever its turn or mirror
+// with both ends on every side (nothing is moved before that is known)
+void cut_to_texture(std::vector<Vtx> &tv) {
+    auto at = [](float x, float y) { return std::fabs(x - y) < 1e-5f; };
+    for (int a = 0; a < 2; a++) {
+        float lo = 1e9f, hi = -1e9f;
+        for (const Vtx &v : tv) { lo = std::min(lo, v.uv[a]); hi = std::max(hi, v.uv[a]); }
+        for (const Vtx &v : tv) {
+            if (!at(v.uv[a], lo) && !at(v.uv[a], hi)) return;
+            bool across = false;
+            for (const Vtx &o : tv) across |= at(o.uv[1 - a], v.uv[1 - a]) && !at(o.uv[a], v.uv[a]);
+            if (!across) return;
+        }
+    }
+    for (int a = 0; a < 2; a++) {
+        float lo = 1e9f, hi = -1e9f;
+        for (const Vtx &v : tv) { lo = std::min(lo, v.uv[a]); hi = std::max(hi, v.uv[a]); }
+        if ((lo >= 0 && hi <= 1) || hi <= 0 || lo >= 1) continue;
+        const std::vector<Vtx> was = tv;
+        for (Vtx &v : tv) {
+            const float to = std::clamp(v.uv[a], 0.0f, 1.0f);
+            if (to == v.uv[a]) continue;
+            for (const Vtx &o : was)  // the corner across, on the same line of the other axis
+                if (at(o.uv[1 - a], v.uv[1 - a]) && !at(o.uv[a], v.uv[a])) {
+                    const float t = (to - o.uv[a]) / (v.uv[a] - o.uv[a]);
+                    for (int k = 0; k < 4; k++) v.pos[k] = o.pos[k] + (v.pos[k] - o.pos[k]) * t;
+                    v.uv[a] = to;
+                    break;
+                }
+        }
+    }
+}
 void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16, const uint8_t *idx8, int first) {
     if (!S.vtx.on || !S.vtx.ptr || count <= 0) return;
     // Pixel mode: a texture with a pack version draws it when the rule says so for this draw (pixpack_use: the field map's rule, battles)
     struct BindRestore { uint32_t v; bool on; ~BindRestore() { if (on) S.bound = v; } } bind_restore{S.bound, false};
+    bool pack_mon = false;  // a monster's picture of the pack
     if (S.enabled_tex2d) {
         auto it = g_tex.find(S.bound);
         if (it != g_tex.end() && it->second.alt && pixpack_use(it->second.pack_kind, it->second.pack_auto) && g_tex.count(it->second.alt)) {
             bind_restore.on = true;
             S.bound = it->second.alt;
+            pack_mon = it->second.pack_kind >> 4 == PXC_MON;
         }
     }
     bool game = g_game_draws == SIZE_MAX;
@@ -971,6 +1007,7 @@ void record(uint32_t mode, int count, const uint32_t *idx, const uint16_t *idx16
         }
         v.pad = 0;
     }
+    if (pack_mon && count >= 4 && count <= 6) cut_to_texture(tv);
     if (g_own_edges && game && S.enabled_tex2d && count >= 4 && count <= 6) {
         float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
         for (const Vtx &v : tv) for (int a = 0; a < 2; a++) { lo[a] = std::min(lo[a], v.uv[a]); hi[a] = std::max(hi[a], v.uv[a]); }

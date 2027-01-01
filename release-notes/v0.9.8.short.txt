@@ -1,0 +1,34 @@
+- Save anywhere: turn it on in Settings > Saves & Data.
+- EXP, Gil and AP up to 16x, and new drop and steal rates.
+- Battle flashes are back on wide screens and in Pixel Mode.
+- Your saves, runs and settings stay as they are.
+
+Save anywhere
+- Save and continue from the same spot. It starts switched off.
+- You can't save in battles or while people talk.
+- You can't save on a chocobo, ship or airship, or in a Rift.
+- Keep a spare save, so you can always go back.
+
+Rates
+- Settings > Game. Nothing changes by itself.
+- EXP, Gil and AP: up to 16x.
+- Drop rate: how often monsters drop an item, 1x to 4x.
+- Steal rate: how often Steal and Mug get an item, 1x to 4x.
+- Dimensional Rifts can have their own rates.
+
+Battles
+- Many spells and summons flash or darken the screen again.
+- Look at Ramuh, Ifrit, Shiva and Titan!
+- In 1.1.3, the flashes fill the whole screen.
+
+Menus
+- On the Job page, press Y to see what a job learns.
+- Y or B brings you back.
+
+Pixel Mode
+- No more black bars under Ramuh.
+- Campfires have one pile of wood.
+
+Runs with friends
+- Codes with the new rates need 0.9.8 or newer.
+- If an older version can't read such a code, just update it.

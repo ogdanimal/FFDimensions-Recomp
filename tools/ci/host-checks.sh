@@ -117,7 +117,7 @@ if [ "$EXE" = "$PKG/ffd" ]; then
     CC=${CC:-cc}
     # clang's own warnings, off only there: a table whose range is filled and one entry set again (remap.c: meant so), and a struct handed over before it is filled (artkeep-test.c)
     WI= WU=; if [ -n "$MAC" ]; then WI=-Wno-initializer-overrides WU="-Wno-unknown-warning-option -Wno-uninitialized-const-pointer"; fi
-    for t in dirty-test newstext-test obbfile-test artkeep-test oggkeep-test winfit-test padstate-test fourjob-test savelimit-test rando-test overlay-test runfile-test runcount-test textsafe-test savecheck-test titleword-test tilehole-test ratelist-test mapsave-test sheetahead-test mapdata-test bstdata-test bstseen-test bstcount-test bstold-test mapplace-test mapseen-test mapview-test twofinger-test entrance-test jobpoints-test jobgifts-test jobwork-test; do
+    for t in dirty-test newstext-test obbfile-test artkeep-test oggkeep-test winfit-test padstate-test fourjob-test savelimit-test rando-test overlay-test runfile-test runcount-test textsafe-test savecheck-test titleword-test tilehole-test ratelist-test lootrate-test rewardrate-test mapsave-test sheetahead-test mapdata-test bstdata-test bstseen-test bstcount-test bstold-test mapplace-test mapseen-test mapview-test twofinger-test entrance-test jobpoints-test jobgifts-test jobwork-test; do
         w=; [ $t = artkeep-test ] && w=$WU
         if "$CC" -O1 -Wall -Werror $w -o "$T/$t" "$R/tools/win/$t.c" -lm && "$T/$t" > "$T/$t.txt"; then ok "unit $t ($(grep -c '^PASS ' "$T/$t.txt") cases)"
         else no "unit $t" "$(grep FAIL "$T/$t.txt" 2> /dev/null | head -3 | tr '\n' ' ')"; fi

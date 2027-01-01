@@ -23,11 +23,13 @@ static int hk_jobfunc(g32 *c, gaddr pc, void *u) {  /* MenuClass::JobFunc(menu) 
         uint8_t keep[JP_JOBS];
         const int hero = jobwork_cap(menu, keep);
         c->r[0] = menu;
-        if (hero < 0) return G32_HOOK_CONTINUE;
+        const int info = jobinfo_wanted();
+        if (hero < 0 && !info) return G32_HOOK_CONTINUE;
         in_job = 1;
         c->r[0] = (uint32_t)g32_call(c, IMG32(0xd6739), 1, &menu);
         in_job = 0;
-        jobwork_uncap(hero, keep);
+        if (hero >= 0) jobwork_uncap(hero, keep);
+        if (info) jobinfo_done(menu);
         return G32_HOOK_RETURN;
     }
     c->r[0] = 0;

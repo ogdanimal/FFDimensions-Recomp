@@ -5,6 +5,7 @@
 #include "g32.h"
 #include "proto_game.h"
 #include "../runtime/rewards.h"
+#include "../runtime/lootrate.h"
 #include "../runtime/runtime.h"
 #include "../runtime/bstnote.h"
 #include "../runtime/interp_core.h"
@@ -194,6 +195,25 @@ static int hk_setparam(g32 *c, gaddr pc, void *u) {
     if (s != v) g32_log("difficulty: battle script max HP of enemy %u: %d -> %d\n", i, v, s);
     c->r[2] = (uint32_t)s;
     return G32_HOOK_CONTINUE;  /* the game's body runs with the scaled value */
+}
+/* the drop and steal rates (src/runtime/lootrate.h) */
+static int hk_drop(g32 *c, gaddr pc, void *u) {  /* cmp r4, r0 (the roll) */
+    int roll = (int)c->r[0];
+    (void)pc; (void)u;
+    c->r[4] = (uint32_t)loot_drop_hook((int)c->r[4], &roll);
+    c->r[0] = (uint32_t)roll;
+    return G32_HOOK_CONTINUE;
+}
+static int hk_steal(g32 *c, gaddr pc, void *u) {  /* BSC_GetParamValue(battle, BTLACT&, what) */
+    static int inside;
+    (void)u;
+    if (inside || (int)c->r[2] != LOOT_ASK_STEAL || (g_steal_pct == 100 && !loot_log())) return G32_HOOK_CONTINUE;
+    uint32_t a[4] = {c->r[0], c->r[1], c->r[2], c->r[3]};
+    inside = 1;
+    const int v = (int)g32_call(c, pc | 1u, 3, a);  /* the game's own body (Thumb) */
+    inside = 0;
+    c->r[0] = (uint32_t)loot_steal_hook(v);
+    return G32_HOOK_RETURN;
 }
 static int hk_hit(g32 *c, gaddr pc, void *u) {
     static int tlog = -1;
@@ -556,6 +576,9 @@ void rewards113_install(void) {
     g32_hook_call(IMG32(0x96585), hk_damage, NULL, "BattleClass::ReflectionDamageOne(invincible)");
     g32_hook_call(IMG32(0xb5891), hk_encounter, NULL, "FieldClass::GetReferenceMap(encounter rate)");
     g32_hook_call(IMG32(0x92525), hk_reward, NULL, "BattleClass::AddEnemyDropData(rewards)");
+    if (gld16(IMG32(0x925ec)) == 0x4284u) g32_hook_call(IMG32(0x925ec), hk_drop, NULL, "AddEnemyDropData: cmp r4, r0 (drop rate)");
+    else g32_log("loot: 0x925ec is not cmp r4, r0 (%04x), not hooked\n", gld16(IMG32(0x925ec)));
+    g32_hook_call(IMG32(0x9d085), hk_steal, NULL, "BattleClass::BSC_GetParamValue(steal rate)");
     g32_hook_call(IMG32(0x92765), hk_reward, NULL, "BattleClass::AddDropExp(rewards)");
     g32_hook_call(IMG32(0x927a9), hk_reward, NULL, "BattleClass::AddDropGil(rewards)");
     g32_hook_call(IMG32(0x927ed), hk_reward, NULL, "BattleClass::AddDropAP(rewards)");

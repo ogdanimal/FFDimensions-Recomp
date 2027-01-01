@@ -6,6 +6,7 @@
 
 typedef struct {
     int exp, gil, ap, encounters;  /* percent, 0 = off */
+    int drops, steals;             /* percent, 100 = the original (lootrate.h) */
     int battle_speed;              /* percent, 100 .. 400 */
     int difficulty;                /* 0 easy, 1 normal, 2 hard */
     int follow;                    /* 1 = the enemies follow the party's level (rewards.h) */
@@ -19,6 +20,7 @@ typedef struct {
     int job_move, job_extra;       /* the page may be used; extra points may be added */
     const uint8_t *job_top;        /* a run's top level of each job, by its id; NULL = 20 */
     int any_job;                   /* the other side's jobs too (anyjob.h) */
+    int save_anywhere;             /* a normal save without a save point (savelimit.h); never in a run: it has its own rules for saving */
 } game_rules_t;
 
 const game_rules_t *game_rules(void);

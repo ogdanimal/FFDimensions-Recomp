@@ -9,6 +9,7 @@
 #include "g32.h"
 #include "../runtime/saves.h"
 #include "../runtime/savelimit.h"
+#include "../runtime/mapnow.h"
 #include "../runtime/mapseen.h"
 #include "../runtime/textsafe.h"
 #include "../runtime/fixedrand.h"
@@ -243,7 +244,23 @@ static int limit_lose(g32 *c, gaddr pc, void *u) {  /* BattleScaduleLose, step 0
     if (!gld32(c->r[0] + 0x63dc)) { if (gld32(c->r[0] + 0x737c) >> 1 & 1) saves_test_kill(10); else saves_over(SAVES_FALLEN); }
     return G32_HOOK_CONTINUE;
 }
+int any113_save;  /* "Save anywhere" (savelimit.h): 1 = one of the places that ask for the player's Save runs; DrawMainMenu: enhance113.c hk_dmm */
+static int any_enabled(g32 *c, gaddr pc, void *u) {  /* IsSaveEnabled: yes, but not to the tents */
+    (void)pc; (void)u;
+    if (!any113_save || mapnow_flag(NULL, 0, -1, SL_RIDING)) return G32_HOOK_CONTINUE;
+    c->r[0] = 1;
+    return G32_HOOK_RETURN;
+}
+static int any_body(g32 *c, gaddr pc) {
+    const uint32_t self = c->r[0];
+    any113_save = 1;
+    c->r[0] = (uint32_t)g32_call(c, pc | 1u, 1, &self);
+    any113_save = 0;
+    return G32_HOOK_RETURN;
+}
 static int limit_field(g32 *c, gaddr pc, void *u) {  /* IsSaveMenuEnabled / Visible: the field's own Save */
+    if (any113_save) return G32_HOOK_CONTINUE;
+    if (sl_anywhere()) return any_body(c, pc);
     LIMIT_IN();
     const gaddr gc = limit_gc();
     if (sl_may_save(SL_MENU, gc ? (int)gld32(gc + 0x190c0) : -1)) return G32_HOOK_CONTINUE;
@@ -259,6 +276,8 @@ uint32_t limit113_grey(gaddr menu) {  /* Quick Save (bit 9) and Save (bit 10) ou
 }
 void limit113_ungrey(gaddr menu, uint32_t had) { if (had) gst32(menu + 0x1c, gld32(menu + 0x1c) | had); }
 static int limit_menu(g32 *c, gaddr pc, void *u) {  /* MenuSelectFunc: grey for as long as this call; DrawMainMenu: enhance113.c hk_dmm */
+    if (any113_save) return G32_HOOK_CONTINUE;
+    if (sl_anywhere()) return any_body(c, pc);
     LIMIT_IN();
     const gaddr m = c->r[0];
     const uint32_t had = limit113_grey(m);
@@ -316,6 +335,7 @@ void saves113_install(void) {
     g32_hook_call(IMG32(0xcb8cd), limit_load, NULL, "GameClass::LoadSuspendData");
     g32_hook_call(IMG32(0xc2935), limit_resume, NULL, "GameClass::StartSaveScene");
     g32_hook_call(IMG32(0x89519), limit_lose, NULL, "BattleClass::BattleScaduleLose");
+    g32_hook_call(IMG32(0xb5bdd), any_enabled, NULL, "FieldClass::IsSaveEnabled");
     g32_hook_call(IMG32(0xb6041), limit_field, NULL, "FieldClass::IsSaveMenuEnabled");
     g32_hook_call(IMG32(0xb606d), limit_field, NULL, "FieldClass::IsSaveMenuVisible");
     g32_hook_call(IMG32(0xd612d), limit_menu, NULL, "MenuClass::MenuSelectFunc");

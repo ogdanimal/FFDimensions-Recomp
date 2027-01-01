@@ -11,6 +11,8 @@
 #include "../gfx/gl1.h"
 #include "../runtime/interp_core.h"
 #include "../runtime/rewards.h"
+#include "../runtime/lootrate.h"
+#include "../runtime/rewardrate.h"
 #include "../runtime/gamerules.h"
 #include "../runtime/minimap.h"
 #include "../runtime/talkbox.h"
@@ -34,7 +36,7 @@
 settings_t g_settings = {.custom_assets = 1, .language = -1, .window_mode = WM_WINDOWED, .width = 1280, .height = 720, .vsync = 1, .volume = 100,
                          .pause_unfocused = 1, .music_resume = 1, .message_text = 0, .dialog_portraits = 1, .talk_height = 1, .menu_sounds = 1, .run_code = 1, .menu_portraits = 1, .filter = 0, .supersample = 1, .post = 0, .widescreen = WS_FIT, .scaling = SC_FIT,
                          .ff_speed = 2, .controller_ui = 0, .button_glyphs = BG_AUTO, .window_color = WINDOW_COLOR_DEFAULT, .upscale = UP_OFF,
-                         .bestiary_show = 1, .bestiary_notice = 1, .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .job_free = 3, .encounter_rate = 100, .encounter_back = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .mini_map_place = MM_STANDARD, .mini_map_size = 100, .mini_map_area = MM_AREA_16_9, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT, .frame_rate = 60};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
+                         .bestiary_show = 1, .bestiary_notice = 1, .motion_smoothing = 0, .exp_rate = 100, .gil_rate = 100, .jp_rate = 100, .drop_rate = 100, .steal_rate = 100, .job_free = 3, .encounter_rate = 100, .encounter_back = 100, .invincible = 0, .battle_speed = 100, .difficulty = 1, .level_cap = 99, .always_run = 0, .field_zoom = FZ_OFF, .turn_marker = 2, .mini_map_place = MM_STANDARD, .mini_map_size = 100, .mini_map_area = MM_AREA_16_9, .ff_mode = 0, .touch_controls = 1, .touch_size = 100, .low_latency = LOW_LATENCY_DEFAULT, .frame_rate = 60};  /* motion_smoothing / controller_ui: on / auto from settings_load (owner 12-11), off without a settings file (tests) */
 
 int g_mm_place = MM_STANDARD, g_mm_size = 100, g_mm_area = MM_AREA_16_9, g_mm_pad, g_mm_prompt, g_mm_ncover;  /* runtime/minimap.h */
 float g_mm_cover[MM_COVERS][4];
@@ -42,11 +44,10 @@ static const char *const k_mmplace_tags[MM_PLACES] = {"standard", "top_left", "t
 int g_menu_faces = 1;  /* settings.ini menu_portraits (runtime/portraits.h: PT_SPRITES, PT_PIXEL, PT_HD) */
 const int k_lang_codes[LANG_COUNT] = {0, 1, 2, LANG_ES, 6, 7, 8};
 
-/* reward rates (owner 12-11): "0.5x" / "1.5" / "2x" -> percent, snapped to 50..400 in steps of 50; "off" / "0" / "0x" = 0 (owner v0.1.5:
- * no EXP / Gil / AP from battles); anything else = 100 */
 static int ci_cmp(const char *a, const char *b);
 /* x * 100 rounded as an int; a huge, inf or nan value from a hand-edited file is clamped / 0 (no out-of-range cast: UBSan, fuzz-settings) */
 static int pct_of(double x) { return x != x ? 0 : x > 1e6 ? 1000000 : x < -1e6 ? -1000000 : (int)(x * 100.0 + 0.5); }
+/* battle_speed: "1.5x" -> percent, 50..400 in steps of 50 */
 static int parse_rate(const char *v) {
     char *end;
     double x = strtod(v, &end);
@@ -65,7 +66,8 @@ static int parse_rate_any(const char *v) {  /* encounter_rate: 0.5x .. 4x by 0.5
 void settings_rate_text(int pct, char *out, int n) {
     if (pct == 0) { snprintf(out, (size_t)n, "Off"); return; }
     if (pct == 25) { snprintf(out, (size_t)n, "0.25x"); return; }
-    if (pct % 100) snprintf(out, (size_t)n, "%d.%dx", pct / 100, pct % 100 / 10);
+    if (pct % 50) snprintf(out, (size_t)n, "%d.%02dx", pct / 100, pct % 100);  /* 1.25x (the drop and steal rates) */
+    else if (pct % 100) snprintf(out, (size_t)n, "%d.%dx", pct / 100, pct % 100 / 10);
     else snprintf(out, (size_t)n, "%dx", pct / 100);
 }
 const char *const k_lang_names[LANG_COUNT] = {"\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e", "English", "Fran\xc3\xa7" "ais", "Espa\xc3\xb1ol",
@@ -292,9 +294,11 @@ void settings_load(const char *path) {
             if (sscanf(v, "%d,%d,%d", &r, &g, &b) == 3) s->window_color = clampi(r, 0, 31) << 10 | clampi(g, 0, 31) << 5 | clampi(b, 0, 31);
         }
         else if (!strcmp(k, "upscale")) s->upscale = tag_index(v, k_upscale_tags, UP_COUNT, UP_OFF);
-        else if (!strcmp(k, "exp_rate")) s->exp_rate = parse_rate(v);
-        else if (!strcmp(k, "gil_rate")) s->gil_rate = parse_rate(v);
-        else if (!strcmp(k, "ap_rate") || !strcmp(k, "jp_rate")) s->jp_rate = parse_rate(v);  /* BACKLOG #8: jp_rate = the old name (v0.1.1) */
+        else if (!strcmp(k, "exp_rate")) s->exp_rate = reward_parse(v);
+        else if (!strcmp(k, "gil_rate")) s->gil_rate = reward_parse(v);
+        else if (!strcmp(k, "ap_rate") || !strcmp(k, "jp_rate")) s->jp_rate = reward_parse(v);  /* BACKLOG #8: jp_rate = the old name (v0.1.1) */
+        else if (!strcmp(k, "drop_rate")) s->drop_rate = loot_parse(v);
+        else if (!strcmp(k, "steal_rate")) s->steal_rate = loot_parse(v);
         else if (!strcmp(k, "battle_speed")) { int p = parse_rate(v); s->battle_speed = p >= 100 && p <= 400 && p % 50 == 0 ? p : 100; }
         else if (!strcmp(k, "invincible")) s->invincible = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "music_resume")) s->music_resume = tag_index(v, k_onoff_tags, 2, 1);
@@ -353,6 +357,7 @@ void settings_load(const char *path) {
         else if (!strcmp(k, "job_raise")) s->job_costs_nothing = !ci_cmp(v, "free");
         else if (!strcmp(k, "job_take_back")) s->job_take_all = !ci_cmp(v, "all");
         else if (!strcmp(k, "job_drop")) s->job_forget = !ci_cmp(v, "forget");
+        else if (!strcmp(k, "save_anywhere")) s->save_anywhere = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "any_job")) s->any_job = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "always_run")) s->always_run = tag_index(v, k_onoff_tags, 2, 0);
         else if (!strcmp(k, "pixel_mode")) s->pixel_mode = tag_index(v, k_onoff_tags, 2, 0);
@@ -439,6 +444,8 @@ int settings_save(void) {
     int li = settings_lang_index(s->language);
     char rt_exp[8], rt_gil[8], rt_jp[8];
     settings_rate_text(s->exp_rate, rt_exp, 8); settings_rate_text(s->gil_rate, rt_gil, 8); settings_rate_text(s->jp_rate, rt_jp, 8);
+    char rt_drop[8], rt_steal[8];
+    settings_rate_text(s->drop_rate, rt_drop, 8); settings_rate_text(s->steal_rate, rt_steal, 8);
     char rt_enc[8], rt_encb[8];
     settings_rate_text(s->encounter_rate, rt_enc, 8);
     settings_rate_text(s->encounter_back > 0 ? s->encounter_back : 100, rt_encb, 8);
@@ -478,10 +485,13 @@ int settings_save(void) {
                "window_color=%d,%d,%d\n"
                "# upscale: off, scale2x, scale3x, xbr4x (pixel-art smoothing of the sprites, icons, map tiles and the title art; not text, panels or painted backgrounds)\n"
                "upscale=%s\n"
-               "# battle rewards (EXP, Gil, AP = job level progress, per battle): off (none), 0.5x, 1x (default, the original), 1.5x, 2x, 2.5x, 3x, 3.5x, 4x\n"
+               "# battle rewards (EXP, Gil, AP = job level progress, per battle): off (none), 0.5x, 1x (default, the original), 1.5x, 2x, 2.5x, 3x, 3.5x, 4x, 5x, 6x, 8x, 10x, 12x, 16x\n"
                "exp_rate=%s\n"
                "gil_rate=%s\n"
                "ap_rate=%s\n"
+               "# drop_rate (how often an enemy drops an item), steal_rate (Steal and Mug): 1x (default, the original) to 4x in steps of 0.25x\n"
+               "drop_rate=%s\n"
+               "steal_rate=%s\n"
                "# encounter_rate (random battles: the chance per step; scripted battles and bosses stay): off, 0.5x .. 4x in steps of 0.5x; 1x (default) = the original\n"
                "encounter_rate=%s\n"
                "# encounter_back: the rate the Random battles button (right stick) goes back to from off\n"
@@ -494,12 +504,13 @@ int settings_save(void) {
             s->pause_unfocused, k_filter_tags[s->filter], s->supersample, k_post_tags[s->post], k_ws_tags[s->widescreen],
             k_scaling_tags[s->scaling], s->ff_speed, k_onoff_tags[s->motion_smoothing], k_cui_tags[s->controller_ui], k_glyph_tags[s->button_glyphs],
             s->window_color >> 10 & 31, s->window_color >> 5 & 31, s->window_color & 31, k_upscale_tags[s->upscale],
-            rt_exp, rt_gil, rt_jp, rt_enc, rt_encb, rt_bs, k_onoff_tags[s->invincible]);
+            rt_exp, rt_gil, rt_jp, rt_drop, rt_steal, rt_enc, rt_encb, rt_bs, k_onoff_tags[s->invincible]);
     fprintf(f, "# enemies_follow: off (default), on (enemies get stronger or weaker with your party's level: HP and damage, from 75%% to 150%%)\nenemies_follow=%s\n", k_onoff_tags[s->enemies_follow]);
     fprintf(f, "# job points. job_story: standard (default), none, half, 2x, 3x, 4x, 6x, 8x, 12x, 16x, shuffled, random; job_story_draw: the number shuffled and random are drawn from\n"
                "# job_free_levels: 0 to 20 (default 3), for a new game; job_raise: point (default), free; job_take_back: unused (default), all; job_drop: keep (default), forget\n"
                "job_story=%s\njob_story_draw=%u\njob_free_levels=%d\njob_raise=%s\njob_take_back=%s\njob_drop=%s\n",
             k_jstory_tags[s->job_story], s->job_story_seed, s->job_free, s->job_costs_nothing ? "free" : "point", s->job_take_all ? "all" : "unused", s->job_forget ? "forget" : "keep");
+    fprintf(f, "# save_anywhere: off (default, the original), on (save and resume anywhere but in battles, talks, on a chocobo or ship, and in a run)\nsave_anywhere=%s\n", k_onoff_tags[s->save_anywhere]);
     fprintf(f, "# any_job: off (default), on (cheat: the heroes may take the other side's jobs too; off again = they become Jobless)\nany_job=%s\n", k_onoff_tags[s->any_job]);
     fprintf(f, "# battle_windows: compact (default: the battle windows keep Fit's layout with Pixel-perfect), full (spread to the screen edges)\n"
                "battle_windows=%s\n# battle_position: standard (default), lower (closer to the bottom edge)\nbattle_position=%s\n"

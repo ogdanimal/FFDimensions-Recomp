@@ -101,6 +101,64 @@ int anyjob_page(void) {
     return g_view ? 3 - own : own;
 }
 void anyjob_ask(void) { g_ask = 1; }
+
+/* ---- the details of a job with one button. JobFunc (1.2.0 0x3fcc5c, 1.1.3 0xd6738), step 1 = the list: confirm goes to step 2 and tries the job on (the numbers before /
+ * after), Left / Right there turn +0x2c between these numbers and the details. Y = that confirm, and the switch is turned after the step, before the picture.
+ * (Seen in Jorsall1's decompilation, menu_job.cpp) */
+enum { J_CMD = 0x24, J_VIEW = 0x2c, J_LIST = 0x370, J_COUNT = 0x3c0, J_ROWS = 20, M_JOBLEVEL = 0xc4 };
+#ifdef FFD_V113
+enum { J_BEST = 0x6c0 };
+#else
+enum { J_BEST = 0x6c8 };
+#endif
+static int g_info_ask, g_info_open;
+static int info_job(uint64_t m) {  /* the job under the hand */
+    const int at = cui_rd32(m + cui_off(CUI_MENU_28)), n = cui_rd32(m + J_COUNT);
+    return at >= 0 && at < n ? cui_rd32(m + J_LIST + 4u * (uint32_t)at) : -1;
+}
+int jobinfo_page(void) {
+    const uint64_t gc = game(), m = gc ? gc + cui_off(CUI_GAME_MENU) : 0;
+    if (!m || !cui_rd8(m) || cui_rd32(m + cui_off(CUI_MENU_10)) != 1 || cui_rd32(m + cui_off(CUI_MENU_14)) != 1) { g_info_open = 0; return 0; }
+    const int step = cui_rd32(m + cui_off(CUI_MENU_40));
+    if (step != 2) g_info_open = 0;  /* (Left / Right to the numbers and a message box over the page keep it: only the way back to the list ends it) */
+    if (cui_rd8(gc + cui_off(CUI_GAME_4DEF0)) || cui_rd8(gc + cui_off(CUI_GAME_4E0C8))) return 0;
+    if (g_info_open) return 2;
+    if (step != 1 || cui_rd32(m + J_CMD) || info_job(m) < 2) return 0;  /* (Jobless has no details, "Max JLV up" asks a question) */
+    const int id = party_id(gc, cui_rd32(m + 0x38));
+    return id >= 0 && id < HEROES && cui_rd8(member(gc, id) + M_CAN_CHANGE) & 1;
+}
+void jobinfo_ask(void) {
+    g_info_ask = 1;
+#ifndef FFD_V113
+    extern int g_fj_on;
+    g_fj_on = 1;  /* the hook at JobFunc's entry; jobinfo_done sets it back */
+#endif
+}
+int jobinfo_wanted(void) { return g_info_ask; }
+void jobinfo_done(uint64_t m) {
+    const uint64_t gc = game();
+    g_info_ask = 0;
+#ifndef FFD_V113
+    extern int g_fj_on;
+    g_fj_on = fj_lock_on() || g_rule;
+#endif
+    if (!gc || m != gc + cui_off(CUI_GAME_MENU) || cui_rd32(m + cui_off(CUI_MENU_10)) != 1 || cui_rd32(m + cui_off(CUI_MENU_40)) != 2) return;  /* (the game said no) */
+    const int job = info_job(m);
+    int best = 0;  /* the party's highest level in it: the abilities up to there have their names */
+    if (job < 2 || job >= 20) return;
+    for (int s = 0; s < 8; s++) {
+        const int id = party_id(gc, s);
+        if (id < 0 || id >= HEROES) continue;
+        const int v = (int8_t)cui_rd8(member(gc, id) + M_JOBLEVEL + (uint64_t)job);
+        if (v > best) best = v;
+    }
+    cui_wr32(m + J_BEST, best);
+    cui_wr32(m + cui_off(CUI_MENU_BE4), 0);
+    cui_wr32(m + cui_off(CUI_MENU_BE8), J_ROWS);
+    cui_wr32(m + J_VIEW, 1);
+    g_info_open = 1;
+    rt_log("job details: job %d, best level %d\n", job, best);
+}
 int anyjob_switch(uint64_t menu) {
     if (!g_ask) return 0;
     g_ask = 0;
@@ -330,6 +388,7 @@ void anyjob_frame(void) {
     if (asked > 2) g_ask = asked = 0;
     uint64_t gc = game();
     jobwork_frame();
+    jobinfo_page();  /* every tick, also without a button: back on the list ends a page opened with Y, before a finger can open the next one */
     if (!gc || !mapnow_quiet()) return;  /* (never while a talk or a scene runs: it may hold heroes and equipment) */
     anyjob_skills();
     if (anyjob_mode() == AJ_OFF && !fj_lock_on()) jobless(gc);

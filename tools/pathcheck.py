@@ -16,7 +16,8 @@ ALLOWED_USERS = {"runner", "runneradmin"}
 # /home/<login>/FFDimensions-Recomp/ are still reported. The bare login anywhere else is still a personal word.
 PUBLIC_REPO = re.compile(r'(?:github\.com/|(?<="))ogdanimal/FFDimensions-Recomp(?![A-Za-z0-9_-])(?:/(?:issues|releases)(?:/[A-Za-z0-9._-]+)*)?', re.I)
 # The one address the update asks (src/host/update_job.c), whole, as a string by itself
-UPDATE_LIST = re.compile(r'(?<=\0)https://api\.github\.com/repos/ogdanimal/FFDimensions-Recomp/releases\?per_page=20(?=\0)')
+# (a number may stand right before it in the program, without a 0 between them: at most 3 of its bytes may look like letters; any text before the address is still found)
+UPDATE_LIST = re.compile(r'(?:(?<=[^ -~])|(?<=[^ -~][ -~])|(?<=[^ -~][ -~]{2})|(?<=[^ -~][ -~]{3}))https://api\.github\.com/repos/ogdanimal/FFDimensions-Recomp/releases\?per_page=20(?=\0)')
 
 # The art credit is public by design (owner 12-27, in every release since 0.9.3.1). Allowed is exactly that and nothing around it: in a program the name as a whole
 # string by itself (artsets.c artset_say) or in the one sentence of artflow.c MAKERS, from its first to its last byte; in README.txt its own line of the credits.

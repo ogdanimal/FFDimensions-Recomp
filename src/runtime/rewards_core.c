@@ -1,21 +1,48 @@
 /* Battle reward rates: the state shared by both engines (rewards.h). The engine hooks: rewards.c (1.2.0), src/v113/rewards113.c. */
 #include "rewards.h"
+#include "lootrate.h"
+#include "rewardrate.h"
 #include "interp_core.h"
 #include "saves.h"
 #include "testhooks.h"
 #include "runtime.h"
 #include "../host/settings.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 int g_reward_pct[3] = {100, 100, 100};
 
-static int clamp_rate(int v) { return v == 0 ? 0 : v < 50 ? 50 : v > 400 ? 400 : v; }  /* 0 = Off (owner v0.1.5) */
+static int clamp_rate(int v) { return v == 0 ? 0 : v < 50 ? 50 : v > REWARD_TOP ? REWARD_TOP : v; }  /* 0 = Off (owner v0.1.5) */
 
 void rewards_set(int exp_pct, int gil_pct, int jp_pct) {
     g_reward_pct[0] = clamp_rate(exp_pct);
     g_reward_pct[1] = clamp_rate(gil_pct);
     g_reward_pct[2] = clamp_rate(jp_pct);
+}
+
+int g_drop_pct = 100, g_steal_pct = 100;
+void loot_set(int drop_pct, int steal_pct) {
+    g_drop_pct = loot_pct((unsigned)loot_index(drop_pct));
+    g_steal_pct = loot_pct((unsigned)loot_index(steal_pct));
+}
+int loot_log(void) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("FFD_REWARD_LOG"); on = e && *e == '1'; }
+    return on;
+}
+int loot_drop_hook(int t, int *roll) {
+    const int v = loot_threshold(t, g_drop_pct);
+    static int test = -2;  /* TEST FFD_TEST_DROP_ROLL=N: every roll for an item is N */
+    if (test == -2) { const char *e = test_getenv("FFD_TEST_DROP_ROLL"); test = e ? atoi(e) : -1; }
+    if (test >= 0) *roll = test;
+    if (loot_log()) rt_log("loot: drop %d -> %d (%d%%), roll %d: %s\n", t, v, g_drop_pct, *roll, *roll <= v ? "an item" : "none");
+    return v;
+}
+int loot_steal_hook(int f) {
+    const int v = loot_steal(f, g_steal_pct);
+    if (loot_log()) rt_log("loot: steal byte %d -> %d (%d%%)\n", f, v, g_steal_pct);
+    return v;
 }
 
 int rewards_active(void) { return g_reward_pct[0] != 100 || g_reward_pct[1] != 100 || g_reward_pct[2] != 100; }

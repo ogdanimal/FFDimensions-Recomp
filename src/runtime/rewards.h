@@ -17,6 +17,11 @@ int field113_sync_event(uint32_t f);    /* v113/rewards113.c */
 
 void rewards_set(int exp_pct, int gil_pct, int jp_pct);  /* settings_apply_enhancements; 50..400, or 0 = Off (no battle EXP / Gil / AP) */
 extern int g_reward_pct[3];  /* exp, gil, jp in percent */
+void loot_set(int drop_pct, int steal_pct);  /* lootrate.h */
+extern int g_drop_pct, g_steal_pct;
+int loot_drop_hook(int threshold, int *roll);  /* both engines: the number the roll is compared with (the roll itself only changes in a test); the answer about the steal byte */
+int loot_steal_hook(int factor);
+int loot_log(void);                  /* TEST FFD_REWARD_LOG=1 */
 int rewards_active(void);    /* any rate != 100 */
 /* the game's percentage p scaled by our rate q (percent): p * q / 100, at least 1 when p > 0 */
 int rewards_scale_pct(int p, int q);

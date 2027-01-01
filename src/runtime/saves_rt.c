@@ -4,6 +4,7 @@
 #include "runtime.h"
 #include "saves.h"
 #include "savelimit.h"
+#include "mapnow.h"
 #include "mapseen.h"
 #include "rewards.h"
 #include "jobtext.h"
@@ -58,7 +59,9 @@ static int again(ctx_t *c, uint64_t off) {  /* the game's own body from its hook
 }
 static int g_map_own;  /* the last SaveSuspendData was the map's own, not a Quick Save */
 static int limit_hook(ctx_t *c, uint64_t off) {
-    static int in;
+    static int in, any;
+    if (off == 0x3cfbfc) { if (!any || mapnow_flag(NULL, 0, -1, SL_RIDING)) return 0; c->x[0] = 1; return 1; }  /* IsSaveEnabled, for "Save anywhere": yes, but not to the tents (savelimit.h) */
+    if (sl_anywhere() && !any && (off == 0x3fc4e8 || off == 0x409e80 || off == 0x3d05fc || off == 0x3d0624)) { any = 1; again(c, off); any = 0; return 1; }
     const int mine = off == 0x3f1c8c || off == 0x3eddd4 || off == 0x3ee190 || off == 0x3e1680 || off == 0x3fc4e8 || off == 0x409e80 || off == 0x3d05fc || off == 0x3d0624 || off == 0x391168;
     if (!mine) return -1;
     const int quick = off == 0x3f1c8c && c->x[30] >= IMG(0x401968) && c->x[30] < IMG(0x401b70);

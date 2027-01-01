@@ -24,6 +24,7 @@
  * P2 battle hooks: see the P2 block above enhance113_install and docs/V113-WIDESCREEN.md (Status P2).
  * Not done (TODO): E1 SceneDraw (frame_begin already opts every frame in),
  * anchored items / window-resize resync (anchor_item, widget_resync), SetFixViewPort (N/A: no border art in 1.1.3). */
+#include "../runtime/savelimit.h"
 #include "g32.h"
 #include "proto_game.h"
 #include "cmdlay.h"
@@ -660,6 +661,11 @@ static int hk_border113(g32 *c, gaddr pc, void *u) {
     }
     return G32_HOOK_CONTINUE;
 }
+/* BattleClass::BattleDraw's colour over the battle (its FillRect returns to 0x7fc82): 275 high in 1.1.3, see hk_fill5 */
+enum { BTL_OLD_H = 275 };
+static void btl_tint_h(g32 *c) {
+    if ((c->r[14] & ~1u) - IMG32(0) == 0x7fc82 && gld32(c->r[13]) == BTL_OLD_H) gst32(c->r[13], 384);
+}
 /* FillRect(gfx, x, y, w, h): h [sp]. The x rule edits the registers in place (order A); the y rule (order B) calls the body with
  * the grown rect (h is on the caller's stack) and returns. */
 static int hk_fill5(g32 *c, gaddr pc, void *u) {
@@ -667,12 +673,17 @@ static int hk_fill5(g32 *c, gaddr pc, void *u) {
     (void)pc; (void)u;
     static int no_tint_fix = -1;  /* TEST FFD_NO_TINT_FIX=1 (1.2.0 enhance.c) */
     if (no_tint_fix < 0) no_tint_fix = test_getenv("FFD_NO_TINT_FIX") != NULL;
+    if (g_log && !in && (c->r[14] & ~1u) - IMG32(0) == 0x6f016) g32_log("enh: effect fill %d %d %d %d\n", (int32_t)c->r[1], (int32_t)c->r[2], (int32_t)c->r[3], (int32_t)gld32(c->r[13]));
     if (!no_tint_fix && !in && (c->r[14] & ~1u) - IMG32(0) == 0x6f016 && (int32_t)c->r[3] >= 640 && (int32_t)gld32(c->r[13]) >= 384) {
         /* owner 12-14 (map 2116): MtxEfcData::Draw's screen-tint fill covers every view (1.2.0 enhance.c, 0x36cb64) */
         c->r[1] = (uint32_t)((int32_t)c->r[1] - 4000); c->r[2] = (uint32_t)((int32_t)c->r[2] - 4000); c->r[3] = (uint32_t)((int32_t)c->r[3] + 8000);
         gst32(c->r[13], (uint32_t)((int32_t)gld32(c->r[13]) + 8000));
         return G32_HOOK_CONTINUE;
     }
+    /* owner 01-01: BattleClass::BattleDraw's colour over the battle (dark while Ramuh strikes) is 640 x 275 in 1.1.3, down to the 2010 battle windows; ours
+     * leave the field open there, which stayed bright. The whole screen, as in 1.2.0 (BattleDraw 0x385244: 640 x 384). Its twin: hk_scrfx_h. Both also with
+     * widescreen and pixel scaling off (ws_gate) */
+    if (!no_tint_fix && !in) btl_tint_h(c);
     if (in || !edge_rule_ok()) return G32_HOOK_CONTINUE;
     int32_t x = (int32_t)c->r[1], y = (int32_t)c->r[2], w = (int32_t)c->r[3], dx = ws_full_dx(), dy = ws_dy() + padui_menu_off_u();  /* #9 */
     if (!(ws_touch_l(x) && ws_touch_r(x, w))) dx = ws_dx();  /* owner 12-11: a plain fill on one edge is part of a window (16:9 box) */
@@ -695,6 +706,15 @@ static int hk_fill5(g32 *c, gaddr pc, void *u) {
     return G32_HOOK_RETURN;
 }
 
+/* BattleClass::ScreenEffectDraw(battle, gfx, effect, x, y, w, h) 0x8133c: y, w, h [sp..+8]. A flash or tint behind the fighters (DrawBtlBg, the scripts' background
+ * fade) ends at 275 in 1.1.3 as well; the two in front of them cover 384. All of them the whole screen, as in 1.2.0 (0x386d64). Not gated: with every setting */
+static int hk_scrfx_h(g32 *c, gaddr pc, void *u) {
+    (void)pc; (void)u;
+    const uint32_t sp = c->r[13];
+    if (test_getenv("FFD_NO_TINT_FIX")) return G32_HOOK_CONTINUE;
+    if (!c->r[3] && !gld32(sp) && gld32(sp + 4) == 640 && gld32(sp + 8) == BTL_OLD_H) gst32(sp + 8, 384);
+    return G32_HOOK_CONTINUE;
+}
 /* FillRect(gfx, x, y, w, h, c0, c1, c2, c3): h [sp], c0..c3 [sp+4..+16] (corners TL, TR, BL, BR) */
 static int hk_fill8(g32 *c, gaddr pc, void *u) {
     static int in;
@@ -1501,18 +1521,21 @@ int rt_save_compact(void);
 static void layout_sync(int dx) { cmdlay_save(rt_save_compact()); cmdlay_cfgbody(); cmdlay_name(); cmdlay_jobpop(); cmdlay_sync(dx, ctrlui_active()); cmdlay_itempills(ws_dy()); }  /* the 1.2.0 order (enhance.c layout_sync) */  /* every frame, before render (src/runtime/cmdlay.c, shared with 1.2.0) */
 static void layout_scope(int on) { cmdlay_scope(on, ws_dx()); }
 
+extern int any113_save;  /* hooks113.c, "Save anywhere" */
 static int hk_dmm(g32 *c, gaddr pc, void *u) {  /* MenuClass::DrawMainMenu(this, gfx, int) */
     (void)pc; (void)u;
     if (g_in_dmm) return G32_HOOK_CONTINUE;
     const gaddr menu = c->r[0], gfx = c->r[1];
     const int lay = cmdlay_wanted(ws_dx());
     const uint32_t grey = limit113_grey(menu);  /* limited saving */
-    if (!lay && !grey) return G32_HOOK_CONTINUE;
+    if (!lay && !grey && !sl_anywhere()) return G32_HOOK_CONTINUE;
+    any113_save = sl_anywhere();
     if (lay) {
         layout_scope(1);
         c->r[2] = (uint32_t)cmdlay_keep_begin((int)c->r[2]);  /* issue #20 */
     }
     c->r[0] = call_body(c, IMG32(0xe1bcd), 3, &g_in_dmm);
+    any113_save = 0;
     if (lay) {
         cmdlay_own_draw(gfx);
         cmdlay_keep_end();
@@ -2465,6 +2488,7 @@ static int ws_gate(g32 *c, gaddr pc, void *u) {  /* every widescreen hook: nothi
         if (u == (void *)hk_drawwindow) { g_dw_y = (int32_t)c->r[3]; g_dw_h = (int32_t)gld32(c->r[13] + 4);
             pixpack_thick_window(g_hook_frame, (int32_t)c->r[2], (int32_t)c->r[3], (int32_t)gld32(c->r[13]), (int32_t)gld32(c->r[13] + 4)); }
         else if (u == (void *)hk_fill8 && menu_bands_fill(c)) return G32_HOOK_RETURN;
+        else if (u == (void *)hk_fill5 && !test_getenv("FFD_NO_TINT_FIX")) btl_tint_h(c);  /* the battle's dark moments reach the bottom with every setting */
         else if (u == (void *)hk_dlg_fn && pc == IMG32(0xaeed8)) fm_yn_talk(c->r[0]);  /* DrawMessageSelect(field) */
         else if (u == (void *)hk_minimap) return hk_minimap(c, pc, NULL);  /* the mini map's place and size are not widescreen's */
         return G32_HOOK_CONTINUE;
@@ -2601,6 +2625,7 @@ void enhance113_install(void) {
     g32_hook_call(IMG32(0xe19d9), hk_pagedraw, NULL, "MenuClass::DrawMenu(motion smoothing)");
     g32_hook_call(IMG32(0xe00b5), hk_pagedraw, (void *)1, "MenuClass::DrawShop(motion smoothing)");
     ws_hook(IMG32(0x7387d), hk_fill5, "MtxGraphics3D::FillRect5(ws)");
+    g32_hook_call(IMG32(0x8133d), hk_scrfx_h, NULL, "BattleClass::ScreenEffectDraw: the whole screen");
     ws_hook(IMG32(0x73945), hk_fill8, "MtxGraphics3D::FillRect8(ws)");
     ws_hook(IMG32(0xa08c5), hk_fieldinit, "FieldClass::FieldSceneInit(ws)");
     ws_hook(IMG32(0xb2379), hk_money, "FieldClass::DrawMoneyWindow(ws)");

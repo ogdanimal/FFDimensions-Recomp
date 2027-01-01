@@ -93,6 +93,28 @@ static const char *const k_row_more[R_COUNT] = {
         "• Less: jobs learn slower\n"
         "• Off: jobs learn nothing in battles\n"
         "Example: 2x gives you 20 AP and not 10.",
+    [R_DROPRATE] =
+        "How often do monsters drop an item?\n"
+        "• 1x: the same as always\n"
+        "• More: you get items more often\n"
+        "• One monster still drops only one item\n"
+        "• Some monsters never drop anything\n"
+        "Example: with 2x, 4 drops in 100 fights become 8.",
+    [R_SAVEANY] =
+        "Save anywhere and continue from the same spot.\n"
+        "You can't save:\n"
+        "• In a battle\n"
+        "• While people talk\n"
+        "• On a chocobo, a ship or an airship\n"
+        "• In a Rift\n"
+        "Keep a spare save, so you can always go back.",
+    [R_STEALRATE] =
+        "How often do Steal and Mug get an item?\n"
+        "• 1x: the same as always\n"
+        "• More: it works more often\n"
+        "• You can steal only one item from each monster\n"
+        "• Stealing Gil stays the same\n"
+        "Example: with 1.5x, 50 of 100 tries become 75.",
     [R_INVINCIBLE] =
         "Can monsters hurt you?\n"
         "• Off: yes\n"

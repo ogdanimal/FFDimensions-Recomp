@@ -2743,6 +2743,16 @@ void padui_frame(void) {
         }
         shop_keys(p);
         job_levels_scroll(p);
+        {   /* the Job page: Y = the details of the job under the hand, and back. Until then A changes nothing, in either look and on both of its views (a finger on the
+             * touch look's "Change jobs" does what it says), and back goes first: the game asks for A and the d-pad before B */
+            const int at = jobinfo_page();
+            if (at == 2) {
+                p[PB_A] = 0;
+                if (p[PB_Y] || p[PB_B]) { p[PB_B] = 1; p[PB_UP] = p[PB_DOWN] = p[PB_LEFT] = p[PB_RIGHT] = 0; }
+            }
+            else if (at == 1 && p[PB_Y] && !p[PB_A] && !p[PB_B]) { jobinfo_ask(); p[PB_A] = 1; }
+            if (at) p[PB_Y] = 0;
+        }
         if (job_popup()) {  /* issue #5 (B56): the Job screen's Change jobs / Max JLV up popup is drawn as a column but the game reads only
                              * Left / Right (0x50050, a toggle): Up / Down send those */
             if (p[PB_UP]) { p[PB_UP] = 0; trig |= KB_LEFT; }
@@ -3404,7 +3414,9 @@ int padui_prompts(padui_prompt_t *out, int max) {
             if (!ctrlui_active() && (main_menu_grid() || cui_rd32(m + cui_off(CUI_MENU_40)) == 1)) ADD(PB_X, 448);  /* + walk W1: the member pick (+0x40 == 1); none in the controller look since v0.1.5 */
             break;
         case 1:  /* job: state 2 has Change jobs (A, string 106) and, for a member with several jobs, Change (left / right, 448) */
-            ADD(PB_A, zone_by_id(m, 0x189, r) ? 106 : 441); ADD(PB_B, 440);
+            if (jobinfo_page() != 2) ADD(PB_A, zone_by_id(m, 0x189, r) ? 106 : 441);
+            ADD(PB_B, 440);
+            if (jobinfo_page() == 1) ADD(PB_Y, 451);  /* Details */
             if (zone_by_id(m, 0x188, r)) ADD(PB_LEFT, 448);
             if (anyjob_page() > 0) out[n++] = (padui_prompt_t){PB_X, 0, 0, anyjob_word(3 - anyjob_page())};
             if (jobwork_page() >= 0) out[n++] = (padui_prompt_t){PB_START, 0, 0, anyjob_points_word()};

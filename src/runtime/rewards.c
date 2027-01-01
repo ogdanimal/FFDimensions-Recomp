@@ -5,6 +5,7 @@
  * pct * rate / 100 for the one call and restore them, so nothing is scaled twice and the item drop roll is untouched. */
 #include "runtime.h"
 #include "rewards.h"
+#include "lootrate.h"
 #include "bstnote.h"
 #include "interp_core.h"
 #include "savelimit.h"
@@ -26,7 +27,7 @@ static uint64_t game_class(void) {
     return app ? rd64(app) : 0;
 }
 
-int rewards_is_hook(uint64_t off) { return off == 0x399ac8 || off == 0x39f1fc || off == 0x39fd44 || off == 0x3a1314 || off == 0x3b780c || off == 0x3ba3f0 || off == 0x3b8cbc || off == 0x3b8e74 || off == 0x3bb03c || off == 0x3d292c || off == 0x389d34 || off == 0x38a760 || off == 0x3a2904 || off == 0x3cf588 || off == 0x39c4f8 || off == 0x39c950 || off == 0x39c9ac || off == 0x39ca08 || off == 0x3ab008; }
+int rewards_is_hook(uint64_t off) { return off == 0x399ac8 || off == 0x39f1fc || off == 0x39fd44 || off == 0x3a1314 || off == 0x3b780c || off == 0x3ba3f0 || off == 0x3b8cbc || off == 0x3b8e74 || off == 0x3bb03c || off == 0x3d292c || off == 0x389d34 || off == 0x38a760 || off == 0x3a2904 || off == 0x3cf588 || off == 0x39c4f8 || off == 0x39c950 || off == 0x39c9ac || off == 0x39ca08 || off == 0x3ab008 || off == 0x3ab5e8; }
 
 static int encounter_hook(ctx_t *c) {  /* FieldClass::GetReferenceMap(field, kind, a, b): (a, b) = (0, 0) reads the encounter ratio +0xad0 */
     static int inside, tlog = -1;
@@ -389,6 +390,12 @@ void rt_level_pre(ctx_t *c, uint64_t addr) {
     static int tlog = -1;
     if (tlog < 0) { const char *e = getenv("FFD_LEVEL_LOG"); tlog = e && *e == '1'; }
     if (addr == 0x3dd240) { level_table(c); return; }
+    if (addr == 0x39c6bc) {  /* AddEnemyDropData: cmp w23, w0 (the roll; lootrate.h) */
+        int roll = (int)(uint32_t)c->x[0];
+        c->x[23] = (uint64_t)(uint32_t)loot_drop_hook((int)(uint32_t)c->x[23], &roll);
+        c->x[0] = (uint64_t)(uint32_t)roll;
+        return;
+    }
     if (addr == 0x384fb4) { const uint64_t b = c->x[21] - 0x7d78; who_is_there(b); bst_ended((unsigned)rd32(b + 0x7dec), rd32(b + 0x8bc4)); battle_ended((unsigned)rd32(b + 0x7dec), (unsigned)rd32(b + 0x7dd4), (int)(uint32_t)c->x[1]); return; }
     if (addr == 0x3a1470 || addr == 0x3a1480 || addr == 0x3a1494 || addr == 0x3a1498) {  /* SetMagicDamage full heal (x19 = target BTLACT) */
         if (g_level_cap == 99) return;
@@ -409,7 +416,20 @@ void rt_level_pre(ctx_t *c, uint64_t addr) {
     if (before > thr) c->x[1] = (uint64_t)(uint32_t)before;
 }
 
+static int steal_hook(ctx_t *c) {  /* BSC_GetParamValue(battle, BTLACT&, what): lootrate.h */
+    static int inside;
+    if (inside || (int32_t)c->x[2] != LOOT_ASK_STEAL || (g_steal_pct == 100 && !loot_log())) return 0;
+    const uint64_t lr = c->x[30];
+    inside = 1;
+    call_indirect(c, IMG(0x3ab5e8));  /* the game's own body */
+    inside = 0;
+    c->x[30] = lr;
+    c->x[0] = (uint64_t)(uint32_t)loot_steal_hook((int)(uint32_t)c->x[0]);
+    return 1;
+}
+
 int rewards_hook(ctx_t *c, uint64_t off) {
+    if (off == 0x3ab5e8) return steal_hook(c);
     if (off == 0x399ac8 || off == 0x39f1fc || off == 0x39fd44 || off == 0x3a1314) return hit_hook(c, off);
     if (off == 0x3b780c || off == 0x3ba3f0) return run_hook(c, off);
     if (off == 0x3b8cbc || off == 0x3b8e74) return stale_step_hook(c);

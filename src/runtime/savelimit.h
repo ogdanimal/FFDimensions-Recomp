@@ -15,6 +15,14 @@ void sl_start(const fj_settings_t *s, const sl_state_t *st, int (*keep)(sl_state
  * more: the saves used of each chapter; of the Quick Save the newer one (made: a new Quick Save has all its loads again, so a lower number of loads can be
  * the newer one), of the same Quick Save the higher number of loads */
 void sl_merge(sl_state_t *mine, const sl_state_t *file);
+/* "Save anywhere" (settings, off in every run): the menu's Save, the field's Save button and the Save key work on every map. FieldClass::IsSaveEnabled (1.2.0
+ * 0x3cfbfc, 1.1.3 0xb5bdc) asks a script of the game; the tents ask it too (MenuClass::IsItemSelect), so it answers yes only while one of these runs: MenuSelectFunc,
+ * DrawMainMenu, IsSaveMenuEnabled, IsSaveMenuVisible. The last two first look at a switch of the scripts ("no Save button here now"): that stays.
+ * (Seen in Jorsall1's decompilation, field_player.cpp, field_mode.cpp, menu_flow.cpp; the port has such an option too) */
+enum { SL_RIDING = 14 };  /* the flag (type 0) of the game's scripts for "on a chocobo, a ship or the airship": its own script never saves there, so "Save anywhere" leaves that alone */
+void sl_anywhere_set(int on);
+int sl_anywhere(void);
+
 int sl_on(void);                       /* 1 = saves or the Quick Save are limited: place.bin is used */
 int sl_saves_left(int scn);            /* -1 = as many as you like */
 int sl_per_run(void);                  /* 1 = the number is for the whole run, not for each chapter */

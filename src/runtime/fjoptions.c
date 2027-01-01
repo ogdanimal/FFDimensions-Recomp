@@ -3,11 +3,13 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef struct { const char *name; int n; const char *value[JP_STORY_COUNT]; const char *help; } opt_t;
+typedef struct { const char *name; int n; const char *value[15]; const char *help; } opt_t;
 #define NUMBER 101  /* 0 normal, 1 none, 2 .. 100 = 1 .. 99 */
 #define ONOFF 2, {"Off", "On"}
 #define ALLOW 2, {"Not allowed", "Allowed"}
 #define RATES 9, {"Off", "0.5x", "1x", "1.5x", "2x", "2.5x", "3x", "3.5x", "4x"}
+#define REWARDS 15, {"Off", "0.5x", "1x", "1.5x", "2x", "2.5x", "3x", "3.5x", "4x", "5x", "6x", "8x", "10x", "12x", "16x"}  /* rewardrate.h */
+#define LOOTS 13, {"1x", "1.25x", "1.5x", "1.75x", "2x", "2.25x", "2.5x", "2.75x", "3x", "3.25x", "3.5x", "3.75x", "4x"}
 static const opt_t k_opt[FO_COUNT] = {
     [FO_DRAW] = {"Job draw", 3, {"On", "Off", "Own choice"}, NULL},
     [FO_CROSS] = {"Jobs from both sides", ONOFF, "Light and Dark can draw each other's jobs."},
@@ -42,9 +44,11 @@ static const opt_t k_opt[FO_COUNT] = {
     [FO_BOSSES] = {"Bosses", 4, {"Standard", "Shuffled", "Wide", "Wild"}, NULL},
     [FO_DROPS] = {"Items from monsters", 2, {"Standard", "Shuffled"}, "Shuffled: monsters of similar level swap what they drop."},
     [FO_STEALS] = {"Items to steal", 2, {"Standard", "Shuffled"}, "Shuffled: monsters of similar level swap what you can steal."},
-    [FO_EXP] = {"EXP", RATES, "Experience points from battles."},
-    [FO_GIL] = {"Gil", RATES, "Gil from battles."},
-    [FO_AP] = {"AP", RATES, "Ability points from battles."},
+    [FO_EXP] = {"EXP", REWARDS, "Experience points from battles."},
+    [FO_GIL] = {"Gil", REWARDS, "Gil from battles."},
+    [FO_AP] = {"AP", REWARDS, "Ability points from battles: up to 999, before bonuses."},
+    [FO_DROPRATE] = {"Drop rate", LOOTS, "How often monsters drop an item."},
+    [FO_STEALRATE] = {"Steal rate", LOOTS, "How often Steal and Mug get an item."},
     [FO_ENCOUNTERS] = {"Encounters", RATES, "How often monsters attack on the way."},
     [FO_SPEED] = {"Battle speed", 7, {"1x", "1.5x", "2x", "2.5x", "3x", "3.5x", "4x"}, "How fast battles run."},
     [FO_DIFFICULTY] = {"Difficulty", 3, {"Easy", "Normal", "Hard"}, "How strong the monsters are."},
@@ -110,6 +114,7 @@ static uint32_t *field(fj_settings_t *s, int o) {
     case FO_EXP: return &s->exp;
     case FO_GIL: return &s->gil;
     case FO_AP: return &s->ap;
+    case FO_STEALRATE: return &s->stealrate;
     case FO_ENCOUNTERS: return &s->encounters;
     case FO_SPEED: return &s->speed;
     case FO_DIFFICULTY: return &s->difficulty;
@@ -128,6 +133,7 @@ static uint32_t *field(fj_settings_t *s, int o) {
     }
 }
 static int get(const fj_settings_t *s, int o) {  /* the value's index in the list */
+    if (o == FO_DROPRATE) return (int)fj_droprate(s);
     uint32_t v = *field((fj_settings_t *)s, o);
     if (o == FO_SET) { for (int i = 0; i < 4; i++) if (k_set[i] == v) return i; return 0; }
     return (int)v;
@@ -142,6 +148,7 @@ static void set(fj_settings_t *s, int o, int i) {
         for (int k = 0; k < (int)sizeof s->top; k++) low |= s->top[k] != JP_TOP;
         if (!low) memset(s->top, 15, sizeof s->top);
     }
+    if (o == FO_DROPRATE) { fj_droprate_set(s, (uint32_t)i); return; }
     *field(s, o) = o == FO_SET ? k_set[i] : (uint32_t)i;
  }
 
@@ -422,6 +429,18 @@ static const char *const k_more[FO_COUNT] = {
         "• Less: jobs learn slower\n"
         "• Off: jobs learn nothing in battles\n"
         "Example: 2x gives you 20 AP and not 10.",
+    [FO_DROPRATE] = "How often do monsters drop an item?\n"
+        "• 1x: the same as always\n"
+        "• More: you get items more often\n"
+        "• One monster still drops only one item\n"
+        "• Some monsters never drop anything\n"
+        "Example: with 2x, 4 drops in 100 fights become 8.",
+    [FO_STEALRATE] = "How often do Steal and Mug get an item?\n"
+        "• 1x: the same as always\n"
+        "• More: it works more often\n"
+        "• You can steal only one item from each monster\n"
+        "• Stealing Gil stays the same\n"
+        "Example: with 1.5x, 50 of 100 tries become 75.",
     [FO_ENCOUNTERS] = "How often do monsters attack you?\n"
         "• 1x: the same as always\n"
         "• More: more fights\n"

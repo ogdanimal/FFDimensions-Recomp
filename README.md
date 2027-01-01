@@ -120,8 +120,10 @@ New ways to play, right from the title menu. Every run has its own saves, so you
 - **Upscalers** (Scale2x, Scale3x, xBR, xBRZ), pixel filters, CRT-lite
 
 #### Gameplay
-- **EXP / Gil / AP rates:** off to 4x
+- **EXP / Gil / AP rates:** Off, or 0.5x to 16x *(default 1x)*
+- **Drop / Steal rates:** how often monsters drop an item and how often Steal and Mug get one, 1x to 4x, still one item each *(default 1x)*
 - **Encounter rate:** Off, or 0.5x to 4x (story battles always happen)
+- **Save anywhere:** save without a save point and resume from the same spot; not in battles or talks, on a chocobo, a ship or the airship, or in a Rift *(default Off)*
 - **Battle speed:** up to 4x
 - **Fast-forward:** hold or toggle
 - **Always sprint:** move twice as fast in towns, dungeons and on the world map without holding a button *(default Off)*

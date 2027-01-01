@@ -22,13 +22,14 @@ int rt_fourjob(ctx_t *c, uint64_t off) {
         uint64_t lr = c->x[30], menu = c->x[0];
         int r = anyjob_switch(menu);
         uint8_t keep[JP_JOBS];
-        const int hero = r ? -1 : jobwork_cap(menu, keep);
-        if (hero >= 0) {
+        const int hero = r ? -1 : jobwork_cap(menu, keep), info = !r && jobinfo_wanted();
+        if (hero >= 0 || info) {
             c->x[0] = menu;
             in_job = 1;
             call_indirect(c, IMG(off));
             in_job = 0;
-            jobwork_uncap(hero, keep);
+            if (hero >= 0) jobwork_uncap(hero, keep);
+            if (info) jobinfo_done(menu);
             c->x[30] = lr;
             return 1;
         }

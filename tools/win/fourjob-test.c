@@ -101,7 +101,7 @@ static void options(void) {
         fo_text(&t, q, sizeof q);
         fj_defaults(&v);
         w = t; fj_normal(&w); v.seed = w.seed;
-        w.exp = v.exp; w.gil = v.gil; w.ap = v.ap; w.encounters = v.encounters; w.speed = v.speed; w.difficulty = v.difficulty; w.levelcap = v.levelcap; w.run = w.invincible = w.refill = w.addgil = w.follow = w.tops = w.story = w.movejp = w.extrajp = 0; memset(w.top, JP_TOP, sizeof w.top);
+        w.exp = v.exp; w.gil = v.gil; w.ap = v.ap; w.droplow = w.drophigh = w.stealrate = 0; w.encounters = v.encounters; w.speed = v.speed; w.difficulty = v.difficulty; w.levelcap = v.levelcap; w.run = w.invincible = w.refill = w.addgil = w.follow = w.tops = w.story = w.movejp = w.extrajp = 0; memset(w.top, JP_TOP, sizeof w.top);
         char z[400];
         fo_shuffle_text(&t, z, sizeof z);
         text += (z[0] == 0) == fj_shuffles(&w) || strlen(z) > 200;
@@ -275,7 +275,7 @@ int main(int argc, char **argv) {
     OK(fj_decode("FFD-44HMA-SW9N7-ZZY04-000MD", &r) == -1 && fj_decode("FFD-24HMAS-W9N7ZZ-Y0405N", &r) == -1, "the two test forms before are no codes any more");
     int e = 0;
     fj_defaults(&s); s.nodraw = 3; e += fj_encode(&s, o) == -1; s.nodraw = 0; s.njobs = 7; e += fj_encode(&s, o) == -1; s.njobs = 4; s.seed = 1ull << 40; e += fj_encode(&s, o) == -1 && fj_validate(&s) != NULL;
-    s.seed = 0; s.jobs = 0x1fffe; e += fj_encode(&s, o) == -1; s.jobs = FJ_ALL_JOBS; s.exp = 9; e += fj_encode(&s, o) == -1; s.exp = 2; s.randver = 1; e += fj_encode(&s, o) == -1;
+    s.seed = 0; s.jobs = 0x1fffe; e += fj_encode(&s, o) == -1; s.jobs = FJ_ALL_JOBS; s.exp = 15; e += fj_encode(&s, o) == -1; s.exp = 2; s.randver = 1; e += fj_encode(&s, o) == -1;
     OK(e == 6, "out of range and other job sets refused");
     /* right checksum, but .. */
     {   /* "Same job twice" and "Forbidden job": a side always has a job left */
@@ -595,6 +595,52 @@ int main(int argc, char **argv) {
         OK(!off && on == 1 && dark && dv && !guest && g[0] == 0xfe && g[1] == 3 && fj_lock_set(NULL) == 0 && !fj_lock_on(), "the lock's three bytes");
         s.cross = 1; int c0 = fj_lock_cross(); fj_lock_set(&s); int c1 = fj_lock_cross(); s.cross = 0; fj_lock_set(&s);
         OK(!c0 && c1 && !fj_lock_cross(), "side 3 only in a run with jobs from both sides");
+    }
+    {   /* EXP, Gil and AP above 4x (rewardrate.h): the steps 9 .. 14, in the four bits each of them always had */
+        fj_settings_t p, q;
+        char c[FJ_CODE_SIZE], d[FJ_CODE_SIZE];
+        int a = 1, b = 1;
+        static const char *const word[] = {"Off", "0.5x", "1x", "1.5x", "2x", "2.5x", "3x", "3.5x", "4x", "5x", "6x", "8x", "10x", "12x", "16x"};
+        for (int w = 0; w < 3; w++) for (uint32_t i = 0; i < 16; i++) {
+            fj_defaults(&p); p.seed = 9; p.encounters = 8;
+            uint32_t *f = w == 0 ? &p.exp : w == 1 ? &p.gil : &p.ap;
+            *f = i;
+            if (i == 15) { a = a && fj_encode(&p, c) == -1; continue; }
+            a = a && !fj_encode(&p, c) && !fj_decode(c, &q) && fj_same(&p, &q) && !fj_encode(&q, d) && !strcmp(c, d) && strlen(c) < 40;
+            b = b && !strcmp(fo_value(&p, w == 0 ? FO_EXP : w == 1 ? FO_GIL : FO_AP), word[i]);
+        }
+        OK(a, "EXP, Gil, AP: all 15 steps come back from their codes, a 16th is refused");
+        OK(b, "EXP, Gil, AP: their words");
+        fj_defaults(&p); p.encounters = 9;
+        OK(fj_encode(&p, c) == -1, "encounters stay at 4x");
+    }
+    {   /* the drop and steal rates (lootrate.h): in bits that were always 0, so a code without them is the same as before */
+        fj_settings_t p, q; char c[FJ_CODE_SIZE], o[FJ_CODE_SIZE], k[FJ_CHECK_SIZE], k0[FJ_CHECK_SIZE]; fj_draw_t d, e; int a = 1, b = 1;
+        fj_defaults(&p); p.seed = 9; fj_encode(&p, o); fj_check(&p, k0); fj_draw(&p, &d);
+        for (uint32_t i = 0; i < 13; i++) for (uint32_t j = 0; j < 13; j++) {
+            fj_defaults(&p); p.seed = 9; fj_droprate_set(&p, i); p.stealrate = j;
+            a = a && !fj_encode(&p, c) && !fj_decode(c, &q) && fj_droprate(&q) == i && q.stealrate == j && fj_same(&p, &q) && (!strcmp(c, o)) == (!i && !j);
+            fj_check(&p, k); fj_draw(&p, &e);
+            b = b && !memcmp(&d, &e, sizeof d) && (!strcmp(k, k0)) == (!i && !j);
+        }
+        OK(a, "drop and steal rate: all 169 come back from their codes, 1x and 1x is the old code");
+        OK(b, "and they draw the same jobs, but the check text tells them apart");
+        fj_defaults(&p); fj_droprate_set(&p, 13); a = fj_encode(&p, c) == -1; fj_droprate_set(&p, 0); p.stealrate = 13; a = a && fj_encode(&p, c) == -1;
+        for (uint32_t i = 13; i < 16; i++) for (int w = 0; w < 2; w++) {  /* whole codes with a right checksum: to this version they are from a newer one, and nothing is written */
+            fj_defaults(&p); if (w) p.stealrate = i; else fj_droprate_set(&p, i);
+            bits_t r = {{0}, 0}; put_bits(&r, w ? 0x38 : 0x34, 8); put_bits(&r, 9, 40);
+#define X(bits, name, std, max) put_bits(&r, p.name, bits);
+            if (w) { FJ_JOB_FIELDS(X) } else { FJ_RULE_FIELDS(X) }
+#undef X
+            char z[FJ_CODE_SIZE]; raw(&r, z); memset(&q, 0xa5, sizeof q); e = (fj_draw_t){0}; fj_settings_t q0 = q;
+            a = a && fj_encode(&p, c) == -1 && fj_decode(z, &q) == -2 && !memcmp(&q, &q0, sizeof q);
+        }
+        for (uint32_t i = 7; i < 9; i++) for (uint32_t f = 0; f < 2; f++) {  /* the drop rate's top bit sits beside "Enemies follow your level" */
+            fj_defaults(&p); p.seed = 9; p.follow = f; fj_droprate_set(&p, i);
+            b = b && !fj_encode(&p, c) && !fj_decode(c, &q) && q.follow == f && fj_droprate(&q) == i;
+        }
+        OK(b, "drop rate 2.75x and 3x beside \"Enemies follow your level\", on and off");
+        OK(a && fo_shown(FO_DROPRATE, fj_ready) && fo_shown(FO_STEALRATE, fj_ready), "other numbers are refused, both rows are shown");
     }
     {   /* job points in a run: top levels, the story's points, moving, extra ones */
         fj_settings_t p, q; char c[FJ_CODE_SIZE], o[FJ_CODE_SIZE]; fj_draw_t e; uint8_t top[JP_JOBS]; uint64_t y = 5;

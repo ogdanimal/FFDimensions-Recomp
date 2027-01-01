@@ -14,6 +14,8 @@ CASES = [  # what, file, bytes, 1 = must be found
     ("the credit: the README's line", README, CREDIT, 0),
     ("the credit: the README's line, as Windows ends it", README, CREDIT.replace("\n", "\r\n"), 0),
     ("the update's address", EXE, "\0https://api.github.com/repos/%s/FFDimensions-Recomp/releases?per_page=20\0" % N, 0),
+    ("the update's address right behind a number", EXE, "\0\1fDhttps://api.github.com/repos/%s/FFDimensions-Recomp/releases?per_page=20\0" % N, 0),
+    ("the update's address right behind a word", EXE, "\0textsomehttps://api.github.com/repos/%s/FFDimensions-Recomp/releases?per_page=20\0" % N, 1),
     ("the update's address of another repository", EXE, "\0https://api.github.com/repos/%s/FFDimensions-Recomp-draft/releases?per_page=20\0" % N, 1),
     ("the update's address with more behind it", EXE, "\0https://api.github.com/repos/%s/FFDimensions-Recomp/releases?per_page=20&token=x\0" % N, 1),
     ("the update's address in another text", EXE, "\0see https://api.github.com/repos/%s/FFDimensions-Recomp/releases?per_page=20\0" % N, 1),

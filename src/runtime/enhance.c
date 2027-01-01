@@ -485,6 +485,17 @@ static int menu_bands_fill(ctx_t *c) {
     return 1;
 }
 
+/* what DrawBtlBg does after its picture (owner 01-01: it was lost where we draw the picture ourselves, wide windows and Pixel Mode): the two effects of the
+ * background (battle +0x28, +0x30; the scripts' command 54) and its flash or fade (+0x50; command 24: the dark field while Ramuh strikes) */
+static void btlbg_rest(ctx_t *c, uint64_t battle, uint64_t gfx) {
+    for (int o = 0x28; o <= 0x30; o += 8) {
+        uint64_t e[3] = {rd64(battle + o), gfx, 0};
+        if (e[0]) guest_call(c, IMG(0x36cd44), 3, e);  /* MtxEfcCtrl::Draw */
+    }
+    uint64_t a[7] = {battle, gfx, battle + 0x50, 0, 0, 640, 384};
+    guest_call(c, IMG(0x387204), 7, a);  /* ScreenEffectDraw */
+}
+
 /* DrawImageEx(gfx, tex, x, y, w, h, u, v, uw, vh, flag, colour, mode) with the registers saved around it */
 static void draw_image_ex(ctx_t *c, uint64_t gfx, uint64_t tex, const float f[8], int flag, uint32_t col, int mode);
 /* Pixel mode phase 2 (W, 12-18): the battle background's pack picture (host: 1024 x 512 at 1x, see PIXBG_* in wsaxis.h) drawn at exactly 2x
@@ -2045,6 +2056,7 @@ int rt_enhance(ctx_t *c, uint64_t off) {
          * least a screen big grows by 4000 units each way: it covers every view, the viewport clips it (1.1.3: enhance113.c hk_fill5) */
         static int no_tint_fix = -1;  /* TEST FFD_NO_TINT_FIX=1: the game's rect (the tint sweep's before) */
         if (no_tint_fix < 0) no_tint_fix = test_getenv("FFD_NO_TINT_FIX") != NULL;
+        if (g_enh_log && off == 0x372c4c && !*inside && c->x[30] - IMG(0) == 0x36cb64) rt_log("enh: effect fill %d %d %d %d\n", (int32_t)c->x[1], (int32_t)c->x[2], (int32_t)c->x[3], (int32_t)c->x[4]);
         if (!no_tint_fix && off == 0x372c4c && !*inside && c->x[30] - IMG(0) == 0x36cb64 && (int32_t)c->x[3] >= 640 && (int32_t)c->x[4] >= 384) {
             c->x[1] = (uint64_t)(uint32_t)((int32_t)c->x[1] - 4000); c->x[2] = (uint64_t)(uint32_t)((int32_t)c->x[2] - 4000);
             c->x[3] = (uint64_t)(uint32_t)((int32_t)c->x[3] + 8000); c->x[4] = (uint64_t)(uint32_t)((int32_t)c->x[4] + 8000);
@@ -2128,6 +2140,7 @@ int rt_enhance(ctx_t *c, uint64_t off) {
             }
             if (pixpack_on() && gl1_tex_pack_active((uint32_t)rd32(tex + 4))) {  /* Pixel mode phase 2: the i-mode picture at exactly 2x */
                 pixel_btlbg(c, gfx, tex, sc, shx, shy, col, dx, dy);
+                btlbg_rest(c, bc, gfx);
                 return 1;
             }
             if (!dx && (!dy || ws_btlbg_mode() == WS_BTLBG_OFF)) { call_body(c, off, &in_btlbg); return 1; }
@@ -2156,6 +2169,7 @@ int rt_enhance(ctx_t *c, uint64_t off) {
                 uint32_t avg = gl1_tex_top_avg((uint32_t)rd32(tex + 4));
                 if (avg) fill4(c, gfx, 0, -dy, 640, (int)ceilf(gh), ws_dim(avg, 3, 4), ws_dim(avg, 3, 4), avg, avg);
             }
+            btlbg_rest(c, bc, gfx);
             return 1;
         }
         call_body(c, off, &in_btlbg);

@@ -19,6 +19,13 @@ int anyjob_menu_side(const uint8_t *mem);  /* CreateMemberMenuCommand: 1 = make 
 int anyjob_page(void);
 void anyjob_ask(void);            /* the button / a tap: the other list, please */
 const char *anyjob_word(int side);
+
+/* Y on the Job page: the details of the job under the hand (the game's own view behind A and then Left / Right). 1 = Y opens them, 2 = they are up and Y opened them
+ * (A does nothing there, so nobody changes the job by mistake), 0 = neither */
+int jobinfo_page(void);
+void jobinfo_ask(void);           /* with the game's confirm key in the same tick */
+int jobinfo_wanted(void);         /* JobFunc's entry: run its body, then jobinfo_done */
+void jobinfo_done(uint64_t menu);
 const char *anyjob_points_word(void);  /* "Job points" */
 void anyjob_frame(void);          /* once per logic tick, between renders (padui_frame) */
 extern int anyjob_note_menu;     /* set with a note: it is for a page of the game's menu, at its top edge, and goes with the menu */

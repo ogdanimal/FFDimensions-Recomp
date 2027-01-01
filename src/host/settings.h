@@ -37,6 +37,7 @@ typedef struct {
     int window_color;    /* #11 (owner 12-13): controller-look window colour, r << 10 | g << 5 | b, 0..31 each (WINDOW_COLOR_DEFAULT) */
     int upscale;         /* UP_*: sprite upscaler off / scale2x / scale3x (docs/NOTES.md "Graphics A step 2") */
     int motion_smoothing;  /* 0 off, 1 on (settings_load default, owner 12-11): field drawn at 60 fps between logic steps (interp_core.c); FFD_MOTION_SMOOTH pins it */
+    int drop_rate, steal_rate;  /* percent, steps of runtime/lootrate.h */
     int exp_rate, gil_rate, jp_rate;
     int encounter_rate;
     int encounter_back;  /* the rate Random battles On goes back to (placebtn.c) */
@@ -67,6 +68,7 @@ typedef struct {
     int job_costs_nothing;     /* 1 = raising a job is free */
     int job_take_all;          /* 1 = points for levels a job already has can be taken back too */
     int job_forget;            /* 1 = a job that drops takes its abilities along */
+    int save_anywhere;   /* 1 = a normal save without a save point (runtime/savelimit.h) */
     int any_job;         /* cheat: 1 = the heroes may take the other side's jobs too (runtime/anyjob.h) */
     int always_run;      /* owner 12-12: 1 = walk at run speed without holding the run button (rewards.h run_*) */
     int field_zoom;      /* FZ_*: field zoom-out off / 1.25x / 1.5x (owner 12-12, docs/FIELD-ZOOM.md) */

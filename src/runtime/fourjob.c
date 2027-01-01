@@ -66,7 +66,7 @@ void fj_shuffle(const fj_settings_t *in, fj_settings_t *t) {
 static int in_range(const fj_settings_t *s) {
     for (int i = 0; i < (int)sizeof s->top; i++) if (s->top[i] > JP_TOP) return 0;
 #define X(bits, name, std, max) && s->name <= (max)
-    return !(s->seed >> 40) && (s->nodraw == FJ_OWN_CHOICE ? s->jobs != 0 : s->jobs == FJ_ALL_JOBS || s->jobs == FJ_CLASSIC || s->jobs == FJ_MAGIC || s->jobs == FJ_NO_MAGIC)
+    return !(s->seed >> 40) && fj_droprate(s) <= 12 && (s->nodraw == FJ_OWN_CHOICE ? s->jobs != 0 : s->jobs == FJ_ALL_JOBS || s->jobs == FJ_CLASSIC || s->jobs == FJ_MAGIC || s->jobs == FJ_NO_MAGIC)
         FJ_JOB_FIELDS(X) FJ_RULE_FIELDS(X) FJ_WORLD_FIELDS(X) FJ_FOE_FIELDS(X) FJ_SAVE_FIELDS(X);
 #undef X
 }

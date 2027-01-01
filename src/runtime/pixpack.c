@@ -850,6 +850,12 @@ static void digit_gaps(uint8_t *px, int w, int h) {
     if (w != 256 || h != 256) return;
     for (int y = 0; y < 64; y++) for (int x = 0; x < 160; x++) if (x % 16 == 15 || y % 16 == 15) memset(px + ((size_t)y * w + x) * 4, 0, 4);
 }
+/* Issue #41: the campfire (field_anm.dat block 18, animation 1) is a flame on a pile of wood, two cells of one sheet, in every frame. The 2010 flames have
+ * their logs in the same picture and the 2010 sheet has no pile, so the converted sheet kept HD Redrawn's: two piles. Nothing draws the pile alone */
+static void fire_wood(uint8_t *px, int w, int h) {
+    if (w != 128 || h != 64) return;
+    for (int y = 0; y < 16; y++) memset(px + ((size_t)y * w + 96) * 4, 0, 32 * 4);
+}
 uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
     g_bg_layout = g_bg_iw = g_bg_ih = 0;
     if (!g_tag[0] || !any_art()) return NULL;
@@ -918,6 +924,7 @@ uint8_t *pixpack_take(int w, int h, int *kind, int *is_auto) {
     r = g_src ? bsearch(&key, g_src, (size_t)g_nsrc, sizeof *g_src, cmp_src) : NULL;
     *is_auto = custom ? 2 : r && r->src == 'a';  /* 2: custom art (pixpack_use) */
     g_ovw = r && !custom ? r->ow : 0; g_ovh = r && !custom ? r->oh : 0;
+    if (out && !custom && !padded && r && r->src == 'r' && !strcmp(name, "fldchr92_0")) fire_wood(out, w, h);
     if (out && !strcmp(name, "feimg3_2")) g_dusk_imode = !custom;
     if (g_log && out) rt_log("pixpack: %s %dx%d%s%s%s\n", name, w, h, padded ? " (padded)" : "", *is_auto == 1 ? " (half-size 1.2.0)" : "", recol ? " (custom, 1.2.0 colours)" : custom ? " (custom)" : "");
     return out;

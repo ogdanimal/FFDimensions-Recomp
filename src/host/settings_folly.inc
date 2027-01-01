@@ -767,9 +767,14 @@ static void fp_row(int b, float base, const char *name, const char *value, int g
     if (on) bp_hand(456, base - 10, .74f);
     float *r = g_fp_hit[i];
     r[0] = 400; r[1] = base - 29; r[2] = 1490; r[3] = base + 9;
+    if (i && g_fp_hit[i - 1][1] < r[1] && g_fp_hit[i - 1][3] > r[1]) g_fp_hit[i - 1][3] = r[1] = (g_fp_hit[i - 1][3] + r[1]) / 2;  /* many rows on a page: two neighbours meet in the middle, they never overlap */
     if (g_fp == FP_OPT && fp_opt_row(b)) fp_info_dot(i, base);
 }
 static int fp_long(void) { int n = 0; for (const char *c = g_fp_code[0] ? g_fp_code + 3 : ""; *c; c++) n += *c != '-'; return n > FJ_CODE_OLD; }  /* an older version calls such a code "not a valid code" */
+static int fp_high(uint32_t step) { return step > 8; }  /* an EXP, Gil or AP rate above 4x */
+static const char *fp_needs(const fj_settings_t *s) {  /* the oldest version that plays this run, where friends could have an older one; NULL = nothing to say */
+    return fj_droprate(s) || s->stealrate || fp_high(s->exp) || fp_high(s->gil) || fp_high(s->ap) ? "0.9.8" : fp_long() ? "0.9.7.5" : NULL;
+}
 static void fp_draw_opt(void) {
     static const char *const title[FT_COUNT] = {"Jobs", "Job points", "World", "Jobs and monsters", "Rules", "Saving"};
     float y = fp_window("Run options", 972), b = y + 288;
@@ -789,6 +794,7 @@ static void fp_draw_opt(void) {
         b += row;
     }
     const int f = g_fp_focus < g_fp_nb ? g_fp_btn[g_fp_focus] : g_fp_focus == g_fp_nb ? FB_STD : FB_DONE;
+    char need[60];
     const char *small = NULL;  /* the second line: why the row cannot be changed, or a warning */
     if (fp_opt_row(f)) {
         const int o = f - FB_O0;
@@ -796,7 +802,7 @@ static void fp_draw_opt(void) {
         help = fo_help(&g_fp_set, o);
         if (grey) small = fo_page(o) == FOP_RANDOM && s.preset ? "Choose Custom to change these." : grey;
         else if ((small = fo_note(&g_fp_set, o))) {}
-        else if (o == FO_TOPS && fp_long()) small = "Friends need version 0.9.7.5 or newer.";
+        else if (fp_needs(&s) && ((o == FO_TOPS && fp_long()) || (o == FO_DROPRATE && fj_droprate(&s)) || (o == FO_STEALRATE && s.stealrate) || (o == FO_EXP && fp_high(s.exp)) || (o == FO_GIL && fp_high(s.gil)) || (o == FO_AP && fp_high(s.ap)))) { snprintf(need, sizeof need, "Friends need version %s or newer.", fp_needs(&s)); small = need; }
         else if (fo_page(o) == FOP_RANDOM && o != FO_SHOPS && o != FO_SPELLS && !strcmp(fo_value(&g_fp_set, o), "Wild")) small = "Some runs can be very hard.";
     }
     if (f == FB_STD) help = "All options back to the standard. The random part of the code stays.";
@@ -924,10 +930,12 @@ static void fp_draw_in(void) {
         else if (why) bp_text(960, y + 444, why, 28, FC_BAD, 1);
         else if (same >= 0) { snprintf(t, sizeof t, "You already have a run with this code (%s): see Continue a run.", g_fp_run[same].created); bp_text(960, y + 444, t, fp_fit(t, 28, 1080), FC_BAD, 1); }
         else if (g_fp_msg[0]) fp_message(y + 444);
-        else if (fp_long()) { static const char l[] = "Friends need version 0.9.7.5 or newer for this long code."; bp_text(960, y + 444, l, fp_fit(l, 28, 1080), FC_SOFT, 1); }
-        else if (fo_no_healer(&s)) {
-            static const char none[] = "One side gets no White Mage and no Red Mage in this draw.";
-            bp_text(960, y + 444, none, fp_fit(none, 28, 1120), FC_SOFT, 1);
+        else if (fp_needs(&s) || fo_no_healer(&s)) {
+            const char *v = fp_needs(&s);
+            if (!v) snprintf(t, sizeof t, "One side gets no White Mage and no Red Mage in this draw.");
+            else if (fo_no_healer(&s)) snprintf(t, sizeof t, "No White or Red Mage on one side. Friends need %s or newer.", v);  /* (short: a pixel font has few sizes, and in a small window the smallest is still wide) */
+            else snprintf(t, sizeof t, "Friends need version %s or newer for this %scode.", v, fp_long() ? "long " : "");
+            bp_text(960, y + 444, t, fp_fit(t, 28, v ? 1080 : 1120), FC_SOFT, 1);
         }
         fp_button(FB_START, 800, b, "Start this run", 38); b += 58;
         fp_button(FB_OPT, 800, b, "Run options...", 38); b += 58;

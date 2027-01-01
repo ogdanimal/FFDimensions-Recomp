@@ -31,16 +31,18 @@ enum { FJ_TOPS_STANDARD, FJ_TOPS_SHUFFLED, FJ_TOPS_OWN };       /* tops: 20 for 
 
 /* the run code's fields (docs/decomp/ALLJOBS-SPEC-B162.md 5 on the decomp branch): X(bits, name, standard, highest value), in the code's order. A part
  * is only in the code when something in it is not standard. The standard is a part of the form: never change it without a new FJ_FORM.
- * exp, gil, ap, encounters: halves (0 = off, 2 = 1x, 8 = 4x); speed 0..6 = 1x..4x in halves; difficulty 0 easy, 1 normal, 2 hard; levelcap 99, 150,
+ * exp, gil, ap: steps of rewardrate.h (0 = off, 2 = 1x, 8 = 4x, since 0.9.8 up to 14 = 16x); encounters: halves (up to 8 = 4x); speed 0..6 = 1x..4x in halves; difficulty 0 easy, 1 normal, 2 hard; levelcap 99, 150,
  * 255; follow: the enemies follow the party's level (rewards.h). Job points (jobpoints.h): tops FJ_TOPS_*, how high each job can go; story JP_STORY_*, what the
- * story gives; movejp 1 = spent points can be moved; extrajp 1 = extra ones can be added */
+ * story gives; movejp 1 = spent points can be moved; extrajp 1 = extra ones can be added.
+ * stealrate (in the jobs' part: the rules' is full) 0 .. 12 = 1x .. 4x by 0.25x (lootrate.h); the
+ * drop rate the same, in two pieces, where bits were free: fj_droprate */
 #define FJ_JOB_FIELDS(X) \
     X(3, njobs, 4, FJ_MAX) X(17, jobs, FJ_ALL_JOBS, FJ_ALL_JOBS) X(1, shared, 0, 1) X(1, late, 0, 1) X(2, reveal, 0, 1) X(1, res1, 0, 0) X(2, nodraw, 0, 2) \
-    X(2, rule, 1, 3) X(1, dup, 0, 1) X(1, freelancer, 0, 1) X(1, forbidden, 0, 1) X(1, cross, 0, 1) X(2, last, 0, 2) X(1, split, 0, 1) X(4, res2, 0, 0)
+    X(2, rule, 1, 3) X(1, dup, 0, 1) X(1, freelancer, 0, 1) X(1, forbidden, 0, 1) X(1, cross, 0, 1) X(2, last, 0, 2) X(1, split, 0, 1) X(4, stealrate, 0, 12)
 #define FJ_RULE_FIELDS(X) \
-    X(4, exp, 2, 8) X(4, gil, 2, 8) X(4, ap, 2, 8) X(4, encounters, 2, 8) \
+    X(4, exp, 2, 14) X(4, gil, 2, 14) X(4, ap, 2, 14) X(4, encounters, 2, 8) \
     X(3, speed, 0, 6) X(2, difficulty, 1, 2) X(2, levelcap, 0, 2) X(1, run, 0, 1) X(1, invincible, 0, 1) X(1, refill, 0, 1) X(1, addgil, 0, 1) \
-    X(2, follow, 0, 1) X(2, tops, 0, 2) X(4, story, 0, JP_STORY_COUNT - 1) X(1, movejp, 0, 1) X(1, extrajp, 0, 1) X(3, res3, 0, 0)
+    X(1, drophigh, 0, 1) X(1, follow, 0, 1) X(2, tops, 0, 2) X(4, story, 0, JP_STORY_COUNT - 1) X(1, movejp, 0, 1) X(1, extrajp, 0, 1) X(3, droplow, 0, 7)
 /* the randomizer (Dimensional Shuffle; levels: 0 off, 1 light, 2 wild). Two parts of its own; an option of a later version has the highest value 0 here:
  * "needs a newer version". First the world and the jobs: chests, fangs and Mog coins, monster chests, weapon and armour shops, item shops, spell shops, prices, spells from the story,
  * the order of the jobs, jobs per hero, starting jobs, abilities of a job, their levels, growth, equipment, how far things move (chapter ..), version.
@@ -71,6 +73,9 @@ typedef struct {
 #undef X
     uint8_t top[17];        /* FJ_TOPS_OWN: 0 .. 20 for the job ids 2 .. 18; else all 20 (fj_normal) */
 } fj_settings_t;
+
+static inline uint32_t fj_droprate(const fj_settings_t *s) { return s->drophigh << 3 | s->droplow; }
+static inline void fj_droprate_set(fj_settings_t *s, uint32_t step) { s->drophigh = step >> 3; s->droplow = step & 7; }
 
 typedef struct {
     int n;                    /* slots */

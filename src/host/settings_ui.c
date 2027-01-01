@@ -45,6 +45,8 @@
 #include "../runtime/font.h"
 #include "../runtime/gamerules.h"
 #include "../runtime/rewards.h"  /* TITLE_* */
+#include "../runtime/lootrate.h"
+#include "../runtime/rewardrate.h"
 #include "../runtime/win32.h"  /* Windows: setenv */
 
 #include "../gfx/gl1.h"
@@ -71,8 +73,8 @@
 #endif
 
 enum { R_VER, R_LANG, R_MODE, R_SIZE, R_VSYNC, R_LOWLAT, R_FPS, R_VOLUME, R_PAUSE, R_MUSRES, R_SOUNDS, R_RUNCODE, R_FILTER, R_SS, R_POST, R_WS, R_SCALING, R_BWIDTH, R_BPOS, R_BSIZE, R_DWIDTH, R_DPOS, R_DSIZE, R_FZOOM, R_FF, R_MOTION, R_CUI, R_GLYPH, R_UPSCALE, R_PIXEL, R_MSTYLE,
-       R_EXP, R_GIL, R_JP, R_ENC, R_BSPEED, R_INVINCIBLE,  /* battle reward rates, encounter rate (owner 12-11) */
-       R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_ANYJOB, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_FFMODE, R_TURNMARK, R_MFACES, R_DFACES, R_TNAME, R_TPLACE, R_THEIGHT, R_MTEXT, R_MMPLACE, R_MMSIZE, R_MMAREA, R_BSTSHOW, R_BSTNOTE, R_WINR, R_WING, R_WINB, R_FONT, R_PXPRESET, R_PXSRC0, R_PXSRC_LAST = R_PXSRC0 + 9, R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS,  /* issue #17 (W 12-20): Pixel mode art source rows */  /* owner 12-18: custom font / art (value rows) */  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
+       R_EXP, R_GIL, R_JP, R_DROPRATE, R_STEALRATE, R_ENC, R_BSPEED, R_INVINCIBLE,  /* battle reward rates, encounter rate (owner 12-11) */
+       R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_ANYJOB, R_SAVEANY, R_DEADZONE, R_TOUCH, R_TSIZE, R_TMOVE, R_TBATTLE, R_TMENUS, R_FFMODE, R_TURNMARK, R_MFACES, R_DFACES, R_TNAME, R_TPLACE, R_THEIGHT, R_MTEXT, R_MMPLACE, R_MMSIZE, R_MMAREA, R_BSTSHOW, R_BSTNOTE, R_WINR, R_WING, R_WINB, R_FONT, R_PXPRESET, R_PXSRC0, R_PXSRC_LAST = R_PXSRC0 + 9, R_PXMISSING, R_PXGRID, R_PXZOOM, R_PXPERFECT, R_PXCOLOURS, R_PXVARIANTS,  /* issue #17 (W 12-20): Pixel mode art source rows */  /* owner 12-18: custom font / art (value rows) */  /* R_WIN*: #11 window colour (owner 12-13); */ /* R_TOUCH / R_TSIZE: v0.1.2 on-screen gamepad (Android); */ /* owner 12-12: difficulty, always run, stick dead zone (value rows) */
        R_IMPORT, R_DATADIR, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_PXCUST, R_PXRM, R_SHORTCUT, R_LOGDIR, R_UPD, R_UPDNOW, R_UPDPAGE, R_UPDNEWS, R_TITLE, R_FOLLY, R_REFILL, R_ADDGIL, R_REMAP, R_BSTRESET, R_BSTUNDO, R_WINRESET, R_WINPOP, R_CHEATS, R_JOBPTS, R_BACK, R_TITLE_B, R_QUIT, R_COUNT };  /* R_TITLE_B: Return to title again, between Back and Quit (the owner, 12-23) */  /* R_WINPOP / R_CHEATS: the new menu's pop-ups (settings_menu.inc) */  /* R_IMPORT on: action rows */
 
 static settings_host_t g_host;
@@ -119,8 +121,8 @@ static int g_shortcut_state;  /* R_SHORTCUT: 0 not asked, 1 asked the launcher, 
 #pragma clang diagnostic error "-Wexcess-initializers"  /* a list too long would lose its end mark (gcc only warns) */
 #endif
 static const struct { const char *name; int rows[32]; } k_groups[] = {  /* rows + the -1 end mark */
-    {"Game", {R_TITLE, R_VER, R_LANG, R_FOLLY, R_RUNCODE, R_FONT, R_DATADIR, R_IMPORT, R_REMOVE, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_SHORTCUT, R_LOGDIR, -1}},
-    {"Gameplay", {R_EXP, R_GIL, R_JP, R_ENC, R_TURNMARK, R_BSPEED, R_INVINCIBLE, R_ANYJOB, R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_REFILL, R_ADDGIL, R_WINR, R_WING, R_WINB, R_WINRESET, -1}},  /* owner 12-15: the turn marker + menu colour moved here from Display */
+    {"Game", {R_TITLE, R_VER, R_LANG, R_FOLLY, R_RUNCODE, R_FONT, R_DATADIR, R_IMPORT, R_REMOVE, R_SAVEANY, R_RESTORE, R_SAVEIMP, R_SAVEEXP, R_PIXIMP, R_CUSTIMP, R_CUSTRM, R_KEEPRM, R_SHORTCUT, R_LOGDIR, -1}},
+    {"Gameplay", {R_EXP, R_GIL, R_JP, R_DROPRATE, R_STEALRATE, R_ENC, R_TURNMARK, R_BSPEED, R_INVINCIBLE, R_ANYJOB, R_DIFF, R_FOLLOW, R_LVCAP, R_RUN, R_REFILL, R_ADDGIL, R_WINR, R_WING, R_WINB, R_WINRESET, -1}},  /* owner 12-15: the turn marker + menu colour moved here from Display */
 #ifdef __ANDROID__
 #define PAUSE_MIN ""
 #else
@@ -1336,10 +1338,10 @@ static int wp_large_works(int battle, int dw, int dh);
 /* every row of the category Game: 1 = a rule (a run sets it), 2 = a cheat a run allows or not, 0 = free in a run, -1 = nobody has decided (a mistake: rule_rows_check) */
 static int rule_row(int r) {
     switch (r) {
-    case R_EXP: case R_GIL: case R_JP: case R_ENC: case R_BSPEED: case R_INVINCIBLE: case R_DIFF: case R_FOLLOW: case R_LVCAP: case R_RUN: case R_ANYJOB: return 1;
+    case R_EXP: case R_GIL: case R_JP: case R_DROPRATE: case R_STEALRATE: case R_ENC: case R_BSPEED: case R_INVINCIBLE: case R_DIFF: case R_FOLLOW: case R_LVCAP: case R_RUN: case R_ANYJOB: return 1;
     case R_REFILL: case R_ADDGIL: case R_CHEATS: return 2;
     case R_JOBPTS:  /* the page opens: the run's own values stand in it, grey, and what the run allows works */
-    case R_TITLE: case R_VER: case R_LANG: case R_FOLLY: case R_RUNCODE: case R_TURNMARK: case R_WINR: case R_WING: case R_WINB: case R_WINRESET: return 0;
+    case R_TITLE: case R_VER: case R_LANG: case R_FOLLY: case R_RUNCODE: case R_UPD: case R_UPDNOW: case R_UPDPAGE: case R_UPDNEWS: case R_TURNMARK: case R_WINR: case R_WING: case R_WINB: case R_WINRESET: return 0;
     default: return -1;
     }
 }
@@ -1384,6 +1386,7 @@ static const char *row_off(int r) {
     case R_BSTRESET: return bst_any() ? NULL : bst_in_run() ? "You haven't met any monster in this Rift yet." : "You haven't met any monster yet.";
     case R_WINPOP: case R_WINR: case R_WING: case R_WINB: case R_WINRESET:  /* owner 12-20 (a): the game draws an i-mode style's windows in its own bands */
         return v2_style_now() ? "The i-mode menu style has its own colours." : r == R_WINRESET && S->window_color == WINDOW_COLOR_DEFAULT ? "This is already the classic blue." : NULL;
+    case R_SAVEANY: return game_rules_locked() ? "This is off in a Rift." : NULL;
     case R_RESTORE: return !sl_restore_ok() ? "Locked in this run." : g_bk_n ? NULL : "No backup yet: a copy of your save is kept at every start.";
     case R_PIXIMP: return dd_state() == DM_RUNNING || dd_state() == DM_DONE ? "The data folder is being moved." : NULL;  /* no import, no download meanwhile */
     case R_DATADIR: case R_REMOVE: case R_CUSTRM: case R_KEEPRM: case R_PXRM:  /* one thing at a time (packkeep.c) */
@@ -1562,9 +1565,15 @@ static void change(int d) {
     case R_CUI: g_settings.controller_ui = (g_settings.controller_ui + d + 3) % 3; apply_settings(); break;
     case R_GLYPH: g_settings.button_glyphs = (g_settings.button_glyphs + d + BG_COUNT) % BG_COUNT; apply_settings(); break;
     case R_UPSCALE: g_settings.upscale = (g_settings.upscale + d + UP_COUNT) % UP_COUNT; apply_settings(); break;
-    case R_EXP: case R_GIL: case R_JP: {  /* Off, 0.5x .. 4x in steps of 0.5x, wrapping like the other rows (owner v0.1.5: Off) */
+    case R_EXP: case R_GIL: case R_JP: {  /* Off, 0.5x .. 16x (runtime/rewardrate.h), wrapping like the other rows (owner v0.1.5: Off) */
         int *v = g_sel == R_EXP ? &g_settings.exp_rate : g_sel == R_GIL ? &g_settings.gil_rate : &g_settings.jp_rate;
-        *v = ((*v / 50 + d + 9) % 9) * 50;
+        *v = reward_pct((unsigned)((reward_step(*v) + d + REWARD_STEPS) % REWARD_STEPS));
+        apply_settings();
+        break;
+    }
+    case R_DROPRATE: case R_STEALRATE: {  /* 1x .. 4x by 0.25x (runtime/lootrate.h), round like the others */
+        int *v = g_sel == R_DROPRATE ? &g_settings.drop_rate : &g_settings.steal_rate;
+        *v = loot_pct((unsigned)((loot_index(*v) + d + LOOT_STEPS) % LOOT_STEPS));
         apply_settings();
         break;
     }
@@ -1628,6 +1637,7 @@ static void change(int d) {
     case R_LVCAP: { static const int v[3] = {99, 150, 255}; int i = g_settings.level_cap == 150 ? 1 : g_settings.level_cap == 255 ? 2 : 0;
         g_settings.level_cap = v[(i + d + 3) % 3]; apply_settings(); break; }
     case R_FOLLOW: g_settings.enemies_follow = !g_settings.enemies_follow; apply_settings(); break;
+    case R_SAVEANY: g_settings.save_anywhere = !g_settings.save_anywhere; apply_settings(); break;
     case R_ANYJOB: g_settings.any_job = !g_settings.any_job; apply_settings(); break;
     case R_RUN: g_settings.always_run = !g_settings.always_run; apply_settings(); break;
     case R_TOUCH: g_settings.touch_controls = (g_settings.touch_controls + d + 3) % 3; apply_settings(); break;  /* FfdActivity polls it (touch_android.c) */
@@ -2143,6 +2153,8 @@ static const char *row_label(int r) {
     case R_EXP: return "EXP rate";
     case R_GIL: return "Gil rate";
     case R_JP: return "AP rate";  /* BACKLOG #8 (B54): battles give AP (job levels), not JP */
+    case R_DROPRATE: return "Drop rate";
+    case R_STEALRATE: return "Steal rate";
     case R_ENC: return "Encounter rate";
     case R_BSPEED: return "Battle speed";
     case R_INVINCIBLE: return "Invincible";
@@ -2150,6 +2162,7 @@ static const char *row_label(int r) {
     case R_FOLLOW: return "Enemies follow your level";
     case R_LVCAP: return "Level cap";
     case R_RUN: return "Always sprint";
+    case R_SAVEANY: return "Save anywhere";
     case R_ANYJOB: return "Any job for any hero";
     case R_TOUCH: return "Touch controls";
     case R_TSIZE: return "Touch controls size";
@@ -2331,6 +2344,8 @@ static void row_value(int r, char *out, size_t n) {
     case R_EXP: settings_rate_text(game_rules()->exp, out, (int)n); break;
     case R_GIL: settings_rate_text(game_rules()->gil, out, (int)n); break;
     case R_JP: settings_rate_text(game_rules()->ap, out, (int)n); break;
+    case R_DROPRATE: settings_rate_text(game_rules()->drops, out, (int)n); break;
+    case R_STEALRATE: settings_rate_text(game_rules()->steals, out, (int)n); break;
     case R_ENC: settings_rate_text(game_rules()->encounters, out, (int)n); break;
     case R_BSPEED: settings_rate_text(game_rules()->battle_speed, out, (int)n); break;
     case R_INVINCIBLE: snprintf(out, n, "%s", game_rules()->invincible ? "On" : "Off"); break;
@@ -2338,6 +2353,7 @@ static void row_value(int r, char *out, size_t n) {
     case R_LVCAP: snprintf(out, n, "LV %d", game_rules()->level_cap); break;
     case R_RUN: snprintf(out, n, "%s", game_rules()->always_run ? "On" : "Off"); break;
     case R_FOLLOW: snprintf(out, n, "%s", game_rules()->follow ? "On" : "Off"); break;
+    case R_SAVEANY: snprintf(out, n, "%s", game_rules()->save_anywhere ? "On" : "Off"); break;
     case R_ANYJOB: snprintf(out, n, "%s", game_rules()->any_job ? "On" : "Off"); break;
     case R_TOUCH: { static const char *v[3] = {"Off", "Auto", "Always"}; snprintf(out, n, "%s", v[g_settings.touch_controls]); break; }
     case R_TSIZE: snprintf(out, n, "%d %%", g_settings.touch_size); break;
@@ -2484,6 +2500,7 @@ static const char *row_help(int r) {
 #else
     case R_REMAP: return "Choose the gamepad button and the keyboard keys of every action. Actions named Walking or Battle count only there. F1 and the gamepad's Back button always open this menu.";
 #endif
+    case R_SAVEANY: return "Save anywhere and continue from the same spot. Not in battles, during talks, or on a chocobo, ship or airship.";
     case R_ANYJOB: return "Cheat: the Warriors of Light can take the Dark jobs, and the other way round. Turn it off and save before you use the save in another version.";
     case R_RUN: return "Off: hold B, the left trigger or Shift to walk twice as fast on the field and the world map (not on the chocobo "
                        "or the airship). On: always walk that fast.";
@@ -2491,7 +2508,9 @@ static const char *row_help(int r) {
                           "menu or battle running. Press twice.";
     case R_ADDGIL: return "Cheat: adds 10,000 Gil (up to 9,999,999). Only on the field, with no event, menu or battle running. Press twice.";
     case R_ENC: return "The chance of a random battle per step: 2x about halves the steps between battles. Off = none; story battles and bosses always happen. While walking, a click on the right stick turns them off and on.";
-    case R_JP: return "AP: the job level progress each battle gives. Battle rewards only; applies from the next battle. 1x = the original game, Off = none.";
+    case R_JP: return "AP: the job level progress each battle gives. At most 999 a battle, before bonuses. Applies from the next battle. 1x = the original game, Off = none.";
+    case R_DROPRATE: return "How often monsters drop an item. One monster still drops only one. 1x = the original game.";
+    case R_STEALRATE: return "How often Steal and Mug get an item. You can steal only one item from each monster. 1x = the original game.";
     case R_EXP: case R_GIL: return "Battle rewards only; applies from the next battle. 1x = the original game, Off = none.";
     case R_SAVEIMP: return g_save_msg[0] ? g_save_msg : "Choose a save.bin (or a .zip with one inside), e.g. from an older install or another device. It replaces the "
                                                           "save at the next start; the current save is kept as a backup.";

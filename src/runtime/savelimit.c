@@ -17,6 +17,9 @@ void sl_start(const fj_settings_t *s, const sl_state_t *st, int (*keep)(sl_state
     fj_normal(&g_set);
     if (st) g_st = *st;
 }
+static int g_anywhere;
+void sl_anywhere_set(int on) { g_anywhere = on != 0; }
+int sl_anywhere(void) { return g_anywhere && !g_run; }
 int sl_on(void) { return g_run && (g_set.saves || g_set.quicksave); }
 static void keep(void) { if (g_keep) g_keep(&g_st); }  /* (not written: it still counts for as long as the program runs) */
 
