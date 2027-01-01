@@ -8,7 +8,7 @@ in a PE's debug directory, the Mach-O __LINKEDIT), as ASCII/UTF-8 and as UTF-16L
   and FFD_PATHCHECK_EXTRA (more words, separated by ';').
 Exit 1 with one line per hit (file, offset, text); exit 0 with a one-line summary.
 """
-import io, os, re, subprocess, sys, tarfile, zipfile
+import os, re, subprocess, sys, tarfile, zipfile
 
 ALLOWED_USERS = {"runner", "runneradmin"}
 # The public repository's own address is public by design (ORCH 12-13): the RecompLauncher "repo" value and the credit links. Allowed only

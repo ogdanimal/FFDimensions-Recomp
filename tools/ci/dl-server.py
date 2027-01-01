@@ -1,7 +1,7 @@
 """dl-server.py FILE PORTFILE [CERT KEY]: a server on 127.0.0.1 for the pixel art download's tests (docs/orch/DOWNLOAD.md section 11).
 /ok /redirect /loop /evil /cut (ends early once, then Range) /cutall /stop (nothing more after 30 %) /slow /page /404 /503 /401 /407 /empty (closes without an answer)
 /long /short /changed. As a proxy (CONNECT) it asks for a name and password: 407"""
-import http.server,socketserver,ssl,sys,time,threading
+import http.server,socketserver,ssl,sys,time
 F=open(sys.argv[1],'rb').read(); seen={}
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version='HTTP/1.1'
