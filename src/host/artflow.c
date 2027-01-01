@@ -168,6 +168,11 @@ static void mobile_data(void) {
     bp_line(&g_p, BP_NEAR, "The download uses mobile data if you are not on Wi-Fi.", NULL);
 #endif
 }
+static void news_lines(void) {
+    static const struct { const char *what, *how; } k[] = {PACK_NEWS_FACTS};
+    bp_line(&g_p, BP_BODY, PACK_NEWS_TEXT, NULL);
+    for (size_t i = 0; i < SDL_arraysize(k); i++) bp_line(&g_p, BP_FACT, k[i].what, k[i].how);
+}
 static void what_is(void) {  /* "What is Pixel Mode?" (the owner's words, 12-28) without its buttons */
     g_p.title = "What is Pixel Mode?";
     bp_line(&g_p, BP_BODY, "In 2010, this game came out in Japan", NULL);
@@ -230,9 +235,7 @@ static void show(int page) {
         }
         if (g_where == AF_NEWS && src) {
             g_p.title = PACK_NEWS_TITLE;
-            bp_line(&g_p, BP_BODY, PACK_NEWS_TEXT, NULL);
-            bp_line(&g_p, BP_BODY, PACK_NEWS_TEXT2, NULL);
-            bp_line(&g_p, BP_NOTE, PACK_NEWS_NOTE, NULL);
+            news_lines();
             btn2(GET_WORDS, g_size, NULL, A_ABOUT); btn_own(); btn("Later", A_LEAVE);  /* (two steps, as above) */
             g_p.column = 1; esc_last();
             break;
@@ -240,6 +243,7 @@ static void show(int page) {
         if (src) {
             if (pix2010_ready() || custom_any()) {
                 g_p.title = "Import pixel art";  /* the row's name (owner 12-24: one name for the row and its window) */
+                if (packnews_older()) news_lines(); else  /* (after "Later": the page is not shown again, its words are here) */
                 bp_line(&g_p, BP_BODY, "Get our pixel art again, or add your own.", NULL);
                 mobile_data();
             } else what_is();

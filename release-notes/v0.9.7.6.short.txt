@@ -1,0 +1,47 @@
+- New portraits for menus and dialogs, thanks to PowerPanda!
+- The page "New pixel art" says what's new and how to see it.
+- From 0.9.7.5: job points your way, and dialogue text speed.
+- Your saves, runs and settings stay as they are.
+
+Job points
+- Settings > Game > Job points. Nothing changes by itself.
+- Style: sets all the rules below for you.
+- Points from the story: how many you get.
+- Free levels: how high a job can go without job points. Set it on the title screen, for a new game.
+- Extra points: give your heroes more, or take some away.
+- Raising a job level: uses a point, or is free.
+- Getting points back: all, or only for levels not reached yet.
+- When a job drops a level: keep or forget its abilities.
+- Change job points now: move points between jobs. Or press Start on the Job page.
+- Dimensional Rifts can have their own job point rules.
+
+Dialogue text
+- Settings > Interface > Dialog windows.
+- Text speed: Instant, Slow, Normal or Fast.
+  - Made together with patheticaesthetic94, thank you!
+- Put the name inside the window, and pick its height.
+- Choose where the portrait stands.
+
+Portraits in menus and dialogs
+- Menus: sprites, pixel art or HD art.
+- Dialogs: Small, Medium or Large, or off.
+- Change both in Settings > Interface.
+- The new portraits by PowerPanda are in the new art pack.
+- On the title screen, the page "New pixel art" gets it for you.
+- Missed it? Settings > Pixel Mode > Import pixel art.
+
+Map and bestiary
+- Map: press A on a "???" area, or tap Show.
+- Bestiary: press Y on a "???" monster, or tap Show.
+- You can mark a monster as defeated yourself.
+- LB / RB on the map: after the last area, you're back at the first one.
+
+Small fixes
+- Very quick taps count now, and so does your first swipe.
+- Refill, Any job and Rifts rules find every hero, even after an empty spot in the party.
+- Refill HP / MP plays the healing sound, Add Gil the shop sound.
+- Controllers work on the question "Look for updates?".
+
+Runs with friends
+- Codes with the new job point rules need 0.9.7.5 or newer.
+- If 0.9.7 says such a code is damaged, just update it.

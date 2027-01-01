@@ -4,9 +4,14 @@
 
 #define PACK_NEWS_FOR "95a4dbc73104bc0416d1a10cb3f698de27ee70c616b0cba0bd9d821e2f23b0ce"  /* sha256= of the pack these words are about (release/pack-source.txt). Another one there, or "", or no text: no page */
 #define PACK_NEWS_TITLE "New pixel art"
-#define PACK_NEWS_TEXT "New portraits for the menus, by PowerPanda."
-#define PACK_NEWS_TEXT2 "Pick pixel art or HD art under Interface."
-#define PACK_NEWS_NOTE "Your settings and saves stay as they are."
+#define PACK_NEWS_TEXT "New portraits for menus and dialogs, by PowerPanda!"
+#define PACK_NEWS_WAY "Settings > Interface"
+/* what is new, where it shows and how it is changed (owner 12-31: "more helpful in letting them know what's new", and both places). The menus show portraits only in the controller look */
+#define PACK_NEWS_FACTS {"In the menus", "Pixel art or HD art"}, {"", "You need a controller or keyboard for these"}, {"In dialogs", "Small, Medium or Large"}, {"Change them", PACK_NEWS_WAY}, {"What stays", "Your settings and your saves"},
+/* the page after the download: for each place, whether the player has the portraits on or off there */
+#define PACK_NEWS_DONE "The new portraits are here!"
+#define PACK_NEWS_MENUS {"In the menus", "Off now. You see the sprites"}, {"In the menus", "On. Open the menu with a controller or keyboard"}
+#define PACK_NEWS_TALKS {"In dialogs", "Off now"}, {"In dialogs", "On. Talk to someone to see them"}
 /* the art sets in it, as their Set.txt says: id, name, version. The player's pack is an older one when a set is missing
  * or has a lower version: a set with changed pictures needs a higher one */
 #define PACK_NEWS_SETS {"complete", "FFLegends pack", "1.2.0"}, {"jorsall1", "Jorsall1", "1.1.0"}, {"powerpanda", "PowerPanda", "1.1.0"},

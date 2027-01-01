@@ -1,5 +1,6 @@
 /* One "Import pixel assets" (owner 12-19): see pixassets.h */
 #include "pixassets.h"
+#include "packnews.h"
 #include "artsets.h"
 #include "pix2010.h"
 #include "packkeep.h"
@@ -141,6 +142,18 @@ static void set_up_page(bp_page_t *p, const pa_report_t *r, int next, const char
     p->foot = foot; p->column = 1;
 }
 /* the last page (owner 12-22): what was added and what shows now, one or two sentences; below them only what went wrong */
+/* after the page "New pixel art": what came, and how to see it (packnews.h). Nothing was turned on or off */
+static void news_done_page(bp_page_t *p, const char *thanks) {
+    static const struct { const char *what, *how; } k[2][2] = {{PACK_NEWS_MENUS}, {PACK_NEWS_TALKS}};
+    static char foot[600];
+    const int on[2] = {g_settings.menu_portraits != 0, g_settings.dialog_portraits != 0};
+    bp_line(p, BP_BODY, PACK_NEWS_DONE, NULL);
+    for (int i = 0; i < 2; i++) bp_line(p, BP_FACT, k[i][on[i]].what, k[i][on[i]].how);
+    bp_line(p, BP_FACT, "Change them", PACK_NEWS_WAY);
+    bp_line(p, BP_FACT, "Pixel Mode", g_settings.pixel_mode ? "Stays on" : "Stays off");
+    snprintf(foot, sizeof foot, "%s", thanks);
+    p->foot = foot; p->column = 1;
+}
 static void done_page(bp_page_t *p, const char *btn, const pa_report_t *r, int next) {
     const custom_report_t *c = &r->cu;
     const int art = r->custom && r->custom_rc == 0 && c->total > 0, font = r->custom && r->custom_rc == 0 && c->font[0], imode = r->imode && r->imode_rc == 0, sets = art && c->nsets > 1;
@@ -154,9 +167,11 @@ static void done_page(bp_page_t *p, const char *btn, const pa_report_t *r, int n
     int own = 0;
     for (int i = 1; i < PXC_COUNT; i++) own |= g_settings.pix_src[i] != PXS_AUTO;
     const int wrong = (r->imode && !imode) || c->nsetbad || (c->nfonts && !c->font[0]);  /* a part was not added, a line below says so: not "Everything is set up" */
-    const int ours = thanks[0] && !own && (sets || imode) && !wrong;
-    const int off = r->news && !g_settings.pixel_mode && (art || imode);  /* a newer pack, for the portraits only: nothing was turned on */
-    if (off) {
+    const int news = r->news && thanks[0] && sets && !wrong && !next;
+    const int ours = news || (thanks[0] && !own && (sets || imode) && !wrong);
+    const int off = r->news && !news && !g_settings.pixel_mode && (art || imode);  /* a newer pack, for the portraits only: nothing was turned on */
+    if (news) { news_done_page(p, thanks); thanks[0] = 0; }
+    else if (off) {
         bp_line(p, BP_BODY, "The new art was added. Pixel Mode stays off.", NULL);
         bp_line(p, BP_NOTE, "You can change this: " BP_WAY, NULL);
     } else if (ours) { set_up_page(p, r, next, thanks); thanks[0] = 0; }
